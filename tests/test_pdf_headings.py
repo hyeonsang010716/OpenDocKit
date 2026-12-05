@@ -680,8 +680,26 @@ class TestSectionNumberSetApart:
 
         assert "12 Conclusion" not in plain and "12 Conclusion" not in mixed
 
-    def test_a_number_of_another_size_is_left_where_it_was(self):
+    def test_a_larger_number_is_left_where_it_was(self):
+        """A large figure before a label is the figure of a chart."""
         assert "40 Conclusion" not in self._page("40", "Conclusion", 26, number_size=16)
+        assert "40 Conclusion" not in self._page("40", "Conclusion", 26, number_size=12)
+
+    def test_a_number_a_little_smaller_than_its_title_is_one_heading_with_it(self):
+        """'4.2.1' at 9pt before 'Location of crossing' at 11pt, both in bold."""
+        text = self._page("4.2.1", "Location of crossing", 17, number_size=9)
+
+        assert "# 4.2.1 Location of crossing\n\nThe next step" in text
+        assert "\n4.2.1\n" not in text
+
+    def test_a_number_much_smaller_than_the_line_is_left_where_it_was(self):
+        """The number of a note."""
+        assert "1.2 Conclusion" not in self._page("1.2", "Conclusion", 17, number_size=8)
+        assert "1.2 Conclusion" in self._page("1.2", "Conclusion", 17, number_size=8.5)
+
+    def test_a_smaller_number_of_one_part_is_left_where_it_was(self):
+        """The number of a page before the first heading under it, the figure of a chart."""
+        assert "15 Artikel 16" not in self._page("15", "Artikel 16", 17, number_size=9)
 
     def test_a_number_far_from_the_line_is_left_where_it_was(self):
         assert "12 Conclusion" not in self._page("12", "Conclusion", 60)

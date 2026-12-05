@@ -36,6 +36,10 @@ _LIST_NUMBER = re.compile(r"^(?:\(?(?:\d{1,3}|[가나다라마바사아자차카
 _SECTION_NUMBER = re.compile(r"^(?:[1-9]\d{0,2}(?:\.\d{1,3}){0,4}|[A-Z](?:\.\d{1,3}){1,4}|(?=[IVX])X{0,3}(?:IX|IV|V?I{0,3}))$")
 # The title such a number heads: it starts with a capital letter or a letter that has no case, and is this long at most
 _SECTION_TITLE_MAX = 120
+# A number of two parts or more may be set smaller than its title by this share of the title's size ('4.2.1' at 9pt
+# before 'Location of crossing' at 11pt), never larger: a large figure before a label is the figure of a chart
+# (`_heads_a_title`)
+_SECTION_NUMBER_SMALLER = 0.25
 
 
 _EQUATION_NUMBER = re.compile(r"^\(\d{1,3}(?:[.\-]\d{1,3})?[a-z]?\)$")  # equation number '(1)', '(2.3)', '(4a)'
@@ -447,8 +451,9 @@ def _marker_rows(lines: list[_Line], used: set[int]) -> list[list[_Line]]:
 
 
 def _heads_a_title(marker: _Line, item: _Line) -> bool:
-    """Whether `marker` is the number of a section set a gap before its title `item`: both in bold at one size, the
-    title short and starting like one.
+    """Whether `marker` is the number of a section set a gap before its title `item`: both in bold, the number at the
+    size of the title, or a little smaller when it has two parts or more (`_SECTION_NUMBER_SMALLER`), the title short
+    and starting like one.
 
     A book and a paper set the number of a section a tab or an em before its title, with no mark after it: '12
     Conclusion', 'B.4  Instruction Tuning'. pdfminer reads the two as lines of their own, and the number came out as
@@ -456,9 +461,15 @@ def _heads_a_title(marker: _Line, item: _Line) -> bool:
     ('# B.4' and '# Instruction Tuning'): six of the 57 documents with headings of the half of the benchmark that may
     be read. A number with its mark ('3.') was joined already (`_LIST_NUMBER`). Only in bold: a number in the weight
     of the body beside a line is the tick of an axis, a value beside its label, a line number
-    (Pinned by: test_pdf_headings.py::TestSectionNumberSetApart)."""
+    (Pinned by: test_pdf_headings.py::TestSectionNumberSetApart). A report sets the number a size or two under its
+    title ('4.2.1' at 9pt before 'Location of crossing' at 11pt): held to one size, the number stayed a paragraph
+    before each such heading. A number larger than the line beside it is the figure of a chart, and stays. A smaller
+    number of one part does too: on 3,939 real PDFs it was the number of a page before the first heading under it
+    ('15' and 'Artikel 16') and the figure of a chart as often as the number of a section."""
     title = item.text.lstrip()
-    return bool(_SECTION_NUMBER.match(marker.text) and marker.bold and item.bold and abs(marker.size - item.size) <= 0.5
+    smaller = item.size * _SECTION_NUMBER_SMALLER if "." in marker.text else 0.0
+    return bool(_SECTION_NUMBER.match(marker.text) and marker.bold and item.bold
+                and -0.5 <= item.size - marker.size <= max(0.5, smaller)
                 and title and len(title) <= _SECTION_TITLE_MAX and title[0].isalpha() and title[0] == title[0].upper())
 
 

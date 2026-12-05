@@ -25,6 +25,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: a running head or foot set as a small table (a title beside the page number, as Word and Publisher set it) is no
   longer written as a table of one row on every page. It goes like a repeated line, and its first copy stays as a line
   when nothing else in the text says it.
+- PDF: the number of a section in two parts or more set in bold a little smaller than its bold title, a gap before
+  it, is joined to the title (`### 4.2.1 Location of crossing`) where it stayed a paragraph of its own before the
+  heading.
 - PDF: the labels of a chart or a diagram, the fields of a form, the entries of a contents list and body text set
   large are no longer written as headings when four or more of them stand in a row with no text of their own. A
   title set in several centred lines, headings with their text under or beside them and three headings in a row
