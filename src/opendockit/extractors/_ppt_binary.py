@@ -135,7 +135,7 @@ def read_ppt(document: bytes, current_user: bytes) -> list[Slide]:
                 # every text box of the notes page: its body, or a text box of another kind (a deck that keeps its notes
                 # in a box of its own)
                 reader.marks = False
-                slide.notes = [text for _, text in reader.slide_texts(notes, [], tables=False)[0]
+                slide.notes = [text.replace(LEVEL_MARK, "") for _, text in reader.slide_texts(notes, [], tables=False)[0]
                                if isinstance(text, str) and _plain(text).strip()]
                 reader.marks = True
         slides.append(slide)
@@ -207,7 +207,11 @@ _BOLD, _ITALIC, _RAISED, _LOWERED = 1, 2, 4, 8
 _LINE_END = re.compile("([\n\x0b])")
 # Marked lines of runs in one presentation at most (the most in 207 public ones: a few thousand)
 _MARKS_MAX = 50_000
-_MARKS = re.compile(r"[\x02-\x06\x0e-\x14]")
+_MARKS = re.compile(r"[\x02-\x06\x0e-\x15]")
+# The temporary mark of one level of nesting, at the start of a paragraph of a body placeholder (`_with_levels`). A
+# character of the file that is one is no text, as with the marks above.
+LEVEL_MARK = "\x15"
+_DEEPEST_LEVEL = 4  # a paragraph of [MS-PPT] has one of five levels
 
 
 def _plain(text: str) -> str:
@@ -248,18 +252,22 @@ def _character_size(mask: int) -> tuple[int, int, int, int]:
     return at + 2 * bool(mask & 0x80000), font, symbol, at if mask & 0x80000 else -1
 
 
-def _fonts_of_characters(document: bytes, start: int, end: int, length: int) -> list[tuple[int, int, int, int]] | None:
+def _fonts_of_characters(document: bytes, start: int, end: int, length: int,
+                         paragraphs: list[tuple[int, int]] | None = None) -> list[tuple[int, int, int, int]] | None:
     """(count of characters, index of their font, index of the font of plain characters, look) of each run of
     characters of a StyleTextPropAtom over a text of `length` characters: the font named for symbols when there is
     one, else the font, -1 for none; the look is `_BOLD`, `_ITALIC`, `_RAISED`, `_LOWERED` the run itself says. None
-    for a record whose runs do not count the text and the mark of its end, paragraphs and characters both."""
+    for a record whose runs do not count the text and the mark of its end, paragraphs and characters both. The runs
+    of paragraphs are added to `paragraphs`, when given, as (count of characters, level)."""
     at = start
     runs: list[tuple[int, int, int, int]] = []
     try:
         left = length + 1
         while left > 0:
-            count, _, mask = _PARAGRAPH_RUN.unpack_from(document, at)
+            count, level, mask = _PARAGRAPH_RUN.unpack_from(document, at)
             left -= count
+            if paragraphs is not None and count:
+                paragraphs.append((count, level))
             size = _PARAGRAPH_SIZES.get(mask)
             if size is None:
                 size = _PARAGRAPH_SIZES.setdefault(mask, _paragraph_size(mask)) if len(_PARAGRAPH_SIZES) < 4096 else _paragraph_size(mask)
@@ -373,8 +381,9 @@ class _Records:
                     elif inner == _STYLE_TEXT_PROP and styled == len(slides):
                         styled = 0  # the first after a text is its own
                         kind = slides[-1][1][-1][0]
-                        slides[-1][1][-1] = (kind, self._with_symbols(slides[-1][1][-1][1], start, stop,
-                                                                      self.marks and kind not in _TITLE_TYPES))
+                        text = slides[-1][1][-1][1]
+                        slides[-1][1][-1] = (kind, self._with_levels(text, start, stop, self.marks) if kind in _BODY_TYPES
+                                             else self._with_symbols(text, start, stop, self.marks and kind not in _TITLE_TYPES))
                 break
         return slides
 
@@ -439,7 +448,9 @@ class _Records:
                 styled = True
             elif inner == _STYLE_TEXT_PROP and styled:
                 styled = False
-                box[-1] = (box[-1][0], self._with_symbols(box[-1][1], start, stop, self.marks and box[-1][0] not in _TITLE_TYPES))
+                kind, text = box[-1]
+                box[-1] = (kind, self._with_levels(text, start, stop, self.marks) if kind in _BODY_TYPES
+                           else self._with_symbols(text, start, stop, self.marks and kind not in _TITLE_TYPES))
             elif inner == _OUTLINE_TEXT_REF and stop - start >= 4:
                 index = struct.unpack_from("<I", self._document, start)[0]
                 # each entry of the list once: a thousand boxes naming one long text wrote it a thousand times
@@ -513,7 +524,7 @@ class _Records:
         inside = sum(record_type == _CLIENT_TEXTBOX for _, _, record_type, _, _ in self._children(body, end))
         if not cells or inside != len(cells):
             return None
-        placed = [(left, top, right, bottom, "\n".join(piece for _, piece in self._text_box(first, last, outline, used)))
+        placed = [(left, top, right, bottom, "\n".join(piece.replace(LEVEL_MARK, "") for _, piece in self._text_box(first, last, outline, used)))
                   for left, top, right, bottom, first, last in cells]
         columns = _edges([left for left, _, _, _, _ in placed])
         rows = _edges([top for _, top, _, _, _ in placed])
@@ -578,13 +589,35 @@ class _Records:
         self._inflate_left -= len(container)
         return container
 
-    def _with_symbols(self, text: str, start: int, end: int, marks: bool = True) -> str:
+    def _with_levels(self, text: str, start: int, end: int, marks: bool) -> str:
+        """`_with_symbols` for the text of a body placeholder, each paragraph that is not at the first level after one
+        `LEVEL_MARK` for each level below it. The level of a paragraph is in the record of how the text is written
+        ([MS-PPT] TextPFRun.indentLevel) and was read and dropped: every paragraph was an item of one flat list, where
+        the same slide read as PPTX has 5,893 nested items in 198 presentations.
+        Pinned by: test_legacy_native_ppt.py::TestLevelsOfBodyParagraphs"""
+        runs: list[tuple[int, int]] = []
+        written = self._with_symbols(text, start, end, marks, runs)
+        if not any(level for _, level in runs) or written.count("\n") != text.count("\n"):
+            return written
+        levels, at, run, covered = [], 0, 0, runs[0][0]
+        for paragraph in text.split("\n"):
+            while at >= covered and run + 1 < len(runs):
+                run += 1
+                covered += runs[run][0]
+            levels.append(min(runs[run][1], _DEEPEST_LEVEL))
+            at += len(paragraph) + 1
+        return "\n".join(LEVEL_MARK * level + paragraph for level, paragraph in zip(levels, written.split("\n"), strict=True))
+
+    def _with_symbols(self, text: str, start: int, end: int, marks: bool = True,
+                      paragraphs: list[tuple[int, int]] | None = None) -> str:
         """The text with the characters of a symbol font (kept as U+F020 to U+F0FF) as the characters they show, by the
         font the record of how the text is written (`start` to `end`) names for them (`_symbols.symbol_font_text`, as
         in PPTX). They were left out: 42 of 207 presentations lost a Greek letter, an arrow or a sign that way.
         Pinned by: test_legacy_native_ppt.py::TestSymbolFonts"""
-        runs = _fonts_of_characters(self._document, start, end, len(text))
+        runs = _fonts_of_characters(self._document, start, end, len(text), paragraphs)
         if runs is None:
+            if paragraphs is not None:
+                paragraphs.clear()  # of a record that does not count the text
             return text
         if self._symbol is None:
             self._symbol = frozenset(index for index, name in self._fonts.items() if name.strip().lower() == "symbol")

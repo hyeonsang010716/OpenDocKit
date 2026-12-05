@@ -506,3 +506,73 @@ class TestEmphasisAndScripts:
         assert marked._with_symbols(lines, 0, len(record)) == lines  # nothing to read: the stream is empty
         marked = _ppt_binary._Records(record)
         assert marked._with_symbols(lines, 0, len(record)).count("\x10") == 2
+
+
+class TestLevelsOfBodyParagraphs:
+    """A paragraph of a body placeholder is at one of five levels, kept in the record of how the text is written. It was
+    read and dropped: the same slide read as PPTX has nested items, 5,893 of them in 198 public presentations, and
+    here every paragraph was an item of one flat list."""
+
+    @staticmethod
+    def _style(text: str, levels: list[int], *, bold: int = 0) -> bytes:
+        """The record for `text`: a run for each paragraph at its level (the mark of the end counted in the last), then
+        one run of characters, the first `bold` of them bold."""
+        paragraphs = text.split("\r")
+        body = b"".join(struct.pack("<IHI", len(paragraph) + 1, level, 0) for paragraph, level in zip(paragraphs, levels, strict=True))
+        if bold:
+            return body + struct.pack("<IIH", bold, 3, 1) + struct.pack("<II", len(text) + 1 - bold, 0)
+        return body + struct.pack("<II", len(text) + 1, 0)
+
+    def _text(self, text, levels, kind=1, **more):
+        return convert(ppt_bytes([("T", [(kind, text)], None)], styles={text: self._style(text, levels)}, **more), "a.ppt").text
+
+    def test_paragraphs_are_items_as_deep_as_their_level(self):
+        text = "Fruit\rApple\rRed apple\rPear\rVegetables"
+
+        assert self._text(text, [0, 1, 2, 1, 0]) == (
+            "## Slide 1: T\n\n- Fruit\n  - Apple\n    - Red apple\n  - Pear\n- Vegetables")
+
+    def test_text_kept_in_the_list_of_slides_has_its_levels_too(self):
+        text = "Fruit\rApple"
+
+        assert self._text(text, [0, 1], outline=True) == "## Slide 1: T\n\n- Fruit\n  - Apple"
+
+    def test_one_run_of_paragraphs_gives_its_level_to_each(self):
+        text = "a\rb\rc\rd"
+        record = struct.pack("<IHI", 2, 0, 0) + struct.pack("<IHI", 6, 1, 0) + struct.pack("<II", 8, 0)
+
+        assert convert(ppt_bytes([("T", [(1, text)], None)], styles={text: record}), "a.ppt").text == (
+            "## Slide 1: T\n\n- a\n  - b\n  - c\n  - d")
+
+    def test_lines_of_one_paragraph_share_its_level(self):
+        assert self._text("Fruit\rApple\x0bor pear", [0, 1]) == "## Slide 1: T\n\n- Fruit\n  - Apple\n  - or pear"
+
+    def test_level_past_the_fifth_is_the_fifth(self):
+        assert self._text("a\rb", [0, 9]) == "## Slide 1: T\n\n- a\n        - b"
+
+    def test_emphasis_of_a_nested_paragraph_is_kept(self):
+        # a line bold throughout is left unmarked, as in PPTX: part of this one is
+        text = "Apple pie\rFruit"
+        styled = ppt_bytes([("T", [(1, text)], None)], styles={text: self._style(text, [1, 0], bold=5)})
+
+        assert convert(styled, "a.ppt").text == "## Slide 1: T\n\n  - **Apple** pie\n- Fruit"
+
+    def test_text_box_that_is_no_body_stays_paragraphs(self):
+        assert self._text("Fruit\rApple", [0, 1], kind=4) == "## Slide 1: T\n\nFruit\n\nApple"
+
+    def test_level_marks_do_not_reach_a_cell_or_the_notes(self):
+        text = "Fruit\rApple"
+        deck = ppt_bytes([("T", [], None)], styles={text: self._style(text, [0, 1])}, tables={0: [(0, 0, 100, 100, text), (100, 0, 200, 100, "c")]})
+
+        assert _ppt_binary.LEVEL_MARK not in convert(deck, "a.ppt").text
+
+    def test_character_of_the_file_that_is_the_mark_is_no_text(self):
+        text = "Fruit\r\x15\x15Apple"
+
+        assert convert(ppt_bytes([("T", [(1, text)], None)]), "a.ppt").text == "## Slide 1: T\n\n- Fruit\n- Apple"
+
+    def test_record_that_does_not_count_the_text_gives_no_level(self):
+        text = "Fruit\rApple"
+        record = struct.pack("<IHI", 3, 1, 0) + struct.pack("<II", len(text) + 1, 0)
+
+        assert convert(ppt_bytes([("T", [(1, text)], None)], styles={text: record}), "a.ppt").text == "## Slide 1: T\n\n- Fruit\n- Apple"

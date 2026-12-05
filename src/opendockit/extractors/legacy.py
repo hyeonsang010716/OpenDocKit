@@ -57,7 +57,7 @@ from opendockit.extractors._lists import DOCX_NUMBER_SHAPES, Numbering, NumberLe
 from opendockit.extractors._notation import omitted_rows_warning
 from opendockit.extractors._ole import OleFile, OleStreams
 from opendockit.extractors._package import fits_uncompressed
-from opendockit.extractors._ppt_binary import PptFormatError, read_ppt
+from opendockit.extractors._ppt_binary import LEVEL_MARK, PptFormatError, read_ppt
 from opendockit.extractors.docx import _HEADING_MAX_CHARS, extract_docx
 from opendockit.extractors.pptx import extract_pptx
 from opendockit.markdown import TableGrid, escape_block_marks, join_blocks, render_table
@@ -1030,9 +1030,16 @@ def extract_ppt_natively(data: bytes, options: ConvertOptions) -> Extraction:
                 if grid.omitted_rows():
                     extraction.warnings.append(omitted_rows_warning(grid.omitted_rows()))
                 continue
-            lines = written(text)
-            blocks.append("\n".join(f"- {escape_block_marks(line)}" for line in lines) if role == "body"
-                          else "\n\n".join(escape_block_marks(line) for line in lines))
+            if role == "body":
+                # an item for each line, as deep as its paragraph is nested (`_ppt_binary.LEVEL_MARK`), as in PPTX
+                items = []
+                for paragraph in text.split("\n"):
+                    lines = written(paragraph.lstrip(LEVEL_MARK))
+                    indent = "  " * (len(paragraph) - len(paragraph.lstrip(LEVEL_MARK)))
+                    items.extend(f"{indent}- {escape_block_marks(line)}" for line in lines)
+                blocks.append("\n".join(items))
+                continue
+            blocks.append("\n\n".join(escape_block_marks(line) for line in written(text)))
         notes = [line.strip() for text in slide.notes for line in _PPT_LINE_END.split(text) if line.strip()]
         if notes and options.include_speaker_notes:
             blocks.append("> Speaker notes: " + "\n> ".join(notes))
