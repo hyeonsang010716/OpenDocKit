@@ -20,8 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   as too large when its tree would hold more than about a million elements, texts and comments or four million
   attributes. A page of its
   own had no such bound (45 MB of `<b>` took more than 3 GB), and inside a package the bytes that were counted did not
-  show attributes without a value or the words of a `class`: a 166 KB EPUB took 2 GB. Real pages are far below the
-  bound and are read as before, at the same speed.
+  show attributes without a value or the words of a `class`: a 166 KB EPUB took 2 GB. None of 3,130 real pages, chapters and
+  mails comes near the bound; they are read as before, at the same speed. A table of more than about a million cells
+  and gaps between tags is refused where it was cut at `max_chars` or read whole.
 - Limits: `max_uncompressed_bytes` now holds for a DOCX, PPTX, XLSX, HWPX, OpenDocument or EPUB file whose ZIP directory
   states a smaller size for a part than the part decompresses to. Such a file of 2 MB took more than 3 GB of memory in
   under a second; it is now refused as too large before any part is read. A ZIP document with a bzip2, LZMA or Zstandard
