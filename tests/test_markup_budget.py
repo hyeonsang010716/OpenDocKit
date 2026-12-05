@@ -97,11 +97,21 @@ class TestMarkupWithoutText:
         with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
             convert(data, "a.epub", _SMALL)
 
-    def test_workbook_has_no_budget(self):
-        """Its sheets are streamed, and the chart of a long column has more tags than a text document: a known accepted gap."""
+    def test_rows_of_a_workbook_are_not_charged(self):
+        """Its sheets are streamed and are as long as their data; the parts a tree is built of, and a stretch of a sheet
+        that is one tree, have the budget (test_xlsx_markup_budget.py)."""
+        with zipfile.ZipFile(BytesIO(builder.xlsx_bytes())) as archive:
+            sheet = archive.read("xl/worksheets/sheet1.xml")
+        rows = b"".join(b'<row r="%d"><c r="A%d"><v>1</v></c></row>' % (row, row) for row in range(1000, 41_000))
+        data = _with_part(builder.xlsx_bytes(), "xl/worksheets/sheet1.xml", sheet.replace(b"</sheetData>", rows + b"</sheetData>"))
+
+        assert convert(data, "a.xlsx").text.startswith(convert(builder.xlsx_bytes(), "a.xlsx").text.rstrip()[:40])
+
+    def test_elements_after_the_rows_of_a_sheet_are_charged(self):
         data = _padded(builder.xlsx_bytes(), "xl/worksheets/sheet1.xml", b"<x/>" * 100_000)
 
-        assert convert(data, "a.xlsx").text == convert(builder.xlsx_bytes(), "a.xlsx").text
+        with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
+            convert(data, "a.xlsx")
 
     def test_nothing_is_counted_outside_a_conversion(self):
         charge_markup(b"<x/>" * 5_000_000)

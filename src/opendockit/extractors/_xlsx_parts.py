@@ -282,7 +282,7 @@ def _form_controls(archive: zipfile.ZipFile, names: set[str], sheet_path: str) -
     return controls
 
 
-_CHART_TOO_LARGE = "A chart was left out because it holds too much markup to read; its values are in the sheet it was drawn from."
+_CHART_TOO_LARGE = "A chart was left out because it holds too much markup to read."
 
 
 def _vml_root(xml: bytes) -> etree._Element | None:
@@ -405,7 +405,7 @@ def _chart_text(archive: zipfile.ZipFile, names: set[str], kind: str, path: str,
     data = archive.read(path) if path in names else None
     if data is not None and not markup_fits(data):
         # A chart is left out rather than the workbook refused: the chart of a long column is a part with more tags than
-        # any text document has (200,000 scatter points are 1.6 million), and its sheet holds the same values
+        # any text document has (200,000 scatter points are 1.6 million), and what it draws is nearly always in the cells of a sheet
         # (Pinned by: test_xlsx_markup_budget.py::TestChartTooLargeToRead)
         if warnings is not None and _CHART_TOO_LARGE not in warnings:
             warnings.append(_CHART_TOO_LARGE)

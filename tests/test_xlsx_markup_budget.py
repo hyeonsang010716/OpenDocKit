@@ -11,8 +11,8 @@ from openpyxl.comments import Comment
 import pytest
 
 from opendockit import convert
-from opendockit.exceptions import DocumentTooLargeError
-from opendockit.extractors import _xml
+from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError
+from opendockit.extractors import _openpyxl_reading, _xml
 
 
 _TOO_MUCH = "The document has too much markup to convert."
@@ -87,11 +87,13 @@ class TestPartsATreeIsBuiltOf:
 
 
 class TestPartsNoTreeIsBuiltOf:
-    def test_rows_and_strings_are_not_charged(self):
+    def test_rows_and_strings_are_not_charged(self, monkeypatch):
         """The sheets and the shared strings are streamed: a sheet is as long as its data."""
-        text = convert(_workbook(rows=4000), "a.xlsx").text
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 50_000)  # more than one read of a part holds (256 KB)
 
-        assert "row 4000" in text
+        text = convert(_workbook(rows=20_000), "a.xlsx").text
+
+        assert "row 20000" in text
 
     def test_records_of_a_pivot_cache_are_not_parsed(self):
         """A million tags in a real workbook, and nothing reads them. They were parsed to look for pictures they cannot
@@ -117,10 +119,129 @@ class TestChartTooLargeToRead:
         assert "row 5" in result.text
         assert "[Chart]" not in result.text
         assert result.warnings.count(
-            "A chart was left out because it holds too much markup to read; its values are in the sheet it was drawn from.") == 1
+            "A chart was left out because it holds too much markup to read.") == 1
 
     def test_chart_within_the_budget_is_read(self):
         result = convert(_with(_workbook(), "xl/charts/chart1.xml", self._POINT, 100), "a.xlsx")
 
         assert "[Chart] Totals" in result.text
         assert not any("left out" in warning for warning in result.warnings)
+
+
+def _sheet_with(data: bytes, old: bytes, new: bytes) -> bytes:
+    buffer = BytesIO()
+    with zipfile.ZipFile(BytesIO(data)) as source, zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as target:
+        for name in source.namelist():
+            xml = source.read(name)
+            if name == "xl/worksheets/sheet1.xml":
+                assert old in xml
+                xml = xml.replace(old, new, 1)
+            target.writestr(name, xml)
+    return buffer.getvalue()
+
+
+_SHAPES = {
+    "row of empty cells": (b"</sheetData>", b'<row r="9">' + b"<c/>" * 60_000 + b"</row></sheetData>"),
+    "elements before the rows": (b"<sheetData>", b"<a/>" * 60_000 + b"<sheetData>"),
+    "elements among the rows": (b"<sheetData>", b"<sheetData>" + b"<a/>" * 60_000),
+    "elements after the rows": (b"</sheetData>", b"</sheetData>" + b"<a/>" * 60_000),
+    "runs in one cell": (b"</sheetData>", b'<row r="9"><c t="inlineStr"><is>' + b"<r/>" * 60_000 + b"</is></c></row></sheetData>"),
+    "attributes on one cell": (b"</sheetData>", b'<row r="9"><c ' + b" ".join(b'a%d=""' % index for index in range(250_000))
+                               + b"/></row></sheetData>"),
+    "rows that end the rows again and again": (
+        b"</sheetData>", b"</sheetData>" + b"".join(b'<sheetData><row r="%d"/></sheetData>' % row + b"<a/>" * 20_000
+                                                      for row in range(7, 11))),
+}
+
+
+class TestStretchOfASheet:
+    """A sheet is as long as its data, and no stretch of it that a reader holds as one tree may pass the budget: one row,
+    or what stands before, between and after the rows."""
+
+    @pytest.fixture(autouse=True)
+    def budget_of_50000_tags(self, monkeypatch):
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 50_000)  # more than one read of a part holds (256 KB)
+
+    @pytest.mark.parametrize("shape", _SHAPES)
+    @pytest.mark.parametrize("prolog", [b"", b"<!DOCTYPE worksheet>"], ids=["read quickly", "read by openpyxl's parser"])
+    def test_stretch_past_the_budget_refuses_the_workbook(self, shape, prolog):
+        old, new = _SHAPES[shape]
+        data = _sheet_with(_sheet_with(_workbook(), old, new), b"<worksheet", prolog + b"<worksheet")
+
+        with pytest.raises(DocumentTooLargeError) as raised:
+            convert(data, "a.xlsx")
+
+        assert str(raised.value) == _TOO_MUCH
+
+    @pytest.mark.parametrize("prolog", [b"", b"<!DOCTYPE worksheet>"], ids=["read quickly", "read by openpyxl's parser"])
+    def test_long_sheet_of_short_stretches_is_read(self, prolog):
+        """Each row is let go of as it is read: 20,000 rows are 100,000 tags and no stretch is more than a row."""
+        data = _sheet_with(_workbook(rows=20_000), b"<worksheet", prolog + b"<worksheet")
+
+        assert "row 20000" in convert(data, "a.xlsx").text
+
+    @pytest.mark.parametrize("prolog", [b"", b"<!DOCTYPE worksheet>"], ids=["read quickly", "read by openpyxl's parser"])
+    def test_merges_of_a_streamed_sheet_are_not_a_stretch(self, prolog):
+        """A streamed sheet has no use for its merges and lets go of each as it comes
+        (test_spreadsheet.py::TestManySmallMergeRanges)."""
+        merges = b"<mergeCells>" + b"".join(b'<mergeCell ref="A%d:B%d"/>' % (row, row) for row in range(10, 60_010)) + b"</mergeCells>"
+        data = _sheet_with(_sheet_with(_workbook(), b"</sheetData>", b"</sheetData>" + merges), b"<worksheet", prolog + b"<worksheet")
+
+        assert "row 5" in convert(data, "a.xlsx").text
+
+
+class TestStretchIsCountedAsItsReaderReadsIt:
+    def test_rows_read_quickly_are_forgotten_by_their_number(self, monkeypatch):
+        """The readers that let go of every row say nothing a row: the number of the last row is looked at. Without
+        that the sheet is still read, by the reader after them, which is slower."""
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 50_000)
+        monkeypatch.setattr(_openpyxl_reading, "_openpyxl_rows", lambda *_: pytest.fail("handed to openpyxl's parser"))
+
+        assert "row 20000" in convert(_workbook(rows=20_000), "a.xlsx").text
+
+    def test_part_read_again_from_its_start_is_counted_from_nothing(self):
+        """A reader that hands the part back has read some of it: the next one starts the count again."""
+        class Parser:
+            row_counter = 0
+
+        source = _openpyxl_reading._SheetSource(BytesIO(b"<a/>" * 60), Parser(), (100, 400))
+        source.read()
+        source.seek(0)
+
+        assert source.read() == b"<a/>" * 60
+
+    def test_no_reader_reads_a_sheet_in_an_encoding_that_hides_its_tags(self):
+        """The `<` of a sheet are counted as bytes: in EBCDIC a `<` is another byte, and expat does not take it."""
+        with zipfile.ZipFile(BytesIO(_workbook())) as archive:
+            sheet = archive.read("xl/worksheets/sheet1.xml")
+        body = sheet[sheet.index(b"<worksheet"):].decode("ascii").encode("cp500")
+        data = _sheet_with(_workbook(), sheet, b'<?xml version="1.0" encoding="cp500"?>' + body)
+
+        with pytest.raises(CorruptedDocumentError):
+            convert(data, "a.xlsx")
+
+
+class TestWorkbookTooSmallToCount:
+    """A workbook has no more tags than bytes: one whose parts are fewer bytes together than the budget has tags is not
+    counted at all."""
+
+    @staticmethod
+    def _charged(monkeypatch, budget: int) -> int:
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", budget)
+        charged = []
+        spend = _xml.spend_markup
+
+        def noted(tags, others):
+            charged.append(tags)
+            spend(tags, others)
+
+        monkeypatch.setattr(_xml, "spend_markup", noted)
+        convert(_workbook(), "a.xlsx")
+        return sum(charged)
+
+    def test_only_what_is_parsed_before_its_size_is_known_is_charged(self, monkeypatch):
+        parts = sum(info.file_size for info in zipfile.ZipFile(BytesIO(_workbook())).infolist())
+        counted = self._charged(monkeypatch, parts - 1)
+        monkeypatch.undo()
+
+        assert self._charged(monkeypatch, parts + 200) < counted

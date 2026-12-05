@@ -81,6 +81,7 @@ from opendockit.extractors._xlsx_parts import (
     _xlsx_comments,
     _xlsx_people,
 )
+from opendockit.extractors._xml import markup_within
 from opendockit.models import ConvertOptions, Extraction, name_in_warning, quiet_warnings
 
 
@@ -162,6 +163,10 @@ def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:
             pass
     data, repeated = _without_repeated_sheets(data)
     with zipfile.ZipFile(BytesIO(data)) as archive:
+        # A workbook whose parts are fewer bytes together than the budget of markup has tags left needs no count
+        # (Pinned by: test_xlsx_markup_budget.py::TestWorkbookTooSmallToCount)
+        if markup_within(sum(info.file_size for info in archive.infolist())):
+            _READING.get().markup_room = None
         # openpyxl reads the sheets the workbook's sheet list points to through relationships, wherever they are stored. Looking
         # only under `xl/worksheets/`, a sheet at `xl/ws/sheet1.xml` dodged every check below: one merge A1:CV20000 was fully
         # loaded (9 s, 1.5 GB) (Pinned by: test_audit_spreadsheet.py::TestSheetStoredAtAnotherPath).

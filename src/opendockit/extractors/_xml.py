@@ -162,6 +162,23 @@ def charge_markup_once(data: bytes) -> None:
         left[_CHARGED_PARTS][key] = (0, 0)
 
 
+def markup_within(size: int) -> bool:
+    """Whether a document whose parts are `size` bytes together cannot spend what is left of the budgets, having no more
+    tags, attributes or references than bytes: then nothing more of it is counted (`charge_markup` and
+    `charge_markup_once` take nothing, `markup_fits` says yes). True outside a conversion. For a document whose parts
+    are charged as they are parsed and not counted before it is opened (a workbook): counting cost one of 2.8 ms
+    another 0.04 ms, and nearly every workbook is under the megabyte that needs none."""
+    left = _markup_left.get()
+    if left is None:
+        return True
+    if size > min(left[_TAGS], left[_OTHERS]):
+        return False
+    if not left[_COUNTED_WHOLE]:
+        left[_TAGS_BEFORE], left[_OTHERS_BEFORE] = left[_TAGS], left[_OTHERS]
+        left[_COUNTED_WHOLE] = 1
+    return True
+
+
 def markup_fits(data: bytes) -> bool:
     """Whether `charge_markup` would take the part without the budgets being spent, for a part that may be left out
     rather than refuse the document (the chart of a workbook)."""
