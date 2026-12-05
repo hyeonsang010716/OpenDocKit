@@ -313,10 +313,13 @@ def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:
                 drawn = [] if extraction.exceeded else _drawing_blocks(archive, names, path, pictures, extraction, options,
                                                                        row_at)
                 if not extraction.exceeded:
-                    comments, damaged = _xlsx_comments(archive, names, path, people)
+                    comments, damaged, left_out = _xlsx_comments(archive, names, path, people)
                     if damaged:
                         extraction.warnings.append(
                             f"The cell comment part of sheet '{name_in_warning(sheet.title)}' is corrupted, so its comments could not be read.")
+                    if left_out:
+                        extraction.warnings.append(f"The cell comments of sheet '{name_in_warning(sheet.title)}' were left out "
+                                                   "because they hold too much markup to read.")
                     drawn.append(_comment_block(comments, row_at, extraction, options))
                 _append_sheet(extraction, sheet.title, rows, drawn, across, room, options)
                 if extraction.exceeded:

@@ -23,7 +23,7 @@ from opendockit.extractors._sheet_layout import (
     _CellComment,
     _SheetRows,
 )
-from opendockit.extractors._xml import HEAD_BYTES, charge_markup, chart_fits, is_plain, thread_parser
+from opendockit.extractors._xml import HEAD_BYTES, charge_markup, chart_fits, is_plain, looked_at_fits, thread_parser
 from opendockit.markdown import solid_length
 from opendockit.models import ConvertOptions, Extraction
 
@@ -105,7 +105,7 @@ def _drawing_blocks(archive: zipfile.ZipFile, names: set[str], sheet_path: str, 
         # One drawing named by many sheets is read once: 300 sheets naming one of a million elements, a 180 KB file,
         # took 97 s (Pinned by: test_audit_spreadsheet.py::TestPartsReferencedManyTimes)
         items.extend(_once_per_part(("drawing", drawing), lambda drawing=drawing: _items_of_drawing(archive, names, drawing)))
-    items.extend((position, text, "", {}) for position, text in _form_controls(archive, names, sheet_path))
+    items.extend((position, text, "", {}) for position, text in _form_controls(archive, names, sheet_path, extraction.warnings))
 
     # Picture path → number of times placed on the sheet. Recounting the list for every picture took time quadratic in the number
     # of anchors (200,000 anchors: 40 seconds; Pinned by:
@@ -162,20 +162,33 @@ def _xlsx_people(archive: zipfile.ZipFile, names: set[str]) -> dict[str, str]:
 
 
 def _xlsx_comments(archive: zipfile.ZipFile, names: set[str], sheet_path: str,
-                   people: dict[str, str]) -> tuple[list[_CellComment], bool]:
+                   people: dict[str, str]) -> tuple[list[_CellComment], bool, bool]:
     """Cell comments of a sheet. Excel 365 threaded comments (threadedComments + the workbook's persons, `_xlsx_people`) are read
     together with their replies, and the legacy-format copy on the same cell (author `tc={id}`, body a '[Threaded comment] …'
     notice) is left out. Legacy comments (comments.xml) are an author list + cell addresses.
     A corrupted part only has its own comments skipped and is reported through the second value (whether there was a corrupted
-    part) — comments used to be dropped without a warning (Pinned by: test_office_round44.py::TestBrokenCommentPart)."""
+    part) — comments used to be dropped without a warning (Pinned by: test_office_round44.py::TestBrokenCommentPart). A part
+    with more markup than the conversion has left to look at (`_xml.looked_at_fits`) is left out too, and reported through
+    the third value."""
     found: list[_CellComment] = []
     threaded_cells: set[tuple[int, int]] = set()
-    damaged = False
+    damaged = left_out = False
+
+    def tree_of(path: str) -> etree._Element | None:
+        nonlocal damaged, left_out
+        if path not in names:
+            return None
+        data = archive.read(path)
+        if not looked_at_fits(data):
+            left_out = True
+            return None
+        root = parse_part(data)
+        damaged = damaged or root is None
+        return root
 
     # Threaded comments: one with a parent is a reply to that comment
     for path in _part_relations(archive, names, sheet_path, kind="/threadedComment").values():
-        root = parse_part(archive.read(path)) if path in names else None
-        damaged = damaged or (path in names and root is None)
+        root = tree_of(path)
         threads: dict[str, _CellComment] = {}
         for comment in root.iter(f"{{{_THREADED_COMMENTS}}}threadedComment") if root is not None else ():
             cell = _cell_address(comment.get("ref", ""))
@@ -191,9 +204,8 @@ def _xlsx_comments(archive: zipfile.ZipFile, names: set[str], sheet_path: str,
 
     # Legacy comments. Copies on cells that have a threaded comment are left out
     for path in _part_relations(archive, names, sheet_path, kind="/comments").values():
-        root = parse_part(archive.read(path)) if path in names else None
+        root = tree_of(path)
         if root is None:
-            damaged = damaged or path in names
             continue
         authors = [" ".join("".join(author.itertext()).split()) for author in root.iter(f"{{{_SPREADSHEET_MAIN}}}author")]
         for comment in root.iter(f"{{{_SPREADSHEET_MAIN}}}comment"):
@@ -206,7 +218,7 @@ def _xlsx_comments(archive: zipfile.ZipFile, names: set[str], sheet_path: str,
             text = "".join(node.text or "" for node in body.iter(f"{{{_SPREADSHEET_MAIN}}}t")) if body is not None else ""
             found.append((*cell, author, text, []))
 
-    return found, damaged
+    return found, damaged, left_out
 
 
 def _cell_address(reference: str) -> tuple[int, int] | None:
@@ -251,7 +263,8 @@ _CONTROL_SHAPE_ID = re.compile(rb"\sshapeId\s*=\s*[\"']\s*(\d+)")
 _CONTROL_RELATIONSHIP = re.compile(rb"\s[\w.-]+:id\s*=\s*[\"']([^\"']*)")
 
 
-def _form_controls(archive: zipfile.ZipFile, names: set[str], sheet_path: str) -> list[tuple[tuple[int, int], str]]:
+def _form_controls(archive: zipfile.ZipFile, names: set[str], sheet_path: str,
+                   warnings: list[str] | None = None) -> list[tuple[tuple[int, int], str]]:
     """Form control check boxes and option buttons → (row/column where placed, '☒ label' / '☐ label').
 
     The label and the state are in the sheet's VML drawing (x:ClientData ObjectType="Checkbox"/"Radio", state x:Checked). Excel 2010
@@ -259,11 +272,23 @@ def _form_controls(archive: zipfile.ZipFile, names: set[str], sheet_path: str) -
     to the VML shape through the sheet's `<control shapeId=…>`. If either of the two says selected, it is ☒. Both the label and the
     state were dropped, so it was impossible to tell which of '동의함' (agree) / '동의하지 않음' (do not agree) had been chosen on a
     consent form (Pinned by: test_spreadsheet_cell_values_and_controls.py::TestFormControlCheckBoxes).
+
+    A drawing with more markup than the conversion has left to look at (`_xml.looked_at_fits`) is left out, as a damaged
+    one is: the drawing of the comments of a sheet holds a shape for each, 29 MB for 40,000, and refused the workbook. The
+    warning says so only where the drawing may hold a control (`_FORM_CONTROL_NAMED`), which that one does not.
     """
     controls: list[tuple[tuple[int, int], str]] = []
     checked_shapes = _checked_control_shapes(archive, names, sheet_path)
     for vml in _part_relations(archive, names, sheet_path, kind="/vmlDrawing").values():
-        root = _vml_root(archive.read(vml)) if vml in names else None
+        if vml not in names:
+            continue
+        xml = archive.read(vml)
+        if not looked_at_fits(xml):
+            if warnings is not None and _FORM_CONTROLS_TOO_LARGE not in warnings and (
+                    not is_plain(xml[:HEAD_BYTES]) or _FORM_CONTROL_NAMED.search(xml)):
+                warnings.append(_FORM_CONTROLS_TOO_LARGE)
+            continue
+        root = _vml_root(xml)
         for shape in root.iter(f"{{{_VML}}}shape") if root is not None else ():
             data = shape.find(f"{{{_VML_EXCEL}}}ClientData")
             if data is None or (data.get("ObjectType") or "").lower() not in _FORM_CONTROL_TYPES:
@@ -280,6 +305,9 @@ def _form_controls(archive: zipfile.ZipFile, names: set[str], sheet_path: str) -
 
 
 _CHART_TOO_LARGE = "A chart was left out because it holds too much markup to read."
+_FORM_CONTROLS_TOO_LARGE = "The form controls of a sheet were left out because their drawing holds too much markup to read."
+# The types of `_FORM_CONTROL_TYPES` as the bytes of a drawing may write them (a character reference too)
+_FORM_CONTROL_NAMED = re.compile(rb"checkbox|radio|&#", re.IGNORECASE)
 
 
 def _vml_root(xml: bytes) -> etree._Element | None:

@@ -673,6 +673,17 @@ class _SheetSource:
         self._tags = self._others = self._bytes = 0
         self._pending.clear()
 
+    def released_before_the_last_read(self) -> None:
+        """Everything read before the last read has been let go of: the reader holds the root and what it has read last,
+        of which the parser may have built more than it has handed over. Said where an element of the root has ended and
+        every element of the root before it is gone: the rest of a sheet after its rows is parts of it one after the
+        other, and counted as one stretch, 200,000 conditional formats (a workbook of 1.7 MB, read in 0.4 s and 76 MB)
+        refused the workbook
+        (Pinned by: test_xlsx_markup_budget.py::TestPartsAfterTheRows)."""
+        self._tags = self._others = 0
+        self._pending = [self._last]
+        self._bytes = len(self._last)
+
     def let_go(self, elements: int = 1) -> None:
         """That many elements read after the rows have been let go of. Their attributes stay counted: taken off as
         one each, six million elements that had none paid for ten million attributes on one that followed."""
@@ -780,13 +791,19 @@ def _openpyxl_rows(parser: object, reading: _CellReading) -> Iterator[tuple[int,
         source.by_row_number = False  # a row is let go of only where it is the last of `<sheetData>`: said below
     data = None  # `<sheetData>`: rows already read are removed from it, so the parsed tree does not grow with the sheet
     merges = None  # `<mergeCells>` of a streamed sheet: emptied the same way, as its merges are not used
+    root = None
+    depth = 0
     for event, element in _openpyxl_sheet_reader.iterparse(_WithoutEntities(parser.source), events=("start", "end")):
         if event == "start":
+            depth += 1
+            if root is None:
+                root = element
             if element.tag == _openpyxl_sheet_reader.DATA_TAG and data is None:
                 data = element
             elif element.tag == _openpyxl_sheet_reader.MERGE_TAG and reading.streamed:
                 merges = element
             continue
+        depth -= 1
         if element.tag == _MERGE_CELL_TAG and merges is not None:
             if source is not None:
                 source.let_go(len(merges))  # what is deleted: a merge inside another element of `<mergeCells>` is not
@@ -810,6 +827,12 @@ def _openpyxl_rows(parser: object, reading: _CellReading) -> Iterator[tuple[int,
             merges = None
         elif element.tag in _SHEET_PARTS_LEFT_UNREAD:
             element.clear()
+        if depth == 1:
+            # An element of the root has ended and has been read: neither it nor any before it is used again, as
+            # `_quick_rows` does not keep them either (`_SheetSource.released_before_the_last_read`)
+            del root[:]
+            if source is not None:
+                source.released_before_the_last_read()
 
 
 # Whether sheets are read by the native reader and by `_quick_rows` (False leaves them to the next reader; the tests compare them).
@@ -933,6 +956,8 @@ def _quick_rows(parser: object, reading: _CellReading) -> Iterator[tuple[int, li
         if parent is not None and (parent.tag in _CONTAINER_TAGS or parent.getparent() is None):
             while element.getprevious() is not None:
                 del parent[0]
+            if bounded is not None and parent.getparent() is None:
+                bounded.released_before_the_last_read()   # the root holds this element only, emptied
         elif bounded is not None and tag == _openpyxl_sheet_reader.ROW_TAG:
             # A row that is not let go of (inside another element, inside a cell) still changes the number of the last
             # row, by which what was read is forgotten: from here on nothing is. Rows inside a `<foo>` with 100,000
@@ -1187,8 +1212,9 @@ def _size_unless_reading(sheet: ReadOnlyWorksheet) -> None:
         _get_streamed_size(sheet)
 
 
-# openpyxl builds a tree of each of these parts whole: the content types, the workbook and its relationships, the comments
-# and the legacy drawing of a sheet, a drawing and its charts, an external link. Each is charged to the conversion's budget
+# openpyxl builds a tree of each of these parts whole: the content types, the core properties, the workbook and its
+# relationships, the relationships of a sheet, an external link; and would of the comments, drawings and charts it is
+# kept from while this module reads (`_RELATIONS_LEFT_UNREAD`). Each is charged to the conversion's budget
 # of markup before it is parsed, where it is parsed, whatever the package calls the part: a workbook of 106 KB with one
 # such part of 100 MB of empty elements passed 3 GB. Not the stylesheet, which has a bound of its own that reduces it
 # and does not refuse the workbook (`spreadsheet._stylesheet_too_large`); not the sheets and the shared strings, which are

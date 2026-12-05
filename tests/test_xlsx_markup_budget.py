@@ -68,8 +68,11 @@ def _with_strings(strings: bytes) -> bytes:
 
 
 _TREES = ["xl/workbook.xml", "xl/_rels/workbook.xml.rels", "_rels/.rels", "[Content_Types].xml", "docProps/core.xml",
-          "xl/drawings/drawing1.xml", "xl/comments/comment1.xml", "xl/drawings/commentsDrawing1.vml",
-          "xl/worksheets/_rels/sheet1.xml.rels"]
+          "xl/drawings/drawing1.xml", "xl/worksheets/_rels/sheet1.xml.rels"]
+# Parts a reader can do without: left out where they do not fit, the workbook is read (`TestPartsLeftOutWhenTheyDoNotFit`)
+_LEFT_OUT = ["xl/comments/comment1.xml", "xl/drawings/commentsDrawing1.vml"]
+_COMMENTS_LEFT_OUT = "The cell comments of sheet 'Sheet' were left out because they hold too much markup to read."
+_CONTROLS_LEFT_OUT = "The form controls of a sheet were left out because their drawing holds too much markup to read."
 
 
 class TestPartsATreeIsBuiltOf:
@@ -88,7 +91,7 @@ class TestPartsATreeIsBuiltOf:
 
         assert str(raised.value) == _TOO_MUCH
 
-    @pytest.mark.parametrize("part", _TREES)
+    @pytest.mark.parametrize("part", _TREES + _LEFT_OUT)
     def test_part_within_the_budget_reads_as_it_did(self, part):
         plain = convert(_workbook(), "a.xlsx")
 
@@ -103,6 +106,77 @@ class TestPartsATreeIsBuiltOf:
         plain = convert(_workbook(), "a.xlsx")
 
         assert convert(_with(_workbook(), "xl/workbook.xml", b"<!-- c -->", 2000), "a.xlsx").text == plain.text
+
+
+class TestPartsLeftOutWhenTheyDoNotFit:
+    """The comments of a sheet and the drawing of its form controls are left out where they hold more markup than the
+    conversion has left to look at; the rest of the workbook is read. 45,000 comments as Excel writes them, or the drawing
+    of 40,000 comments, refused a workbook whose cells read in 2 s."""
+
+    @pytest.mark.parametrize("filler", [b"<a/>", b'<a b="" c="" d="" e="" f=""/>'], ids=["elements", "attributes"])
+    def test_comments_are_left_out_with_a_warning(self, filler):
+        result = convert(_with(_workbook(), "xl/comments/comment1.xml", filler, 5000 if filler == b"<a/>" else 2500), "a.xlsx")
+
+        assert "row 5" in result.text and "a note" not in result.text
+        assert result.warnings.count(_COMMENTS_LEFT_OUT) == 1
+        assert "a note" in convert(_workbook(), "a.xlsx").text
+
+    def test_threaded_comments_are_left_out_with_a_warning(self):
+        threaded = (b'<ThreadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments">'
+                    b'<threadedComment ref="B2" id="{1}" personId="{9}"><text>threaded note</text></threadedComment>%s'
+                    b"</ThreadedComments>")
+        relation = (b'<Relationship Id="rId77" Type="http://schemas.microsoft.com/office/2017/10/relationships/threadedComment" '
+                    b'Target="../threadedComments/threadedComment1.xml"/>')
+
+        def workbook(count: int) -> bytes:
+            return _with(_workbook(), "xl/worksheets/_rels/sheet1.xml.rels", relation, 1,
+                         add={"xl/threadedComments/threadedComment1.xml": threaded % (b"<a/>" * count)})
+
+        assert "threaded note" in convert(workbook(10), "a.xlsx").text
+        result = convert(workbook(5000), "a.xlsx")
+        assert "row 5" in result.text and "threaded note" not in result.text
+        assert result.warnings.count(_COMMENTS_LEFT_OUT) == 1
+
+    def test_part_left_out_leaves_the_others_their_allowance(self):
+        """What does not fit is not taken: the comments of the next sheet, which do, are read."""
+        workbook = openpyxl.Workbook()
+        first = workbook.active
+        first.title = "Sheet"
+        second = workbook.create_sheet("Other")
+        for sheet, note in ((first, "first note"), (second, "second note")):
+            sheet["A1"] = f"{sheet.title} value"
+            sheet["A1"].comment = Comment(note, "me")
+        buffer = BytesIO()
+        workbook.save(buffer)
+
+        result = convert(_with(buffer.getvalue(), "xl/comments/comment1.xml", b"<a/>", 2000), "a.xlsx")   # 2,000 of 3,000
+
+        assert "first note" in result.text and "second note" in result.text
+        result = convert(_with(buffer.getvalue(), "xl/comments/comment1.xml", b"<a/>", 5000), "a.xlsx")
+        assert "first note" not in result.text and "second note" in result.text
+        assert result.warnings == [_COMMENTS_LEFT_OUT]
+
+    def test_drawing_that_is_read_takes_from_the_allowance(self):
+        """2,000 tags each fit; together they do not, and the comments, read after the drawing, are left out."""
+        data = _with(_with(_workbook(), "xl/drawings/commentsDrawing1.vml", b"<a/>", 2000), "xl/comments/comment1.xml", b"<a/>", 2000)
+
+        assert convert(data, "a.xlsx").warnings == [_COMMENTS_LEFT_OUT]
+
+    def test_drawing_of_comments_is_left_out_without_a_warning(self):
+        """It holds no form control: nothing is lost."""
+        result = convert(_with(_workbook(), "xl/drawings/commentsDrawing1.vml", b"<a/>", 5000), "a.xlsx")
+
+        assert "row 5" in result.text and "a note" in result.text
+        assert result.warnings == []
+
+    def test_drawing_that_may_hold_a_form_control_is_left_out_with_a_warning(self):
+        box = (b'<v:shape xmlns:v="urn:schemas-microsoft-com:vml" xmlns:x="urn:schemas-microsoft-com:office:excel">'
+               b'<x:ClientData ObjectType="Checkbox"><x:Checked>1</x:Checked></x:ClientData></v:shape>')
+
+        result = convert(_with(_workbook(), "xl/drawings/commentsDrawing1.vml", box + b"<a/>" * 5000, 1), "a.xlsx")
+
+        assert "row 5" in result.text
+        assert result.warnings == [_CONTROLS_LEFT_OUT]
 
 
 class TestPartsNoTreeIsBuiltOf:
@@ -148,6 +222,21 @@ class TestChartTooLargeToRead:
         assert "[Chart]" not in result.text
         assert result.warnings.count("A chart was left out because it holds too much markup to read.") == 1
 
+    def test_warning_is_given_once_for_several_charts(self):
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        for row in range(1, 6):
+            sheet.append([f"row {row}", row])
+        for anchor in ("D2", "D20"):
+            chart = BarChart()
+            chart.add_data(Reference(sheet, min_col=2, min_row=1, max_row=5))
+            sheet.add_chart(chart, anchor)
+        buffer = BytesIO()
+        workbook.save(buffer)
+        data = _with(_with(buffer.getvalue(), "xl/charts/chart1.xml", self._POINT, 2000), "xl/charts/chart2.xml", self._POINT, 2000)
+
+        assert convert(data, "a.xlsx").warnings.count("A chart was left out because it holds too much markup to read.") == 1
+
     def test_chart_within_the_budget_is_read(self):
         result = convert(_with(_workbook(), "xl/charts/chart1.xml", self._POINT, 100), "a.xlsx")
 
@@ -172,9 +261,11 @@ _MANY = b"<mergeCells>" + b"".join(b'<mergeCell ref="A%d:B%d"/>' % (row, row) fo
 
 _SHAPES = {
     "row of empty cells": (b"</sheetData>", b'<row r="9">' + b"<c/>" * 120_000 + b"</row></sheetData>"),
-    "elements before the rows": (b"<sheetData>", b"<a/>" * 120_000 + b"<sheetData>"),
+    # inside one element of the root, which the readers hold until it ends (elements of the root one after another
+    # are let go of as they end: `TestPartsAfterTheRows`)
+    "elements before the rows": (b"<sheetData>", b"<foo>" + b"<a/>" * 120_000 + b"</foo><sheetData>"),
     "elements among the rows": (b"<sheetData>", b"<sheetData>" + b"<a/>" * 120_000),
-    "elements after the rows": (b"</sheetData>", b"</sheetData>" + b"<a/>" * 120_000),
+    "elements after the rows": (b"</sheetData>", b"</sheetData><foo>" + b"<a/>" * 120_000 + b"</foo>"),
     "runs in one cell": (b"</sheetData>", b'<row r="9"><c t="inlineStr"><is>' + b"<r/>" * 120_000 + b"</is></c></row></sheetData>"),
     "attributes on one cell": (b"</sheetData>", b'<row r="9"><c ' + b" ".join(b'a%d=""' % index for index in range(450_000))
                                + b"/></row></sheetData>"),
@@ -195,11 +286,11 @@ _SHAPES = {
     # 60,000 attributes of the merges and 380,000 after them are more than 400,000: letting go of an attribute for
     # each merge, the 300,000 that have none paid for the element after them
     "merges without attributes, then an element of attributes": (
-        b"</sheetData>", b"</sheetData>" + _MANY.replace(b"</mergeCells>", b"<mergeCell/>" * 300_000 + b"</mergeCells>") + b"<a "
-        + b" ".join(b'a%d=""' % index for index in range(380_000)) + b"/>"),
+        b"</sheetData>", b"</sheetData>" + _MANY.replace(b"</mergeCells>", b"<mergeCell/>" * 300_000 + b"<a "
+                                                          + b" ".join(b'a%d=""' % index for index in range(380_000)) + b"/></mergeCells>")),
     "rows that end the rows again and again": (
-        b"</sheetData>", b"</sheetData>" + b"".join(b'<sheetData><row r="%d"/></sheetData>' % row + b"<a/>" * 30_000
-                                                      for row in range(7, 11))),
+        b"</sheetData>", b"</sheetData><foo>" + b"".join(b'<sheetData><row r="%d"/></sheetData>' % row + b"<a/>" * 30_000
+                                                           for row in range(7, 11)) + b"</foo>"),
 }
 
 
@@ -239,6 +330,85 @@ class TestStretchOfASheet:
         assert "row 5" in convert(data, "a.xlsx").text
 
 
+class TestPartsAfterTheRows:
+    """The parts of a sheet after its rows are elements of the root one after another, and a reader holds none once the
+    next has ended: counted as one stretch, 200,000 conditional formats (a workbook of 1.7 MB that main read in 0.4 s
+    and 76 MB) refused the workbook."""
+
+    _FORMATS = b"".join(b'<conditionalFormatting sqref="A%d"><cfRule type="cellIs" priority="%d" operator="greaterThan">'
+                        b"<formula>%d</formula></cfRule></conditionalFormatting>" % (row, row, row) for row in range(1, 40_001))
+
+    @pytest.fixture(autouse=True)
+    def budget_of_100000_tags(self, monkeypatch):
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 100_000)   # 40,000 formats are 240,000 tags
+
+    def test_conditional_formats_are_read_quickly(self, monkeypatch):
+        monkeypatch.setattr(_openpyxl_reading, "NATIVE_ROWS", False)
+        monkeypatch.setattr(_openpyxl_reading, "_openpyxl_rows", lambda *_: pytest.fail("handed to openpyxl's parser"))
+
+        result = convert(_sheet_with(_workbook(), b"</sheetData>", b"</sheetData>" + self._FORMATS), "a.xlsx")
+
+        assert result.text == convert(_workbook(), "a.xlsx").text
+
+    @pytest.mark.parametrize("parts", [_FORMATS, b"<a/>" * 120_000], ids=["conditional formats", "unknown elements"])
+    def test_parts_are_read_by_openpyxls_parser(self, parts):
+        data = _sheet_with(_sheet_with(_workbook(), b"</sheetData>", b"</sheetData>" + parts), b"<worksheet",
+                           b"<!DOCTYPE worksheet><worksheet")
+
+        assert convert(data, "a.xlsx").text == convert(_workbook(), "a.xlsx").text
+
+    def test_openpyxls_parser_holds_none_of_them_once_read(self, monkeypatch):
+        """What it lets go of, it takes out of the tree: said and not done, the count would be wrong and the tree grow."""
+        roots = []
+        iterparse = _openpyxl_reading._openpyxl_sheet_reader.iterparse
+
+        def noting_the_root(source, events):
+            for event, element in iterparse(source, events=events):
+                if not roots:
+                    roots.append(element)
+                yield event, element
+
+        monkeypatch.setattr(_openpyxl_reading._openpyxl_sheet_reader, "iterparse", noting_the_root)
+        data = _sheet_with(_sheet_with(_workbook(), b"</sheetData>", b"</sheetData>" + b"<a/>" * 20_000), b"<worksheet",
+                           b"<!DOCTYPE worksheet><worksheet")
+
+        assert "row 5" in convert(data, "a.xlsx").text
+        assert roots[0].tag.endswith("worksheet") and len(roots[0]) == 0
+
+    def test_native_reader_hands_them_to_the_reader_after_it(self):
+        """It builds nothing of them, but cannot tell them from what it builds: refused by it, the sheet is read by the
+        quick reader."""
+        if _openpyxl_reading._native is None:
+            pytest.skip("the native reader is not installed")
+
+        result = convert(_sheet_with(_workbook(), b"</sheetData>", b"</sheetData>" + self._FORMATS), "a.xlsx")
+
+        assert result.text == convert(_workbook(), "a.xlsx").text
+
+    def test_quick_reader_keeps_counting_what_it_does_not_let_go_of(self, monkeypatch):
+        """Elements of the root it is not asked about stay until one it is asked about ends: several `<sheetData>` with
+        elements between them, which it ends again and again, are one stretch."""
+        monkeypatch.setattr(_openpyxl_reading, "NATIVE_ROWS", False)
+
+        def refused(*_):
+            raise DocumentTooLargeError(_TOO_MUCH)
+
+        monkeypatch.setattr(_openpyxl_reading, "_openpyxl_rows", refused)
+        shape = b"".join(b'<sheetData><row r="%d"/></sheetData>' % row + b"<a/>" * 30_000 for row in range(7, 11))
+
+        with pytest.raises(DocumentTooLargeError):
+            convert(_sheet_with(_workbook(), b"</sheetData>", b"</sheetData>" + shape), "a.xlsx")
+
+    def test_openpyxls_parser_lets_go_of_what_it_has_read_last_only_with_the_read(self):
+        """The last read may hold what the parser built ahead: it stays counted."""
+        source = _openpyxl_reading._SheetSource(BytesIO(b"<a/>" * 150), None, (100, 400))
+        source.read(360)
+        source.released_before_the_last_read()
+
+        with pytest.raises(DocumentTooLargeError):
+            source.read(360)
+
+
 class TestStretchIsCountedAsItsReaderReadsIt:
     def test_rows_read_quickly_are_forgotten_by_their_number(self, monkeypatch):
         """The readers that let go of every row say nothing a row: the number of the last row is looked at. Without
@@ -258,6 +428,17 @@ class TestStretchIsCountedAsItsReaderReadsIt:
         merges = b"<mergeCells>" + b"".join(b'<mergeCell ref="A%d:B%d"/>' % (row, row) for row in range(10, 120_010)) + b"</mergeCells>"
 
         assert "row 5" in convert(_sheet_with(_workbook(), b"</sheetData>", b"</sheetData>" + merges), "a.xlsx").text
+
+    def test_merges_of_a_streamed_sheet_are_let_go_of_by_the_native_reader(self, monkeypatch):
+        if _openpyxl_reading._native is None:
+            pytest.skip("the native reader is not installed")
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 100_000)
+        monkeypatch.setattr(_openpyxl_reading, "_quick_rows", lambda *_: pytest.fail("handed to the reader after it"))
+        # it builds the list of them before it hands it over, so a list past the budget is refused by it: 60,000 here,
+        # and 70,000 tags after them that it skips, few to each of its reads (256 KB), which may run past the list
+        rest = b"<foo>" + (b"<a>" + b"x" * 60 + b"</a>") * 35_000 + b"</foo>"
+
+        assert "row 5" in convert(_sheet_with(_workbook(), b"</sheetData>", b"</sheetData>" + _MANY + rest), "a.xlsx").text
 
     @pytest.mark.parametrize("shape", ["merges outside their list", "merges inside a cell", "merges one element deeper in their list"])
     def test_quick_reader_lets_go_of_no_merge_it_keeps(self, monkeypatch, shape):
@@ -403,8 +584,10 @@ class TestStretchOfTheSharedStrings:
         monkeypatch.setattr(_xml, "_FEWEST_TAGS", 100_000)
 
     @pytest.mark.parametrize("filler", [b"<si>" + b"<r/>" * 120_000 + b"</si>", b"<a/>" * 120_000,
-                                        b"<si><a>" + b"<b/>" * 120_000 + b"</a></si>"],
-                             ids=["runs of one string", "elements among the strings", "elements inside a string"])
+                                        b"<si><a>" + b"<b/>" * 120_000 + b"</a></si>",
+                                        b"<foo>" + b"<si><t>x</t></si>" * 30_000 + b"</foo>"],
+                             ids=["runs of one string", "elements among the strings", "elements inside a string",
+                                  "strings inside another element, which are not let go of"])
     def test_stretch_past_the_budget_refuses_the_workbook(self, filler):
         with pytest.raises(DocumentTooLargeError) as raised:
             convert(_with_strings(b"<si><t>one</t></si>" + filler), "a.xlsx")
@@ -461,6 +644,13 @@ class TestDeclaredEntities:
             while source.read(size):
                 pass
 
+    @pytest.mark.parametrize("space", [b" ", b"\t", b"\n", b"\r"])
+    def test_declaration_is_seen_whatever_space_follows_it(self, space):
+        source = _openpyxl_reading._WithoutEntities(BytesIO(b"<!DOCTYPE x [<!ENTITY" + space + b'e "seven">]><x>&e;</x>'))
+
+        with pytest.raises(ValueError):
+            source.read()
+
     def test_part_without_one_is_handed_on_as_it_is(self):
         part = b"<x><!-- ENTITY --><y>!ENTITY</y></x>"
         source = _openpyxl_reading._WithoutEntities(BytesIO(part))
@@ -493,6 +683,18 @@ class TestSheetLookedAtForItsFormulas:
 
         # the first cell is handed over when libxml2 has built what it read after it; the last with the row before it
         assert self._cells(xml, (10_000, 40_000))[-1] == 2
+
+    def test_tree_holds_no_more_than_the_cell_it_hands_over(self):
+        """Each cell is emptied, and the rows and cells before it are taken out up to the root: the tree holds what
+        libxml2 has read ahead, whatever the length of the sheet (20,000 rows are 140,000 elements)."""
+        from opendockit.extractors import spreadsheet
+
+        rows = b"".join(b'<row r="%d"><c r="A%d"><v>%d</v></c><c r="B%d"><v>1</v></c></row>' % (row, row, row, row)
+                        for row in range(2, 20_000))
+        held = [sum(1 for _ in cell.getroottree().getroot().iter())
+                for cell in spreadsheet._sheet_cells(BytesIO(self._SHEET % (rows, b"")))]
+
+        assert len(held) == 39_997 and max(held) < 5000
 
     def test_stretch_past_the_budget_refuses_the_workbook(self):
         xml = self._SHEET % (b"", b"<a/>" * 30_000)
@@ -579,6 +781,10 @@ class TestPicturesCountedInThePartsThatEmbedThem:
     def test_every_reference_is_counted(self):
         assert self._counted(lambda xml: xml) == 3000
 
+    def test_reference_far_into_the_part_is_counted(self):
+        """The name is looked for in the whole part, not its start."""
+        assert self._counted(lambda xml: xml.replace(b"<x xmlns:r", b"<!--" + b"c" * 20_000 + b"--><x xmlns:r", 1)) == 3000
+
     def test_part_in_utf_16_is_parsed(self):
         """Its bytes do not hold the name."""
         assert self._counted(lambda xml: self._body(xml).encode("utf-16")) == 3000
@@ -631,3 +837,20 @@ class TestChartsHaveAnAllowanceOfTheirOwn:
         assert "[Chart] First" in result.text
         assert "[Chart] Second" not in result.text
         assert result.warnings.count("A chart was left out because it holds too much markup to read.") == 1
+
+
+class TestEveryPartOpenpyxlBuildsIsCharged:
+    """openpyxl parses with the `fromstring` of each of its modules: each is charged (`_openpyxl_reading._charged`)."""
+
+    @pytest.mark.parametrize("module", ["_openpyxl_excel_reader", "_openpyxl_workbook_reader", "_openpyxl_drawings_reader",
+                                        "_openpyxl_external_link", "_openpyxl_relationship", "_openpyxl_manifest"])
+    def test_parse_of_each_module_is_charged(self, module):
+        parse = getattr(_openpyxl_reading, module).fromstring
+        token = _openpyxl_reading._READING.set(_openpyxl_reading._CellReading())
+        try:
+            with _xml.markup_budget(100):
+                parse(b"<a>" + b"<b/>" * 90 + b"</a>")
+                with pytest.raises(DocumentTooLargeError):
+                    parse(b"<a>" + b"<b/>" * 90 + b"</a>")
+        finally:
+            _openpyxl_reading._READING.reset(token)

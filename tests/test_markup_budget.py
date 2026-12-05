@@ -108,10 +108,17 @@ class TestMarkupWithoutText:
         assert convert(data, "a.xlsx").text.startswith(convert(builder.xlsx_bytes(), "a.xlsx").text.rstrip()[:40])
 
     def test_elements_after_the_rows_of_a_sheet_are_charged(self):
-        data = _padded(builder.xlsx_bytes(), "xl/worksheets/sheet1.xml", b"<x/>" * 100_000)
+        """Inside one element, which every reader holds until it ends."""
+        data = _padded(builder.xlsx_bytes(), "xl/worksheets/sheet1.xml", b"<y>" + b"<x/>" * 100_000 + b"</y>")
 
         with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
             convert(data, "a.xlsx")
+
+    def test_elements_of_the_root_after_the_rows_are_let_go_of_one_by_one(self):
+        """openpyxl's parser holds none of them once read (test_xlsx_markup_budget.py::TestPartsAfterTheRows)."""
+        data = _padded(builder.xlsx_bytes(), "xl/worksheets/sheet1.xml", b"<x/>" * 100_000)
+
+        assert convert(data, "a.xlsx").text == convert(builder.xlsx_bytes(), "a.xlsx").text
 
     def test_nothing_is_counted_outside_a_conversion(self):
         charge_markup(b"<x/>" * 5_000_000)

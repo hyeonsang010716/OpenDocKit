@@ -229,6 +229,22 @@ def chart_fits(data: bytes) -> bool:
     return True
 
 
+def looked_at_fits(data: bytes) -> bool:
+    """Whether a part a workbook looks at and drops may be parsed (`look_at_parts_once`): it was parsed before, or what
+    is left of that allowance holds it. One that does not is left out by a reader that can do without it, where
+    `charge_markup` would refuse the workbook: the cell comments of one sheet, 45,000 of them as Excel writes them
+    (two runs of text with their properties, 1.2 million tags), refused a workbook whose cells read in 2 s
+    (Pinned by: test_xlsx_markup_budget.py::TestPartsLeftOutWhenTheyDoNotFit)."""
+    left = _markup_left.get()
+    if left is None or left[_COUNTED_WHOLE] or left[_LOOKED_AT] is None:
+        return True
+    looked_at = left[_LOOKED_AT]
+    if (len(data), zlib.crc32(data)) in looked_at[2]:
+        return True
+    tags, others = _markup_of(data)
+    return tags <= looked_at[0] and others <= looked_at[1]
+
+
 def spend_markup(tags: int, others: int) -> None:
     left = _markup_left.get()
     if left is None:
