@@ -21,6 +21,9 @@ from opendockit.extractors._inline import (
     BOLD_ON,
     LINK_ON,
     LINK_OPEN,
+    SUBSCRIPT,
+    SUPERSCRIPT,
+    format_script,
     link_close,
     link_off,
     link_target,
@@ -1089,3 +1092,46 @@ class TestInvisibleCharacters:
                 _add_runs(paragraph, ((text, look),))
 
         assert convert(_deck(build), "a.pptx").text.endswith("1. one\n2. three")
+
+
+class TestEnclosedNumbersAsScripts:
+    """A raised number in a circle numbers an item or marks a note, as a dagger does: it is no exponent. Python calls
+    most of them digits, so they were marked: `^❶GMO`, `일반^➊`."""
+
+    @pytest.mark.parametrize("enclosed", ["①", "⑴", "⒈", "Ⓐ", "⓫", "❶", "➀", "➊", "㉑",
+                                          "㊱", "㉠", "㉮", "①②", "➊)"])
+    @pytest.mark.parametrize("mark", [SUPERSCRIPT, SUBSCRIPT])
+    def test_script_that_starts_with_one_is_left_as_it_is(self, enclosed, mark):
+        assert format_script(enclosed, mark, "word") == enclosed
+
+    @pytest.mark.parametrize(("script", "marked"), [("2", "^2"), ("-3", "^{-3}"), ("n", "^n"), ("½", "^½"), ("2①", "^{2①}")])
+    def test_other_scripts_are_marked_as_before(self, script, marked):
+        assert format_script(script, SUPERSCRIPT, "x") == marked
+
+    def test_html(self):
+        html = "<p><sup>❶</sup>GMO labelling, general<sup>➊</sup>, 10<sup>6</sup></p>"
+
+        assert convert(html.encode(), "a.html").text == "❶GMO labelling, general➊, 10^6"
+
+    def test_hwpx(self):
+        def with_shapes(header):
+            return header.replace("<hh:styles>", '<hh:charProperties><hh:charPr id="0"/><hh:charPr id="1"><hh:supscript/></hh:charPr>'
+                                                 "</hh:charProperties><hh:styles>")
+
+        def run(shape, text):
+            return f'<hp:run charPrIDRef="{shape}"><hp:t>{text}</hp:t></hp:run>'
+
+        body = "<hp:p>" + run(1, "❶") + run(0, "GMO labelling, general") + run(1, "➊") + run(0, ", 10") + run(1, "6") + "</hp:p>"
+        data = builder.zip_with(builder.hwpx_bytes(body), edit={"Contents/header.xml": with_shapes})
+
+        assert convert(data, "a.hwpx").text == "❶GMO labelling, general➊, 10^6"
+
+    def test_docx(self):
+        document = Document()
+        paragraph = document.add_paragraph()
+        for text, raised in (("❶", True), ("GMO labelling, general", False), ("➊", True), (", 10", False), ("6", True)):
+            paragraph.add_run(text).font.superscript = raised
+        buffer = BytesIO()
+        document.save(buffer)
+
+        assert convert(buffer.getvalue(), "a.docx").text == "❶GMO labelling, general➊, 10^6"

@@ -242,12 +242,25 @@ class TestNumbersPastTheTable:
         assert text == expected
 
     @pytest.mark.parametrize(("shape", "value", "expected"), [
-        ("HANGUL_SYLLABLE", 14, "하"), ("HANGUL_SYLLABLE", 15, "가"), ("HANGUL_SYLLABLE", 111, "파"),
-        ("HANGUL_JAMO", 15, "ㄱ")])
+        ("GANADA", 14, "하"), ("GANADA", 15, "가"), ("GANADA", 111, "파"), ("HANGUL_JAMO", 15, "ㄱ"),
+        ("CIRCLED_HANGUL_SYLLABLE", 14, "㉻"), ("CIRCLED_HANGUL_SYLLABLE", 15, "가")])
     def test_hangul_letters_cycle_after_the_fourteenth(self, shape, value, expected):
         text = format_number(value, shape)
 
         assert text == expected
+
+    def test_word_and_libreoffice_number_with_the_cycling_shape(self):
+        from opendockit.extractors import odf
+
+        assert DOCX_NUMBER_SHAPES["ganada"] == "GANADA"
+        assert odf._NUMBER_SHAPES["\uac00"] == "GANADA"
+
+    @pytest.mark.parametrize(("value", "expected"), [
+        (1, "가"), (14, "하"), (15, "거"), (16, "너"), (28, "허"), (29, "고"), (43, "구"), (57, "그"), (71, "기"), (84, "히"), (85, "가")])
+    def test_hangul_the_program_goes_on_with_the_next_vowel(self, value, expected):
+        """Hangul 12.30 writes 15 거, 29 고, 43 구, 57 그, 71 기, 84 히, 85 가. Starting again at 가 gave two items of one
+        list the same label."""
+        assert format_number(value, "HANGUL_SYLLABLE") == expected
 
 
 class TestMalformedMergeRangeAndTheMergeLimit:

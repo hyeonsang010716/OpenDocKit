@@ -23,6 +23,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   show attributes without a value or the words of a `class`: a 166 KB EPUB took 2 GB. None of 3,130 real pages, chapters and
   mails comes near the bound; they are read as before, at the same speed. A table of more than about a million cells
   and gaps between tags is refused where it was cut at `max_chars` or read whole.
+- HWP and HWPX: a list numbered 가, 나, 다 goes on after 하 with 거, 너, 더 (then 고, 구, 그, 기), as Hangul writes it. The
+  fifteenth item was 가 again, the label of the first.
+- All formats: a raised number in a circle, in parentheses or with a full stop (❶, ➊, ①, ⑴) is written as it is. It
+  numbers an item or marks a note and was marked as an exponent: `^❶GMO`, `일반^➊`.
+- PowerPoint 97-2003 (`.ppt`) read without LibreOffice: the paragraphs of a slide's body are nested as deep as their
+  level, as in PPTX. Every paragraph was an item of one flat list.
+- HWP and HWPX: a photograph set as the background of an empty table cell is kept as a picture where the cell is. It
+  was lost without a trace.
 - Limits: `max_uncompressed_bytes` now holds for a DOCX, PPTX, XLSX, HWPX, OpenDocument or EPUB file whose ZIP directory
   states a smaller size for a part than the part decompresses to. Such a file of 2 MB took more than 3 GB of memory in
   under a second; it is now refused as too large before any part is read. A ZIP document with a bzip2, LZMA or Zstandard

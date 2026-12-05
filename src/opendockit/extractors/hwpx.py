@@ -235,8 +235,11 @@ class HwpxRenderer:
                  struck: frozenset[str] = frozenset(), sizes: dict[str, int] | None = None,
                  emphasis: dict[str, tuple[bool, bool]] | None = None,
                  boxed_fills: Callable[[], dict[str, bool]] | None = None,
-                 spacings_above: Callable[[], dict[str, int]] | None = None) -> None:
+                 spacings_above: Callable[[], dict[str, int]] | None = None,
+                 picture_fills: dict[str, str] | None = None) -> None:
         self._styles = styles
+        # Border fill id → the picture it fills a cell with (`_load_picture_fills`, `_cell_picture`)
+        self._picture_fills = picture_fills or {}
         # Border fill id → whether it draws all four sides of a cell, read from the header the first time a table is looked
         # at as a frame (`_is_frame`): most documents never ask
         self._load_boxed_fills = boxed_fills
@@ -650,6 +653,18 @@ class HwpxRenderer:
         data = self._load_binary(image.get("binaryItemIDRef", ""))
         return f" {self._extraction.add_image(data)} " if data else ""
 
+    def _cell_picture(self, cell: etree._Element) -> str:
+        """Picture placeholder for a cell that holds no text and is filled with a picture: its border fill
+        (hh:borderFill of the header) has hc:fillBrush/hc:imgBrush/hc:img. A photograph dropped into a cell as its
+        background, so that it fills the cell, is no picture object and was lost without a trace: 57 photographs in 6 of
+        200 press releases. A cell with text keeps its text alone (the fill is behind it), a tiled fill is a pattern, as
+        for a shape (`_picture_fill`), and the cell is still empty when a table is asked whether it only frames text
+        (`_is_frame`).
+        Pinned by: test_hwp_cell_fill_pictures.py"""
+        reference = self._picture_fills.get(cell.get("borderFillIDRef", "")) if self._picture_fills else None
+        data = self._load_binary(reference) if reference else None
+        return self._extraction.add_image(data) if data else ""
+
     def _render_control(self, control: etree._Element, buffer: list[str]) -> None:
         """Footnotes/endnotes, headers/footers, auto numbers and comments of hp:ctrl. Anything else is not read even if it has inner
         paragraphs. A comment (the subList of hp:fieldBegin
@@ -952,6 +967,8 @@ class HwpxRenderer:
         for cell in _children(row, "tc"):
             text = "\n".join(block for sub in _children(cell, "subList") for block in self.render_paragraphs(sub))
             if not text.strip():
+                text = self._cell_picture(cell)
+            if not text.strip():
                 continue
             grid.place(placed, 0, text)
             placed += 1
@@ -975,6 +992,8 @@ class HwpxRenderer:
                 elif name == "cellSpan":
                     span = part if span is None else span
             blocks = [block for sub in sublists for block in self.render_paragraphs(sub)]
+            if self._picture_fills and not any(block.strip() for block in blocks) and (picture := self._cell_picture(cell)):
+                blocks = [picture]
             if self._box_cells is not None and self._cell_depth == 1 and self._inner == 0:
                 self._box_cells.append(blocks)
             text = "\n".join(blocks)
@@ -1047,7 +1066,8 @@ def extract_hwpx(data: bytes, options: ConvertOptions) -> Extraction:
         renderer = HwpxRenderer(styles, options, extraction, load_binary, _load_paragraph_heads(header), load_part,
                                 _load_scripts(header), _load_struck_shapes(header), _load_char_sizes(header),
                                 _load_emphasis(header) if options.keep_emphasis else None,
-                                lambda: _load_boxed_fills(header), lambda: _load_spacings_above(header))
+                                lambda: _load_boxed_fills(header), lambda: _load_spacings_above(header),
+                                _load_picture_fills(header) if options.extract_images else None)
         blocks = []
         tracked = _tracks_deletions(header)
         sections = _section_order(package, names, extraction.warnings)
@@ -1426,6 +1446,21 @@ def _load_boxed_fills(header: etree._Element | None) -> dict[str, bool]:
             (border := sides.get(name)) is not None and border.get("type", "NONE") != "NONE"
             and border.get("color", "#000000").upper() != "#FFFFFF"
             for name in ("leftBorder", "rightBorder", "topBorder", "bottomBorder"))
+    return fills
+
+
+def _load_picture_fills(header: etree._Element | None) -> dict[str, str]:
+    """Border fill (hh:borderFill) id → the binary item of the picture it fills with (hc:fillBrush/hc:imgBrush/hc:img),
+    for the fills that have one and do not tile it. None in most documents."""
+    fills: dict[str, str] = {}
+    if header is None:
+        return fills
+    for brush in header.iter("{*}imgBrush"):
+        fill = brush.getparent().getparent() if brush.getparent() is not None else None
+        image = _child(brush, "img")
+        if (fill is not None and _local(fill) == "borderFill" and image is not None and image.get("binaryItemIDRef")
+                and not brush.get("mode", "").startswith("TILE")):
+            fills.setdefault(fill.get("id", ""), image.get("binaryItemIDRef"))
     return fills
 
 

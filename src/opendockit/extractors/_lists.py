@@ -134,6 +134,11 @@ NUMBER_SHAPES = (
 # What Hangul writes after the tenth is not known; Arabic digits are written there
 _STEMS = {"DECAGON_CIRCLE": "갑을병정무기경신임계", "DECAGON_CIRCLE_HANJA": "甲乙丙丁戊己庚辛壬癸"}
 _HANGUL = "가나다라마바사아자차카타파하"
+# How Hangul (the program) goes on after 하: the same fourteen consonants with the next vowel, 거 너 더 ... 허, then 고, 구, 그 and
+# 기, and 가 again after 히, the 84th (Hangul 12.30 writes 15 거, 29 고, 43 구, 57 그, 71 기, 84 히, 85 가; rhwp, hwplib and
+# kordoc number the same way). The syllable of a consonant and a vowel is at U+AC00 + (consonant * 21 + vowel) * 28.
+_HANGUL_BY_VOWEL = "".join(chr(0xAC00 + ((ord(letter) - 0xAC00) // 588 * 21 + vowel) * 28)
+                           for vowel in (0, 4, 8, 13, 18, 20) for letter in _HANGUL)
 _JAMO = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"
 # Counting numbers (일, 一): digit characters, place characters (십, 백, 천), empty-place character. Numbers after 10 are also written
 # as counting words — shapes checked on screen in LibreOffice (십일, 이십, 백일, 백십일, 十一, 二十, 一百, 一百零一, 一百一十一). Korean
@@ -156,7 +161,7 @@ _CIRCLED = {
 }
 _UNCIRCLED = {"CIRCLED_DIGIT": "DIGIT", "PARENTHESIZED_DIGIT": "DIGIT", "DIGIT_FULL_STOP": "DIGIT",
               "CIRCLED_LATIN_CAPITAL": "LATIN_CAPITAL", "CIRCLED_LATIN_SMALL": "LATIN_SMALL",
-              "CIRCLED_HANGUL_SYLLABLE": "HANGUL_SYLLABLE", "CIRCLED_HANGUL_JAMO": "HANGUL_JAMO",
+              "CIRCLED_HANGUL_SYLLABLE": "GANADA", "CIRCLED_HANGUL_JAMO": "HANGUL_JAMO",
               "CIRCLED_IDEOGRAPH": "IDEOGRAPH"}
 # Word number format (w:numFmt) → Hangul (HWP) number shape name. A format not listed here is written in Arabic digits. 01., ⑴, ⒈
 # and １ are Word-only shapes that Hangul lacks, so they get names of their own (Pinned by: test_office.py::
@@ -166,7 +171,7 @@ DOCX_NUMBER_SHAPES = {
     "decimalEnclosedFullstop": "DIGIT_FULL_STOP", "decimalFullWidth": "FULLWIDTH_DIGIT",
     "decimalEnclosedCircle": "CIRCLED_DIGIT", "decimalEnclosedCircleChinese": "CIRCLED_DIGIT",
     "upperRoman": "ROMAN_CAPITAL", "lowerRoman": "ROMAN_SMALL", "upperLetter": "LATIN_CAPITAL",
-    "lowerLetter": "LATIN_SMALL", "ganada": "HANGUL_SYLLABLE", "chosung": "HANGUL_JAMO",
+    "lowerLetter": "LATIN_SMALL", "ganada": "GANADA", "chosung": "HANGUL_JAMO",
     "koreanDigital": "HANGUL_DIGIT", "koreanCounting": "HANGUL_PHONETIC", "ideographDigital": "IDEOGRAPH",
     "chineseCounting": "IDEOGRAPH", "japaneseCounting": "IDEOGRAPH", "ideographEnclosedCircle": "CIRCLED_IDEOGRAPH",
     "none": "NONE",
@@ -197,8 +202,10 @@ def format_number(value: int, shape: str) -> str:
         return letter if shape == "LATIN_CAPITAL" else letter.lower()
     if shape in _STEMS and value <= 10:
         return _STEMS[shape][value - 1]
-    if shape in ("HANGUL_SYLLABLE", "HANGUL_JAMO"):
-        letters = _HANGUL if shape == "HANGUL_SYLLABLE" else _JAMO
+    if shape in ("HANGUL_SYLLABLE", "GANADA", "HANGUL_JAMO"):
+        # HANGUL_SYLLABLE is the shape of Hangul, the program (HWP, HWPX); GANADA is 가나다 of Word and LibreOffice, which
+        # start again at 가 (Pinned by: test_office_round45.py::TestNumbersPastTheTable).
+        letters = {"HANGUL_SYLLABLE": _HANGUL_BY_VOWEL, "GANADA": _HANGUL}.get(shape, _JAMO)
         return letters[(value - 1) % len(letters)]
     if shape in _COUNTING and value < 10_000:
         return _counting_number(value, *_COUNTING[shape])
