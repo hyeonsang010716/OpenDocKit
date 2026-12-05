@@ -395,8 +395,11 @@ class HwpRenderer:
                  load_bin: Callable[[int], bytes | None] | None = None, heads: ParagraphHeads | None = None,
                  scripts: dict[int, str] | None = None, struck: frozenset[int] = frozenset(),
                  sizes: list[int] | None = None, emphasis: dict[int, tuple[bool, bool]] | None = None,
-                 boxed_fills: Callable[[], list[bool]] | None = None) -> None:
+                 boxed_fills: Callable[[], list[bool]] | None = None,
+                 picture_fills: dict[int, int] | None = None) -> None:
         self._styles = styles
+        # Border fill ID → the BinItem ID of the picture it fills a cell with (`parse_picture_fills`, `_cell_picture`)
+        self._picture_fills = picture_fills or {}
         # Border fill ID - 1 → whether it draws all four sides of a cell (parse_boxed_fills), read the first time a table is
         # looked at as a frame (`_is_frame`): most documents never ask
         self._load_boxed_fills = boxed_fills
@@ -967,6 +970,21 @@ class HwpRenderer:
 
         return is_frame(addressed(), boxed)
 
+    def _picture_fill_of(self, header: Record) -> int | None:
+        """The BinItem ID of the picture the border fill of a cell fills it with, from the cell's LIST_HEADER."""
+        if not self._picture_fills or len(header.payload) < _CELL_BORDER_FILL_OFFSET + 2:
+            return None
+        return self._picture_fills.get(struct.unpack_from("<H", header.payload, _CELL_BORDER_FILL_OFFSET)[0])
+
+    def _cell_picture(self, header: Record) -> str:
+        """Picture placeholder for a cell that holds no text and is filled with a picture, as in HWPX
+        (`hwpx.HwpxRenderer._cell_picture`): a photograph set as the background of a cell is no picture object and was lost
+        without a trace.
+        Pinned by: test_hwp_cell_fill_pictures.py"""
+        item_id = self._picture_fill_of(header)
+        data = self._load_bin(item_id) if item_id is not None and self._load_bin is not None else None
+        return self._extraction.add_image(data) if data else ""
+
     def _render_table(self, control: Record) -> str:
         """Table: under CTRL_HEADER(tbl) comes TABLE, followed, for each cell, by a LIST_HEADER and that cell's paragraphs as siblings.
 
@@ -1024,6 +1042,8 @@ class HwpRenderer:
         try:
             for position, (header, paragraphs) in enumerate(cells):
                 blocks = self.render(paragraphs)
+                if self._picture_fills and not any(block.strip() for block in blocks) and (picture := self._cell_picture(header)):
+                    blocks = [picture]
                 text = "\n".join(blocks)
                 if frame:
                     # each cell that gives text is the next cell of one column, in the order of the document; one that gives
@@ -1225,6 +1245,48 @@ def parse_boxed_fills(doc_info: list[Record]) -> list[bool]:
             payload = record.payload
             fills.append(len(payload) >= 26 and all(
                 payload[2 + 6 * side] != 0 and payload[4 + 6 * side:7 + 6 * side] != b"\xff\xff\xff" for side in range(4)))
+    return fills
+
+
+# Where the fill of a BORDER_FILL record starts: after the attribute (2 bytes) and five borders of six bytes, the four sides
+# and the diagonal. Its kinds are bits of a UINT32: a colour or pattern (bit 0, 12 bytes), a picture (bit 1) and a gradient
+# (bit 2), kept in the order pattern, gradient, picture
+_FILL_OFFSET = 32
+# How a picture fills (the first byte of a picture fill): 0 to 4 tile it, a pattern; from 5 it is set once
+_FILL_TILES_BELOW = 5
+
+
+def parse_picture_fills(doc_info: list[Record]) -> dict[int, int]:
+    """BORDER_FILL records of DocInfo → border fill ID (index + 1) → the BinItem ID of the picture it fills with, for the
+    fills that have one and do not tile it. A picture fill is how it is set (one byte), its brightness, contrast and
+    effect (three), then the BinItem ID (UINT16); a gradient before it is a kind (one byte), four INT32, the count of its
+    colours, a place for each when they are more than two, and the colours. A record that ends before the ID gives none.
+    Read so, a release kept in both formats gains the same 16 photographs in each."""
+    fills: dict[int, int] = {}
+    fill_id = 0
+    for record in doc_info:
+        if record.tag != TAG_BORDER_FILL:
+            continue
+        fill_id += 1
+        payload = record.payload
+        if len(payload) < _FILL_OFFSET + 4:
+            continue
+        (kinds,) = struct.unpack_from("<I", payload, _FILL_OFFSET)
+        if not kinds & 2:
+            continue
+        at = _FILL_OFFSET + 4 + (12 if kinds & 1 else 0)
+        if kinds & 4:
+            if len(payload) < at + 21:
+                continue
+            (colours,) = struct.unpack_from("<I", payload, at + 17)
+            if colours > 256:
+                continue
+            at += 21 + (4 * colours if colours > 2 else 0) + 4 * colours
+        if len(payload) < at + 6 or payload[at] < _FILL_TILES_BELOW:
+            continue
+        (item_id,) = struct.unpack_from("<H", payload, at + 4)
+        if item_id:
+            fills[fill_id] = item_id
     return fills
 
 
@@ -1778,7 +1840,8 @@ def extract_hwp(data: bytes, options: ConvertOptions) -> Extraction:
         renderer = HwpRenderer(parse_styles(doc_info), options, extraction, load_bin, parse_paragraph_heads(doc_info),
                                parse_char_scripts(doc_info), parse_struck_shapes(doc_info), parse_char_sizes(doc_info),
                                parse_char_emphasis(doc_info) if options.keep_emphasis else None,
-                               lambda: parse_boxed_fills(doc_info))
+                               lambda: parse_boxed_fills(doc_info),
+                               parse_picture_fills(doc_info) if options.extract_images else None)
         renderer.load_ole = load_ole
         blocks = []
         names = _section_streams(ole)
