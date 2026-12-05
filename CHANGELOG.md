@@ -29,6 +29,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   numbers an item or marks a note and was marked as an exponent: `^❶GMO`, `일반^➊`.
 - PowerPoint 97-2003 (`.ppt`) read without LibreOffice: the paragraphs of a slide's body are nested as deep as their
   level, as in PPTX. Every paragraph was an item of one flat list.
+- HWP and HWPX: a photograph set as the background of an empty table cell is kept as a picture where the cell is. It
+  was lost without a trace.
 - Limits: `max_uncompressed_bytes` now holds for a DOCX, PPTX, XLSX, HWPX, OpenDocument or EPUB file whose ZIP directory
   states a smaller size for a part than the part decompresses to. Such a file of 2 MB took more than 3 GB of memory in
   under a second; it is now refused as too large before any part is read. A ZIP document with a bzip2, LZMA or Zstandard
