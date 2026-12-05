@@ -583,7 +583,7 @@ class _SheetSource:
     longest rest 50,009
     (Pinned by: test_xlsx_markup_budget.py::TestStretchOfASheet)."""
 
-    __slots__ = ("_source", "_parser", "_room", "_tags", "_others", "_row", "by_row_number", "frozen")
+    __slots__ = ("_source", "_parser", "_room", "_tags", "_others", "_last", "_row", "by_row_number", "frozen")
 
     def __init__(self, source: object, parser: object, room: tuple[int, int]) -> None:
         self._source = source
@@ -594,16 +594,23 @@ class _SheetSource:
 
     def _start(self) -> None:
         self._tags = self._others = 0
+        self._last = 0, 0
         self._row = None
         self.frozen = False
 
     def read(self, size: int = -1) -> bytes:
         chunk = self._source.read(size)
+        tags, others = chunk.count(b"<"), chunk.count(b"=")
         if self.by_row_number and not self.frozen and self._parser.row_counter != self._row:
+            # Rows of the read before this one have been let go of. What that read held after the last of them has
+            # not: all of it is kept, so the count runs high by one read and never low. Forgotten with the rows, a
+            # sheet whose rows end in a read of 256 KB (the native reader's) was let 64,000 tags past the budget
+            # that the reader after it refuses at.
             self._row = self._parser.row_counter
-            self._tags = self._others = 0
-        self._tags += chunk.count(b"<")
-        self._others += chunk.count(b"=")
+            self._tags, self._others = self._last
+        self._last = tags, others
+        self._tags += tags
+        self._others += others
         if self._tags > self._room[0] or self._others > self._room[1]:
             raise DocumentTooLargeError(TOO_MUCH_MARKUP)
         return chunk

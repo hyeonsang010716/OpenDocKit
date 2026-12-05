@@ -89,7 +89,7 @@ class TestPartsATreeIsBuiltOf:
 class TestPartsNoTreeIsBuiltOf:
     def test_rows_and_strings_are_not_charged(self, monkeypatch):
         """The sheets and the shared strings are streamed: a sheet is as long as its data."""
-        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 50_000)  # more than one read of a part holds (256 KB)
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 100_000)  # more than two reads of a part hold (256 KB each at most)
 
         text = convert(_workbook(rows=20_000), "a.xlsx").text
 
@@ -141,15 +141,15 @@ def _sheet_with(data: bytes, old: bytes, new: bytes) -> bytes:
 
 
 _SHAPES = {
-    "row of empty cells": (b"</sheetData>", b'<row r="9">' + b"<c/>" * 60_000 + b"</row></sheetData>"),
-    "elements before the rows": (b"<sheetData>", b"<a/>" * 60_000 + b"<sheetData>"),
-    "elements among the rows": (b"<sheetData>", b"<sheetData>" + b"<a/>" * 60_000),
-    "elements after the rows": (b"</sheetData>", b"</sheetData>" + b"<a/>" * 60_000),
-    "runs in one cell": (b"</sheetData>", b'<row r="9"><c t="inlineStr"><is>' + b"<r/>" * 60_000 + b"</is></c></row></sheetData>"),
-    "attributes on one cell": (b"</sheetData>", b'<row r="9"><c ' + b" ".join(b'a%d=""' % index for index in range(250_000))
+    "row of empty cells": (b"</sheetData>", b'<row r="9">' + b"<c/>" * 120_000 + b"</row></sheetData>"),
+    "elements before the rows": (b"<sheetData>", b"<a/>" * 120_000 + b"<sheetData>"),
+    "elements among the rows": (b"<sheetData>", b"<sheetData>" + b"<a/>" * 120_000),
+    "elements after the rows": (b"</sheetData>", b"</sheetData>" + b"<a/>" * 120_000),
+    "runs in one cell": (b"</sheetData>", b'<row r="9"><c t="inlineStr"><is>' + b"<r/>" * 120_000 + b"</is></c></row></sheetData>"),
+    "attributes on one cell": (b"</sheetData>", b'<row r="9"><c ' + b" ".join(b'a%d=""' % index for index in range(450_000))
                                + b"/></row></sheetData>"),
     "rows that end the rows again and again": (
-        b"</sheetData>", b"</sheetData>" + b"".join(b'<sheetData><row r="%d"/></sheetData>' % row + b"<a/>" * 20_000
+        b"</sheetData>", b"</sheetData>" + b"".join(b'<sheetData><row r="%d"/></sheetData>' % row + b"<a/>" * 30_000
                                                       for row in range(7, 11))),
 }
 
@@ -159,8 +159,8 @@ class TestStretchOfASheet:
     or what stands before, between and after the rows."""
 
     @pytest.fixture(autouse=True)
-    def budget_of_50000_tags(self, monkeypatch):
-        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 50_000)  # more than one read of a part holds (256 KB)
+    def budget_of_100000_tags(self, monkeypatch):
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 100_000)  # more than two reads of a part hold (256 KB each at most)
 
     @pytest.mark.parametrize("shape", _SHAPES)
     @pytest.mark.parametrize("prolog", [b"", b"<!DOCTYPE worksheet>"], ids=["read quickly", "read by openpyxl's parser"])
@@ -175,7 +175,7 @@ class TestStretchOfASheet:
 
     @pytest.mark.parametrize("prolog", [b"", b"<!DOCTYPE worksheet>"], ids=["read quickly", "read by openpyxl's parser"])
     def test_long_sheet_of_short_stretches_is_read(self, prolog):
-        """Each row is let go of as it is read: 20,000 rows are 100,000 tags and no stretch is more than a row."""
+        """Each row is let go of as it is read: 20,000 rows are 140,000 tags and no stretch is more than a row."""
         data = _sheet_with(_workbook(rows=20_000), b"<worksheet", prolog + b"<worksheet")
 
         assert "row 20000" in convert(data, "a.xlsx").text
@@ -184,7 +184,7 @@ class TestStretchOfASheet:
     def test_merges_of_a_streamed_sheet_are_not_a_stretch(self, prolog):
         """A streamed sheet has no use for its merges and lets go of each as it comes
         (test_spreadsheet.py::TestManySmallMergeRanges)."""
-        merges = b"<mergeCells>" + b"".join(b'<mergeCell ref="A%d:B%d"/>' % (row, row) for row in range(10, 60_010)) + b"</mergeCells>"
+        merges = b"<mergeCells>" + b"".join(b'<mergeCell ref="A%d:B%d"/>' % (row, row) for row in range(10, 120_010)) + b"</mergeCells>"
         data = _sheet_with(_sheet_with(_workbook(), b"</sheetData>", b"</sheetData>" + merges), b"<worksheet", prolog + b"<worksheet")
 
         assert "row 5" in convert(data, "a.xlsx").text
@@ -194,8 +194,10 @@ class TestStretchIsCountedAsItsReaderReadsIt:
     def test_rows_read_quickly_are_forgotten_by_their_number(self, monkeypatch):
         """The readers that let go of every row say nothing a row: the number of the last row is looked at. Without
         that the sheet is still read, by the reader after them, which is slower."""
-        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 50_000)
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 100_000)
         monkeypatch.setattr(_openpyxl_reading, "_openpyxl_rows", lambda *_: pytest.fail("handed to openpyxl's parser"))
+        if _openpyxl_reading._native is not None:   # where the native reader is installed, it is the one that reads
+            monkeypatch.setattr(_openpyxl_reading, "_quick_rows", lambda *_: pytest.fail("handed to the reader after it"))
 
         assert "row 20000" in convert(_workbook(rows=20_000), "a.xlsx").text
 
