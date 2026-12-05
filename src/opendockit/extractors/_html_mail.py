@@ -11,6 +11,7 @@ from urllib.parse import unquote, urljoin
 
 from bs4.element import PreformattedString
 
+from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors._encoding import decode_text
 from opendockit.extractors._html_base import _DROP_TAGS, _WHITESPACE, parse_html
 from opendockit.extractors._html_dom import _closed_at_the_end, _decompose_all, _drop_hidden, _reopen_raw_text_elements, _with_table_around_bare_rows
@@ -202,19 +203,36 @@ def _unread_frame_warning(message: Message, page: str) -> str | None:
                 frames.setdefault(key, part)
 
     # Lenient: the question is which frames the markup names, not what a browser would draw from it.
-    soup = parse_html(page, lenient=True)
+    # A page or a frame with more markup than a tree may hold is not what stops the conversion here, which is only asked
+    # for a warning: the page was read already, within its limits. The page so is not looked into; a frame so is taken to
+    # hold more than the page (Pinned by: test_html_node_budget.py::TestWhatIsOnlyLookedAt)
+    try:
+        soup = parse_html(page, lenient=True)
+    except DocumentTooLargeError:
+        return None
     sources = [str(frame.get("src") or "").strip() for frame in soup.find_all(["iframe", "frame"])]
     found = {id(part): part for source in sources if source
              and (part := _part_at(frames, source) or frames.get(_resolved(base, source))) is not None}
     if not found:
         return None
-    own = _visible_length(page)
+    try:
+        own = _visible_length(page)
+    except DocumentTooLargeError:
+        return None
     for part in found.values():
         payload = part_content(part)
-        if isinstance(payload, bytes) and _visible_length(decode_text(payload, part.get_content_charset(), markup=True)[0]) > own:
+        if isinstance(payload, bytes) and _longer_than(decode_text(payload, part.get_content_charset(), markup=True)[0], own):
             return ("The body of the web page seems to be inside a frame (iframe). The frame content was not read — open the "
                     "body page directly, save it, and convert that file.")
     return None
+
+
+def _longer_than(html: str, length: int) -> bool:
+    """Whether the HTML has more visible characters than `length`; one with more markup than a tree may hold does."""
+    try:
+        return _visible_length(html) > length
+    except DocumentTooLargeError:
+        return True
 
 
 def _visible_length(html: str) -> int:

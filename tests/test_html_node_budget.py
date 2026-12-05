@@ -58,10 +58,11 @@ class TestNodesTheBytesDoNotShow:
         assert str(raised.value) == _TOO_MUCH
 
     @pytest.mark.parametrize("kind", _KINDS)
-    @pytest.mark.parametrize("space", [" ", "\n", "　"])
+    @pytest.mark.parametrize("space", [" ", "\n", "\u3000", "&#9;", "&#32", "&Tab;"])
     def test_words_of_one_long_class_are_counted(self, kind, space):
         """bs4 makes a list of them, a string and a slot for each: one `class` of 150 MB, which is one attribute, took
-        2.4 GB. A value this long is not split to be counted: it is taken as a word for every two characters."""
+        2.4 GB. A value this long is not split to be counted: it is taken as a word for every two characters. White
+        space written as a character reference splits it too, with no white space in the text of the page."""
         data, name = _as(kind, f'<p class="{("ab" + space) * 800_000}">x</p>')
 
         with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
@@ -104,16 +105,45 @@ class TestNodesTheBytesDoNotShow:
                 _html_base._counted_soup = real
         assert counted == [1]
 
-    @pytest.mark.parametrize("piece", ["<b>", "<b></b>", "<!---->", "<?a?>", "</3>"])
+    @pytest.mark.parametrize("piece", ["<b>", "<b></b>", "<!---->", "<?a?>", "</3>", "<b>x</b>y"])
     def test_page_of_its_own_has_the_budget_of_a_document(self, piece):
         """It had none: 45 MB of `<b>` took 3 GB. A comment, or the comment an HTML5 parser makes of `<?a?>` and `</3>`,
         is a node no element introduces."""
         with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
-            convert(_page(piece * 70_000), "a.html")
+            convert(_page(piece * (70_000 if "x" not in piece else 24_000)), "a.html")   # three nodes a piece, the last
+
+    def test_texts_count_with_the_elements(self):
+        with markup_budget(100):
+            parse_html("<b>x</b>" * 45)   # html, body, 45 elements and their 45 texts
+            with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
+                parse_html("<b>x</b>" * 55)
+
+    def test_names_made_of_quotes_alone_are_counted(self, monkeypatch):
+        """An HTML5 parser takes `"` and `""` for two attributes, so a run of quotes and white space is not one place."""
+        monkeypatch.setattr(_html_base, "_counted_soup", lambda *_: pytest.fail("the markup was parsed"))
+        names = " ".join('"' * length for length in range(1, 1600))
+
+        with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
+            convert(_page(f"<p {names}>x</p>"), "a.html")
+
+    def test_rest_of_an_element_left_open_counts_on_from_its_tree(self):
+        """What follows an unclosed `<textarea>` is read again and set into the tree: seventeen parts, each within the
+        budget by itself, were a tree of seventeen times the budget."""
+        from opendockit.extractors._html_dom import _reopen_raw_text_elements
+
+        page = ("<br>" * 600 + "<textarea>") * 5
+        with markup_budget(1000):
+            soup = parse_html(page)
+            with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
+                _reopen_raw_text_elements(soup, frozenset())
+        with markup_budget(4000):
+            soup = parse_html(page)
+            _reopen_raw_text_elements(soup, frozenset())
+            assert len(soup.find_all("br")) == 3000
 
     def test_comments_and_elements_count_together(self):
         with markup_budget(100):
-            parse_html("<p>a</p>" * 30 + "<!--c-->" * 30)  # 33 elements, 30 closing tags, 30 comments
+            parse_html("<p>a</p>" * 30 + "<!--c-->" * 30)  # 32 elements, 30 texts, 30 comments
             with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
                 parse_html("<p>a</p>" * 30 + "<!--c-->" * 40)
 
@@ -131,10 +161,25 @@ class TestNodesTheBytesDoNotShow:
     def test_attributes_html5lib_sets_are_counted(self, monkeypatch):
         monkeypatch.setattr(_html_base, "TREE_BUILDER", "html5lib")
 
-        with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
-            convert(_page(f"<p {_NAMES}>x</p>" * 300), "a.html")
-        with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
-            convert(_page(f'<p class="{"ab " * 800_000}">x</p>'), "a.html")
+        # pages html5lib is given: a longer one goes to libxml2 (`_HTML5LIB_MAX_CHARS`)
+        many, words = _page(f"<p {_NAMES}>x</p>" * 80), _page(f'<p class="{"a " * 2000}">x</p>' * 30)
+        assert max(len(many), len(words)) < _html_base._HTML5LIB_MAX_CHARS
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 2_000)   # 8,000 attributes: the pages hold 74,880, and 60,000 words
+
+        for page in (many, words):
+            assert _html_base.builder_for(page) == "html5lib"
+            with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
+                convert(page, "a.html")
+
+    @needs_html5lib
+    @pytest.mark.parametrize("page", ['<p><b class="x">one<p>two</p>', '<p><font class="red big">one<p>two</p><p>three</p>'])
+    def test_element_html5lib_opens_again_with_a_list_attribute_is_read(self, page, monkeypatch):
+        """It hands the attributes of such an element over as pairs whose values are split already: the count took them
+        for a dict and the page failed as corrupted."""
+        plain = convert(page.encode(), "a.html").text
+        monkeypatch.setattr(_html_base, "TREE_BUILDER", "html5lib")
+
+        assert convert(page.encode(), "a.html").text == plain
 
 
 class TestPagesWithinTheBudgetReadAsTheyDid:
@@ -165,12 +210,42 @@ class TestPagesWithinTheBudgetReadAsTheyDid:
 
         assert result.exceeded
 
-    def test_tree_is_an_ordinary_one_after_parsing(self):
+    @pytest.mark.parametrize("builder", ["lxml", pytest.param("html5lib", marks=needs_html5lib)])
+    def test_tree_is_an_ordinary_one_after_parsing(self, builder, monkeypatch):
+        monkeypatch.setattr(_html_base, "TREE_BUILDER", builder)
         with markup_budget(10):
             soup = parse_html("<p>a</p>")
             for _ in range(100):
                 soup.p.append(soup.new_tag("b", attrs={"class": "x y z"}))
             assert len(soup.find_all("b")) == 100
+
+    def test_ordinary_page_is_built_without_the_count(self):
+        with markup_budget(1000):
+            assert type(parse_html("<p>a</p>" * 100)) is BeautifulSoup
+            assert type(parse_html("<p>a</p>" * 300)) is _html_base._CountedSoup   # 600 `<`: not surely within
+
+    def test_closing_tags_are_no_nodes(self):
+        """A table of 630,000 empty cells, 5.9 MB, was read before there was a budget and has as many closing tags."""
+        with markup_budget(1000):
+            assert len(parse_html("<table>" + "<tr><td></td><td></td></tr>" * 300 + "</table>").find_all("td")) == 600
+
+    def test_markup_inside_a_script_is_no_node(self):
+        with markup_budget(1000):
+            soup = parse_html("<script>var t = [" + '"<li>x</li><!-- c -->",' * 1500 + "];</script><p>body</p>")
+            assert soup.p.get_text() == "body"
+
+    @pytest.mark.parametrize("element", ["script", "pre"])
+    def test_indentation_is_not_words(self, element):
+        """36 MB of the indentation of a script, or of the columns of a `<pre>`: white space is counted by its runs."""
+        lines = ("x" + " " * 400 + "y\n") * 100   # 40,000 spaces, 200 runs
+        with markup_budget(1000):   # 4,000 attributes, 16,000 words
+            assert "y" in parse_html(f"<{element}>{lines}</{element}><p>body</p>").get_text()
+
+    def test_attributes_bs4_splits_are_the_ones_counted(self):
+        from bs4.builder import HTMLTreeBuilder
+
+        split = set().union(*HTMLTreeBuilder.DEFAULT_CDATA_LIST_ATTRIBUTES.values())
+        assert split <= _html_base._SPLIT_ATTRIBUTES
 
     @needs_html5lib
     def test_html5lib_reads_an_ordinary_page_the_same(self, monkeypatch):
@@ -186,3 +261,19 @@ class TestPagesWithinTheBudgetReadAsTheyDid:
         from bs4.builder import builder_registry
 
         assert callable(builder_registry.lookup("html5lib")()._replace_cdata_list_attribute_values)
+
+
+class TestWhatIsOnlyLookedAt:
+    """The frames of a saved page are parsed to ask whether the body is in one, for a warning. A frame with more markup
+    than a tree may hold was no reason to refuse a page that had been read."""
+
+    def test_frame_too_large_to_look_into_is_taken_for_the_body(self, monkeypatch):
+        from tests.test_core_html_mail_hidden_and_frames import _mhtml
+
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 2000)
+        page = '<html><head><title>Shell</title></head><body><p>Shell page</p><iframe src="https://blog.example.com/PostView?no=1"></iframe></body></html>'
+
+        result = convert(_mhtml(page, "<p>x</p>" * 3000), "a.mhtml")
+
+        assert result.text == "Shell page"
+        assert any("inside a frame" in warning for warning in result.warnings)

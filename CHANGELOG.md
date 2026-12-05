@@ -17,7 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - Limits: an HTML page, also as the body of a mail, the chapter of an EPUB or content imported into a DOCX, is refused
-  as too large when its tree would hold more than about a million elements or four million attributes. A page of its
+  as too large when its tree would hold more than about a million elements, texts and comments or four million
+  attributes. A page of its
   own had no such bound (45 MB of `<b>` took more than 3 GB), and inside a package the bytes that were counted did not
   show attributes without a value or the words of a `class`: a 166 KB EPUB took 2 GB. Real pages are far below the
   bound and are read as before, at the same speed.
