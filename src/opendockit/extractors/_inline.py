@@ -35,6 +35,12 @@ _SCRIPT_SPAN = re.compile(r"([\x02\x04])([^\x02-\x04]*)\x03")
 # Hangul (jamo, compatibility jamo, syllables), Han characters, kana. A script containing these is not an exponent but a raised unit
 # or footnote mark ('1,000원', '주1)').
 _CJK_SCRIPT = re.compile("[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3\uf900-\ufaff]")
+# A number or letter in a circle, in parentheses or with a full stop (① ⑴ ⒈ Ⓐ, the dingbats ❶ ➊, ㉑): Enclosed Alphanumerics,
+# U+2776 to U+2793, Enclosed CJK Letters and Months, and the Enclosed Alphanumeric Supplement. To Python most of them are
+# digits (`"\u2776".isalnum()`), but none is one to calculate with: raised, it is the number of an item or the mark of a note,
+# as `†` is. Releases of Korean ministries set them so in a title and came out as `^\u2776GMO` and `일반^\u278a`
+# (52 in 11 of 198 documents).
+_ENCLOSED = re.compile("[\u2460-\u24ff\u2776-\u2793\u3200-\u32ff\U0001f100-\U0001f1ff]")
 # Ordinal suffixes written small and raised after a number (21st, 2nd, 3ème). Not exponents; plain text is right for them.
 _ORDINAL_SUFFIXES = frozenset({"st", "nd", "rd", "th", "er", "re", "ère", "ere", "ème", "eme", "ième", "ieme", "nde"})
 
@@ -54,6 +60,9 @@ def format_script(text: str, mark: str, before: str = "") -> str:
     # '각주^{주1)}' (Pinned by: test_text_html.py::test_html_superscript_with_hangul_or_hanja_is_left_as_plain_text,
     # test_office.py::TestSuperscriptAndTextBoxes::test_docx_superscript_with_hangul_is_left_as_plain_text).
     if _CJK_SCRIPT.search(inner):
+        return text
+    # Nor is one that starts with an enclosed number or letter (Pinned by: test_inline_formatting.py::TestEnclosedNumbersAsScripts).
+    if _ENCLOSED.match(inner):
         return text
     # `before` is the text right before the script. An ordinal suffix after a number is not marked — 21st became 21^{st}
     # (Pinned by: test_text_html.py::test_html_ordinal_suffix_after_a_number_is_not_marked_as_superscript).
