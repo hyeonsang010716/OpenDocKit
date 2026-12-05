@@ -172,6 +172,25 @@ class TestHwpxObjects:
         assert convert(builder.hwpx_bytes(art("BOTTOM")), "a.hwpx").text == "Slogan\n\n그림 2. 표어"
         assert convert(builder.hwpx_bytes(art("TOP")), "a.hwpx").text == "그림 2. 표어\n\nSlogan"
 
+    def test_fifteenth_item_numbered_in_syllables_is_geo(self):
+        """가 나 다 ... 하, then 거 너 더: Hangul goes on with the next vowel. The fifteenth was 가 again
+        (`_lists.format_number`)."""
+        heads = ('<hh:numberings itemCnt="1"><hh:numbering id="1" start="0">'
+                 '<hh:paraHead start="1" level="1" numFormat="HANGUL_SYLLABLE">^1.</hh:paraHead>'
+                 '</hh:numbering></hh:numberings>'
+                 '<hh:paraProperties itemCnt="2">'
+                 '<hh:paraPr id="0"><hh:heading type="NONE" idRef="0" level="0"/></hh:paraPr>'
+                 '<hh:paraPr id="1"><hh:heading type="NUMBER" idRef="1" level="0"/></hh:paraPr>'
+                 "</hh:paraProperties>")
+        body = "".join(f'<hp:p paraPrIDRef="1"><hp:run><hp:t>item{number}</hp:t></hp:run></hp:p>' for number in range(1, 17))
+        data = builder.zip_with(builder.hwpx_bytes(body), edit={
+            "Contents/header.xml": lambda xml: xml.replace("</hh:refList>", heads + "</hh:refList>")})
+
+        lines = convert(data, "a.hwpx").text.splitlines()
+
+        assert [line for line in lines if line.endswith(("item1", "item14", "item15", "item16"))] == [
+            "가. item1", "하. item14", "거. item15", "너. item16"]
+
     def test_paragraph_numbers_and_bullets_are_kept(self):
         """Paragraph numbers and bullets are a paragraph shape (hh:heading), not characters, so "1." "가." "•" were dropped. The
         lower-level '가.' takes the `list_item_prefix` form ('  - 가. ') — formerly the indentation was removed and blank lines
