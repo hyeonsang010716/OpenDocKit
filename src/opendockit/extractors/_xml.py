@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import re
 import threading
+import zlib
 
 from lxml import etree
 
@@ -146,6 +147,30 @@ def charge_markup(data: bytes | str, *, counted_whole: bool = False) -> None:
         spend_markup(data.count(b"<"), data.count(b"=") + data.count(b"&"))
     else:
         spend_markup(len(data), len(data))
+
+
+def charge_markup_once(data: bytes) -> None:
+    """`charge_markup` for a part that is parsed more than once in one conversion, charged the first time only (a
+    workbook: its `workbook.xml` and its relationships are read by several questions and by openpyxl, and again from each
+    repaired copy). The part is known by its length and checksum."""
+    left = _markup_left.get()
+    if left is None or left[_COUNTED_WHOLE]:
+        return
+    key = (len(data), zlib.crc32(data))
+    if key not in left[_CHARGED_PARTS]:
+        charge_markup(data)
+        left[_CHARGED_PARTS][key] = (0, 0)
+
+
+def markup_fits(data: bytes) -> bool:
+    """Whether `charge_markup` would take the part without the budgets being spent, for a part that may be left out
+    rather than refuse the document (the chart of a workbook)."""
+    left = _markup_left.get()
+    if left is None or left[_COUNTED_WHOLE]:
+        return True
+    if not is_plain(bytes(data[:HEAD_BYTES])):
+        return len(data) <= min(left[_TAGS], left[_OTHERS])
+    return data.count(b"<") <= left[_TAGS] and data.count(b"=") + data.count(b"&") <= left[_OTHERS]
 
 
 def spend_markup(tags: int, others: int) -> None:

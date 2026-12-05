@@ -16,6 +16,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Limits: an XLSX file is refused as too large when a part other than its sheets and shared strings (the workbook
+  part, relationships, comments, a drawing) holds more than about a million tags; a chart that large is left out with
+  a warning. A workbook had no such bound: a 106 KB file took more than 3 GB.
 - HWP and HWPX: a list numbered 가, 나, 다 goes on after 하 with 거, 너, 더 (then 고, 구, 그, 기), as Hangul writes it. The
   fifteenth item was 가 again, the label of the first.
 - All formats: a raised number in a circle, in parentheses or with a full stop (❶, ➊, ①, ⑴) is written as it is. It

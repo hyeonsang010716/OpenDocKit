@@ -20,13 +20,17 @@ from openpyxl.cell.text import Text
 from openpyxl.chartsheet import Chartsheet
 from openpyxl.formula.tokenizer import Token, TokenizerError
 from openpyxl.formula.translate import Translator, TranslatorError
+from openpyxl.packaging import manifest as _openpyxl_manifest
+from openpyxl.packaging import relationship as _openpyxl_relationship
 from openpyxl.packaging.relationship import RelationshipList
+from openpyxl.reader import drawings as _openpyxl_drawings_reader
 from openpyxl.reader import excel as _openpyxl_excel_reader
 from openpyxl.reader import workbook as _openpyxl_workbook_reader
 from openpyxl.styles.cell_style import CellStyleList
 from openpyxl.styles.numbers import BUILTIN_FORMATS, BUILTIN_FORMATS_MAX_SIZE
 from openpyxl.utils.cell import column_index_from_string, coordinate_to_tuple, range_boundaries
 from openpyxl.utils.datetime import from_excel, from_ISO8601
+from openpyxl.workbook.external_link import external as _openpyxl_external_link
 from openpyxl.worksheet import _reader as _openpyxl_sheet_reader
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 from openpyxl.worksheet.merge import MergeCell, MergeCells
@@ -34,8 +38,9 @@ from openpyxl.xml.constants import SHEET_MAIN_NS
 from openpyxl.xml.functions import iterparse as _openpyxl_iterparse
 
 from opendockit.extractors._codecs import lent_by_windows
-from opendockit.extractors._package import _xml_parser, decimal_int, named_part
+from opendockit.extractors._package import decimal_int, named_part, parse_tree
 from opendockit.extractors._sheet_format import _format_within_length, _is_date_number_format, _is_elapsed_format
+from opendockit.extractors._xml import charge_markup_once
 
 
 # When the value of a date-formatted cell is outside the date range (9999-12-31), openpyxl turns it into a '#VALUE!' error cell and
@@ -949,7 +954,7 @@ def _properties_or_title(reader: _openpyxl_excel_reader.ExcelReader) -> None:
         _read_properties(reader)
     except (ValueError, TypeError, SyntaxError, AttributeError, OverflowError):
         try:
-            root = etree.fromstring(reader.archive.read(_openpyxl_excel_reader.ARC_CORE), parser=_xml_parser())
+            root = parse_tree(reader.archive.read(_openpyxl_excel_reader.ARC_CORE))
         except etree.XMLSyntaxError:
             return
         reader.wb.properties.title = root.findtext(_CORE_TITLE)
@@ -1021,6 +1026,24 @@ def _size_unless_reading(sheet: ReadOnlyWorksheet) -> None:
         _get_streamed_size(sheet)
 
 
+# openpyxl builds a tree of each of these parts whole: the content types, the workbook and its relationships, the comments
+# and the legacy drawing of a sheet, a drawing and its charts, an external link. Each is charged to the conversion's budget
+# of markup before it is parsed, where it is parsed, whatever the package calls the part: a workbook of 106 KB with one
+# such part of 100 MB of empty elements passed 3 GB. Not the stylesheet, which has a bound of its own that reduces it
+# and does not refuse the workbook (`spreadsheet._stylesheet_too_large`); not the sheets and the shared strings, which are
+# streamed (Pinned by: test_xlsx_markup_budget.py)
+def _charged(original: Callable[..., object]) -> Callable[..., object]:
+    def fromstring(source: object, *args: object, **kwargs: object) -> object:
+        if _READING.get() is not None and isinstance(source, (bytes, bytearray, str)):
+            charge_markup_once(source if not isinstance(source, str) else source.encode("utf-8", "surrogatepass"))
+        return original(source, *args, **kwargs)
+
+    return fromstring
+
+
+for _module in (_openpyxl_excel_reader, _openpyxl_workbook_reader, _openpyxl_drawings_reader, _openpyxl_external_link,
+                _openpyxl_relationship, _openpyxl_manifest):
+    _module.fromstring = _charged(_module.fromstring)
 ReadOnlyWorksheet._get_size = _size_unless_reading
 _openpyxl_excel_reader.ExcelReader.read_properties = _properties_or_title
 _openpyxl_excel_reader.ExcelReader.read_custom = _skipped_while_reading(_openpyxl_excel_reader.ExcelReader.read_custom)

@@ -40,10 +40,10 @@ from opendockit.extractors._openpyxl_reading import (
 )
 from opendockit.extractors._package import (
     ZIP_MEMBER_ERRORS,
-    _xml_parser,
     main_part_types,
     members_named_as_referenced,
     named_part,
+    parse_tree,
     transitional_package,
 )
 from opendockit.extractors._sheet_format import (
@@ -355,7 +355,7 @@ def _without_repeated_sheets(data: bytes) -> tuple[bytes, bool]:
         if workbook_path not in names:
             return data, False
         try:
-            root = etree.fromstring(archive.read(workbook_path), parser=_xml_parser())
+            root = parse_tree(archive.read(workbook_path))
         except etree.XMLSyntaxError:
             return data, False  # openpyxl rejects it for the same reason
         if root.tag == f"{{{_STRICT_SPREADSHEET_MAIN}}}workbook":
@@ -401,7 +401,7 @@ def _with_number_formats_only(data: bytes) -> tuple[bytes, bool] | None:
     """
     with zipfile.ZipFile(BytesIO(data)) as archive:
         try:
-            root = etree.fromstring(archive.read(_STYLES_PATH), parser=_xml_parser())
+            root = parse_tree(archive.read(_STYLES_PATH))
         except (KeyError, etree.XMLSyntaxError):
             return None
 
@@ -647,7 +647,7 @@ def _listed_sheet_parts(archive: zipfile.ZipFile) -> set[str]:
     names = set(archive.namelist())
     workbook_path = _workbook_path(archive, names)
     try:
-        root = etree.fromstring(archive.read(workbook_path), parser=_xml_parser())
+        root = parse_tree(archive.read(workbook_path))
         targets = _related(archive, names, workbook_path)
     except (KeyError, etree.XMLSyntaxError):
         return set()
@@ -692,7 +692,7 @@ def _written_without_calculation(archive: zipfile.ZipFile) -> bool:
     names = set(archive.namelist())
     workbook_path = _workbook_path(archive, names)
     try:
-        workbook = etree.fromstring(archive.read(workbook_path), parser=_xml_parser())
+        workbook = parse_tree(archive.read(workbook_path))
     except (KeyError, etree.XMLSyntaxError):
         return False
     calculation = workbook.find(f"{{{_SPREADSHEET_MAIN}}}calcPr")
@@ -702,13 +702,13 @@ def _written_without_calculation(archive: zipfile.ZipFile) -> bool:
     path = "docProps/app.xml"
     if "_rels/.rels" in names:
         try:
-            package = etree.fromstring(archive.read("_rels/.rels"), parser=_xml_parser())
+            package = parse_tree(archive.read("_rels/.rels"))
         except etree.XMLSyntaxError:
             return False
         path = next((named_part(relationship.get("Target", "").lstrip("/"), names.__contains__)
                      for relationship in package.iter(_RELATIONSHIPS) if relationship.get("Type") == _EXTENDED_PROPERTIES), path)
     try:
-        properties = etree.fromstring(archive.read(path), parser=_xml_parser())
+        properties = parse_tree(archive.read(path))
     except (KeyError, etree.XMLSyntaxError):
         return False
     return "apache poi" in (properties.findtext("{*}Application") or "").lower()

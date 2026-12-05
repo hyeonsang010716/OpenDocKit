@@ -16,14 +16,14 @@ from openpyxl.utils.cell import coordinate_to_tuple
 from opendockit.extractors._charts import package_loader, render_chart, render_chartex, render_smartart
 from opendockit.extractors._notation import chars_left
 from opendockit.extractors._openpyxl_reading import _READING, _CellPicture
-from opendockit.extractors._package import _xml_parser, decimal_int, named_part, parse_part
+from opendockit.extractors._package import decimal_int, named_part, parse_part, parse_tree
 from opendockit.extractors._sheet_layout import (
     _CHECKED,
     _UNCHECKED,
     _CellComment,
     _SheetRows,
 )
-from opendockit.extractors._xml import thread_parser
+from opendockit.extractors._xml import charge_markup_once, markup_fits, thread_parser
 from opendockit.markdown import solid_length
 from opendockit.models import ConvertOptions, Extraction
 
@@ -50,7 +50,7 @@ def _workbook_path(archive: zipfile.ZipFile, names: set[str]) -> str:
     (Pinned by: test_detect.py::TestRenamedMainPart)."""
     if "_rels/.rels" in names:
         try:
-            root = etree.fromstring(archive.read("_rels/.rels"), parser=_xml_parser())
+            root = parse_tree(archive.read("_rels/.rels"))
         except etree.XMLSyntaxError:
             return "xl/workbook.xml"
         for relationship in root.iter(_RELATIONSHIPS):
@@ -103,7 +103,7 @@ def _drawing_blocks(archive: zipfile.ZipFile, names: set[str], sheet_path: str, 
         if drawing not in names:
             continue
         try:
-            root = etree.fromstring(archive.read(drawing), parser=_xml_parser())
+            root = parse_tree(archive.read(drawing))
         except etree.XMLSyntaxError:
             continue  # openpyxl cannot read it either
         media = _part_relations(archive, names, drawing)
@@ -282,10 +282,14 @@ def _form_controls(archive: zipfile.ZipFile, names: set[str], sheet_path: str) -
     return controls
 
 
+_CHART_TOO_LARGE = "A chart was left out because it holds too much markup to read; its values are in the sheet it was drawn from."
+
+
 def _vml_root(xml: bytes) -> etree._Element | None:
     """Root of the VML drawing part. Unclosed `<br>` and the like are closed before reading. None if it cannot be read (empty part,
     garbage bytes) — check boxes are an extra, so the document is not rejected because of them
     (Pinned by: test_spreadsheet_damaged_parts.py::TestDamagedFormControlDrawing)."""
+    charge_markup_once(xml)
     try:
         return etree.fromstring(_VML_VOID_TAG.sub(rb"<\1\2/>", _plain_text_boxes(xml)), parser=_vml_parser())
     except etree.XMLSyntaxError:
@@ -398,7 +402,15 @@ def _chart_text(archive: zipfile.ZipFile, names: set[str], kind: str, path: str,
     Rows left out because the value table holds too many empty cells are reported in `warnings` (Pinned by:
     test_office_table_char_limit.py::TestChartSeriesOnTheirOwnPoints).
     """
-    root = parse_part(archive.read(path)) if path in names else None
+    data = archive.read(path) if path in names else None
+    if data is not None and not markup_fits(data):
+        # A chart is left out rather than the workbook refused: the chart of a long column is a part with more tags than
+        # any text document has (200,000 scatter points are 1.6 million), and its sheet holds the same values
+        # (Pinned by: test_xlsx_markup_budget.py::TestChartTooLargeToRead)
+        if warnings is not None and _CHART_TOO_LARGE not in warnings:
+            warnings.append(_CHART_TOO_LARGE)
+        return ""
+    root = parse_part(data) if data is not None else None
     if root is None:
         return ""
     if kind == _DIAGRAM_RELATIONS:
@@ -459,11 +471,11 @@ def _rich_values(archive: zipfile.ZipFile, names: set[str]) -> dict[str, object]
         return {}
 
     try:
-        metadata = etree.fromstring(archive.read(parts["/sheetMetadata"]), parser=_xml_parser())
-        values = etree.fromstring(archive.read(parts["/rdRichValue"]), parser=_xml_parser())
-        structures = (etree.fromstring(archive.read(parts["/rdRichValueStructure"]), parser=_xml_parser())
+        metadata = parse_tree(archive.read(parts["/sheetMetadata"]))
+        values = parse_tree(archive.read(parts["/rdRichValue"]))
+        structures = (parse_tree(archive.read(parts["/rdRichValueStructure"]))
                       if parts["/rdRichValueStructure"] else None)
-        relations = (etree.fromstring(archive.read(parts["/richValueRel"]), parser=_xml_parser())
+        relations = (parse_tree(archive.read(parts["/richValueRel"]))
                      if parts["/richValueRel"] else None)
     except etree.XMLSyntaxError:
         return {}
@@ -540,8 +552,12 @@ def _picture_reference_bytes(archive: zipfile.ZipFile) -> int:
             if part == sheet or part not in names or not part.endswith(".xml"):
                 continue
             media = _part_relations(archive, names, part)
+            if not media:
+                # nothing it embeds can be a picture: the records of a pivot cache, a million tags in a real workbook,
+                # were parsed here to find none (Pinned by: test_xlsx_markup_budget.py::TestPartsNoTreeIsBuiltOf)
+                continue
             try:
-                root = etree.fromstring(archive.read(part), parser=_xml_parser())
+                root = parse_tree(archive.read(part))
             except etree.XMLSyntaxError:
                 continue  # openpyxl cannot read it either
             total += sum(sizes.get(media.get(element.get(_EMBED), ""), 0) for element in root.iter()
@@ -562,7 +578,7 @@ def _related(archive: zipfile.ZipFile, names: set[str], source: str, kind: str |
     if rels_path not in names:
         return {}
 
-    root = etree.fromstring(archive.read(rels_path), parser=_xml_parser())
+    root = parse_tree(archive.read(rels_path))
     targets = {}
     for relationship in root.iter(_RELATIONSHIPS):
         if kind is not None and not relationship.get("Type", "").endswith(kind):

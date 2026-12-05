@@ -21,6 +21,7 @@ from opendockit.extractors._xml import (
     _EBCDIC_START,
     HEAD_BYTES,
     charge_markup,
+    charge_markup_once,
     is_plain,
     markup_left,
     recount_whole,
@@ -276,6 +277,13 @@ def has_password_protected_part(data: bytes) -> bool:
             return any(info.flag_bits & 0x1 for info in archive.infolist())
     except zipfile.BadZipFile:
         return False
+
+
+def parse_tree(data: bytes) -> etree._Element:
+    """The tree of a part of a workbook, charged to the conversion's budget of markup once however often it is read
+    (`_xml.charge_markup_once`). A broken part raises `etree.XMLSyntaxError`."""
+    charge_markup_once(data)
+    return etree.fromstring(data, parser=_xml_parser())
 
 
 def parse_part(data: bytes) -> etree._Element | None:
