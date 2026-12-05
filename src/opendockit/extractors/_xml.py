@@ -67,7 +67,7 @@ TOO_MUCH_MARKUP = "The document has too much markup to convert."
 # What is left of the conversion's budgets (tags, attributes and references), whether the document was counted whole
 # before it was opened, and what was left before that count (`recount_whole`)
 _markup_left: ContextVar[list | None] = ContextVar("markup_left", default=None)
-_TAGS, _OTHERS, _COUNTED_WHOLE, _TAGS_BEFORE, _OTHERS_BEFORE, _CHARGED_PARTS, _LOOKED_AT, _CHARTS = range(8)
+_TAGS, _OTHERS, _COUNTED_WHOLE, _TAGS_BEFORE, _OTHERS_BEFORE, _CHARGED_PARTS, _LOOKED_AT, _CHARTS, _ALLOWED = range(9)
 # The encodings a part may state for its `<`, `=` and `&` to be counted as their ASCII bytes: ASCII and what extends it,
 # with no other way to write the characters, and UTF-16 and UTF-32, where the bytes are there beside zeros. An escape
 # encoding (ISO-2022, HZ) writes them as themselves and only counts too many. UTF-7 writes `<` as `+ADw-` as well, and
@@ -108,7 +108,7 @@ def markup_budget(tags: int | None) -> Iterator[None]:
         token = _markup_left.set(None)
     else:
         tags = max(tags, 0)
-        token = _markup_left.set([tags, tags * _OTHERS_PER_TAG, 0, tags, tags * _OTHERS_PER_TAG, {}, None, None])
+        token = _markup_left.set([tags, tags * _OTHERS_PER_TAG, 0, tags, tags * _OTHERS_PER_TAG, {}, None, None, tags])
     try:
         yield
     finally:
@@ -259,6 +259,13 @@ def markup_left() -> tuple[int, int] | None:
     """What is left of the conversion's budgets (tags; attributes and references); None outside a conversion."""
     left = _markup_left.get()
     return None if left is None else (left[_TAGS], left[_OTHERS])
+
+
+def markup_allowed() -> tuple[int, int] | None:
+    """The conversion's budgets as they were given, whatever has been spent since: what one HTML tree may hold
+    (`_html_base.parse_html`). None outside a conversion."""
+    left = _markup_left.get()
+    return None if left is None else (left[_ALLOWED], left[_ALLOWED] * _OTHERS_PER_TAG)
 
 
 def restore_markup(left: tuple[int, int] | None) -> None:

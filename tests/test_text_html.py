@@ -559,6 +559,13 @@ class TestLargeHtmlStopsEarly:
             return original(markup, *args, **kwargs)
 
         monkeypatch.setattr(_html_base, "BeautifulSoup", recording)  # `parse_html` is the one place that calls the parser
+        counted_soup = _html_base._counted_soup   # and the other way it builds a tree, where html5lib is the builder
+
+        def recording_too(markup, *args, **kwargs):
+            lengths.append(len(markup))
+            return counted_soup(markup, *args, **kwargs)
+
+        monkeypatch.setattr(_html_base, "_counted_soup", recording_too)
         return lengths
 
     def test_document_far_over_the_limit_is_parsed_only_at_the_front(self, monkeypatch):
