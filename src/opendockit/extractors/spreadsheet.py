@@ -37,6 +37,7 @@ from opendockit.extractors._openpyxl_reading import (
     _CellPicture,
     _CellReading,
     _is_number,
+    _SheetSource,
 )
 from opendockit.extractors._package import (
     ZIP_MEMBER_ERRORS,
@@ -81,7 +82,7 @@ from opendockit.extractors._xlsx_parts import (
     _xlsx_comments,
     _xlsx_people,
 )
-from opendockit.extractors._xml import markup_within
+from opendockit.extractors._xml import look_at_parts_once, markup_within
 from opendockit.models import ConvertOptions, Extraction, name_in_warning, quiet_warnings
 
 
@@ -137,6 +138,7 @@ def extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:
     # load. Afterwards the warning settings are unchanged — `models.quiet_warnings` instead of the thread-unsafe catch_warnings
     # (Pinned by: test_core_spreadsheet.py::TestOpenpyxlWarnings).
     token = _RAW_OUT_OF_RANGE_SERIALS.set(True)
+    look_at_parts_once()
     reading = _READING.set(_CellReading())
     try:
         with quiet_warnings((UserWarning, r"openpyxl\.")):
@@ -747,17 +749,24 @@ def _sheet_cells(source: object) -> Iterator[etree._Element]:
     grew by 948 MB in the zero-result check, which was meant to read the sheet without keeping it
     (Pinned by: test_audit_spreadsheet_fixes.py::TestSheetScansKeepNoTree).
     """
-    for _, cell in etree.iterparse(source, tag="{*}c", resolve_entities=False, no_network=True):
-        yield cell
-        cell.clear(keep_tail=False)
-        row = cell.getparent()
-        if row is None:
-            continue
-        while cell.getprevious() is not None:
-            del row[0]
-        data = row.getparent()
-        while data is not None and row.getprevious() is not None:
-            del data[0]
+    # What stands between two cells is a tree here too, and the rows without a cell are let go of as the cells are
+    # (16 million empty rows after a formula took 2 GB, 25 million other elements more than 3 GB): a stretch of it
+    # may hold what a stretch of the sheet may when its rows are read (`_SheetSource`)
+    # (Pinned by: test_xlsx_markup_budget.py::TestSheetLookedAtForItsFormulas)
+    reading = _READING.get()
+    room = reading.markup_room if reading is not None else None
+    bounded = _SheetSource(source, None, room) if room is not None else None
+    for _, element in etree.iterparse(bounded or source, tag=("{*}c", "{*}row"), resolve_entities=False, no_network=True):
+        if element.tag.rpartition("}")[2] == "c":
+            yield element
+        element.clear(keep_tail=False)
+        node = element
+        while (parent := node.getparent()) is not None:
+            while node.getprevious() is not None:
+                del parent[0]
+            node = parent
+        if bounded is not None:
+            bounded.released()
 
 
 def _has_formula(archive: zipfile.ZipFile, name: str) -> bool:

@@ -67,7 +67,7 @@ TOO_MUCH_MARKUP = "The document has too much markup to convert."
 # What is left of the conversion's budgets (tags, attributes and references), whether the document was counted whole
 # before it was opened, and what was left before that count (`recount_whole`)
 _markup_left: ContextVar[list | None] = ContextVar("markup_left", default=None)
-_TAGS, _OTHERS, _COUNTED_WHOLE, _TAGS_BEFORE, _OTHERS_BEFORE, _CHARGED_PARTS = range(6)
+_TAGS, _OTHERS, _COUNTED_WHOLE, _TAGS_BEFORE, _OTHERS_BEFORE, _CHARGED_PARTS, _LOOKED_AT, _CHARTS = range(8)
 # The encodings a part may state for its `<`, `=` and `&` to be counted as their ASCII bytes: ASCII and what extends it,
 # with no other way to write the characters, and UTF-16 and UTF-32, where the bytes are there beside zeros. An escape
 # encoding (ISO-2022, HZ) writes them as themselves and only counts too many. UTF-7 writes `<` as `+ADw-` as well, and
@@ -108,7 +108,7 @@ def markup_budget(tags: int | None) -> Iterator[None]:
         token = _markup_left.set(None)
     else:
         tags = max(tags, 0)
-        token = _markup_left.set([tags, tags * _OTHERS_PER_TAG, 0, tags, tags * _OTHERS_PER_TAG, {}])
+        token = _markup_left.set([tags, tags * _OTHERS_PER_TAG, 0, tags, tags * _OTHERS_PER_TAG, {}, None, None])
     try:
         yield
     finally:
@@ -143,29 +143,58 @@ def charge_markup(data: bytes | str, *, counted_whole: bool = False) -> None:
         return
     if isinstance(data, str):
         spend_markup(data.count("<"), data.count("=") + data.count("&"))
-    elif is_plain(bytes(data[:HEAD_BYTES])):
-        spend_markup(data.count(b"<"), data.count(b"=") + data.count(b"&"))
-    else:
-        spend_markup(len(data), len(data))
-
-
-def charge_markup_once(data: bytes) -> None:
-    """`charge_markup` for a part that is parsed more than once in one conversion, charged the first time only (a
-    workbook: its `workbook.xml` and its relationships are read by several questions and by openpyxl, and again from each
-    repaired copy). The part is known by its length and checksum."""
-    left = _markup_left.get()
-    if left is None or left[_COUNTED_WHOLE]:
         return
+    looked_at = left[_LOOKED_AT]
+    if looked_at is None:
+        spend_markup(*_markup_of(data))
+        return
+    # A workbook (`look_at_parts_once`): what is parsed to be looked at and dropped has an allowance of its own, and a
+    # part is taken from it the first time only
     key = (len(data), zlib.crc32(data))
-    if key not in left[_CHARGED_PARTS]:
-        charge_markup(data)
-        left[_CHARGED_PARTS][key] = (0, 0)
+    if key not in looked_at[2]:
+        looked_at[2].add(key)
+        tags, others = _markup_of(data)
+        looked_at[0] -= tags
+        looked_at[1] -= others
+        if looked_at[0] < 0 or looked_at[1] < 0:
+            raise DocumentTooLargeError(TOO_MUCH_MARKUP)
+
+
+def _markup_of(data: bytes) -> tuple[int, int]:
+    """The tags, and the attributes and references, a part can hold at most: its `<`, and its `=` and `&`, or its size
+    where its encoding may hide them (`is_plain`)."""
+    if is_plain(bytes(data[:HEAD_BYTES])):
+        return data.count(b"<"), data.count(b"=") + data.count(b"&")
+    return len(data), len(data)
+
+
+def look_at_parts_once() -> None:
+    """From here to the end of the conversion, `charge_markup` takes a part of bytes from an allowance of its own, as
+    large as the budgets are now, and only the first time that content is parsed. For a workbook, whose reader asks one
+    part many questions and parses it for each (in a workbook of one sheet the relationships of the workbook ten
+    times and those of the sheet eight), builds a tree for the answer and drops it: charged for each, a workbook of a
+    tenth of the budget was refused; charged with what openpyxl builds of the same parts and keeps
+    (`charge_kept_markup`), 120,000 hyperlinks on two sheets were
+    (Pinned by: test_xlsx_markup_budget.py::TestPartsLookedAtAndDropped)."""
+    left = _markup_left.get()
+    if left is not None and left[_LOOKED_AT] is None:
+        left[_LOOKED_AT] = [left[_TAGS], left[_OTHERS], set()]
+        left[_CHARTS] = [left[_TAGS], left[_OTHERS]]
+
+
+def charge_kept_markup(data: bytes) -> None:
+    """Take a part from the conversion's budgets every time it is parsed, whatever `look_at_parts_once` set: for the
+    parts a library builds objects of and keeps (openpyxl: the relationships, comments and drawings of every sheet
+    that names them, once for each)."""
+    left = _markup_left.get()
+    if left is not None and not left[_COUNTED_WHOLE]:
+        spend_markup(*_markup_of(data))
 
 
 def markup_within(size: int) -> bool:
     """Whether a document whose parts are `size` bytes together cannot spend what is left of the budgets, having no more
     tags, attributes or references than bytes: then nothing more of it is counted (`charge_markup` and
-    `charge_markup_once` take nothing, `markup_fits` says yes). True outside a conversion. For a document whose parts
+    `charge_kept_markup` take nothing, `chart_fits` says yes). True outside a conversion. For a document whose parts
     are charged as they are parsed and not counted before it is opened (a workbook): counting cost one of 2.8 ms
     another 0.04 ms, and nearly every workbook is under the megabyte that needs none."""
     left = _markup_left.get()
@@ -179,15 +208,25 @@ def markup_within(size: int) -> bool:
     return True
 
 
-def markup_fits(data: bytes) -> bool:
-    """Whether `charge_markup` would take the part without the budgets being spent, for a part that may be left out
-    rather than refuse the document (the chart of a workbook)."""
+def chart_fits(data: bytes) -> bool:
+    """Whether the chart of a workbook may be parsed: the charts of one conversion have an allowance of their own
+    (`look_at_parts_once`), from which this one is taken when it fits what is left. One that does not is left out, the
+    workbook is not refused: the chart of a long column has more tags than any text document (200,000 scatter points
+    are 1.6 million). Taken from the budget of the other parts, a chart of 125,000 points left none for the drawing of
+    the next sheet and the workbook was refused, where one of 131,000 points was left out and the workbook read
+    (Pinned by: test_xlsx_markup_budget.py::TestChartsHaveAnAllowanceOfTheirOwn)."""
     left = _markup_left.get()
-    if left is None or left[_COUNTED_WHOLE]:
+    if left is None or left[_COUNTED_WHOLE] or left[_CHARTS] is None:
         return True
-    if not is_plain(bytes(data[:HEAD_BYTES])):
-        return len(data) <= min(left[_TAGS], left[_OTHERS])
-    return data.count(b"<") <= left[_TAGS] and data.count(b"=") + data.count(b"&") <= left[_OTHERS]
+    tags, others = _markup_of(data)
+    charts = left[_CHARTS]
+    if tags > charts[0] or others > charts[1]:
+        return False
+    charts[0] -= tags
+    charts[1] -= others
+    # `charge_markup` takes nothing more for it where it is parsed
+    left[_LOOKED_AT][2].add((len(data), zlib.crc32(data)))
+    return True
 
 
 def spend_markup(tags: int, others: int) -> None:

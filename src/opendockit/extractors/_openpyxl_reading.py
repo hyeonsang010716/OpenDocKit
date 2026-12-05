@@ -41,7 +41,7 @@ from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors._codecs import lent_by_windows
 from opendockit.extractors._package import decimal_int, named_part, parse_tree
 from opendockit.extractors._sheet_format import _format_within_length, _is_date_number_format, _is_elapsed_format
-from opendockit.extractors._xml import TOO_MUCH_MARKUP, charge_markup_once, markup_left
+from opendockit.extractors._xml import TOO_MUCH_MARKUP, charge_kept_markup, markup_left
 
 
 # When the value of a date-formatted cell is outside the date range (9999-12-31), openpyxl turns it into a '#VALUE!' error cell and
@@ -295,7 +295,11 @@ def _tolerant_string_table(original: Callable[..., list], rich: bool) -> Callabl
         _refuse_a_codec_only_windows_has(source)
         strings: list = []
         table = None  # the root `<sst>`: strings already read are removed from it, so the parsed tree does not grow with the table
-        for event, node in _openpyxl_iterparse(source, events=("start", "end")):
+        # One string, or what stands between two, is a tree like a row of a sheet: 25 million runs in one `<si>`, a
+        # 4 KB file, passed 3 GB (Pinned by: test_xlsx_markup_budget.py::TestStretchOfTheSharedStrings)
+        room = _READING.get().markup_room
+        bounded = _SheetSource(source, None, room) if room is not None else None
+        for event, node in _openpyxl_iterparse(_WithoutEntities(bounded or source), events=("start", "end")):
             if event == "start":
                 table = node if table is None else table
                 continue
@@ -315,6 +319,8 @@ def _tolerant_string_table(original: Callable[..., list], rich: bool) -> Callabl
             strings.append(text)
             if table is not None and len(table) and table[-1] is node:
                 del table[:]
+                if bounded is not None:
+                    bounded.released()
         return strings
 
     return read
@@ -565,6 +571,37 @@ _SHEET_PARTS_LEFT_UNREAD = frozenset(
 _parse_sheet = _openpyxl_sheet_reader.WorkSheetParser.parse
 
 
+class _WithoutEntities:
+    """A part as expat is given it, refused when it declares an entity.
+
+    openpyxl reads sheets and shared strings with the standard library's parser unless defusedxml is installed, which
+    it is not with opendockit, and that parser expands the entities a part declares, up to a hundred times the part: one
+    entity of 25,000 empty cells named 880 times, a 2.4 KB workbook, passed 3 GB, and a sheet that declared one was read
+    where defusedxml was installed and a corrupted document where it was not. No workbook declares one. The bytes
+    `<!ENTITY` are looked for in what is read, as it is read, in UTF-16 too; the readers that use libxml2 do not expand
+    entities (Pinned by: test_xlsx_markup_budget.py::TestDeclaredEntities)."""
+
+    __slots__ = ("_source", "_tail", "_marks")
+    _MARKS = (b"<!ENTITY",)
+    _WIDE_MARKS = ("<!ENTITY".encode("utf-16-le"), "<!ENTITY".encode("utf-16-be"))
+
+    def __init__(self, source: object) -> None:
+        self._source = source
+        self._tail = b""
+        self._marks = None
+
+    def read(self, size: int = -1) -> bytes:
+        chunk = self._source.read(size)
+        if self._marks is None:
+            self._marks = self._WIDE_MARKS if b"\x00" in chunk[:4] or chunk[:2] in (b"\xff\xfe", b"\xfe\xff") else self._MARKS
+        seen = self._tail + chunk
+        for mark in self._marks:
+            if mark in seen:
+                raise ValueError("The part declares an entity.")
+        self._tail = seen[-16:]
+        return chunk
+
+
 class _SheetSource:
     """The part of a sheet as its readers read it, refusing the workbook when one stretch of it that no reader lets go of
     holds more markup than the conversion's whole budget (`_xml.markup_budget`).
@@ -583,46 +620,65 @@ class _SheetSource:
     longest rest 50,009
     (Pinned by: test_xlsx_markup_budget.py::TestStretchOfASheet)."""
 
-    __slots__ = ("_source", "_parser", "_room", "_tags", "_others", "_last", "_row", "by_row_number", "frozen")
+    __slots__ = ("_source", "_parser", "_room", "_least", "_tags", "_others", "_pending", "_bytes", "_last", "_row",
+                 "by_row_number", "frozen")
 
     def __init__(self, source: object, parser: object, room: tuple[int, int]) -> None:
         self._source = source
         self._parser = parser
         self._room = room
+        self._least = min(room)
         self.by_row_number = False
         self._start()
 
     def _start(self) -> None:
         self._tags = self._others = 0
-        self._last = 0, 0
+        self._pending: list[bytes] = []   # what was read and not counted yet
+        self._bytes = 0                   # of everything read and not forgotten
+        self._last = b""
         self._row = None
         self.frozen = False
 
     def read(self, size: int = -1) -> bytes:
         chunk = self._source.read(size)
-        tags, others = chunk.count(b"<"), chunk.count(b"=")
         if self.by_row_number and not self.frozen and self._parser.row_counter != self._row:
             # Rows of the read before this one have been let go of. What that read held after the last of them has
             # not: all of it is kept, so the count runs high by one read and never low. Forgotten with the rows, a
             # sheet whose rows end in a read of 256 KB (the native reader's) was let 64,000 tags past the budget
             # that the reader after it refuses at.
             self._row = self._parser.row_counter
-            self._tags, self._others = self._last
-        self._last = tags, others
-        self._tags += tags
-        self._others += others
-        if self._tags > self._room[0] or self._others > self._room[1]:
-            raise DocumentTooLargeError(TOO_MUCH_MARKUP)
+            self._tags = self._others = 0
+            self._pending = [self._last]
+            self._bytes = len(self._last)
+        self._last = chunk
+        self._pending.append(chunk)
+        self._bytes += len(chunk)
+        # A stretch of fewer bytes than the budgets has no more tags or attributes than they allow, and is not
+        # counted: every stretch of an ordinary sheet. Counting each read cost a sheet of a million rows 0.7 %
+        if self._bytes > self._least:
+            self._settle()
+            if self._tags > self._room[0] or self._others > self._room[1]:
+                raise DocumentTooLargeError(TOO_MUCH_MARKUP)
         return chunk
+
+    def _settle(self) -> None:
+        """Count what was read and not counted yet."""
+        for piece in self._pending:
+            self._tags += piece.count(b"<")
+            self._others += piece.count(b"=")
+        self._pending.clear()
 
     def released(self) -> None:
         """Everything read so far has been let go of."""
-        self._tags = self._others = 0
+        self._tags = self._others = self._bytes = 0
+        self._pending.clear()
 
-    def let_go(self) -> None:
-        """One element read after the rows has been let go of."""
-        self._tags -= 1
-        self._others -= 1
+    def let_go(self, elements: int = 1) -> None:
+        """That many elements read after the rows have been let go of. Their attributes stay counted: taken off as
+        one each, six million elements that had none paid for ten million attributes on one that followed."""
+        if self._pending:
+            self._settle()
+        self._tags = max(0, self._tags - elements)
 
     def seek(self, *args: object) -> object:
         self._start()
@@ -712,6 +768,8 @@ def _native_rows(parser: object, reading: _CellReading) -> Iterator[tuple[int, l
             yield _consecutive((number, cells))
         elif not reading.streamed:
             parser.merged_cells = _readable_merge_references(item[1])
+        elif isinstance(source, _SheetSource):
+            source.let_go(len(item[1]))  # nothing is built of the merges of a streamed sheet
 
 
 def _openpyxl_rows(parser: object, reading: _CellReading) -> Iterator[tuple[int, list]]:
@@ -722,7 +780,7 @@ def _openpyxl_rows(parser: object, reading: _CellReading) -> Iterator[tuple[int,
         source.by_row_number = False  # a row is let go of only where it is the last of `<sheetData>`: said below
     data = None  # `<sheetData>`: rows already read are removed from it, so the parsed tree does not grow with the sheet
     merges = None  # `<mergeCells>` of a streamed sheet: emptied the same way, as its merges are not used
-    for event, element in _openpyxl_sheet_reader.iterparse(parser.source, events=("start", "end")):
+    for event, element in _openpyxl_sheet_reader.iterparse(_WithoutEntities(parser.source), events=("start", "end")):
         if event == "start":
             if element.tag == _openpyxl_sheet_reader.DATA_TAG and data is None:
                 data = element
@@ -730,9 +788,9 @@ def _openpyxl_rows(parser: object, reading: _CellReading) -> Iterator[tuple[int,
                 merges = element
             continue
         if element.tag == _MERGE_CELL_TAG and merges is not None:
-            del merges[:]
             if source is not None:
-                source.let_go()
+                source.let_go(len(merges))  # what is deleted: a merge inside another element of `<mergeCells>` is not
+            del merges[:]
             continue
         if element.tag == _openpyxl_sheet_reader.ROW_TAG:
             row = parser.parse_row(element)
@@ -859,8 +917,9 @@ def _quick_rows(parser: object, reading: _CellReading) -> Iterator[tuple[int, li
         elif tag == _MERGE_CELL_TAG:
             if not reading.streamed:
                 continue  # kept for `<mergeCells>`, read when it ends (a streamed sheet's are emptied as they come)
-            if bounded is not None:
-                bounded.let_go()
+            if bounded is not None and (parent := element.getparent()) is not None \
+                    and parent.tag == _openpyxl_sheet_reader.MERGE_TAG:
+                bounded.let_go()  # deleted below, where it is a child of `<mergeCells>`
         elif tag == _openpyxl_sheet_reader.DATA_TAG:
             if bounded is not None:
                 bounded.frozen = True  # the rows have ended: what follows is one stretch
@@ -874,6 +933,11 @@ def _quick_rows(parser: object, reading: _CellReading) -> Iterator[tuple[int, li
         if parent is not None and (parent.tag in _CONTAINER_TAGS or parent.getparent() is None):
             while element.getprevious() is not None:
                 del parent[0]
+        elif bounded is not None and tag == _openpyxl_sheet_reader.ROW_TAG:
+            # A row that is not let go of (inside another element, inside a cell) still changes the number of the last
+            # row, by which what was read is forgotten: from here on nothing is. Rows inside a `<foo>` with 100,000
+            # elements between them, a 105 KB file, passed 3 GB
+            bounded.frozen = True
 
 
 def _quick_cell(parser: object, reading: _CellReading, element: object, columns: dict[str, int], row_text: str | None) -> dict:
@@ -1132,7 +1196,7 @@ def _size_unless_reading(sheet: ReadOnlyWorksheet) -> None:
 def _charged(original: Callable[..., object]) -> Callable[..., object]:
     def fromstring(source: object, *args: object, **kwargs: object) -> object:
         if _READING.get() is not None and isinstance(source, (bytes, bytearray, str)):
-            charge_markup_once(source if not isinstance(source, str) else source.encode("utf-8", "surrogatepass"))
+            charge_kept_markup(source if not isinstance(source, str) else source.encode("utf-8", "surrogatepass"))
         return original(source, *args, **kwargs)
 
     return fromstring

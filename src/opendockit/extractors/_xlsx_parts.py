@@ -23,7 +23,7 @@ from opendockit.extractors._sheet_layout import (
     _CellComment,
     _SheetRows,
 )
-from opendockit.extractors._xml import charge_markup_once, markup_fits, thread_parser
+from opendockit.extractors._xml import HEAD_BYTES, charge_markup, chart_fits, is_plain, thread_parser
 from opendockit.markdown import solid_length
 from opendockit.models import ConvertOptions, Extraction
 
@@ -102,12 +102,9 @@ def _drawing_blocks(archive: zipfile.ZipFile, names: set[str], sheet_path: str, 
     for drawing in _part_relations(archive, names, sheet_path, kind="/drawing").values():
         if drawing not in names:
             continue
-        try:
-            root = parse_tree(archive.read(drawing))
-        except etree.XMLSyntaxError:
-            continue  # openpyxl cannot read it either
-        media = _part_relations(archive, names, drawing)
-        items.extend((position, text, embed, media) for position, text, embed in _drawing_items(root, None))
+        # One drawing named by many sheets is read once: 300 sheets naming one of a million elements, a 180 KB file,
+        # took 97 s (Pinned by: test_audit_spreadsheet.py::TestPartsReferencedManyTimes)
+        items.extend(_once_per_part(("drawing", drawing), lambda drawing=drawing: _items_of_drawing(archive, names, drawing)))
     items.extend((position, text, "", {}) for position, text in _form_controls(archive, names, sheet_path))
 
     # Picture path → number of times placed on the sheet. Recounting the list for every picture took time quadratic in the number
@@ -289,7 +286,7 @@ def _vml_root(xml: bytes) -> etree._Element | None:
     """Root of the VML drawing part. Unclosed `<br>` and the like are closed before reading. None if it cannot be read (empty part,
     garbage bytes) — check boxes are an extra, so the document is not rejected because of them
     (Pinned by: test_spreadsheet_damaged_parts.py::TestDamagedFormControlDrawing)."""
-    charge_markup_once(xml)
+    charge_markup(xml)
     try:
         return etree.fromstring(_VML_VOID_TAG.sub(rb"<\1\2/>", _plain_text_boxes(xml)), parser=_vml_parser())
     except etree.XMLSyntaxError:
@@ -342,6 +339,18 @@ def _checked_control_shapes(archive: zipfile.ZipFile, names: set[str], sheet_pat
         if shape and path in names and _once_per_part(("checked", path), lambda path=path: says_checked(path)):
             checked.add(shape.group(1).decode())
     return checked
+
+
+def _items_of_drawing(archive: zipfile.ZipFile, names: set[str],
+                      drawing: str) -> tuple[tuple[tuple[int, int] | None, str, str, dict[str, str]], ...]:
+    """What `_drawing_items` gives for a drawing part, each with the part's relationships. Nothing for a part that does
+    not parse: openpyxl cannot read it either."""
+    try:
+        root = parse_tree(archive.read(drawing))
+    except etree.XMLSyntaxError:
+        return ()
+    media = _part_relations(archive, names, drawing)
+    return tuple((position, text, embed, media) for position, text, embed in _drawing_items(root, None))
 
 
 def _once_per_part[T](key: tuple[str, ...], read: Callable[[], T]) -> T:
@@ -403,14 +412,14 @@ def _chart_text(archive: zipfile.ZipFile, names: set[str], kind: str, path: str,
     test_office_table_char_limit.py::TestChartSeriesOnTheirOwnPoints).
     """
     data = archive.read(path) if path in names else None
-    if data is not None and not markup_fits(data):
+    if data is not None and not chart_fits(data):
         # A chart is left out rather than the workbook refused: the chart of a long column is a part with more tags than
         # any text document has (200,000 scatter points are 1.6 million), and what it draws is nearly always in the cells of a sheet
         # (Pinned by: test_xlsx_markup_budget.py::TestChartTooLargeToRead)
         if warnings is not None and _CHART_TOO_LARGE not in warnings:
             warnings.append(_CHART_TOO_LARGE)
         return ""
-    root = parse_part(data) if data is not None else None
+    root = parse_part(data) if data is not None else None  # taken from the charts' allowance above, not charged again
     if root is None:
         return ""
     if kind == _DIAGRAM_RELATIONS:
@@ -556,8 +565,16 @@ def _picture_reference_bytes(archive: zipfile.ZipFile) -> int:
                 # nothing it embeds can be a picture: the records of a pivot cache, a million tags in a real workbook,
                 # were parsed here to find none (Pinned by: test_xlsx_markup_budget.py::TestPartsNoTreeIsBuiltOf)
                 continue
+            data = archive.read(part)
+            if b"embed" not in data and b"\x00" not in data[:64] and is_plain(data[:HEAD_BYTES]):
+                # It embeds nothing: a pivot table has relationships, to its cache, and 560,000 row items, and was
+                # parsed here to find no picture. The name of the attribute is looked for in the bytes, which show it
+                # unless the part is UTF-16 or UTF-32 (a zero byte at its start) or states an encoding that hides
+                # letters (UTF-7); then it is parsed as before
+                # (Pinned by: test_xlsx_markup_budget.py::TestPartsLookedAtAndDropped)
+                continue
             try:
-                root = parse_tree(archive.read(part))
+                root = parse_tree(data)
             except etree.XMLSyntaxError:
                 continue  # openpyxl cannot read it either
             total += sum(sizes.get(media.get(element.get(_EMBED), ""), 0) for element in root.iter()
