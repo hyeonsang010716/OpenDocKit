@@ -153,7 +153,7 @@ _MAX_COLUMNS = 16_384
 # `style:num-format` of a numbered list level → number shape of `_lists.format_number`. LibreOffice writes the letter and Korean
 # formats as the start of the sequence ("가, 나, 다, ..."), so the first character decides.
 _NUMBER_SHAPES = {"1": "DIGIT", "a": "LATIN_SMALL", "A": "LATIN_CAPITAL", "i": "ROMAN_SMALL", "I": "ROMAN_CAPITAL",
-                  "가": "HANGUL_SYLLABLE", "ㄱ": "HANGUL_JAMO", "①": "CIRCLED_DIGIT", "㉮": "CIRCLED_HANGUL_SYLLABLE",
+                  "가": "GANADA", "ㄱ": "HANGUL_JAMO", "①": "CIRCLED_DIGIT", "㉮": "CIRCLED_HANGUL_SYLLABLE",
                   "㉠": "CIRCLED_HANGUL_JAMO", "일": "HANGUL_PHONETIC", "一": "IDEOGRAPH"}
 
 
