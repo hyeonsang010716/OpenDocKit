@@ -16,6 +16,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Limits: an HTML page, also as the body of a mail, the chapter of an EPUB or content imported into a DOCX, is refused
+  as too large when its tree would hold more than about a million elements or four million attributes. A page of its
+  own had no such bound (45 MB of `<b>` took more than 3 GB), and inside a package the bytes that were counted did not
+  show attributes without a value or the words of a `class`: a 166 KB EPUB took 2 GB. Real pages are far below the
+  bound and are read as before, at the same speed.
 - Limits: `max_uncompressed_bytes` now holds for a DOCX, PPTX, XLSX, HWPX, OpenDocument or EPUB file whose ZIP directory
   states a smaller size for a part than the part decompresses to. Such a file of 2 MB took more than 3 GB of memory in
   under a second; it is now refused as too large before any part is read. A ZIP document with a bzip2, LZMA or Zstandard
