@@ -22,11 +22,23 @@ _NAMES = " ".join(first + second for first in string.ascii_lowercase for second 
 needs_html5lib = pytest.mark.skipif(_html_base._html5lib is None, reason="html5lib is not installed")
 
 
+# libxml2 with the HTML5 tokenizer (2.14: not in lxml's Windows wheels) reads `<?a?>` and `</3>` as comments and hands a
+# text over as it reads it
+needs_html5_tokenizer = pytest.mark.skipif(not _html_base.HTML5_TOKENIZER, reason="this libxml2 has no HTML5 tokenizer")
+
+
 @pytest.fixture(autouse=True)
 def budget_of_65536_tags(monkeypatch):
     """A sixteenth of the real budget (and 262,144 attributes), so that the pages of these tests stay small."""
     monkeypatch.setattr(_xml, "_FEWEST_TAGS", 65_536)
     monkeypatch.setattr(_xml, "_BYTES_PER_TAG", 1 << 40)
+
+
+@pytest.fixture(autouse=True)
+def tree_built_by_libxml2(monkeypatch):
+    """The counts of these tests are libxml2's, which are exact. Where html5lib builds the tree (Windows) an element
+    counts twice (`_CountedSoup.object_was_parsed`); the tests of html5lib set it themselves."""
+    monkeypatch.setattr(_html_base, "TREE_BUILDER", "lxml")
 
 
 def _page(body: str) -> bytes:
@@ -95,7 +107,8 @@ class TestNodesTheBytesDoNotShow:
                 _html_base._counted_soup = real
         assert counted == [1]
 
-    @pytest.mark.parametrize("piece", ["<b>", "<b></b>", "<!---->", "<?a?>", "</3>", "<b>x</b>y"])
+    @pytest.mark.parametrize("piece", ["<b>", "<b></b>", "<!---->", pytest.param("<?a?>", marks=needs_html5_tokenizer),
+                                       pytest.param("</3>", marks=needs_html5_tokenizer), "<b>x</b>y"])
     def test_page_of_its_own_has_the_budget_of_a_document(self, piece):
         """It had none: 45 MB of `<b>` took 3 GB. A comment, or the comment an HTML5 parser makes of `<?a?>` and `</3>`,
         is a node no element introduces."""
@@ -108,12 +121,15 @@ class TestNodesTheBytesDoNotShow:
             with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
                 parse_html("<b>x</b>" * 55)
 
+    @needs_html5_tokenizer   # an older libxml2 ends the `<textarea>` itself and reads the page as one tree
     def test_rest_of_an_element_left_open_counts_on_from_its_tree(self):
         """What follows an unclosed `<textarea>` is read again and set into the tree: seventeen parts, each within the
         budget by itself, were a tree of seventeen times the budget."""
         from opendockit.extractors._html_dom import _reopen_raw_text_elements
 
-        page = ("<br>" * 600 + "<textarea>") * 5
+        # the first tree leaves about 490 of 1,000; the three parts take 200 each, which is within the budget by
+        # themselves, together too, and past what was left
+        page = "<br>" * 500 + "<textarea>" + ("<br>" * 200 + "<textarea>") * 2 + "<br>" * 200
         with markup_budget(1000):
             soup = parse_html(page)
             with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
@@ -121,7 +137,7 @@ class TestNodesTheBytesDoNotShow:
         with markup_budget(4000):
             soup = parse_html(page)
             _reopen_raw_text_elements(soup, frozenset())
-            assert len(soup.find_all("br")) == 3000
+            assert len(soup.find_all("br")) == 1100
 
     def test_comments_and_elements_count_together(self):
         with markup_budget(100):
@@ -166,6 +182,59 @@ class TestNodesTheBytesDoNotShow:
         assert convert(page.encode(), "a.html").text == plain
 
 
+@needs_html5_tokenizer
+class TestTextsHandedOverOneByOne:
+    """libxml2 hands every NUL and every character reference to bs4 as a text of its own, kept until the text ends:
+    83 MB for each MB of NUL, in a script too. 12 MB took 1 GB and no node was made of it."""
+
+    @pytest.mark.parametrize(("one", "inside"), [("\x00", "<script>{}</script>"), ("\x00", "<p>{}</p>"), ("&#256;", "<p>{}</p>"),
+                                                 ("&amp;", "<p>{}</p>")])   # a reference in a script is none
+    def test_eight_of_them_count_as_a_node(self, one, inside):
+        with markup_budget(1000):
+            assert parse_html(inside.format(one * 7_000)).find(True) is not None   # 875 and four nodes
+            with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
+                parse_html(inside.format(one * 9_000))
+
+    def test_they_count_with_the_nodes_of_a_counted_tree(self):
+        elements = "<b></b>" * 300   # 600 `<`: not cleared by what is cheap to count, 302 nodes
+        with markup_budget(1000):
+            assert type(parse_html(elements + "\x00" * 4_000)) is not BeautifulSoup
+            with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
+                parse_html(elements + "\x00" * 6_000)
+
+    def test_first_text_handed_over_is_the_node_itself(self):
+        """Counted as an eighth of a node more, a listing of 90,000 files that was read was refused."""
+        with markup_budget(1000):
+            assert len(parse_html("<i>x</i>" * 498).find_all("i")) == 498   # 996 nodes and those of the page around
+
+    @pytest.mark.parametrize("one", ["\x00", "&amp;"])
+    def test_page_with_few_of_them_is_built_without_the_count(self, one):
+        assert _html_base._surely_within("<p>" + one * 7_000 + "</p>", [1000, 1_000_000])
+        assert not _html_base._surely_within("<p>" + one * 9_000 + "</p>", [1000, 1_000_000])
+
+
+class TestParserThatHoldsTextBack:
+    """A libxml2 without the HTML5 tokenizer (lxml's Windows wheels) hands over no text before the tag after it: a piece
+    nothing came of says nothing there, and 31 MB of numbers in a `<pre>` were refused as one start tag."""
+
+    @pytest.fixture(autouse=True)
+    def as_without_the_tokenizer(self, monkeypatch):
+        monkeypatch.setattr(_html_base, "HTML5_TOKENIZER", False)
+        monkeypatch.setattr(_html_base, "_PIECE_CHARS", 4096)
+
+    def test_parser_that_holds_text_back_is_not_asked(self, monkeypatch):
+        monkeypatch.setattr(_html_base._PieceFed, "feed", lambda *_: pytest.fail("the page was handed over in pieces"))
+        with markup_budget(1000):
+            tree = _html_base._counted_soup("<pre>" + "1 0 " * 30_000 + "</pre>", "lxml", [1000, 4000])
+
+        assert len(tree.pre.string) == 120_000
+
+    def test_attributes_are_counted_when_the_tag_is_handed_over(self):
+        with markup_budget(1000), pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
+            _html_base._counted_soup(f"<p {_NAMES}>x</p>" * 5, "lxml", [1000, 4000])   # 4,680 attributes
+
+
+@needs_html5_tokenizer
 class TestOneStartTag:
     """libxml2 gathers the attributes of a start tag before it hands the element over, the same name again and again
     too: the count made while the tree is built would see them too late. The page is handed to it in pieces, and a
@@ -176,9 +245,10 @@ class TestOneStartTag:
         monkeypatch.setattr(_html_base, "_PIECE_CHARS", 4096)
 
     @pytest.mark.parametrize("kind", _KINDS)
-    @pytest.mark.parametrize("name", ["ab ", "\x1c ", "a=1 ", "ab/", 'a="1"', "a='1'"],
+    @pytest.mark.parametrize("name", ["ab ", "\x1c ", "a=1 ", "ab/", 'a="1"', "a='1'", "ab\t", "ab\r", "ab\f", "ab\n"],
                              ids=["names", "names libxml2 takes and Python takes for space", "values", "after a slash",
-                                  "after a quote", "after an apostrophe"])
+                                  "after a quote", "after an apostrophe", "after a tab", "after a return",
+                                  "after a form feed", "after a line feed"])
     def test_tag_of_too_many_attributes_is_refused_before_it_is_handed_over(self, kind, name, monkeypatch):
         handed_over = []
         start = _html_base._CountedSoup.handle_starttag
@@ -189,6 +259,16 @@ class TestOneStartTag:
         with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
             convert(data, file_name)
         assert "p" not in handed_over
+
+    def test_stretch_ends_where_something_comes_of_a_piece(self):
+        """Five comments of 1,000 words, each longer than a piece, with a paragraph between them: 5,000 places in all
+        and no stretch of more than the 4,000 a tree of this budget may hold as attributes."""
+        comment = "<!--" + "wwwwwwwww " * 1000 + "-->"
+        page = "".join(comment + "<p>" + "x" * 9000 + "</p>" for _ in range(5))
+        with markup_budget(1000):
+            tree = _html_base._counted_soup(page, "lxml", [1000, 16_000])
+
+        assert len(tree.find_all("p")) == 5
 
     def test_tag_that_starts_in_a_piece_something_came_of_is_counted_from_that_piece(self, monkeypatch):
         handed_over = []
@@ -310,6 +390,19 @@ class TestPagesWithinTheBudgetReadAsTheyDid:
             for _ in range(10):
                 parse_html("<p>a</p>" * 400)
             assert markup_left() == (1000, 4000)
+
+    def test_tree_has_the_whole_budget_whatever_the_conversion_has_spent(self):
+        with markup_budget(1000):
+            _xml.spend_markup(900, 3900)
+            assert len(parse_html("<b></b>" * 600).find_all("b")) == 600
+
+    def test_tree_may_hold_four_words_for_each_attribute_of_the_budget(self):
+        """A budget of 1,000 tags is 4,000 attributes, or 16,000 words of a `class`."""
+        element = '<p class="' + "w " * 2000 + '">x</p>'   # a value of 4,000 characters: its words are counted
+        with markup_budget(1000):
+            assert len(parse_html(element * 7 + "<b></b>" * 600).find_all("p")) == 7
+            with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
+                parse_html(element * 9 + "<b></b>" * 600)
 
     def test_large_page_cut_at_the_limit_is_not_refused(self):
         """Read from its front (`html._extract_front`): the trees of the fronts are small, whatever the page holds."""

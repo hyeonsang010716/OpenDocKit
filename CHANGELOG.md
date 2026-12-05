@@ -21,8 +21,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   attributes. A page of its
   own had no such bound (45 MB of `<b>` took more than 3 GB), and inside a package the bytes that were counted did not
   show attributes without a value or the words of a `class`: a 166 KB EPUB took 2 GB. None of 3,130 real pages, chapters and
-  mails comes near the bound; they are read as before, at the same speed. A table of more than about a million cells
-  and gaps between tags is refused where it was cut at `max_chars` or read whole.
+  mails comes near the bound; they are read as before, at the same speed. Markup of more than about half a
+  million elements written one to a line (a table of 60,000 rows of 8 cells, an inline SVG plot of 520,000 marks), or
+  a million elements however written, is refused where it was cut at `max_chars` or read whole. So is a page of
+  millions of NUL characters or character references, which took 83 MB for each MB (a 66 KB DOCX: 2.4 GB).
 - HWP and HWPX: a list numbered 가, 나, 다 goes on after 하 with 거, 너, 더 (then 고, 구, 그, 기), as Hangul writes it. The
   fifteenth item was 가 again, the label of the first.
 - All formats: a raised number in a circle, in parentheses or with a full stop (❶, ➊, ①, ⑴) is written as it is. It

@@ -10,7 +10,7 @@ import pytest
 
 from opendockit import ConvertOptions, convert
 from opendockit.exceptions import DocumentTooLargeError
-from opendockit.extractors import _package, _xml
+from opendockit.extractors import _html_base, _package, _xml
 from opendockit.extractors._xml import charge_markup, is_plain, markup_budget, markup_left, tags_allowed
 from tests import builder
 from tests.test_converter import _epub_bytes
@@ -75,7 +75,9 @@ class TestMarkupWithoutText:
 
         assert convert(data, filename).text == convert(build(), filename).text
 
-    def test_tags_of_all_parts_count_together(self):
+    def test_tags_of_all_parts_count_together(self, monkeypatch):
+        # where html5lib builds the tree of a chapter (Windows) an element counts twice toward the nodes of that tree
+        monkeypatch.setattr(_html_base, "TREE_BUILDER", "lxml")
         book = _epub_bytes()
         with zipfile.ZipFile(BytesIO(book)) as archive:
             package = archive.read("c.opf").replace(b"</manifest>", b'<item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest>')

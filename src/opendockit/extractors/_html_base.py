@@ -224,6 +224,12 @@ _SEPARATORS = _SPACES + _MARKS
 # A node libxml2 makes has a `<` of its own or is one of two a `<` can give: on 220,000 generated pages the most was
 # 2.05 elements, texts and comments for each `<`.
 _NODES_PER_TAG = 2
+# libxml2 hands a character reference, and every NUL, to bs4 as a text of its own, and bs4 keeps each until the text
+# they are part of ends: 83 MB for each MB of NUL, in a script too, which no count of nodes saw (12 MB took 1 GB, and
+# so did a 66 KB DOCX that imports them). Eight texts handed over after the first of a text count as a node, which is
+# about what they weigh; the first is the node itself (counted too, a listing of 90,000 files that was read was refused)
+# (Pinned by: test_html_node_budget.py::TestTextsHandedOverOneByOne)
+_TEXTS_PER_NODE = 8
 _NEITHER = bytes(sorted(set(range(256)) - set("".join(("<", *_SEPARATORS)).encode())))
 
 
@@ -239,15 +245,16 @@ def _surely_within(markup: str, room: list[int]) -> bool:
     # `<`, and every one four bytes of UTF-8, would still be within
     if size * _NODES_PER_TAG + 8 <= room[0] and size * 4 * _WORDS_PER_NODE <= room[1]:
         return True
-    tags = separators = 0
+    tags = separators = handed = 0
     for encoded in _pieces(markup):
         kept = encoded.translate(None, _NEITHER)   # one pass: the `<` and the separators are what is left
         tags += kept.count(b"<")
+        handed += kept.count(b"&") + encoded.count(b"\x00")   # each is a text handed over by itself (`_TEXTS_PER_NODE`)
         # White space above U+007F is not looked for character by character here: there is no more of it than
         # characters above U+007F, and no more of those than bytes UTF-8 adds to write them.
         separators += len(kept) + len(encoded)
     separators -= tags + size
-    return tags * _NODES_PER_TAG + 8 <= room[0] and separators * _WORDS_PER_NODE <= room[1]
+    return tags * _NODES_PER_TAG + 8 + handed // _TEXTS_PER_NODE <= room[0] and separators * _WORDS_PER_NODE <= room[1]
 
 
 def _pieces(markup: str) -> Iterator[bytes]:
@@ -358,6 +365,13 @@ def _spend_attributes(left: list[int], attributes) -> None:
         raise DocumentTooLargeError(TOO_MUCH_MARKUP)
 
 
+# bs4's own, bound here: looked up through the name `BeautifulSoup` at every node, they followed whatever the name was
+# set to afterwards
+_soup_starttag = BeautifulSoup.handle_starttag
+_soup_new_tag = BeautifulSoup.new_tag
+_soup_object_was_parsed = BeautifulSoup.object_was_parsed
+
+
 class _CountedSoup(BeautifulSoup):
     """A tree that counts its nodes while it is parsed (`_left`, None afterwards: then it is an ordinary tree). libxml2
     hands every element to `handle_starttag`, with its attributes as it read them; html5lib makes elements through
@@ -365,6 +379,7 @@ class _CountedSoup(BeautifulSoup):
     comment comes through `object_was_parsed` from either."""
 
     _left: list[int] | None = None
+    _handed = 0   # texts handed over so far (`_TEXTS_PER_NODE`)
 
     def handle_starttag(self, name, namespace, nsprefix, attrs, *args, **kwargs):
         left = self._left
@@ -374,11 +389,21 @@ class _CountedSoup(BeautifulSoup):
                 raise DocumentTooLargeError(TOO_MUCH_MARKUP)
             if attrs:
                 _spend_attributes(left, attrs)
-        return BeautifulSoup.handle_starttag(self, name, namespace, nsprefix, attrs, *args, **kwargs)
+        return _soup_starttag(self, name, namespace, nsprefix, attrs, *args, **kwargs)
+
+    def handle_data(self, data):
+        left = self._left
+        if left is not None and self.current_data:   # not the first of its text: that one is the node the text makes
+            handed = self._handed = self._handed + 1
+            if not handed % _TEXTS_PER_NODE:
+                left[0] -= 1
+                if left[0] < 0:
+                    raise DocumentTooLargeError(TOO_MUCH_MARKUP)
+        self.current_data.append(data)   # all bs4's own does
 
     def new_tag(self, *args, **kwargs):
         self._spend_node()
-        return BeautifulSoup.new_tag(self, *args, **kwargs)
+        return _soup_new_tag(self, *args, **kwargs)
 
     def object_was_parsed(self, *args, **kwargs):
         # html5lib brings its elements here too, which `new_tag` has counted: an element it builds counts twice, and
@@ -389,7 +414,7 @@ class _CountedSoup(BeautifulSoup):
             left[0] -= 1
             if left[0] < 0:
                 raise DocumentTooLargeError(TOO_MUCH_MARKUP)
-        return BeautifulSoup.object_was_parsed(self, *args, **kwargs)
+        return _soup_object_was_parsed(self, *args, **kwargs)
 
     def _spend_node(self) -> None:
         left = self._left
@@ -406,14 +431,10 @@ def _counted_soup(markup: str, builder: str, room: list[int]) -> BeautifulSoup:
     tree_builder = builder_registry.lookup(builder)()
     split = None
     soup = _CountedSoup.__new__(_CountedSoup)
-    if builder != "html5lib":
-        # html5lib is given no page of more than 256 KB, which is no more attributes than that
-        parser_for = tree_builder.parser_for
-        most = (markup_allowed() or (0, left[1]))[1]   # the attributes a tree may hold
-        tree_builder.parser_for = lambda encoding: _PieceFed(parser_for(encoding), soup, left, most)
-    else:
+    if builder == "html5lib":
         # html5lib gives an element its attributes after making it, through this method of the builder and nothing of
         # the tree's. It is private to bs4: where a release has none, the conversion fails rather than reads uncounted.
+        # (It is given no page of more than 256 KB, which is no more attributes than that.)
         split = tree_builder._replace_cdata_list_attribute_values
 
         def counted(tag_name, attributes):
@@ -422,6 +443,15 @@ def _counted_soup(markup: str, builder: str, room: list[int]) -> BeautifulSoup:
             return split(tag_name, attributes)
 
         tree_builder._replace_cdata_list_attribute_values = counted
+    elif HTML5_TOKENIZER:
+        # A libxml2 without the HTML5 tokenizer (the Windows wheels) is not handed the page in pieces: it hands over
+        # no text before the tag after it, nor the content of a script before its end, so a piece nothing came of
+        # says nothing there, and 31 MB of numbers in a `<pre>` or 40 MB of records in a script were refused as one
+        # start tag. Known accepted gap: one start tag is not bounded there before it is read, as it was not before
+        # (Pinned by: test_html_node_budget.py::TestParserThatHoldsTextBack)
+        parser_for = tree_builder.parser_for
+        most = (markup_allowed() or (0, left[1]))[1]   # the attributes a tree may hold
+        tree_builder.parser_for = lambda encoding: _PieceFed(parser_for(encoding), soup, left, most)
     soup.__dict__["_left"] = left
     try:
         soup.__init__(markup, builder=tree_builder)
