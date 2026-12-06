@@ -61,3 +61,6 @@ jobs:
       - name: Damaged copies of the documents
         if: ${{ !cancelled() }}
         run: uv run python -m evals.damage --documents "$RUNNER_TEMP/hangul/hangul-samples"
+      - name: Floating picture caption follows the complete sentence in HWP and HWPX
+        if: ${{ !cancelled() }}
+        run: uv run --locked sh evals/check_floating_caption.sh

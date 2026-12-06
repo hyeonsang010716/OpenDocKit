@@ -492,6 +492,12 @@ The one apart is a combo box: the HWP file states its text (`def`), and the HWPX
 its list with nothing selected, so there is no value to write. A baseline keeps the state of each pair, and a run ends
 with status 1 when a pair that was alike is not any more. `--show <n>` prints the first blocks that differ.
 
+The two readers once split a sentence at a floating picture and put its caption between the halves
+([#270](https://github.com/hyeonsang010716/OpenDocKit/pull/270)). The Hangul and release workflows run the CLI on the
+[HWP and HWPX copies of this case](https://github.com/RionHwang0/hwp-parser-bench/tree/077b7cbccde1cf66e5d6fd4f2b3a3e0a47772a19/corpus/synthetic).
+Each output must match the complete sentence, the caption and the following paragraph in that order.
+Run the same check locally with `uv run --locked sh evals/check_floating_caption.sh` (requires curl and jq).
+
 ## Damage: what does a broken document do to the reader?
 
 ```bash
