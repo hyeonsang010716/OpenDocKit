@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- PDF: about 13 % less time for a PDF (the 320 PDFs of round 1: 128.7 s to 111.6 s), with the same text. Three
+  functions of pdfminer and pdfplumber that run for every character and operator are replaced by faster copies, only
+  where the installed library is a version they were compared with.
 - Limits: a DOCX, PPTX, HWPX, OpenDocument or EPUB file may hold about a million tags (one for every 512 bytes of
   `max_uncompressed_bytes` above the default), and four attributes or entity references for each. A file past that is refused as too large. Markup without text was bounded
   only by its decompressed size: a 300 KB DOCX of nine million empty paragraphs took more than 2 GB of memory. The

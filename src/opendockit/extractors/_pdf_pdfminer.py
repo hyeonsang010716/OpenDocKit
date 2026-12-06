@@ -41,6 +41,7 @@ from pdfminer.utils import MATRIX_IDENTITY, Plane, choplist, decode_text, mult_m
 from pdfplumber.page import PDFPageAggregatorWithMarkedContent
 
 from opendockit.exceptions import DocumentTooLargeError
+from opendockit.extractors import _pdf_rewrites  # noqa: F401 - installs the faster equals of three library functions
 from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT, _is_mark
 from opendockit.extractors._pdf_model import _ARTIFACT, _SYMBOL_BULLETS
 from opendockit.extractors._symbols import symbol_glyph
