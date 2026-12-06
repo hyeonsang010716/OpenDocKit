@@ -354,6 +354,12 @@ def _not_ruled_beyond(page: object, tables: list) -> list:
     def across(height: float, x0: float, x1: float) -> bool:
         return any(start <= x0 + _CLIP_RULE_SLACK and end >= x1 - _CLIP_RULE_SLACK for start, end in rules[height])
 
+    def as_wide(height: float, x0: float, x1: float) -> bool:
+        """A rule across the table and no wider: a rule of the table, not a shaded paragraph's edge or a heading's
+        border, which run across the text column."""
+        return any(x0 - _CLIP_RULE_SLACK <= start <= x0 + _CLIP_RULE_SLACK and x1 - _CLIP_RULE_SLACK <= end <= x1 + _CLIP_RULE_SLACK
+                   for start, end in rules[height])
+
     def beyond(table: object) -> bool:
         x0, top, x1, bottom = table.bbox
         reach = max(row.bbox[3] - row.bbox[1] for row in table.rows) + _CLIP_RULE_SLACK
@@ -364,8 +370,9 @@ def _not_ruled_beyond(page: object, tables: list) -> list:
             band = heights[bisect_left(heights, low):bisect_right(heights, high)]
             if len(band) > _CLIP_RULES_MAX:
                 return True
-            # ruled along its own edge too, the row beyond is a row of it with text in one column (a header over one
-            # column or across all); without, a heading's border or a shaded paragraph is told by text in one only
+            # ruled along its own edge too, and by a rule as wide as it beyond, the row between is a row of it with text
+            # in one column (a header over one column or across all); a heading's border or a shaded paragraph, wider
+            # or without the table's own rule, is told by text in one column only
             ruled_along = any(across(height, x0, x1) for height in
                               heights[bisect_left(heights, edge - _CLIP_RULE_SLACK):bisect_right(heights, edge + _CLIP_RULE_SLACK)])
             for height in band:
@@ -374,7 +381,7 @@ def _not_ruled_beyond(page: object, tables: list) -> list:
                 upper, lower = min(height, edge), max(height, edge)
                 filled = {index for _, middle in placed[bisect_right(middles, upper):bisect_left(middles, lower)]
                           for index, (start, end) in enumerate(spans) if start <= middle < end}
-                if len(filled) >= (1 if ruled_along else 2):
+                if len(filled) >= 2 or (filled and ruled_along and as_wide(height, x0, x1)):
                     return True
         return False
 

@@ -395,6 +395,16 @@ class TestWordClips:
         assert "| Veld | |\n| --- | --- |\n| Datum | 21-6-2021 |" in read(both[:1])
         assert "Gegevens |\n| --- | --- |\n| Datum | 21-6-2021 |" in read([(190, 842 - 92, 10, "Gegevens", False)])
 
+    def test_a_ruled_table_with_a_caption_in_a_shaded_band_under_it(self):
+        """Its own rules along its top and bottom, and a source line in a band as wide as the text column under it: the
+        band's edge is no rule of the table."""
+        runs, clips = _cells(*_PAIRS)
+        runs += [(76, 842 - 153, 9, "Bron: CBS", False)]
+        drawn = b"0.5 w 72 742 m 400 742 l S 72 702 m 400 702 l S 0.9 g 72 686 451 14 re f 0 g\n"
+        text = convert(pdf_of_glyphs(runs, producer=_WORD, clips=clips, around=(b"", drawn)), "a.pdf", _OPTIONS).text
+
+        assert "| Datum | 21-6-2021 |" in text
+
     def test_a_merged_cell_is_no_column_of_its_own_beside_a_shaded_paragraph(self):
         """A merged bottom row and a shaded paragraph under it: the paragraph's text lies in one column of the table,
         not in the merged one too."""
