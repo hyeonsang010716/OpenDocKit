@@ -16,14 +16,14 @@ from openpyxl.utils.cell import coordinate_to_tuple
 from opendockit.extractors._charts import package_loader, render_chart, render_chartex, render_smartart
 from opendockit.extractors._notation import chars_left
 from opendockit.extractors._openpyxl_reading import _READING, _CellPicture
-from opendockit.extractors._package import _xml_parser, decimal_int, named_part, parse_part
+from opendockit.extractors._package import decimal_int, named_part, parse_part, parse_tree
 from opendockit.extractors._sheet_layout import (
     _CHECKED,
     _UNCHECKED,
     _CellComment,
     _SheetRows,
 )
-from opendockit.extractors._xml import thread_parser
+from opendockit.extractors._xml import HEAD_BYTES, charge_markup, chart_fits, is_plain, looked_at_fits, thread_parser
 from opendockit.markdown import solid_length
 from opendockit.models import ConvertOptions, Extraction
 
@@ -50,7 +50,7 @@ def _workbook_path(archive: zipfile.ZipFile, names: set[str]) -> str:
     (Pinned by: test_detect.py::TestRenamedMainPart)."""
     if "_rels/.rels" in names:
         try:
-            root = etree.fromstring(archive.read("_rels/.rels"), parser=_xml_parser())
+            root = parse_tree(archive.read("_rels/.rels"))
         except etree.XMLSyntaxError:
             return "xl/workbook.xml"
         for relationship in root.iter(_RELATIONSHIPS):
@@ -102,13 +102,10 @@ def _drawing_blocks(archive: zipfile.ZipFile, names: set[str], sheet_path: str, 
     for drawing in _part_relations(archive, names, sheet_path, kind="/drawing").values():
         if drawing not in names:
             continue
-        try:
-            root = etree.fromstring(archive.read(drawing), parser=_xml_parser())
-        except etree.XMLSyntaxError:
-            continue  # openpyxl cannot read it either
-        media = _part_relations(archive, names, drawing)
-        items.extend((position, text, embed, media) for position, text, embed in _drawing_items(root, None))
-    items.extend((position, text, "", {}) for position, text in _form_controls(archive, names, sheet_path))
+        # One drawing named by many sheets is read once: 300 sheets naming one of a million elements, a 180 KB file,
+        # took 97 s (Pinned by: test_audit_spreadsheet.py::TestPartsReferencedManyTimes)
+        items.extend(_once_per_part(("drawing", drawing), lambda drawing=drawing: _items_of_drawing(archive, names, drawing)))
+    items.extend((position, text, "", {}) for position, text in _form_controls(archive, names, sheet_path, extraction.warnings))
 
     # Picture path → number of times placed on the sheet. Recounting the list for every picture took time quadratic in the number
     # of anchors (200,000 anchors: 40 seconds; Pinned by:
@@ -165,20 +162,33 @@ def _xlsx_people(archive: zipfile.ZipFile, names: set[str]) -> dict[str, str]:
 
 
 def _xlsx_comments(archive: zipfile.ZipFile, names: set[str], sheet_path: str,
-                   people: dict[str, str]) -> tuple[list[_CellComment], bool]:
+                   people: dict[str, str]) -> tuple[list[_CellComment], bool, bool]:
     """Cell comments of a sheet. Excel 365 threaded comments (threadedComments + the workbook's persons, `_xlsx_people`) are read
     together with their replies, and the legacy-format copy on the same cell (author `tc={id}`, body a '[Threaded comment] …'
     notice) is left out. Legacy comments (comments.xml) are an author list + cell addresses.
     A corrupted part only has its own comments skipped and is reported through the second value (whether there was a corrupted
-    part) — comments used to be dropped without a warning (Pinned by: test_office_round44.py::TestBrokenCommentPart)."""
+    part) — comments used to be dropped without a warning (Pinned by: test_office_round44.py::TestBrokenCommentPart). A part
+    with more markup than the conversion has left to look at (`_xml.looked_at_fits`) is left out too, and reported through
+    the third value."""
     found: list[_CellComment] = []
     threaded_cells: set[tuple[int, int]] = set()
-    damaged = False
+    damaged = left_out = False
+
+    def tree_of(path: str) -> etree._Element | None:
+        nonlocal damaged, left_out
+        if path not in names:
+            return None
+        data = archive.read(path)
+        if not looked_at_fits(data):
+            left_out = True
+            return None
+        root = parse_part(data)
+        damaged = damaged or root is None
+        return root
 
     # Threaded comments: one with a parent is a reply to that comment
     for path in _part_relations(archive, names, sheet_path, kind="/threadedComment").values():
-        root = parse_part(archive.read(path)) if path in names else None
-        damaged = damaged or (path in names and root is None)
+        root = tree_of(path)
         threads: dict[str, _CellComment] = {}
         for comment in root.iter(f"{{{_THREADED_COMMENTS}}}threadedComment") if root is not None else ():
             cell = _cell_address(comment.get("ref", ""))
@@ -194,9 +204,8 @@ def _xlsx_comments(archive: zipfile.ZipFile, names: set[str], sheet_path: str,
 
     # Legacy comments. Copies on cells that have a threaded comment are left out
     for path in _part_relations(archive, names, sheet_path, kind="/comments").values():
-        root = parse_part(archive.read(path)) if path in names else None
+        root = tree_of(path)
         if root is None:
-            damaged = damaged or path in names
             continue
         authors = [" ".join("".join(author.itertext()).split()) for author in root.iter(f"{{{_SPREADSHEET_MAIN}}}author")]
         for comment in root.iter(f"{{{_SPREADSHEET_MAIN}}}comment"):
@@ -209,7 +218,7 @@ def _xlsx_comments(archive: zipfile.ZipFile, names: set[str], sheet_path: str,
             text = "".join(node.text or "" for node in body.iter(f"{{{_SPREADSHEET_MAIN}}}t")) if body is not None else ""
             found.append((*cell, author, text, []))
 
-    return found, damaged
+    return found, damaged, left_out
 
 
 def _cell_address(reference: str) -> tuple[int, int] | None:
@@ -254,7 +263,8 @@ _CONTROL_SHAPE_ID = re.compile(rb"\sshapeId\s*=\s*[\"']\s*(\d+)")
 _CONTROL_RELATIONSHIP = re.compile(rb"\s[\w.-]+:id\s*=\s*[\"']([^\"']*)")
 
 
-def _form_controls(archive: zipfile.ZipFile, names: set[str], sheet_path: str) -> list[tuple[tuple[int, int], str]]:
+def _form_controls(archive: zipfile.ZipFile, names: set[str], sheet_path: str,
+                   warnings: list[str] | None = None) -> list[tuple[tuple[int, int], str]]:
     """Form control check boxes and option buttons → (row/column where placed, '☒ label' / '☐ label').
 
     The label and the state are in the sheet's VML drawing (x:ClientData ObjectType="Checkbox"/"Radio", state x:Checked). Excel 2010
@@ -262,11 +272,29 @@ def _form_controls(archive: zipfile.ZipFile, names: set[str], sheet_path: str) -
     to the VML shape through the sheet's `<control shapeId=…>`. If either of the two says selected, it is ☒. Both the label and the
     state were dropped, so it was impossible to tell which of '동의함' (agree) / '동의하지 않음' (do not agree) had been chosen on a
     consent form (Pinned by: test_spreadsheet_cell_values_and_controls.py::TestFormControlCheckBoxes).
+
+    A drawing whose bytes cannot name a control (`_FORM_CONTROL_NAMED`; in UTF-16, or another encoding where the bytes
+    are not the letters, it is read) is not parsed: the drawing of the comments of a sheet holds a shape for each and no
+    control, 29 MB for 40,000. One with more markup than the conversion has left to look at (`_xml.looked_at_fits`) is
+    left out with a warning, as a damaged one is without
+    (Pinned by: test_xlsx_markup_budget.py::TestPartsLeftOutWhenTheyDoNotFit).
     """
     controls: list[tuple[tuple[int, int], str]] = []
     checked_shapes = _checked_control_shapes(archive, names, sheet_path)
     for vml in _part_relations(archive, names, sheet_path, kind="/vmlDrawing").values():
-        root = _vml_root(archive.read(vml)) if vml in names else None
+        if vml not in names:
+            continue
+        xml = archive.read(vml)
+        head = xml[:HEAD_BYTES]
+        if is_plain(head) and b"\x00" not in head and not _FORM_CONTROL_NAMED.search(xml):
+            # It cannot name a control, so there is nothing to read: the drawing of the comments, three times their markup,
+            # took the allowance they would have fitted (50,000 comments written by openpyxl were left out)
+            continue
+        if not looked_at_fits(xml):
+            if warnings is not None and _FORM_CONTROLS_TOO_LARGE not in warnings:
+                warnings.append(_FORM_CONTROLS_TOO_LARGE)
+            continue
+        root = _vml_root(xml)
         for shape in root.iter(f"{{{_VML}}}shape") if root is not None else ():
             data = shape.find(f"{{{_VML_EXCEL}}}ClientData")
             if data is None or (data.get("ObjectType") or "").lower() not in _FORM_CONTROL_TYPES:
@@ -282,10 +310,18 @@ def _form_controls(archive: zipfile.ZipFile, names: set[str], sheet_path: str) -
     return controls
 
 
+_CHART_TOO_LARGE = "A chart was left out because it holds too much markup to read."
+_FORM_CONTROLS_TOO_LARGE = "The form controls of a sheet were left out because their drawing holds too much markup to read."
+# The types of `_FORM_CONTROL_TYPES` as the bytes of a drawing may write them: as letters of any case, or through a
+# character reference or a declared entity, which the parser expands in an attribute
+_FORM_CONTROL_NAMED = re.compile(rb"checkbox|radio|&#|<!ENTITY", re.IGNORECASE)
+
+
 def _vml_root(xml: bytes) -> etree._Element | None:
     """Root of the VML drawing part. Unclosed `<br>` and the like are closed before reading. None if it cannot be read (empty part,
     garbage bytes) — check boxes are an extra, so the document is not rejected because of them
     (Pinned by: test_spreadsheet_damaged_parts.py::TestDamagedFormControlDrawing)."""
+    charge_markup(xml)
     try:
         return etree.fromstring(_VML_VOID_TAG.sub(rb"<\1\2/>", _plain_text_boxes(xml)), parser=_vml_parser())
     except etree.XMLSyntaxError:
@@ -338,6 +374,18 @@ def _checked_control_shapes(archive: zipfile.ZipFile, names: set[str], sheet_pat
         if shape and path in names and _once_per_part(("checked", path), lambda path=path: says_checked(path)):
             checked.add(shape.group(1).decode())
     return checked
+
+
+def _items_of_drawing(archive: zipfile.ZipFile, names: set[str],
+                      drawing: str) -> tuple[tuple[tuple[int, int] | None, str, str, dict[str, str]], ...]:
+    """What `_drawing_items` gives for a drawing part, each with the part's relationships. Nothing for a part that does
+    not parse: openpyxl cannot read it either."""
+    try:
+        root = parse_tree(archive.read(drawing))
+    except etree.XMLSyntaxError:
+        return ()
+    media = _part_relations(archive, names, drawing)
+    return tuple((position, text, embed, media) for position, text, embed in _drawing_items(root, None))
 
 
 def _once_per_part[T](key: tuple[str, ...], read: Callable[[], T]) -> T:
@@ -398,7 +446,15 @@ def _chart_text(archive: zipfile.ZipFile, names: set[str], kind: str, path: str,
     Rows left out because the value table holds too many empty cells are reported in `warnings` (Pinned by:
     test_office_table_char_limit.py::TestChartSeriesOnTheirOwnPoints).
     """
-    root = parse_part(archive.read(path)) if path in names else None
+    data = archive.read(path) if path in names else None
+    if data is not None and not chart_fits(data):
+        # A chart is left out rather than the workbook refused: the chart of a long column is a part with more tags than
+        # any text document has (200,000 scatter points are 1.6 million), and what it draws is nearly always in the cells of a sheet
+        # (Pinned by: test_xlsx_markup_budget.py::TestChartTooLargeToRead)
+        if warnings is not None and _CHART_TOO_LARGE not in warnings:
+            warnings.append(_CHART_TOO_LARGE)
+        return ""
+    root = parse_part(data) if data is not None else None  # taken from the charts' allowance above, not charged again
     if root is None:
         return ""
     if kind == _DIAGRAM_RELATIONS:
@@ -459,11 +515,11 @@ def _rich_values(archive: zipfile.ZipFile, names: set[str]) -> dict[str, object]
         return {}
 
     try:
-        metadata = etree.fromstring(archive.read(parts["/sheetMetadata"]), parser=_xml_parser())
-        values = etree.fromstring(archive.read(parts["/rdRichValue"]), parser=_xml_parser())
-        structures = (etree.fromstring(archive.read(parts["/rdRichValueStructure"]), parser=_xml_parser())
+        metadata = parse_tree(archive.read(parts["/sheetMetadata"]))
+        values = parse_tree(archive.read(parts["/rdRichValue"]))
+        structures = (parse_tree(archive.read(parts["/rdRichValueStructure"]))
                       if parts["/rdRichValueStructure"] else None)
-        relations = (etree.fromstring(archive.read(parts["/richValueRel"]), parser=_xml_parser())
+        relations = (parse_tree(archive.read(parts["/richValueRel"]))
                      if parts["/richValueRel"] else None)
     except etree.XMLSyntaxError:
         return {}
@@ -540,8 +596,20 @@ def _picture_reference_bytes(archive: zipfile.ZipFile) -> int:
             if part == sheet or part not in names or not part.endswith(".xml"):
                 continue
             media = _part_relations(archive, names, part)
+            if not media:
+                # nothing it embeds can be a picture: the records of a pivot cache, a million tags in a real workbook,
+                # were parsed here to find none (Pinned by: test_xlsx_markup_budget.py::TestPartsNoTreeIsBuiltOf)
+                continue
+            data = archive.read(part)
+            if b"embed" not in data and b"\x00" not in data[:64] and is_plain(data[:HEAD_BYTES]):
+                # It embeds nothing: a pivot table has relationships, to its cache, and 560,000 row items, and was
+                # parsed here to find no picture. The name of the attribute is looked for in the bytes, which show it
+                # unless the part is UTF-16 or UTF-32 (a zero byte at its start) or states an encoding that hides
+                # letters (UTF-7); then it is parsed as before
+                # (Pinned by: test_xlsx_markup_budget.py::TestPartsLookedAtAndDropped)
+                continue
             try:
-                root = etree.fromstring(archive.read(part), parser=_xml_parser())
+                root = parse_tree(data)
             except etree.XMLSyntaxError:
                 continue  # openpyxl cannot read it either
             total += sum(sizes.get(media.get(element.get(_EMBED), ""), 0) for element in root.iter()
@@ -562,7 +630,7 @@ def _related(archive: zipfile.ZipFile, names: set[str], source: str, kind: str |
     if rels_path not in names:
         return {}
 
-    root = etree.fromstring(archive.read(rels_path), parser=_xml_parser())
+    root = parse_tree(archive.read(rels_path))
     targets = {}
     for relationship in root.iter(_RELATIONSHIPS):
         if kind is not None and not relationship.get("Type", "").endswith(kind):

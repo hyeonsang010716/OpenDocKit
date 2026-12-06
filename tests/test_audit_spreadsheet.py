@@ -650,6 +650,37 @@ class TestPartsReferencedManyTimes:
         assert result.text.endswith("☒ agree")
         assert len(parsed) == 1
 
+    def test_drawing_named_by_many_sheets_is_read_once(self, monkeypatch):
+        """300 sheets naming one drawing of a million elements, a 180 KB file, took 97 s."""
+        workbook = openpyxl.Workbook()
+        for index in range(3):
+            sheet = workbook.active if index == 0 else workbook.create_sheet()
+            sheet.append(["month", "sales"])
+            sheet.append(["Jan", 10 + index])
+            chart = openpyxl.chart.BarChart()
+            chart.title = f"Chart {index}"
+            chart.add_data(openpyxl.chart.Reference(sheet, min_col=2, min_row=1, max_row=2), titles_from_data=True)
+            sheet.add_chart(chart, "D2")
+        buffer = BytesIO()
+        workbook.save(buffer)
+        first = "../drawings/drawing1.xml"
+        data = builder.zip_with(buffer.getvalue(), edit={
+            f"xl/worksheets/_rels/sheet{number}.xml.rels": lambda xml, number=number: xml.replace(
+                f"/drawings/drawing{number}.xml", "/drawings/drawing1.xml") for number in (2, 3)})
+        read: list[str] = []
+        items_of_drawing = _xlsx_parts._items_of_drawing
+
+        def noting(archive, names, drawing):
+            read.append(drawing)
+            return items_of_drawing(archive, names, drawing)
+
+        monkeypatch.setattr(_xlsx_parts, "_items_of_drawing", noting)
+
+        result = convert(data, "a.xlsx")
+
+        assert result.text.count("[Chart] Chart 0") == 3, first
+        assert read == ["xl/drawings/drawing1.xml"]
+
     def test_chart_placed_many_times_is_parsed_once(self, parsed):
         workbook = openpyxl.Workbook()
         sheet = workbook.active
