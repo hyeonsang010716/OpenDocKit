@@ -12,7 +12,7 @@ import pytest
 
 from opendockit import convert
 from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError
-from opendockit.extractors import _openpyxl_reading, _xml
+from opendockit.extractors import _openpyxl_reading, _xlsx_parts, _xml
 
 
 _TOO_MUCH = "The document has too much markup to convert."
@@ -158,9 +158,42 @@ class TestPartsLeftOutWhenTheyDoNotFit:
 
     def test_drawing_that_is_read_takes_from_the_allowance(self):
         """2,000 tags each fit; together they do not, and the comments, read after the drawing, are left out."""
-        data = _with(_with(_workbook(), "xl/drawings/commentsDrawing1.vml", b"<a/>", 2000), "xl/comments/comment1.xml", b"<a/>", 2000)
+        data = _with(_with(_workbook(), "xl/drawings/commentsDrawing1.vml", b'<a t="radio"/>', 2000), "xl/comments/comment1.xml",
+                     b"<a/>", 2000)
 
         assert convert(data, "a.xlsx").warnings == [_COMMENTS_LEFT_OUT]
+
+    def test_drawing_that_names_no_control_is_not_parsed(self, monkeypatch):
+        """The drawing of the comments is three times their markup and holds no control: parsed, it took the allowance
+        they fitted, and 50,000 comments written by openpyxl were left out."""
+        monkeypatch.setattr(_xlsx_parts, "_vml_root", lambda _: pytest.fail("parsed"))
+        data = _with(_with(_workbook(), "xl/drawings/commentsDrawing1.vml", b"<a/>", 2000), "xl/comments/comment1.xml", b"<a/>", 2000)
+
+        result = convert(data, "a.xlsx")
+
+        assert "a note" in result.text and result.warnings == []
+
+    @pytest.mark.parametrize("written", ["letters", "character reference", "entities", "UTF-16"])
+    def test_drawing_that_may_name_a_control_is_read(self, written):
+        kind = {"character reference": b"&#67;heckbox", "entities": b"&a;&b;"}.get(written, b"Checkbox")
+        box = (b'<v:shape xmlns:v="urn:schemas-microsoft-com:vml" xmlns:x="urn:schemas-microsoft-com:office:excel">'
+               b'<x:ClientData ObjectType="' + kind + b'"><x:Checked>1</x:Checked></x:ClientData></v:shape>')
+        data = _with(_workbook(), "xl/drawings/commentsDrawing1.vml", box, 1)
+        if written in ("entities", "UTF-16"):
+            with zipfile.ZipFile(BytesIO(data)) as source:
+                parts = {name: source.read(name) for name in source.namelist()}
+            vml = parts["xl/drawings/commentsDrawing1.vml"]
+            if written == "entities":   # neither holds the name
+                vml = b'<!DOCTYPE xml [<!ENTITY a "Check"><!ENTITY b "box">]>' + vml
+            else:
+                vml = ('<?xml version="1.0" encoding="UTF-16"?>' + vml.decode().split("?>", 1)[-1]).encode("utf-16")
+            buffer = BytesIO()
+            with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as target:
+                for name, content in parts.items():
+                    target.writestr(name, vml if name == "xl/drawings/commentsDrawing1.vml" else content)
+            data = buffer.getvalue()
+
+        assert "\u2612" in convert(data, "a.xlsx").text
 
     def test_drawing_of_comments_is_left_out_without_a_warning(self):
         """It holds no form control: nothing is lost."""
@@ -374,6 +407,25 @@ class TestPartsAfterTheRows:
 
         assert "row 5" in convert(data, "a.xlsx").text
         assert roots[0].tag.endswith("worksheet") and len(roots[0]) == 0
+
+    def test_openpyxls_parser_holds_nothing_after_the_last_row_once_the_rows_end(self, monkeypatch):
+        """`<sheetData>` is held by the reader as well as by the root, with what follows its last row."""
+        monkeypatch.setattr(_openpyxl_reading, "NATIVE_ROWS", False)
+        monkeypatch.setattr(_openpyxl_reading, "QUICK_ROWS", False)
+        held = []
+        iterparse = _openpyxl_reading._openpyxl_sheet_reader.iterparse
+
+        def noting_the_rows(source, events):
+            for event, element in iterparse(source, events=events):
+                if event == "start" and element.tag.endswith("}sheetData"):
+                    held.append(element)
+                yield event, element
+
+        monkeypatch.setattr(_openpyxl_reading._openpyxl_sheet_reader, "iterparse", noting_the_rows)
+        data = _sheet_with(_workbook(), b"</sheetData>", b"<x/>" * 20_000 + b"</sheetData>")
+
+        assert "row 5" in convert(data, "a.xlsx").text
+        assert len(held[0]) == 0
 
     def test_native_reader_hands_them_to_the_reader_after_it(self):
         """It builds nothing of them, but cannot tell them from what it builds: refused by it, the sheet is read by the

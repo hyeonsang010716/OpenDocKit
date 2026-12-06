@@ -273,9 +273,11 @@ def _form_controls(archive: zipfile.ZipFile, names: set[str], sheet_path: str,
     state were dropped, so it was impossible to tell which of '동의함' (agree) / '동의하지 않음' (do not agree) had been chosen on a
     consent form (Pinned by: test_spreadsheet_cell_values_and_controls.py::TestFormControlCheckBoxes).
 
-    A drawing with more markup than the conversion has left to look at (`_xml.looked_at_fits`) is left out, as a damaged
-    one is: the drawing of the comments of a sheet holds a shape for each, 29 MB for 40,000, and refused the workbook. The
-    warning says so only where the drawing may hold a control (`_FORM_CONTROL_NAMED`), which that one does not.
+    A drawing whose bytes cannot name a control (`_FORM_CONTROL_NAMED`; in UTF-16, or another encoding where the bytes
+    are not the letters, it is read) is not parsed: the drawing of the comments of a sheet holds a shape for each and no
+    control, 29 MB for 40,000. One with more markup than the conversion has left to look at (`_xml.looked_at_fits`) is
+    left out with a warning, as a damaged one is without
+    (Pinned by: test_xlsx_markup_budget.py::TestPartsLeftOutWhenTheyDoNotFit).
     """
     controls: list[tuple[tuple[int, int], str]] = []
     checked_shapes = _checked_control_shapes(archive, names, sheet_path)
@@ -283,9 +285,13 @@ def _form_controls(archive: zipfile.ZipFile, names: set[str], sheet_path: str,
         if vml not in names:
             continue
         xml = archive.read(vml)
+        head = xml[:HEAD_BYTES]
+        if is_plain(head) and b"\x00" not in head and not _FORM_CONTROL_NAMED.search(xml):
+            # It cannot name a control, so there is nothing to read: the drawing of the comments, three times their markup,
+            # took the allowance they would have fitted (50,000 comments written by openpyxl were left out)
+            continue
         if not looked_at_fits(xml):
-            if warnings is not None and _FORM_CONTROLS_TOO_LARGE not in warnings and (
-                    not is_plain(xml[:HEAD_BYTES]) or _FORM_CONTROL_NAMED.search(xml)):
+            if warnings is not None and _FORM_CONTROLS_TOO_LARGE not in warnings:
                 warnings.append(_FORM_CONTROLS_TOO_LARGE)
             continue
         root = _vml_root(xml)
@@ -306,8 +312,9 @@ def _form_controls(archive: zipfile.ZipFile, names: set[str], sheet_path: str,
 
 _CHART_TOO_LARGE = "A chart was left out because it holds too much markup to read."
 _FORM_CONTROLS_TOO_LARGE = "The form controls of a sheet were left out because their drawing holds too much markup to read."
-# The types of `_FORM_CONTROL_TYPES` as the bytes of a drawing may write them (a character reference too)
-_FORM_CONTROL_NAMED = re.compile(rb"checkbox|radio|&#", re.IGNORECASE)
+# The types of `_FORM_CONTROL_TYPES` as the bytes of a drawing may write them: as letters of any case, or through a
+# character reference or a declared entity, which the parser expands in an attribute
+_FORM_CONTROL_NAMED = re.compile(rb"checkbox|radio|&#|<!ENTITY", re.IGNORECASE)
 
 
 def _vml_root(xml: bytes) -> etree._Element | None:

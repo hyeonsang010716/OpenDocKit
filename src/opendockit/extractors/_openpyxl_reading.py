@@ -683,7 +683,13 @@ class _SheetSource:
         every element of the root before it is gone: the rest of a sheet after its rows is parts of it one after the
         other, and counted as one stretch, 200,000 conditional formats (a workbook of 1.7 MB, read in 0.4 s and 76 MB)
         refused the workbook
-        (Pinned by: test_xlsx_markup_budget.py::TestPartsAfterTheRows)."""
+        (Pinned by: test_xlsx_markup_budget.py::TestPartsAfterTheRows).
+
+        Known accepted gap: expat, openpyxl's parser, holds reads back unparsed while it waits for the end of a long
+        token, and parses them only once the input has grown enough; an element of the root that ends among them makes
+        this forget reads the next element was built from. What is forgotten was counted and within the budget, so the
+        tree holds less than twice it (185,000 elements at a budget of 100,000, behind an attribute of 3.8 MB). So does
+        `released` at the end of a row."""
         self._tags = self._others = 0
         self._pending = [self._last]
         self._bytes = len(self._last)
@@ -835,6 +841,8 @@ def _openpyxl_rows(parser: object, reading: _CellReading) -> Iterator[tuple[int,
             # An element of the root has ended and has been read: neither it nor any before it is used again, as
             # `_quick_rows` does not keep them either (`_SheetSource.released_before_the_last_read`)
             del root[:]
+            if element is data:   # held here too, with what followed its last row
+                del data[:]
             if source is not None:
                 source.released_before_the_last_read()
 
