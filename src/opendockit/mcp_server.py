@@ -214,7 +214,7 @@ def create_server(roots: list[Path] | None = None, default_max_chars: int = DEFA
             else:
                 note = ("The document is longer than max_chars and was cut. It is not divided into pages, slides or sheets: "
                         "raise max_chars to read more.")
-        warnings = _warning_lines([warning for warning in result.warnings if not warning.startswith("The conversion was stopped")])
+        warnings = _warning_lines([warning for warning, code in zip(result.warnings, result.warning_codes, strict=True) if code != "text_limit"])
         tail = [f"[{note}]"] if note else []
         if warnings:
             tail.append("Warnings:\n" + "\n".join(warnings))

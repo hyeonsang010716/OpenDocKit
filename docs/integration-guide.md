@@ -31,6 +31,8 @@ This page is a summary for people building an upload screen on top of OpenDocKit
   - RTF and embedded Word document fragments in DOCX imported content (altChunk) could not be converted.
 
   A document lists the first 200 warnings of its reader; one more line counts the rest.
+- `warning_codes`: a stable code for each warning, in the same order (`needs_ocr`, `text_limit`, `hidden_content`,
+  `attachments_not_read` and the others in [options.md](options.md#warning-codes)). Branch on the code, show the sentence.
 - `metadata`: title, author, page count, sheet count, encoding (only when present).
 
 ### Notation
