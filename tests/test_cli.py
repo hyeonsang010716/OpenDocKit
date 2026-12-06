@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from opendockit.cli import main
+from opendockit.cli import _SWITCHES, main
 from opendockit.describe import PROVIDERS
 from tests import builder, file_at_length, held_open
 
@@ -621,3 +621,90 @@ class TestOutputFile:
 
         assert code == 1
         assert capsys.readouterr().err == "File not found: 없는 파일.docx\n"
+
+
+class TestConversionOptions:
+    """The options of `ConvertOptions` set on the command line (`--max-chars`, `--no-images`, …). Without any, the
+    conversion is the library's default, as before they existed."""
+
+    @staticmethod
+    def _options_of(arguments, tmp_path, monkeypatch):
+        """The options `convert_file` is given for `arguments`."""
+        import opendockit.cli as cli
+
+        path = tmp_path / "memo.txt"
+        path.write_text("본문", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        given = []
+        original = cli.convert_file
+        monkeypatch.setattr(cli, "convert_file", lambda target, options=None: given.append(options) or original(target, options))
+        monkeypatch.setattr("sys.argv", ["opendockit", str(path), *arguments])
+        assert main() == 0
+        return given[0]
+
+    def test_without_options_the_library_default_is_used(self, tmp_path, monkeypatch):
+        assert self._options_of([], tmp_path, monkeypatch) is None
+
+    @pytest.mark.parametrize(("flag", "field", "value"), [switch[:3] for switch in _SWITCHES])
+    def test_each_switch_sets_its_option_and_only_it(self, flag, field, value, tmp_path, monkeypatch):
+        from opendockit import ConvertOptions
+
+        options = self._options_of([flag], tmp_path, monkeypatch)
+
+        assert getattr(options, field) is value
+        assert getattr(ConvertOptions(), field) is not value
+        assert ConvertOptions(**{field: value}) == options
+
+    @pytest.mark.parametrize(("arguments", "expected"), [
+        (["--max-chars", "1000"], {"max_chars": 1000}),
+        (["--max-chars=none"], {"max_chars": None}),
+        (["--max-pages", "3"], {"max_pages": 3}),
+        (["--pdf-time-budget", "2.5"], {"pdf_time_budget": 2.5}),
+        (["--pdf-time-budget", "None"], {"pdf_time_budget": None}),
+        (["--max-chars", "0", "--no-images", "--no-links"], {"max_chars": 0, "extract_images": False, "keep_links": False}),
+    ])
+    def test_limits_are_numbers_or_none(self, arguments, expected, tmp_path, monkeypatch):
+        from opendockit import ConvertOptions
+
+        assert self._options_of(arguments, tmp_path, monkeypatch) == ConvertOptions(**expected)
+
+    @pytest.mark.parametrize("arguments", [
+        ["--max-chars", "-1"], ["--max-chars", "many"], ["--max-chars", "2.5"], ["--max-pages", "0"],
+        ["--pdf-time-budget", "-1"], ["--pdf-time-budget", "nan"],
+    ])
+    def test_a_limit_out_of_range_is_a_usage_error(self, arguments, tmp_path, monkeypatch, capsys):
+        path = tmp_path / "memo.txt"
+        path.write_text("본문", encoding="utf-8")
+        monkeypatch.setattr("sys.argv", ["opendockit", str(path), *arguments])
+
+        with pytest.raises(SystemExit) as stopped:
+            main()
+
+        assert stopped.value.code == 2
+        assert "Traceback" not in capsys.readouterr().err
+
+    def test_the_character_limit_given_stops_the_conversion(self, tmp_path, monkeypatch, capsys):
+        path = tmp_path / "long.txt"
+        path.write_text("가" * 20, encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("sys.argv", ["opendockit", str(path), "--count", "--max-chars", "10"])
+        main()
+        assert capsys.readouterr().out.strip() == "20 exceeded"
+
+    def test_no_limit_given_converts_past_the_default_limit(self, tmp_path, monkeypatch, capsys):
+        path = tmp_path / "long.txt"
+        path.write_text("가" * 500_001, encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("sys.argv", ["opendockit", str(path), "--count", "--max-chars", "none"])
+        main()
+        assert capsys.readouterr().out.strip() == "500001"
+
+    def test_without_links_the_address_is_left_out(self, tmp_path, monkeypatch, capsys):
+        path = tmp_path / "page.html"
+        path.write_text('<p>See <a href="https://example.com/a">the site</a>.</p>', encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("sys.argv", ["opendockit", str(path), "--no-links"])
+        main()
+        out = capsys.readouterr().out
+        assert "the site" in out
+        assert "example.com" not in out

@@ -2,7 +2,7 @@
 
     from opendockit import OpenAIImageDescriber, aconvert
     result = await aconvert(data, "report.hwp", describer=OpenAIImageDescriber())
-    result.text        # Markdown to feed to the LLM (images are filled in with vision-model descriptions and OCR)
+    result.text        # Markdown to feed to the LLM (images are filled in with vision-model descriptions)
     result.sections    # per page / slide / sheet (for chunking and source attribution)
     result.images      # the extracted images and their descriptions
     result.char_count  # number of characters (picture descriptions included); the basis for upload limits

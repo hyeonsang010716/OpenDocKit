@@ -158,6 +158,7 @@ opendockit report.pdf                 # Markdown은 표준 출력, 경고는 표
 opendockit report.pdf --json          # 섹션, 메타데이터, 경고, 이미지
 opendockit report.pdf --count         # 글자 수만
 opendockit report.pdf -o report.md    # 파일로 바로 저장 (UTF-8, Windows PowerShell에서는 이 방법으로)
+opendockit report.pdf --max-chars none --no-images   # 변환 옵션 (opendockit --help, docs/options.md)
 opendockit scan.pdf --describe        # 비전 모델로 이미지 설명 (OPENAI_API_KEY 사용)
 opendockit scan.pdf --describe --provider gemini   # 또는 anthropic: Gemini (GEMINI_API_KEY), Claude (ANTHROPIC_API_KEY)
 opendockit scan.pdf --transcribe      # 설명 없이 이미지 속 글자만 (--provider도 함께 쓸 수 있음)
