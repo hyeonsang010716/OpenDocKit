@@ -42,6 +42,19 @@ class TestInstalledOnlyWhereCompared:
         assert PSBaseParser._parse_main is _pdf_rewrites._library_parse_main
         assert "_parse_main" not in psparser.PSStackParser.__dict__
 
+    @pytest.mark.parametrize("helper", ["_parse_number", "_parse_float", "_parse_keyword", "_add_token"])
+    def test_tokenizer_whose_helpers_are_replaced_keeps_the_librarys(self, helper, monkeypatch):
+        """The copy does the work of these itself: a hook put on one would stop running."""
+        _with_the_library_functions(monkeypatch)
+        monkeypatch.delattr(PDFContentParser, "_parse_main")
+        monkeypatch.setattr(PDFContentParser, helper, lambda self, *args: None, raising=False)
+        try:
+            installed = _pdf_rewrites.install()
+
+            assert "_parse_main" not in installed and "_parse_main" not in PDFContentParser.__dict__
+        finally:
+            PDFContentParser.__dict__.get("_parse_main") and delattr(PDFContentParser, "_parse_main")
+
     @pytest.mark.parametrize(("file", "left_out"), [("page", {"process_object"}), ("pdfinternals", {"process_object"}),
                                                     ("psparser", {"_parse_main", "execute"}),
                                                     ("pdfinterp", {"_parse_main", "execute"})])

@@ -139,6 +139,11 @@ _library_parse_main = PSBaseParser._parse_main
 _SIMPLE = re.compile(rb"\s*(?:([-+0-9][0-9]*)(\.[0-9]*)?|(\.[0-9]*)|([A-Za-z][^#/%\[\]()<>{}\s]*))")
 _PATTERNS = {"NONSPC": rb"\S", "END_NUMBER": rb"[^0-9]", "END_KEYWORD": rb"[#/%\[\]()<>{}\s]"}
 _ID = b"ID"
+# The library's `_parse_main` hands what it reads to these; the copy does their work itself, so a replacement of one of
+# them (a hook added to count or bound what they see) would no longer run. Where one is not the library's own, the
+# library's `_parse_main` stays.
+_HELPERS = ("_parse_number", "_parse_float", "_parse_keyword", "_add_token")
+_LIBRARY_HELPERS = {name: PSBaseParser.__dict__.get(name) for name in _HELPERS}
 
 
 def _parse_main(self, s, i):
@@ -268,6 +273,7 @@ def install() -> tuple[str, ...]:
         installed.append("process_object")
     if _is_known(psparser, "psparser") and _is_known(pdfinterp, "pdfinterp"):
         if ("_parse_main" not in PDFContentParser.__dict__ and PSBaseParser.__dict__.get("_parse_main") is _library_parse_main
+                and all(getattr(PDFContentParser, name) is _LIBRARY_HELPERS[name] is not None for name in _HELPERS)
                 and all(getattr(psparser, name).pattern == pattern for name, pattern in _PATTERNS.items())):
             PDFContentParser._parse_main = _parse_main
             installed.append("_parse_main")
