@@ -35,6 +35,7 @@ src/opendockit/
     ├── _openpyxl_reading.py # what is replaced in openpyxl while an XLSX is read, so one odd cell, style or part does not reject the workbook
     ├── _xlsx_parts.py # the XLSX parts read without openpyxl: drawings, comments, form controls, pictures in cells, relationships
     ├── _pdf_pdfminer.py # what is replaced in pdfminer: stream and object budgets, font tables, symbol fonts, CMaps
+    ├── _pdf_rewrites.py # three functions of pdfminer and pdfplumber written again for speed, installed only over the library files they were compared with
     ├── _pdf_model.py # the line, table, page and paragraph records, shared thresholds, box and colour helpers
     ├── _pdf_bidi.py # a line of Hebrew or Arabic brought from the order of the page to the order of reading
     ├── _pdf_chars.py # the text of a run of characters: spaces from gaps, letter spacing, superscripts and subscripts

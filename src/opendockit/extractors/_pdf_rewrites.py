@@ -5,7 +5,7 @@ operator of a page: pdfplumber turns each object of the layout into a dict throu
 (7.2 million calls on 205 pages, nearly all of them for a number or a string that needs none), pdfminer's tokenizer
 reads a number or an operator in two calls with a regular expression each, and its interpreter builds the name of the
 method of an operator and looks it up for every operator. The three here give what the library's give, value for value
-and in the same order (40 PDFs: 12.84 s to 10.63 s; see docs/decisions/pdf-limits.md).
+and in the same order (the 320 PDFs of round 1: 128.7 s to 111.6 s; see docs/decisions/pdf-limits.md).
 
 They are copies of the library's logic, which is the risk: a release that changes one of the originals would leave a
 copy that silently differs. So a rewrite is installed only where the file it was written from is one it was compared
