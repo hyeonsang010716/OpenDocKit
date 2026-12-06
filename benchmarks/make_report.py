@@ -57,7 +57,7 @@ def bold_best(values: dict[str, float], text: dict[str, str], *, lowest: bool = 
     return {tool: f"**{text[tool]}**" if values[tool] == best else text[tool] for tool in values}
 
 
-def main() -> None:
+def main() -> None:  # noqa: C901
     summary = json.loads((ROOT / "results" / "summary.json").read_text())
     environment = json.loads((ROOT / "results" / "environment.json").read_text())
     vision = json.loads((ROOT / "results" / "cases" / "opendockit-vision.json").read_text()) if (

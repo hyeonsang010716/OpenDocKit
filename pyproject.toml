@@ -142,11 +142,16 @@ src = ["src", "tests"]
 extend-exclude = ["benchmarks/cases", "benchmarks/results"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "BLE", "C4", "PIE", "RUF100"]
+select = ["E", "F", "W", "I", "B", "UP", "BLE", "C4", "C90", "PIE", "RUF100"]
 ignore = [
     "B007",  # loop variables are read after the loop on purpose
     "B023",  # lambdas passed to re.sub are called before the loop moves on
 ]
+
+[tool.ruff.lint.mccabe]
+# A new function is not let grow past this many paths; the ones that had already are marked `noqa: C901`, to be split
+# when they are next changed (AGENTS.md)
+max-complexity = 25
 
 [tool.ruff.lint.per-file-ignores]
 # Long lines in tests are sample documents; East Asian characters also count double.

@@ -397,7 +397,7 @@ class _AxisOverlaps:
         return found
 
 
-def _without_chart_bars(page: object) -> object:
+def _without_chart_bars(page: object) -> object:  # noqa: C901
     """Page without the bars of a bar chart (for finding tables). `page` itself when there are none.
 
     A bar chart drawn as vector shapes is a row of borderless filled rectangles standing on (or hanging from) one baseline. pdfplumber took the

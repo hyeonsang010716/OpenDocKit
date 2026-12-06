@@ -338,7 +338,7 @@ _MULTIPART_NAME = re.compile(rb"multipart/", re.IGNORECASE)
 _CACHED_HEADER_BYTES = 200
 
 
-def _mime_nesting_exceeds(data: bytes, limit: int, forward_limit: int = 0) -> str | None:
+def _mime_nesting_exceeds(data: bytes, limit: int, forward_limit: int = 0) -> str | None:  # noqa: C901
     """'multipart' if the nesting of multipart parts exceeds `limit` levels, 'forward' if forwarded mails (message/* parts, each
     holding the next) nest deeper than `forward_limit` (default `_MAX_FORWARD_NESTING`), otherwise None.
 
@@ -638,7 +638,7 @@ def _split_at_the_delimiter_in_use(part: Message) -> bool | None:
     return True
 
 
-def _shows_every_line(multipart: Message) -> bool:
+def _shows_every_line(multipart: Message) -> bool:  # noqa: C901
     """Is nothing of this multipart text that a reader of MIME passes over?
     - No line before the first delimiter or behind the closing line of it, of a multipart inside it, or of the multipart of
       a mail forwarded in it.

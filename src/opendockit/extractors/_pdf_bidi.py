@@ -46,7 +46,7 @@ def _kind(unit: str) -> str:
     return found if found in ("L", "R", "AL", "EN", "AN", "ES", "ET", "CS", "NSM") else "ON"
 
 
-def _levels(units: Sequence[str], rtl: bool, by_word: bool = False) -> list[int]:
+def _levels(units: Sequence[str], rtl: bool, by_word: bool = False) -> list[int]:  # noqa: C901
     """The embedding level of each unit of a line: the rules W1 to W7, N1, N2, I1 and I2 of the Unicode Bidirectional
     Algorithm (UAX #9) for one line without explicit embeddings, read over the units as they stand on the page.
 

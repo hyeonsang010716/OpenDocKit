@@ -89,7 +89,7 @@ def _serve_tools_only(server: MCPServer) -> None:
             handlers.pop(method, None)
 
 
-def create_server(roots: list[Path] | None = None, default_max_chars: int = DEFAULT_MAX_CHARS) -> MCPServer:
+def create_server(roots: list[Path] | None = None, default_max_chars: int = DEFAULT_MAX_CHARS) -> MCPServer:  # noqa: C901
     """The server with its two tools. `roots`, when given, are the only folders files may be read from; each must be an
     existing folder (`ValueError` otherwise)."""
     if MCPServer is None:

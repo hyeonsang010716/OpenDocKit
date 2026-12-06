@@ -164,7 +164,7 @@ def _children(container: etree._Element, *tags: str) -> Iterator[etree._Element]
             yield from _children(child, *tags)
 
 
-def _paragraph_text(paragraph: etree._Element, notes: "_NoteLabels | None",
+def _paragraph_text(paragraph: etree._Element, notes: "_NoteLabels | None",  # noqa: C901
                     image_marker: Callable[[etree._Element], str] | None = None,
                     on_object: Callable[[etree._Element], bool] | None = None, body_size: int | None = None,
                     inline: "_Inline | None" = None) -> str:
@@ -286,7 +286,7 @@ def _paragraph_text(paragraph: etree._Element, notes: "_NoteLabels | None",
             if ended.link:
                 parts.append(link_close(ended.link))
 
-    def walk(element: etree._Element) -> None:
+    def walk(element: etree._Element) -> None:  # noqa: C901
         for child in element:
             tag = child.tag
             if tag in (_w("txbxContent"), f"{{{_MC}}}Fallback", _w("pPr"), _w("rPr"), _w("moveFrom"), _w("del")):

@@ -365,7 +365,7 @@ def _extract_pdf(data: bytes, options: ConvertOptions, budget: _InflateBudget) -
         _KEEP_LINKS.reset(links)
 
 
-def _extract_pdf_pages(data: bytes, options: ConvertOptions, budget: _InflateBudget) -> Extraction:
+def _extract_pdf_pages(data: bytes, options: ConvertOptions, budget: _InflateBudget) -> Extraction:  # noqa: C901
     extraction = Extraction()
     outline: dict[int, list[tuple[int, str, float | None, int]]] = {}
     simple_form_values = _SimpleFormValues(_FORM_POSITIONS.get())

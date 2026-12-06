@@ -124,7 +124,7 @@ _Asked = tuple[str, frozenset[str], str]
 _Rule = tuple[_Asked, bool]
 
 
-def hide_by_style_rules(soup: BeautifulSoup) -> None:
+def hide_by_style_rules(soup: BeautifulSoup) -> None:  # noqa: C901
     """Give each element a rule of a `<style>` element hides (module docstring) the inline `display:none` of that rule.
 
     Not hidden: html, body and head; an element whose inline style sets `display` itself (it wins over a rule); an
@@ -546,7 +546,7 @@ def _split(text: str, mark: str) -> list[str]:
     return pieces
 
 
-def _rules(css: str, rules_left: int) -> tuple[list[tuple[int, str, str, bool, str]] | None, int]:
+def _rules(css: str, rules_left: int) -> tuple[list[tuple[int, str, str, bool, str]] | None, int]:  # noqa: C901
     """((its place among the rules of the sheet, the selectors, the declarations, whether the rule is sure to hold as
     written, the selectors of the rule it is nested in) for each rule of a style sheet that may set `display`, in the
     order they open; how many rules the sheet holds). One pass over the sheet, its comments taken out and its strings emptied first.

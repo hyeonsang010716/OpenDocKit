@@ -104,7 +104,7 @@ def _script_base(element: etree._Element, kind: str) -> str:
     return f"{{{text}}}" if clashes else text
 
 
-def omml_to_latex(element: etree._Element) -> str:
+def omml_to_latex(element: etree._Element) -> str:  # noqa: C901
     """Carry an Office equation (OMML; Word and PowerPoint use the same XML) over as a one-line LaTeX-style string.
 
     The aim is not a complete LaTeX conversion but to let an LLM read the structure (fractions, scripts, radicals, delimiters, sums).

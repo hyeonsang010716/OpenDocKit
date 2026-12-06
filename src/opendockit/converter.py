@@ -485,7 +485,7 @@ def render(result: ConversionResult) -> ConversionResult:
                    reached_sections=reached)
 
 
-def _prepare_images(raw_images: list[RawImage], sections: list[Section], options: ConvertOptions,
+def _prepare_images(raw_images: list[RawImage], sections: list[Section], options: ConvertOptions,  # noqa: C901
                     warnings: list[str], marker: str) -> tuple[list[DocumentImage], dict[int, str]]:
     """Decode and downscale, filter out small images, repeated images (logos) and duplicates, and build the list of images to
     describe and the placeholder texts.
