@@ -365,7 +365,9 @@ def _extract_pdf(data: bytes, options: ConvertOptions, budget: _InflateBudget) -
         _KEEP_LINKS.reset(links)
 
 
-def _extract_pdf_pages(data: bytes, options: ConvertOptions, budget: _InflateBudget) -> Extraction:  # noqa: C901
+def _extract_pdf_pages(data: bytes, options: ConvertOptions, budget: _InflateBudget) -> Extraction:
+    """The pages read one by one (`_PageReader`), the warnings of the reading, the structure looked for over all the pages
+    (`_find_structure`), and each page written (`_write_pages`)."""
     extraction = Extraction()
     outline: dict[int, list[tuple[int, str, float | None, int]]] = {}
     simple_form_values = _SimpleFormValues(_FORM_POSITIONS.get())
@@ -391,223 +393,16 @@ def _extract_pdf_pages(data: bytes, options: ConvertOptions, budget: _InflateBud
                 extraction.warnings.append(
                     f"{unreached} page(s) of the PDF could not be reached through its page list and were not read.")
             limit = total if options.max_pages is None else min(total, options.max_pages)
-            pages = []
-            placement_fit: tuple[float, float] | None = None
-            fallback: pdfium.PdfDocument | None = None
-            ungrouped: object | None = None  # pdfplumber document with text-box grouping off (for pages with very many text pieces)
-            dense = set()
-            crammed: set[int] = set()  # pages found with too much text-box grouping while being read (`_PAGE_GROUPING_COST`)
-            grids: set[int] = set()  # ruled grid pages (read without text-box grouping, but not reported since cell text goes into the table)
-            attachments: dict[object, str] = {}  # attachment file specification (object number or held object) → name
-            started = time.perf_counter()
-            over_budget = 0
-            failed = []
-            crowded: list[int] = []  # pages not handed to pdfminer because they have too many drawn objects
-            refused: list[int] = []  # pages nobody opened: too many drawn objects or bytes of content, forms nested too deeply
-            tally = _EdgeTally(limit, options.remove_repeated_page_lines)
-            numbering: _PdfiumPages | None = None  # pdfium's number of each page (`_PdfiumPages`), made when pdfium is opened
-
-            def past(page: object) -> bool:
-                return _past_bounds(page, budget)
-
+            reader = _PageReader(pdf, data, options, budget, extraction, simple_form_values, limit)
             try:
                 for page in pdf.pages[:limit]:
-                    index: int | None = None  # pdfium's number of the page; None: pdfium must not open it
-                    wordy = False  # a font of the page gives a code a long text (`_gives_a_code_long_text`)
-                    try:
-                        _charge_page(page, budget)
-                        _annotated_attachments(page.page_obj, attachments)
-                        objects, content, tokens, segments = _page_drawing(page, _MAX_DRAWN_OBJECTS, budget.painted, budget.forms)
-                        # pdfium does not open a page one of whose fonts gives a code a long text: its text page holds that
-                        # text for every glyph. pdfminer reads the page alone, within its bounds (`_MAX_READ_TEXT`)
-                        wordy = _gives_a_code_long_text(page, budget)
-                        if objects <= _MAX_DRAWN_OBJECTS and content <= _MAX_OPENED_CONTENT_BYTES and not wordy:
-                            fallback = fallback or _open_pdfium(data)
-                            numbering = numbering or _PdfiumPages(pdf.doc.catalog.get("Pages"), fallback, past)
-                            index = numbering.index(page.page_obj.pageid, page.page_number - 1)
-                        if objects > _MAX_DRAWN_OBJECTS or content > _MAX_OPENED_CONTENT_BYTES:
-                            # Both pdfium and pdfminer use memory per draw merely by opening the page — hand it to neither
-                            refused.append(page.page_number)
-                            pages.append(_Page(number=page.page_number, width=float(page.width), height=float(page.height),
-                                               lines=[], tables=[], has_images=False,
-                                               view=(0.0, 0.0, float(page.width), float(page.height)), simple=True,
-                                               pdfium_index=-1))
-                            continue
-                        late = options.pdf_time_budget is not None and time.perf_counter() - started > options.pdf_time_budget
-                        heavy = tokens > _MAX_READ_CONTENT_TOKENS or segments > _MAX_READ_PATH_SEGMENTS
-                        if wordy and (late or heavy or objects > _MAX_PAGE_OBJECTS):
-                            # A page for pdfium's simple extraction that pdfium is not let open: nobody reads it. The drawn
-                            # objects are those of the estimate here: the count of the survey is pdfium's
-                            refused.append(page.page_number)
-                            pages.append(_Page(number=page.page_number, width=float(page.width), height=float(page.height),
-                                               lines=[], tables=[], has_images=False,
-                                               view=(0.0, 0.0, float(page.width), float(page.height)), simple=True,
-                                               pdfium_index=-1))
-                            continue
-                        pieces, line_pieces, paths, crowded_page = ((0, 0, 0, None) if late or heavy or index is None
-                                                                    else _survey_page(fallback, index))
-                        if heavy and not late:
-                            crowded.append(page.page_number)
-                            try:
-                                pages.append(_numbered(_pdfium_page_at(fallback, index), page.page_number))
-                            except pdfium.PdfiumError:  # a page pdfium cannot open is an empty page (see below)
-                                pages.append(_Page(number=page.page_number, width=float(page.width), height=float(page.height),
-                                                   lines=[], tables=[], has_images=False,
-                                                   view=(0.0, 0.0, float(page.width), float(page.height)), simple=True))
-                            pages[-1].form_values = simple_form_values(page)  # (see `late` below)
-                        elif late:
-                            over_budget += 1
-                            extraction.time_limited = True
-                            try:
-                                pages.append(_numbered(_pdfium_page_at(fallback, index), page.page_number))
-                            except pdfium.PdfiumError:
-                                # A page pdfium cannot open (pdfminer follows `/Kids`, pdfium trusts `/Count`) is an empty page,
-                                # not a corrupted document — the pages already read are kept
-                                # (Pinned by: test_audit_pdf_head.py::TestPageOnlyPdfminerFinds).
-                                pages.append(_Page(number=page.page_number, width=float(page.width), height=float(page.height),
-                                                   lines=[], tables=[], has_images=False,
-                                                   view=(0.0, 0.0, float(page.width), float(page.height)), simple=True))
-                            # pdfium's characters do not hold the values of a fillable form either: they are read from the
-                            # page's annotations, as on every path that reads a page with simple extraction. Only the 0-character
-                            # path kept them, so past the time budget, on a crowded page and on a page pdfminer failed, the
-                            # entered values were dropped without a warning — and the XFA warning below took an AcroForm with
-                            # values for one without. Reading the annotations does not lay out the page (the cost the budget
-                            # avoids), and how many are walked is bounded (`_MAX_SIMPLE_FORM_ANNOTATIONS`); without lines a
-                            # FreeText annotation has no label (Pinned by: test_pdf_form_fields.py::TestFormValuesOnSimpleExtraction).
-                            pages[-1].form_values = simple_form_values(page)
-                        elif crowded_page is not None:
-                            crowded.append(page.page_number)
-                            pages.append(_numbered(crowded_page, page.page_number))
-                            pages[-1].form_values = simple_form_values(page)  # (see `late` above)
-                        else:
-                            if line_pieces > _MAX_GROUPED_TEXT_PIECES:
-                                dense.add(page.page_number)
-                            elif _is_ruled_grid(pieces, paths):
-                                grids.add(page.page_number)
-                            if page.page_number in dense | grids:
-                                ungrouped = ungrouped or pdfplumber.open(BytesIO(data), laparams=_UNGROUPED_LAPARAMS)
-                            ungrouped_before = budget.ungrouped_layouts
-                            budget.new_page()
-                            token = _PAGE_GLYPHS.set(_pdfium_glyphs(fallback, index))
-                            try:
-                                read = _read_page_from(ungrouped if page.page_number in dense | grids else pdf, page, placement_fit)
-                            finally:
-                                _PAGE_GLYPHS.reset(token)
-
-                            if budget.ungrouped_layouts > ungrouped_before:
-                                # Too much text-box grouping (`_PAGE_GROUPING_COST`). The page was read from `pdf` with the bound
-                                # in force, so it is read again from there (`crammed` is not in `dense`, which picks `ungrouped`)
-                                crammed.add(page.page_number)
-                            placement_fit = placement_fit or read.placement_fit
-                            undecoded = budget.undecoded_fonts and not read.unmeasured and bool(
-                                read.lines or read.tables or read.sideways)
-                            if (not read.lines and not read.tables and not read.sideways) or read.unmeasured or undecoded:
-                                # On some pages pdfminer silently fails to interpret a font and sees 0 characters. If pdfium
-                                # finds characters, its result is used. On a scanned page pdfium has no characters either, so
-                                # it stays an image page. A page without lines because all its characters are hidden text
-                                # (outside the trim line etc.) is swapped only when pdfium reads clearly more than that
-                                # (`_HIDDEN_TEXT_RATIO`) — otherwise only the hidden text would come back (Pinned by:
-                                # test_pdf.py::TestDrawingArtifacts::
-                                # test_page_whose_text_lies_entirely_outside_the_crop_box_stays_empty). A page whose characters
-                                # pile up on one spot because their widths are unknown (`_UNMEASURED_RATIO`) is also read by
-                                # pdfium with the font's own widths. In a document where an undecoded font was met, a page
-                                # with remaining text is swapped too if pdfium reads clearly more (`_UNDECODED_TEXT_RATIO`,
-                                # Pinned by: test_pdf_round48.py::TestEmbeddedEncodingCMap).
-                                fallback = fallback or _open_pdfium(data)
-                                try:
-                                    simple = _numbered(_pdfium_page_at(fallback, index), page.page_number)
-                                except pdfium.PdfiumError:
-                                    simple = read  # pdfium cannot open the page: the pdfminer result stays (see above)
-                                floor = ((_read_chars(read) + read.clipped_chars) * _UNDECODED_TEXT_RATIO + _UNDECODED_MIN_CHARS
-                                         if undecoded
-                                         else read.hidden_chars * _HIDDEN_TEXT_RATIO)
-                                if simple is not read and simple.lines and _solid_chars(simple) > floor:
-                                    simple.has_images, simple.figures, simple.view = read.has_images, read.figures, read.view
-                                    simple.form_values = read.form_values
-                                    read = simple
-                                    failed.append(page.page_number)
-                            pages.append(read)
-                    except PdfminerException as exc:
-                        # A page pdfminer cannot read (some AES encryption, broken font streams) is read with pdfium's simple
-                        # extraction instead. Running out of memory is not such a page: pdfplumber wraps every exception
-                        # (`raise PdfminerException(e)`, the error in `args` and as the context), and a MemoryError wrapped
-                        # that way was taken for a failed structure analysis — the conversion went on in a process with no
-                        # memory left and reported a page 'read with simple extraction'. It goes up as it is and `convert`
-                        # reports too large or too complex
-                        # (Pinned by: test_converter.py::TestRunningOutOfMemory::test_memory_error_wrapped_by_the_pdf_page_reader).
-                        link: object = exc
-                        for _ in range(8):   # pdfplumber wraps once; a few more for a wrapper inside pdfminer
-                            if isinstance(link, MemoryError):
-                                raise MemoryError from exc
-                            if not isinstance(link, BaseException):
-                                break
-                            link = link.__context__ or link.__cause__ or (link.args[0] if link.args else None)
-                        _check_budget(budget)
-                        if wordy:
-                            # pdfminer gave the page up and pdfium is not let open it: nobody reads it
-                            index = None
-                            refused.append(page.page_number)
-                        else:
-                            fallback = fallback or _open_pdfium(data)
-                            numbering = numbering or _PdfiumPages(pdf.doc.catalog.get("Pages"), fallback, past)
-                            index = numbering.index(page.page_obj.pageid, page.page_number - 1)
-                        try:
-                            pages.append(_numbered(_pdfium_page_at(fallback, index), page.page_number))
-                        except pdfium.PdfiumError:  # neither library reads the page: an empty page (see above)
-                            pages.append(_Page(number=page.page_number, width=float(page.width), height=float(page.height),
-                                               lines=[], tables=[], has_images=False,
-                                               view=(0.0, 0.0, float(page.width), float(page.height)), simple=True))
-                        pages[-1].form_values = simple_form_values(page)  # (see `late` above)
-                        if not wordy:
-                            failed.append(page.page_number)
-                    finally:
-                        page.close()
-                    pages[-1].pdfium_index = -1 if index is None else index  # the page the renderer draws
-                    _check_budget(budget)  # an exceeded limit swallowed by broad exception handling (font repair, form reading)
-                    # Page analysis is the slowest part of this extractor. Once the character limit is exceeded, the remaining
-                    # pages are not read.
-                    if extraction.count(_countable_chars(pages[-1], tally), options):
+                    if reader.read(page):
                         break
-
-                # A page with few characters, such as a cover or table of contents, cannot determine the character width on its
-                # own. If a later page determined it, only those pages are read again — while the time budget lasts: past it a
-                # page keeps its first reading (its words placed without spaces stay joined). Re-reading ignored the budget, so
-                # every pending page was analysed a second time after the budget had sent the remaining pages to plain
-                # extraction (Pinned by: test_audit_pdf_text.py::TestPendingPagesAfterTheTimeBudget).
-                for index, read in enumerate(pages):
-                    if placement_fit is None or not read.placement_pending or extraction.exceeded:
-                        continue
-                    if options.pdf_time_budget is not None and time.perf_counter() - started > options.pdf_time_budget:
-                        extraction.time_limited = True
-                        break
-                    # A page found crowded with text boxes only while being read (`crammed`) was read from `pdf` and is read
-                    # from it again, with the grouping cost of the page reset — the same layouts are left ungrouped. Taking it
-                    # for `dense` sent it to `ungrouped`, which had not been opened, and the whole document failed (Pinned by:
-                    # test_audit_pdf_text.py::TestTooManyTextBoxes::test_a_crowded_page_read_again_keeps_its_first_reading;
-                    # the reset: ::test_a_page_read_again_is_not_charged_for_the_forms_of_the_page_read_before_it)
-                    page = (ungrouped if read.number in dense | grids else pdf).pages[read.number - 1]
-                    ungrouped_before = budget.ungrouped_layouts
-                    budget.new_page()
-                    try:
-                        token = _PAGE_GLYPHS.set(_pdfium_glyphs(fallback, read.pdfium_index))
-                        try:
-                            pages[index] = _read_page(page, placement_fit)
-                        finally:
-                            _PAGE_GLYPHS.reset(token)
-                        pages[index].pdfium_index = read.pdfium_index
-                    except PdfminerException:
-                        pass
-                    finally:
-                        page.close()
-                    if budget.ungrouped_layouts > ungrouped_before:
-                        crammed.add(read.number)  # the warning also when only the second reading met the bound
+                reader.read_pending_pages_again()
             finally:
-                if fallback is not None:
-                    with _PDFIUM_LOCK:
-                        fallback.close()
-                if ungrouped is not None:
-                    ungrouped.close()
-            dense |= crammed  # the same warning for both
+                reader.close()
+            pages, failed, crowded, refused = reader.pages, reader.failed, reader.crowded, reader.refused
+            dense = reader.dense | reader.crammed  # the same warning for both
             extraction.metadata.update(_metadata(pdf.metadata, pdf.doc.info))
             # In an XFA form the content is in XML and the page holds only a 'Please wait...' notice, so the notice alone came out
             # as a 'success'. Reported only when not a single entered value was read from the pages — an XFA form that has both
@@ -616,35 +411,300 @@ def _extract_pdf_pages(data: bytes, options: ConvertOptions, budget: _InflateBud
             if _has_xfa(pdf) and not any(page.form_values for page in pages):
                 extraction.warnings.append("This is an XFA form document, so the content of the form may not have been read. "
                                            "Upload a file printed to PDF (saved under another name) instead.")
-            _named_attachments(pdf.doc.catalog, attachments)
-            if attachments:
+            _named_attachments(pdf.doc.catalog, reader.attachments)
+            if reader.attachments:
                 # The name of an attached file is written by whoever made the PDF: on one line and cut (`name_in_warning`)
-                names = list(dict.fromkeys(flat for name in attachments.values() if (flat := name_in_warning(name))))
+                names = list(dict.fromkeys(flat for name in reader.attachments.values() if (flat := name_in_warning(name))))
                 shown = ", ".join(names[:_ATTACHMENT_NAMES_SHOWN]) + (f" and {len(names) - _ATTACHMENT_NAMES_SHOWN} more"
                                                                      if len(names) > _ATTACHMENT_NAMES_SHOWN else "")
                 extraction.warnings.append(f"{len(names)} PDF attachment(s) ({shown}) were not read. Convert attachments separately.")
-            if over_budget:
+            if reader.over_budget:
                 extraction.warnings.append(f"PDF structure analysis exceeded the time budget ({options.pdf_time_budget:g} s), so the "
-                                           f"remaining {over_budget} page(s) were read with simple extraction (no tables or headings).")
+                                           f"remaining {reader.over_budget} page(s) were read with simple extraction (no tables or "
+                                           "headings).")
     extraction.metadata["page_count"] = str(total)
+    _add_reading_warnings(extraction, budget, pages, _PagesReadApart(dense, refused, crowded, failed), simple_form_values)
+    if limit < total:
+        extraction.warnings.append(f"Of the PDF's {total} page(s), only the first {limit} were converted.")
+    untrusted, body_size = _find_structure(pages, outline, options, extraction)
+    _write_pages(data, pages, options, extraction, untrusted, body_size)
+    return extraction
+
+
+def _empty_page(page: object, **given: object) -> _Page:
+    """A page nobody read, of the size of pdfminer's `page`."""
+    return _Page(number=page.page_number, width=float(page.width), height=float(page.height), lines=[], tables=[],
+                 has_images=False, view=(0.0, 0.0, float(page.width), float(page.height)), simple=True, **given)
+
+
+class _PageReader:
+    """Reads the pages of a PDF one by one, each the way its size and the time left allow: pdfminer's layout analysis, or
+    pdfium's simple extraction for a page past the time budget, a crowded page or one pdfminer fails on, or nobody for a
+    page too heavy to open (`refused`). The pages read come in `pages`, in their order; the sets and lists name the pages
+    read apart, for the warnings (`_add_reading_warnings`)."""
+
+    def __init__(self, pdf: object, data: bytes, options: ConvertOptions, budget: _InflateBudget, extraction: Extraction,
+                 simple_form_values: _SimpleFormValues, limit: int) -> None:
+        self.pdf, self.data, self.options, self.budget, self.extraction = pdf, data, options, budget, extraction
+        self.simple_form_values = simple_form_values
+        self.pages: list[_Page] = []
+        self.placement_fit: tuple[float, float] | None = None
+        self.fallback: pdfium.PdfDocument | None = None
+        self.ungrouped: object | None = None  # pdfplumber document with text-box grouping off (for pages with very many text pieces)
+        self.dense: set[int] = set()
+        self.crammed: set[int] = set()  # pages found with too much text-box grouping while being read (`_PAGE_GROUPING_COST`)
+        self.grids: set[int] = set()  # ruled grid pages (read without text-box grouping, but not reported since cell text goes into the table)
+        self.attachments: dict[object, str] = {}  # attachment file specification (object number or held object) → name
+        self.started = time.perf_counter()
+        self.over_budget = 0
+        self.failed: list[int] = []
+        self.crowded: list[int] = []  # pages not handed to pdfminer because they have too many drawn objects
+        self.refused: list[int] = []  # pages nobody opened: too many drawn objects or bytes of content, forms nested too deeply
+        self.tally = _EdgeTally(limit, options.remove_repeated_page_lines)
+        self.numbering: _PdfiumPages | None = None  # pdfium's number of each page (`_PdfiumPages`), made when pdfium is opened
+
+    def _past(self, page: object) -> bool:
+        return _past_bounds(page, self.budget)
+
+    def _pdfium_index(self, page: object) -> int | None:
+        """pdfium's number of the page, pdfium opened first if it is not yet; None: pdfium must not open it."""
+        self.fallback = self.fallback or _open_pdfium(self.data)
+        self.numbering = self.numbering or _PdfiumPages(self.pdf.doc.catalog.get("Pages"), self.fallback, self._past)
+        return self.numbering.index(page.page_obj.pageid, page.page_number - 1)
+
+    def _late(self) -> bool:
+        return self.options.pdf_time_budget is not None and time.perf_counter() - self.started > self.options.pdf_time_budget
+
+    def read(self, page: object) -> bool:
+        """Reads `page` into `pages`. True once the character limit is exceeded: the remaining pages are not read."""
+        index: int | None = None  # pdfium's number of the page; None: pdfium must not open it
+        wordy = False  # a font of the page gives a code a long text (`_gives_a_code_long_text`)
+        try:
+            _charge_page(page, self.budget)
+            _annotated_attachments(page.page_obj, self.attachments)
+            objects, content, tokens, segments = _page_drawing(page, _MAX_DRAWN_OBJECTS, self.budget.painted, self.budget.forms)
+            # pdfium does not open a page one of whose fonts gives a code a long text: its text page holds that
+            # text for every glyph. pdfminer reads the page alone, within its bounds (`_MAX_READ_TEXT`)
+            wordy = _gives_a_code_long_text(page, self.budget)
+            if objects <= _MAX_DRAWN_OBJECTS and content <= _MAX_OPENED_CONTENT_BYTES and not wordy:
+                index = self._pdfium_index(page)
+            if objects > _MAX_DRAWN_OBJECTS or content > _MAX_OPENED_CONTENT_BYTES:
+                # Both pdfium and pdfminer use memory per draw merely by opening the page — hand it to neither
+                self.refused.append(page.page_number)
+                self.pages.append(_empty_page(page, pdfium_index=-1))
+                return False
+            late = self._late()
+            heavy = tokens > _MAX_READ_CONTENT_TOKENS or segments > _MAX_READ_PATH_SEGMENTS
+            if wordy and (late or heavy or objects > _MAX_PAGE_OBJECTS):
+                # A page for pdfium's simple extraction that pdfium is not let open: nobody reads it. The drawn
+                # objects are those of the estimate here: the count of the survey is pdfium's
+                self.refused.append(page.page_number)
+                self.pages.append(_empty_page(page, pdfium_index=-1))
+                return False
+            self._read_opened(page, index, late, heavy)
+        except PdfminerException as exc:
+            index = self._read_after_pdfminer_failed(page, exc, wordy)
+        finally:
+            page.close()
+        self.pages[-1].pdfium_index = -1 if index is None else index  # the page the renderer draws
+        _check_budget(self.budget)  # an exceeded limit swallowed by broad exception handling (font repair, form reading)
+        # Page analysis is the slowest part of this extractor. Once the character limit is exceeded, the remaining
+        # pages are not read.
+        return self.extraction.count(_countable_chars(self.pages[-1], self.tally), self.options)
+
+    def _read_opened(self, page: object, index: int | None, late: bool, heavy: bool) -> None:
+        """A page opened: read with simple extraction past the time budget or when crowded, otherwise analysed."""
+        pieces, line_pieces, paths, crowded_page = ((0, 0, 0, None) if late or heavy or index is None
+                                                    else _survey_page(self.fallback, index))
+        if heavy and not late:
+            self.crowded.append(page.page_number)
+            try:
+                self.pages.append(_numbered(_pdfium_page_at(self.fallback, index), page.page_number))
+            except pdfium.PdfiumError:  # a page pdfium cannot open is an empty page (see below)
+                self.pages.append(_empty_page(page))
+            self.pages[-1].form_values = self.simple_form_values(page)  # (see `late` below)
+        elif late:
+            self.over_budget += 1
+            self.extraction.time_limited = True
+            try:
+                self.pages.append(_numbered(_pdfium_page_at(self.fallback, index), page.page_number))
+            except pdfium.PdfiumError:
+                # A page pdfium cannot open (pdfminer follows `/Kids`, pdfium trusts `/Count`) is an empty page,
+                # not a corrupted document — the pages already read are kept
+                # (Pinned by: test_audit_pdf_head.py::TestPageOnlyPdfminerFinds).
+                self.pages.append(_empty_page(page))
+            # pdfium's characters do not hold the values of a fillable form either: they are read from the
+            # page's annotations, as on every path that reads a page with simple extraction. Only the 0-character
+            # path kept them, so past the time budget, on a crowded page and on a page pdfminer failed, the
+            # entered values were dropped without a warning — and the XFA warning below took an AcroForm with
+            # values for one without. Reading the annotations does not lay out the page (the cost the budget
+            # avoids), and how many are walked is bounded (`_MAX_SIMPLE_FORM_ANNOTATIONS`); without lines a
+            # FreeText annotation has no label (Pinned by: test_pdf_form_fields.py::TestFormValuesOnSimpleExtraction).
+            self.pages[-1].form_values = self.simple_form_values(page)
+        elif crowded_page is not None:
+            self.crowded.append(page.page_number)
+            self.pages.append(_numbered(crowded_page, page.page_number))
+            self.pages[-1].form_values = self.simple_form_values(page)  # (see `late` above)
+        else:
+            self._analyse(page, index, pieces, line_pieces, paths)
+
+    def _analyse(self, page: object, index: int | None, pieces: int, line_pieces: int, paths: int) -> None:
+        """A page read with pdfminer's layout analysis, or with pdfium's characters when pdfminer sees too few."""
+        if line_pieces > _MAX_GROUPED_TEXT_PIECES:
+            self.dense.add(page.page_number)
+        elif _is_ruled_grid(pieces, paths):
+            self.grids.add(page.page_number)
+        if page.page_number in self.dense | self.grids:
+            self.ungrouped = self.ungrouped or pdfplumber.open(BytesIO(self.data), laparams=_UNGROUPED_LAPARAMS)
+        ungrouped_before = self.budget.ungrouped_layouts
+        self.budget.new_page()
+        token = _PAGE_GLYPHS.set(_pdfium_glyphs(self.fallback, index))
+        try:
+            read = _read_page_from(self.ungrouped if page.page_number in self.dense | self.grids else self.pdf, page,
+                                   self.placement_fit)
+        finally:
+            _PAGE_GLYPHS.reset(token)
+
+        if self.budget.ungrouped_layouts > ungrouped_before:
+            # Too much text-box grouping (`_PAGE_GROUPING_COST`). The page was read from `pdf` with the bound
+            # in force, so it is read again from there (`crammed` is not in `dense`, which picks `ungrouped`)
+            self.crammed.add(page.page_number)
+        self.placement_fit = self.placement_fit or read.placement_fit
+        undecoded = self.budget.undecoded_fonts and not read.unmeasured and bool(read.lines or read.tables or read.sideways)
+        if (not read.lines and not read.tables and not read.sideways) or read.unmeasured or undecoded:
+            # On some pages pdfminer silently fails to interpret a font and sees 0 characters. If pdfium
+            # finds characters, its result is used. On a scanned page pdfium has no characters either, so
+            # it stays an image page. A page without lines because all its characters are hidden text
+            # (outside the trim line etc.) is swapped only when pdfium reads clearly more than that
+            # (`_HIDDEN_TEXT_RATIO`) — otherwise only the hidden text would come back (Pinned by:
+            # test_pdf.py::TestDrawingArtifacts::
+            # test_page_whose_text_lies_entirely_outside_the_crop_box_stays_empty). A page whose characters
+            # pile up on one spot because their widths are unknown (`_UNMEASURED_RATIO`) is also read by
+            # pdfium with the font's own widths. In a document where an undecoded font was met, a page
+            # with remaining text is swapped too if pdfium reads clearly more (`_UNDECODED_TEXT_RATIO`,
+            # Pinned by: test_pdf_round48.py::TestEmbeddedEncodingCMap).
+            self.fallback = self.fallback or _open_pdfium(self.data)
+            try:
+                simple = _numbered(_pdfium_page_at(self.fallback, index), page.page_number)
+            except pdfium.PdfiumError:
+                simple = read  # pdfium cannot open the page: the pdfminer result stays (see above)
+            floor = ((_read_chars(read) + read.clipped_chars) * _UNDECODED_TEXT_RATIO + _UNDECODED_MIN_CHARS
+                     if undecoded
+                     else read.hidden_chars * _HIDDEN_TEXT_RATIO)
+            if simple is not read and simple.lines and _solid_chars(simple) > floor:
+                simple.has_images, simple.figures, simple.view = read.has_images, read.figures, read.view
+                simple.form_values = read.form_values
+                read = simple
+                self.failed.append(page.page_number)
+        self.pages.append(read)
+
+    def _read_after_pdfminer_failed(self, page: object, exc: PdfminerException, wordy: bool) -> int | None:
+        """A page pdfminer cannot read, read with pdfium's simple extraction; pdfium's number of the page it read."""
+        # A page pdfminer cannot read (some AES encryption, broken font streams) is read with pdfium's simple
+        # extraction instead. Running out of memory is not such a page: pdfplumber wraps every exception
+        # (`raise PdfminerException(e)`, the error in `args` and as the context), and a MemoryError wrapped
+        # that way was taken for a failed structure analysis — the conversion went on in a process with no
+        # memory left and reported a page 'read with simple extraction'. It goes up as it is and `convert`
+        # reports too large or too complex
+        # (Pinned by: test_converter.py::TestRunningOutOfMemory::test_memory_error_wrapped_by_the_pdf_page_reader).
+        link: object = exc
+        for _ in range(8):   # pdfplumber wraps once; a few more for a wrapper inside pdfminer
+            if isinstance(link, MemoryError):
+                raise MemoryError from exc
+            if not isinstance(link, BaseException):
+                break
+            link = link.__context__ or link.__cause__ or (link.args[0] if link.args else None)
+        _check_budget(self.budget)
+        if wordy:
+            # pdfminer gave the page up and pdfium is not let open it: nobody reads it
+            index = None
+            self.refused.append(page.page_number)
+        else:
+            index = self._pdfium_index(page)
+        try:
+            self.pages.append(_numbered(_pdfium_page_at(self.fallback, index), page.page_number))
+        except pdfium.PdfiumError:  # neither library reads the page: an empty page (see above)
+            self.pages.append(_empty_page(page))
+        self.pages[-1].form_values = self.simple_form_values(page)  # (see `late` above)
+        if not wordy:
+            self.failed.append(page.page_number)
+        return index
+
+    def read_pending_pages_again(self) -> None:
+        """Reads again the pages whose character width a later page determined."""
+        # A page with few characters, such as a cover or table of contents, cannot determine the character width on its
+        # own. If a later page determined it, only those pages are read again — while the time budget lasts: past it a
+        # page keeps its first reading (its words placed without spaces stay joined). Re-reading ignored the budget, so
+        # every pending page was analysed a second time after the budget had sent the remaining pages to plain
+        # extraction (Pinned by: test_audit_pdf_text.py::TestPendingPagesAfterTheTimeBudget).
+        for index, read in enumerate(self.pages):
+            if self.placement_fit is None or not read.placement_pending or self.extraction.exceeded:
+                continue
+            if self._late():
+                self.extraction.time_limited = True
+                break
+            # A page found crowded with text boxes only while being read (`crammed`) was read from `pdf` and is read
+            # from it again, with the grouping cost of the page reset — the same layouts are left ungrouped. Taking it
+            # for `dense` sent it to `ungrouped`, which had not been opened, and the whole document failed (Pinned by:
+            # test_audit_pdf_text.py::TestTooManyTextBoxes::test_a_crowded_page_read_again_keeps_its_first_reading;
+            # the reset: ::test_a_page_read_again_is_not_charged_for_the_forms_of_the_page_read_before_it)
+            page = (self.ungrouped if read.number in self.dense | self.grids else self.pdf).pages[read.number - 1]
+            ungrouped_before = self.budget.ungrouped_layouts
+            self.budget.new_page()
+            try:
+                token = _PAGE_GLYPHS.set(_pdfium_glyphs(self.fallback, read.pdfium_index))
+                try:
+                    self.pages[index] = _read_page(page, self.placement_fit)
+                finally:
+                    _PAGE_GLYPHS.reset(token)
+                self.pages[index].pdfium_index = read.pdfium_index
+            except PdfminerException:
+                pass
+            finally:
+                page.close()
+            if self.budget.ungrouped_layouts > ungrouped_before:
+                self.crammed.add(read.number)  # the warning also when only the second reading met the bound
+
+    def close(self) -> None:
+        if self.fallback is not None:
+            with _PDFIUM_LOCK:
+                self.fallback.close()
+        if self.ungrouped is not None:
+            self.ungrouped.close()
+
+
+@dataclass(slots=True)
+class _PagesReadApart:
+    """The numbers of the pages read otherwise than the rest (`_PageReader`), for the warnings that name them."""
+
+    dense: set[int]
+    refused: list[int]
+    crowded: list[int]
+    failed: list[int]
+
+
+def _add_reading_warnings(extraction: Extraction, budget: _InflateBudget, pages: list[_Page], apart: _PagesReadApart,
+                          simple_form_values: _SimpleFormValues) -> None:
+    """The warnings of how the pages were read: which were read with less analysis or not at all, and what of them is
+    missing."""
     if budget.font_ranges_cut:
         extraction.warnings.append(_FONT_RANGES_CUT)
 
-    if dense:
-        extraction.warnings.append(f"{len(dense)} PDF page(s) ({_page_list(sorted(dense))}) have too many text pieces and were read "
-                                   "without text-box reading-order analysis (the order may be off).")
+    if apart.dense:
+        extraction.warnings.append(f"{len(apart.dense)} PDF page(s) ({_page_list(sorted(apart.dense))}) have too many text "
+                                   "pieces and were read without text-box reading-order analysis (the order may be off).")
     if budget.unruled_pages:
         extraction.warnings.append(f"{len(budget.unruled_pages)} PDF page(s) ({_page_list(sorted(budget.unruled_pages))}) have too "
                                    "many ruling lines, so ruled tables were not looked for on them (their text is read as if the "
                                    "lines were not drawn).")
-    if refused:
-        extraction.warnings.append(f"{len(refused)} PDF page(s) ({_page_list(refused)}){_REPEATED_FORMS_SKIPPED}")
-    if crowded:
-        extraction.warnings.append(f"{len(crowded)} PDF page(s) ({_page_list(crowded)}) have too many drawing elements and were "
-                                   "read with simple extraction (no tables or headings).")
-    if failed:
-        extraction.warnings.append(f"Structure analysis failed for {len(failed)} PDF page(s) ({_page_list(failed)}), so they were "
-                                   "read with simple extraction (no tables or headings).")
+    if apart.refused:
+        extraction.warnings.append(f"{len(apart.refused)} PDF page(s) ({_page_list(apart.refused)}){_REPEATED_FORMS_SKIPPED}")
+    if apart.crowded:
+        extraction.warnings.append(f"{len(apart.crowded)} PDF page(s) ({_page_list(apart.crowded)}) have too many drawing "
+                                   "elements and were read with simple extraction (no tables or headings).")
+    if apart.failed:
+        extraction.warnings.append(f"Structure analysis failed for {len(apart.failed)} PDF page(s) ({_page_list(apart.failed)}), "
+                                   "so they were read with simple extraction (no tables or headings).")
     if simple_form_values.skipped:
         skipped = simple_form_values.skipped
         extraction.warnings.append(f"The form field values of {len(skipped)} PDF page(s) ({_page_list(skipped)}) read with simple "
@@ -658,8 +718,11 @@ def _extract_pdf_pages(data: bytes, options: ConvertOptions, budget: _InflateBud
         extraction.warnings.append(f"The content of {len(undecodable)} PDF page(s) ({_page_list(undecodable)}) could not be decoded "
                                    "(the file may be corrupted).")
 
-    if limit < total:
-        extraction.warnings.append(f"Of the PDF's {total} page(s), only the first {limit} were converted.")
+
+def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, float | None, int]]], options: ConvertOptions,
+                    extraction: Extraction) -> tuple[list[_Page], float]:
+    """The structure looked for over the pages read: margins that repeat, tables, reading order, notes, headings the
+    outline names. The pages whose text layer is not trusted, and the size of the body text."""
     if options.remove_repeated_page_lines:
         _remove_repeated_margins(pages)
         _remove_repeated_margin_tables(pages)
@@ -693,11 +756,16 @@ def _extract_pdf_pages(data: bytes, options: ConvertOptions, budget: _InflateBud
     for page in pages:
         # not a line that goes as a header by its mark: the title it holds is looked for in the text of the page
         _mark_outline_headings([line for line in page.lines if not line.gone], outline.get(page.number - 1, []))
+    return untrusted, body_size
+
+
+def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extraction: Extraction, untrusted: list[_Page],
+                 body_size: float) -> None:
+    """Each page written as a section, with its pictures, and the warnings of the pages that are pictures."""
     line_gap = _typical_line_gap(pages)
     # set for this document's headings and pages only, and put back whatever happens (`_dates_head_sections`)
     dates = _DATES_HEAD_SECTIONS.set(_dates_head_sections(pages, body_size, line_gap))
     words = _WORDS.set(_Words(pages))
-
     scanned = []
     unrendered: list[int] = []  # pages with an untrusted text layer whose whole-page picture was not rendered (picture budget)
     undrawable: list[int] = []  # the same, where the page could not be rendered at all
@@ -753,7 +821,6 @@ def _extract_pdf_pages(data: bytes, options: ConvertOptions, budget: _InflateBud
             f"{len(scanned)} page(s) ({_page_list(scanned)}) whose text exists only as images are empty because they need OCR.")
     if has_cid:
         extraction.warnings.append("Some characters have no Unicode mapping table in their font, so some characters may be missing.")
-    return extraction
 
 
 def _open_pdfplumber(data: bytes) -> object:
