@@ -328,19 +328,52 @@ def _is_caption_box(cells: list[list[str | None]]) -> bool:
     return bool(_CAPTION_LABEL.fullmatch(label)) and bool((cells[0][1] or "").strip())
 
 
-def _ruled_beyond(page: object, table: object) -> bool:
-    """Whether a horizontal rule as wide as the table lies outside it within the height of one of its rows: a row the
-    rules show and the clips leave out (a header Word drew without a clip, the table read between rules across only,
-    `_pdf_banded_tables`)."""
-    x0, top, x1, bottom = table.bbox
-    reach = max(row.bbox[3] - row.bbox[1] for row in table.rows) + _CLIP_RULE_SLACK
-    return any(edge["x0"] <= x0 + _CLIP_RULE_SLACK and edge["x1"] >= x1 - _CLIP_RULE_SLACK
-               and (top - reach <= edge["top"] < top - _CLIP_RULE_SLACK or bottom + _CLIP_RULE_SLACK < edge["top"] <= bottom + reach)
-               for edge in page.horizontal_edges)
+def _not_ruled_beyond(page: object, tables: list) -> list:
+    """The clip tables with no row the rules show and the clips leave out: no horizontal rule as wide as the table lies
+    outside it, within the height of one of its rows, with text between them in two of its columns or more (a header
+    Word drew without a clip, read between rules across only by `_pdf_banded_tables`). A heading's bottom border, a
+    heavy or double border of the table, a ruled table just above, a shaded paragraph below: no row of the table, and
+    the table is kept. The edges of the page are sorted once and each table looks at those in its two bands; past
+    `_CLIP_RULES_MAX` rules in a band the rules are read. (Pinned by: test_pdf_clip_tables.py::TestWordClips)"""
+    if not tables:
+        return tables
+    narrowest = min(table.bbox[2] - table.bbox[0] for table in tables) - _CLIP_RULE_SLACK
+    rules: dict[float, list[tuple[float, float]]] = {}
+    for edge in page.horizontal_edges:
+        if edge["x1"] - edge["x0"] >= narrowest:
+            rules.setdefault(float(edge["top"]), []).append((float(edge["x0"]), float(edge["x1"])))
+    if not rules:
+        return tables
+    heights = sorted(rules)
+    placed = sorted(((char["top"] + char["bottom"]) / 2, (char["x0"] + char["x1"]) / 2)
+                    for char in page.chars if char["text"].strip())
+    middles = [place[0] for place in placed]
+
+    def beyond(table: object) -> bool:
+        x0, top, x1, bottom = table.bbox
+        reach = max(row.bbox[3] - row.bbox[1] for row in table.rows) + _CLIP_RULE_SLACK
+        spans = [(column.bbox[0], column.bbox[2]) for column in table.columns]
+        for low, high, edge in ((top - reach, top - _CLIP_RULE_SLACK, top), (bottom + _CLIP_RULE_SLACK, bottom + reach, bottom)):
+            band = heights[bisect_left(heights, low):bisect_right(heights, high)]
+            if len(band) > _CLIP_RULES_MAX:
+                return True
+            for height in band:
+                if not any(start <= x0 + _CLIP_RULE_SLACK and end >= x1 - _CLIP_RULE_SLACK for start, end in rules[height]):
+                    continue
+                upper, lower = min(height, edge), max(height, edge)
+                filled = {index for _, across in placed[bisect_right(middles, upper):bisect_left(middles, lower)]
+                          for index, (start, end) in enumerate(spans) if start <= across <= end}
+                if len(filled) >= 2:
+                    return True
+        return False
+
+    return [table for table in tables if not beyond(table)]
 
 
-# How far (pt) a rule may lie from the edge of a clip table and still be its edge
+# How far (pt) a rule may lie from the edge of a clip table and still be its edge, and how many rules in one band are
+# looked at before the rules are read instead
 _CLIP_RULE_SLACK = 1.0
+_CLIP_RULES_MAX = 50
 
 
 def _read_as_a_table(page: object, table: object, page_area: float) -> tuple[list, list] | None:
@@ -406,8 +439,8 @@ def _real_tables(page: object) -> list[tuple[tuple[float, float, float, float], 
     found = [_closed_above_open_header(page, table) for table in found]
     if clipped is not stated:
         read = [table for table in found if _read_as_a_table(page, table, page_area) is not None]
-        stated = [table for table in clipped
-                  if not any(_overlapping(table.bbox, other.bbox) for other in read) and not _ruled_beyond(page, table)]
+        stated = _not_ruled_beyond(page, [table for table in clipped
+                                          if not any(_overlapping(table.bbox, other.bbox) for other in read)])
     if stated:
         found = stated + [table for table in found if not left_out(table)]
     candidates = []

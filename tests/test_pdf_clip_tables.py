@@ -1,7 +1,7 @@
 """Tables read from the clipping path Hangul's own PDF export sets around each table cell (`_pdf_clip_tables`)."""
 
 from opendockit import ConvertOptions, convert
-from opendockit.extractors import _pdf_clip_tables, pdf
+from opendockit.extractors import _pdf_clip_tables, _pdf_ruled_tables, pdf
 from opendockit.extractors._pdf_clip_tables import _cell_groups
 from tests.builder import pdf_of_glyphs
 
@@ -364,6 +364,40 @@ class TestWordClips:
         text = convert(pdf_of_glyphs(runs, producer=_WORD, clips=clips, around=(b"", b"0.5 w " + rules)), "a.pdf", _OPTIONS).text
 
         assert "| Veld | Waarde |\n| --- | --- |\n| Datum | 21-6-2021 |" in text
+
+    def test_borders_and_rules_that_show_no_row_leave_the_table(self):
+        """A heading's bottom border, a heavy or a double border of the table, a shaded paragraph under it: no row of
+        the table lies between them and it."""
+        heading = [(76, 842 - 84, 12, "Projectgegevens", True)]
+        for drawn, extra in ((b"72 748 m 523 748 l S\n", heading),                       # under the heading, 6pt above
+                             (b"72 747.5 451 0.75 re f\n", heading),                     # the same, as Word fills it
+                             (b"72 699 328 3 re f\n", []),                                # a 3pt bottom border
+                             (b"72 699.5 328 0.5 re f 72 697.5 328 0.5 re f\n", []),      # a double one
+                             (b"72 742 328 2.25 re f\n", []),                             # a heavy top border
+                             (b"0.9 g 60 680 480 20 re f 0 g\n", [(76, 842 - 158, 10, "Toelichting volgt.", False)])):
+            runs, clips = _cells(*_PAIRS)
+            text = convert(pdf_of_glyphs(runs + extra, producer=_WORD, clips=clips, around=(b"", b"0.5 w " + drawn)),
+                           "a.pdf", _OPTIONS).text
+
+            assert "| Datum | 21-6-2021 |" in text, drawn
+
+    def test_a_rule_above_one_line_of_one_column_shows_no_row(self):
+        runs, clips = _cells(*_PAIRS)
+        runs += [(76, 842 - 92, 10, "Veld", False)]   # one cell of text only: a caption, not a row
+        text = convert(pdf_of_glyphs(runs, producer=_WORD, clips=clips, around=(b"", b"0.5 w 72 762 m 400 762 l S\n")),
+                       "a.pdf", _OPTIONS).text
+
+        assert "| Datum | 21-6-2021 |" in text
+
+    def test_past_the_bound_of_rules_in_a_band_the_rules_are_read(self):
+        """Fifty rules or fewer above the table are each looked at; more, and the page is read from its rules."""
+        def read(count: int) -> str:
+            runs, clips = _cells(*_PAIRS)
+            rules = b"".join(b"72 %.2f m 400 %.2f l S\n" % (743 + 0.3 * index, 743 + 0.3 * index) for index in range(count))
+            return convert(pdf_of_glyphs(runs, producer=_WORD, clips=clips, around=(b"", b"0.1 w " + rules)), "a.pdf", _OPTIONS).text
+
+        assert "| Datum | 21-6-2021 |" in read(_pdf_ruled_tables._CLIP_RULES_MAX)
+        assert "| Datum |" not in read(_pdf_ruled_tables._CLIP_RULES_MAX + 1)
 
     def test_a_frame_of_the_page_is_no_ruled_table_over_it(self):
         """A page border split under a header band: a box of the layout, read as no table, leaves the clips their table."""

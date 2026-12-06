@@ -110,7 +110,10 @@ def _alone(cells: list[_Box], boxes: set[_Box], homes: dict[_Box, _Box | None]) 
     """Whether no clip box of the page outside the group, in the same cell as the group (`homes`, the smallest box
     each box lies in: the cell that holds a table inside it), stands over its columns within the height of its middle
     row above or below it. The cells of an outer table are no part of the one inside one of them: a table in a cell
-    with a row above it was joined into that cell."""
+    with a row above it was joined into that cell. The box that holds the group may be a frame around the whole
+    table (a text box, a floating table): what lies outside it is no part of the table. A clip around only a piece
+    of a table would let the piece through; no document was seen to set one, and asking the holder to be a cell
+    lost two tables of round 1 held in such frames."""
     x0, top, x1, bottom = _around(cells)
     holder = min((box for box in boxes if box[0] <= x0 + _EDGE and box[1] <= top + _EDGE and box[2] >= x1 - _EDGE
                   and box[3] >= bottom - _EDGE and (box[2] - box[0]) * (box[3] - box[1]) > (x1 - x0) * (bottom - top)),
@@ -119,10 +122,9 @@ def _alone(cells: list[_Box], boxes: set[_Box], homes: dict[_Box, _Box | None]) 
     for other in boxes:
         if other[0] >= x0 - _EDGE and other[2] <= x1 + _EDGE and other[1] >= top - _EDGE and other[3] <= bottom + _EDGE:
             continue   # one of the group's, or inside it
-        if homes.get(other) != holder:
-            continue   # in another cell, or a cell of the table around
         if (min(other[2], x1) - max(other[0], x0) > _EDGE
-                and (top - reach <= other[3] <= top + _EDGE or bottom - _EDGE <= other[1] <= bottom + reach)):
+                and (top - reach <= other[3] <= top + _EDGE or bottom - _EDGE <= other[1] <= bottom + reach)
+                and homes.get(other) == holder):   # not in another cell, nor a cell of the table around
             return False
     return True
 
