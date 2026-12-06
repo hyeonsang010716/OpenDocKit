@@ -104,8 +104,9 @@ CHECKED = {
 
 
 def _run(*arguments: str) -> dict[str, str]:
-    """The script in a fresh interpreter, isolated from the environment and the working folder (`-I`)."""
-    done = subprocess.run([sys.executable, "-I", str(_SCRIPT), *arguments], capture_output=True, text=True, timeout=120,
+    """The script in a fresh interpreter, without the folder of the tests on its path (`-P`). Not isolated from the
+    environment (`-I`): the job of CI that runs the suite in code page 949 finds the packages through `PYTHONPATH`."""
+    done = subprocess.run([sys.executable, "-P", str(_SCRIPT), *arguments], capture_output=True, text=True, timeout=120,
                           check=False)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
