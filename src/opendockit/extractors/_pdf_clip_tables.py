@@ -17,7 +17,7 @@ from bisect import bisect_left, bisect_right
 
 from pdfplumber.table import Table
 
-from opendockit.extractors._pdf_pdfminer import _CLIPS
+from opendockit.extractors._pdf_pdfminer import _CELL_CLIPS, _CLIPS
 
 
 # Two edges this close (pt) are one edge. The boxes of one table share their edges to the hundredth of a point; a box
@@ -53,7 +53,66 @@ def _clip_tables(page: object) -> list[Table]:
     if len(boxes) < 2 or len(boxes) > _MAX_BOXES:
         return []
     pictures = [(float(image["x0"]), float(image["top"]), float(image["x1"]), float(image["bottom"])) for image in page.images]
-    return [Table(page, group) for group in _cell_groups(sorted(boxes), page.chars, pictures)]
+    groups = _cell_groups(sorted(boxes), page.chars, pictures)
+    if _CELL_CLIPS.get() == "word":
+        groups = [group for group in groups if _whole_word_table(group, boxes) and not _in_a_margin(group, top, height)]
+    return [Table(page, group) for group in groups]
+
+
+def _whole_word_table(cells: list[_Box], boxes: set[_Box]) -> bool:
+    """Whether a group of Word's clip boxes is a whole table. Word sets the clip of a cell only where it draws something
+    in it, so the empty cells of a table leave holes, and the boxes that touch are pieces of it: against the tables the
+    tags of 1,491 Word documents state, a third of the groups were such pieces and a third the table. A group is taken
+    only when its boxes cover its grid once each, with no hole (`_without_holes`), and no other box stands over its
+    columns within a row's height above or below it, where the rest of a table with an empty row between would be
+    (`_alone`): a group so is the table the tags state two times in three, a piece of one once in twenty-five. A
+    group of one row is a table as for Hancom (a cell of several lines), as the DOCX reader writes Word's table of
+    one row: the letterhead of a letter, the title block of a data sheet.
+    (Pinned by: test_pdf_clip_tables.py::TestWordClips)"""
+    return _without_holes(cells) and _alone(cells, boxes)
+
+
+# A Word table wholly within this share of the page from its top or bottom edge is in its header or footer
+_MARGIN_SHARE = 0.1
+
+
+def _in_a_margin(cells: list[_Box], top: float, height: float) -> bool:
+    """Whether the group lies wholly in the top or bottom tenth of the page, where Word sets the header and the footer:
+    a table there is on every page, and the reading of running page lines takes care of it. Read as a table, the header
+    of a paper was written in the middle of its last page, and a footer's cells joined on one line. Of the tables the
+    tags state, none lies there; of the groups they do not, a third."""
+    _, upper, _, lower = _around(cells)
+    return lower <= top + _MARGIN_SHARE * height or upper >= top + (1 - _MARGIN_SHARE) * height
+
+
+def _without_holes(cells: list[_Box]) -> bool:
+    """Whether the boxes cover the grid of their edges once each: every place between two edges across and two down
+    lies in one box (a merged cell spans several)."""
+    across = sorted({value for box in cells for value in (box[0], box[2])})
+    down = sorted({value for box in cells for value in (box[1], box[3])})
+    if (len(across) - 1) * (len(down) - 1) > _MAX_COMPARISONS:
+        return False
+    column, row = {value: index for index, value in enumerate(across)}, {value: index for index, value in enumerate(down)}
+    covered = [[0] * (len(across) - 1) for _ in range(len(down) - 1)]
+    for x0, top, x1, bottom in cells:
+        for line in covered[row[top]:row[bottom]]:
+            for place in range(column[x0], column[x1]):
+                line[place] += 1
+    return all(count == 1 for line in covered for count in line)
+
+
+def _alone(cells: list[_Box], boxes: set[_Box]) -> bool:
+    """Whether no clip box of the page outside the group stands over its columns within the height of its middle row
+    above or below it."""
+    x0, top, x1, bottom = _around(cells)
+    reach = sorted(box[3] - box[1] for box in cells)[len(cells) // 2]
+    for other in boxes:
+        if other[0] >= x0 - _EDGE and other[2] <= x1 + _EDGE and other[1] >= top - _EDGE and other[3] <= bottom + _EDGE:
+            continue   # one of the group's, or inside it
+        if (min(other[2], x1) - max(other[0], x0) > _EDGE
+                and (top - reach <= other[3] <= top + _EDGE or bottom - _EDGE <= other[1] <= bottom + reach)):
+            return False
+    return True
 
 
 class _TooCostly(Exception):

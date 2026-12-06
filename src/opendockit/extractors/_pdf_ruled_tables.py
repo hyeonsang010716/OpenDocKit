@@ -28,7 +28,7 @@ from opendockit.extractors._pdf_model import (
     _text_by_middle,
 )
 from opendockit.extractors._pdf_open_tables import _merge_split_header, _open_sided_tables
-from opendockit.extractors._pdf_pdfminer import _INFLATE_BUDGET
+from opendockit.extractors._pdf_pdfminer import _CELL_CLIPS, _INFLATE_BUDGET
 from opendockit.extractors._pdf_shaded_tables import _column_edges, _is_inner_part, _mark_filled_cells, _rule_line, _with_shaded_rows
 from opendockit.extractors._pdf_table_filters import _dropping_page_indexes
 from opendockit.markdown import TableGrid, render_table
@@ -354,6 +354,10 @@ def _real_tables(page: object) -> list[tuple[tuple[float, float, float, float], 
         return any(_overlapping(table.bbox, other.bbox) for other in stated)
 
     ruled = page.find_tables(_TABLE_SETTINGS)
+    if stated and _CELL_CLIPS.get() == "word":
+        # Word's clips are no more than the cells it drew something in: where the rules show a table, the rules are read
+        # (Pinned by: test_pdf_clip_tables.py::TestWordClips)
+        stated = [table for table in stated if not any(_overlapping(table.bbox, other.bbox) for other in ruled)]
     # a table that is left out in the end is not closed first: closing only adds to it
     regular = [table if left_out(table) else _closed_at_open_ends(page, _closed_at_the_bottom(page, table))
                for table in ruled]

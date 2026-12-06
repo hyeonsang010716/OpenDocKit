@@ -770,6 +770,8 @@ def _open_pdfplumber(data: bytes) -> object:
     """
     pdf = pdfplumber.open(BytesIO(data), laparams=_LAPARAMS)
     _CELL_CLIPS.set(_clips_its_cells(pdf))
+    if _CELL_CLIPS.get() == "word" and _states_tables(pdf):
+        _CELL_CLIPS.set(False)
     try:
         pages = pdf.pages
     except PdfminerException:
@@ -1258,14 +1260,34 @@ def _sound_cid_system_info(info: dict) -> bool:
     return resolve1(info.get("Registry")) == b"Adobe" and resolve1(info.get("Ordering")) in _KNOWN_CID_ORDERINGS
 
 
-def _clips_its_cells(pdf: object) -> bool:
-    """Whether the document says Hangul's own PDF export wrote it (Producer `Hancom PDF …`), which sets a clipping path
-    around each table cell (`_pdf_clip_tables`)."""
+def _clips_its_cells(pdf: object) -> str | bool:
+    """The writer of the document when it is one that sets a clipping path around each table cell (`_pdf_clip_tables`):
+    "hancom" for Hangul's own PDF export (Producer `Hancom PDF …`), "word" for Microsoft Word, by its own export (Producer
+    `Microsoft® Word …`) or through Acrobat's add-in (Creator `Acrobat PDFMaker … for Word`); False for any other."""
     try:
-        producer = (pdf.metadata or {}).get("Producer", "")  # type: ignore[attr-defined]
+        information = pdf.metadata or {}  # type: ignore[attr-defined]
+        producer, creator = information.get("Producer", ""), information.get("Creator", "")
     except Exception:  # noqa: BLE001 — a broken information dictionary says nothing
         return False
-    return isinstance(producer, str) and producer.startswith(_CELL_CLIPPING_PRODUCERS)
+    if isinstance(producer, str) and producer.startswith(_CELL_CLIPPING_PRODUCERS):
+        return "hancom"
+    if ((isinstance(producer, str) and "Microsoft" in producer and "Word" in producer)
+            or (isinstance(creator, str) and "PDFMaker" in creator and "Word" in creator)):
+        return "word"
+    return False
+
+
+def _states_tables(pdf: object) -> bool:
+    """Whether the structure tree of the document states a table: Word tags every table it writes, so a tagged Word
+    document is read from its tags, as before, and not from its clips. The tree is kept for the pages (`_tagged_on`)."""
+    holder = _TAGGED_TABLES.get()
+    try:
+        tables = _tagged_tables(pdf.doc)  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 — a tree that cannot be read states nothing, as for `_tagged_on`
+        return False
+    if holder is not None:
+        holder["tables"] = tables
+    return bool(tables)
 
 
 def _made_by_word(page: object) -> bool:
