@@ -17,6 +17,7 @@ from openpyxl.comments import Comment
 import pytest
 
 from opendockit import convert
+from opendockit.extractors import _xml
 from opendockit.extractors._sheet_format import format_cell
 from opendockit.extractors.xls import extract_xls
 from opendockit.models import ConvertOptions
@@ -171,6 +172,8 @@ class TestFloatingPictureCells:
         from opendockit.extractors import spreadsheet
 
         monkeypatch.setattr(spreadsheet, "_MAX_MERGED_CELLS", -1)
+        # 60,000 anchors are more markup than a conversion may hold (1.1 million tags): the time is what is measured here
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 4_000_000)
 
         def seconds(anchors: int) -> float:
             data = _xlsx_with_drawing("".join(_picture_at(row % 2, 2, "rId1") for row in range(anchors)),

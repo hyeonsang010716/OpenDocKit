@@ -19,6 +19,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Limits: an XLSX file is refused as too large when a part other than its sheets and shared strings (the workbook
+  part, relationships, comments, a drawing) holds more than about a million tags, or one row of a sheet does, or what
+  stands between two rows, or one shared string; a chart, the cell comments of a sheet or the drawing of its form
+  controls that large is left out with a warning. A workbook had no such bound: a 106 KB file took more than 3 GB.
+- Limits: a sheet or a table of shared strings of an XLSX file that declares an entity is not read (the file is
+  reported as corrupted), whether or not defusedxml is installed. Without it, which is the default installation, the
+  entities were expanded: a 2.4 KB workbook took more than 3 GB.
 - Limits: an HTML page, also as the body of a mail, the chapter of an EPUB or content imported into a DOCX, is refused
   as too large when its tree would hold more than about a million elements, texts and comments or four million
   attributes. A page of its

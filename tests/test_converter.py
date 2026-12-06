@@ -268,8 +268,9 @@ class TestErrorBoundary:
             convert(data, "broken.pdf")
 
     def test_xlsx_dtd_entities_are_never_expanded(self, tmp_path):
-        """openpyxl uses lxml with a parser that has entity resolution turned off (sharedStrings), and rejects a DTD in sheet XML
-        as a parse failure. Confirmed that adding defusedxml changes nothing on this path (regression guard)."""
+        """A sheet that declares entities is not read, whether or not defusedxml is installed
+        (test_xlsx_markup_budget.py::TestDeclaredEntities, which also has the shared strings: this workbook has none, so the
+        half of this test that changed them changed nothing and was taken out)."""
         secret = tmp_path / "secret.txt"
         secret.write_text("SECRET-4411", encoding="utf-8")
         doctype = f'<!DOCTYPE x [<!ENTITY inner "expanded"><!ENTITY outer SYSTEM "file://{secret}">]>'.encode()
@@ -285,9 +286,6 @@ class TestErrorBoundary:
                     archive.writestr(name, data)
             return buffer.getvalue()
 
-        strings = convert(tampered("xl/sharedStrings.xml", b"<t>"), "a.xlsx")
-
-        assert "expanded" not in strings.text and "SECRET" not in strings.text
         with pytest.raises(CorruptedDocumentError):
             convert(tampered("xl/worksheets/sheet1.xml", b"<v>"), "a.xlsx")
 

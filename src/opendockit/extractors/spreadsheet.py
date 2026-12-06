@@ -37,13 +37,14 @@ from opendockit.extractors._openpyxl_reading import (
     _CellPicture,
     _CellReading,
     _is_number,
+    _SheetSource,
 )
 from opendockit.extractors._package import (
     ZIP_MEMBER_ERRORS,
-    _xml_parser,
     main_part_types,
     members_named_as_referenced,
     named_part,
+    parse_tree,
     transitional_package,
 )
 from opendockit.extractors._sheet_format import (
@@ -81,6 +82,7 @@ from opendockit.extractors._xlsx_parts import (
     _xlsx_comments,
     _xlsx_people,
 )
+from opendockit.extractors._xml import look_at_parts_once, markup_within
 from opendockit.models import ConvertOptions, Extraction, name_in_warning, quiet_warnings
 
 
@@ -136,6 +138,7 @@ def extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:
     # load. Afterwards the warning settings are unchanged — `models.quiet_warnings` instead of the thread-unsafe catch_warnings
     # (Pinned by: test_core_spreadsheet.py::TestOpenpyxlWarnings).
     token = _RAW_OUT_OF_RANGE_SERIALS.set(True)
+    look_at_parts_once()
     reading = _READING.set(_CellReading())
     try:
         with quiet_warnings((UserWarning, r"openpyxl\.")):
@@ -162,6 +165,10 @@ def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:
             pass
     data, repeated = _without_repeated_sheets(data)
     with zipfile.ZipFile(BytesIO(data)) as archive:
+        # A workbook whose parts are fewer bytes together than the budget of markup has tags left needs no count
+        # (Pinned by: test_xlsx_markup_budget.py::TestWorkbookTooSmallToCount)
+        if markup_within(sum(info.file_size for info in archive.infolist())):
+            _READING.get().markup_room = None
         # openpyxl reads the sheets the workbook's sheet list points to through relationships, wherever they are stored. Looking
         # only under `xl/worksheets/`, a sheet at `xl/ws/sheet1.xml` dodged every check below: one merge A1:CV20000 was fully
         # loaded (9 s, 1.5 GB) (Pinned by: test_audit_spreadsheet.py::TestSheetStoredAtAnotherPath).
@@ -306,10 +313,13 @@ def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:
                 drawn = [] if extraction.exceeded else _drawing_blocks(archive, names, path, pictures, extraction, options,
                                                                        row_at)
                 if not extraction.exceeded:
-                    comments, damaged = _xlsx_comments(archive, names, path, people)
+                    comments, damaged, left_out = _xlsx_comments(archive, names, path, people)
                     if damaged:
                         extraction.warnings.append(
                             f"The cell comment part of sheet '{name_in_warning(sheet.title)}' is corrupted, so its comments could not be read.")
+                    if left_out:
+                        extraction.warnings.append(f"The cell comments of sheet '{name_in_warning(sheet.title)}' were left out "
+                                                   "because they hold too much markup to read.")
                     drawn.append(_comment_block(comments, row_at, extraction, options))
                 _append_sheet(extraction, sheet.title, rows, drawn, across, room, options)
                 if extraction.exceeded:
@@ -355,7 +365,7 @@ def _without_repeated_sheets(data: bytes) -> tuple[bytes, bool]:
         if workbook_path not in names:
             return data, False
         try:
-            root = etree.fromstring(archive.read(workbook_path), parser=_xml_parser())
+            root = parse_tree(archive.read(workbook_path))
         except etree.XMLSyntaxError:
             return data, False  # openpyxl rejects it for the same reason
         if root.tag == f"{{{_STRICT_SPREADSHEET_MAIN}}}workbook":
@@ -401,7 +411,7 @@ def _with_number_formats_only(data: bytes) -> tuple[bytes, bool] | None:
     """
     with zipfile.ZipFile(BytesIO(data)) as archive:
         try:
-            root = etree.fromstring(archive.read(_STYLES_PATH), parser=_xml_parser())
+            root = parse_tree(archive.read(_STYLES_PATH))
         except (KeyError, etree.XMLSyntaxError):
             return None
 
@@ -647,7 +657,7 @@ def _listed_sheet_parts(archive: zipfile.ZipFile) -> set[str]:
     names = set(archive.namelist())
     workbook_path = _workbook_path(archive, names)
     try:
-        root = etree.fromstring(archive.read(workbook_path), parser=_xml_parser())
+        root = parse_tree(archive.read(workbook_path))
         targets = _related(archive, names, workbook_path)
     except (KeyError, etree.XMLSyntaxError):
         return set()
@@ -692,7 +702,7 @@ def _written_without_calculation(archive: zipfile.ZipFile) -> bool:
     names = set(archive.namelist())
     workbook_path = _workbook_path(archive, names)
     try:
-        workbook = etree.fromstring(archive.read(workbook_path), parser=_xml_parser())
+        workbook = parse_tree(archive.read(workbook_path))
     except (KeyError, etree.XMLSyntaxError):
         return False
     calculation = workbook.find(f"{{{_SPREADSHEET_MAIN}}}calcPr")
@@ -702,13 +712,13 @@ def _written_without_calculation(archive: zipfile.ZipFile) -> bool:
     path = "docProps/app.xml"
     if "_rels/.rels" in names:
         try:
-            package = etree.fromstring(archive.read("_rels/.rels"), parser=_xml_parser())
+            package = parse_tree(archive.read("_rels/.rels"))
         except etree.XMLSyntaxError:
             return False
         path = next((named_part(relationship.get("Target", "").lstrip("/"), names.__contains__)
                      for relationship in package.iter(_RELATIONSHIPS) if relationship.get("Type") == _EXTENDED_PROPERTIES), path)
     try:
-        properties = etree.fromstring(archive.read(path), parser=_xml_parser())
+        properties = parse_tree(archive.read(path))
     except (KeyError, etree.XMLSyntaxError):
         return False
     return "apache poi" in (properties.findtext("{*}Application") or "").lower()
@@ -724,11 +734,12 @@ def _only_zero_results(archive: zipfile.ZipFile, sheet_names: list[str]) -> bool
             continue  # do not XML-parse large export sheets without formulas (a 111MB sheet without formulas: 3.4s → 0.3s)
         with archive.open(name) as stream:
             for cell in _sheet_cells(stream):
-                value = cell.findtext("{*}v") if cell.find("{*}f") is not None else None
-                kind = cell.get("t", "n")
+                if cell.find("{*}f") is None:
+                    continue
+                value = cell.findtext("{*}v")
                 if value is None or not value.strip():
                     continue
-                if kind != "n" or _float_or_none(value) != 0:
+                if cell.get("t", "n") != "n" or _float_or_none(value) != 0:
                     return False
                 zeros += 1
     return zeros > 0
@@ -742,17 +753,33 @@ def _sheet_cells(source: object) -> Iterator[etree._Element]:
     grew by 948 MB in the zero-result check, which was meant to read the sheet without keeping it
     (Pinned by: test_audit_spreadsheet_fixes.py::TestSheetScansKeepNoTree).
     """
-    for _, cell in etree.iterparse(source, tag="{*}c", resolve_entities=False, no_network=True):
-        yield cell
-        cell.clear(keep_tail=False)
-        row = cell.getparent()
-        if row is None:
-            continue
-        while cell.getprevious() is not None:
-            del row[0]
-        data = row.getparent()
-        while data is not None and row.getprevious() is not None:
-            del data[0]
+    # What stands between two cells is a tree here too, and the rows without a cell are let go of as the cells are
+    # (16 million empty rows after a formula took 2 GB, 25 million other elements more than 3 GB): a stretch of it
+    # may hold what a stretch of the sheet may when its rows are read (`_SheetSource`)
+    # (Pinned by: test_xlsx_markup_budget.py::TestSheetLookedAtForItsFormulas)
+    reading = _READING.get()
+    room = reading.markup_room if reading is not None else None
+    bounded = _SheetSource(source, None, room) if room is not None else None
+    cleared = None   # the parent of the last cell, when nothing above it was left to take off
+    for _, element in etree.iterparse(bounded or source, tag=("{*}c", "{*}row"), resolve_entities=False, no_network=True):
+        is_cell = element.tag[-1] == "c"   # of the two names asked for, the one that ends so
+        if is_cell:
+            yield element
+        element.clear(keep_tail=False)
+        parent = element.getparent()
+        if is_cell and parent is not None and parent is cleared:
+            # the parser has stayed inside the parent since the cell before: only what stands before this cell in it is new
+            while element.getprevious() is not None:
+                del parent[0]
+        else:
+            node = element
+            while (above := node.getparent()) is not None:
+                while node.getprevious() is not None:
+                    del above[0]
+                node = above
+            cleared = parent if is_cell else None
+        if bounded is not None and bounded.holds_a_read():   # nothing to forget between two reads: a cell of 120 rows of
+            bounded.released()                               # 16,000 cost the check 10 % (1.9 million calls)
 
 
 def _has_formula(archive: zipfile.ZipFile, name: str) -> bool:
@@ -791,8 +818,11 @@ def _unresolved_formulas(xml: bytes, max_cols: int) -> dict[int, dict[int, str]]
     formulas: dict[int, dict[int, str | MovedFormula]] = {}
 
     for cell in _sheet_cells(BytesIO(xml)):
-        formula, value, reference = cell.find("{*}f"), cell.find("{*}v"), cell.get("r", "")
-        if formula is not None and reference:
+        formula = cell.find("{*}f")
+        if formula is None:
+            continue
+        value, reference = cell.find("{*}v"), cell.get("r", "")
+        if reference:
             text: str | MovedFormula = formula.text or ""
             try:
                 if formula.get("t") == "dataTable":

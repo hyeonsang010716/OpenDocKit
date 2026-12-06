@@ -199,9 +199,9 @@ def _converted(data: bytes, filename: str | None, options: ConvertOptions) -> Co
         if document_format in _ZIP_FORMATS:
             _guard_zip(data, options)
         key = hashlib.sha256(data).hexdigest()[:16]
-        # No budget of tags for a workbook: its sheets are streamed, a chart of a long column is a part of ours with more
-        # tags than any text document has, and what openpyxl parses itself could not be charged anyway (core.md).
-        tags = None if document_format is DocumentFormat.XLSX else tags_allowed(options.max_uncompressed_bytes)
+        # A workbook has the budget too, for the parts a tree is built of; its sheets and shared strings are streamed
+        # and are not charged (core.md)
+        tags = tags_allowed(options.max_uncompressed_bytes)
         with marker_key(key), span_budget(), markup_budget(tags):
             document_format, extraction = _extract(document_format, data, filename, options)
     except MemoryError:

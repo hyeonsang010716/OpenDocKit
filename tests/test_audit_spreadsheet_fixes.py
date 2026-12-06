@@ -168,6 +168,28 @@ class TestSheetScansKeepNoTree:
         assert left < 10
         assert len(found) == 3_000 and found[3_000] == {1: "=1-1", 2: "=2-2"}
 
+    @pytest.mark.parametrize("body", [
+        '<row r="1"><c r="A1"/><c r="B1"><c r="C1"/></c></row><c r="D1"/><x><c r="E1"/><row r="2"/><c r="F1"/></x>',
+        '<row r="1"><c r="A1"/><row r="2"><c r="B2"/></row><c r="C1"/><row r="3"/><c r="D1"/></row><row r="4"/>',
+        '<row r="1"><c r="A1"><f>1</f></c><x/><c r="B1"/></row><y/><y/><row r="2"><z/><c r="A2"/><c r="B2"/></row>',
+    ], ids=["cells inside cells and outside rows", "rows inside rows", "elements between cells and rows"])
+    def test_scan_gives_every_cell_in_order(self, body):
+        """Above the parent of the cell before nothing new can stand, so the scan walks up only when the parent changes.
+        Whatever the elements around the cells, it gives each of them, in order, as reading them all does."""
+        xml = _sheet_xml(body).encode()
+        every = [cell.get("r") for _, cell in spreadsheet.etree.iterparse(BytesIO(xml), tag="{*}c")]
+
+        assert [cell.get("r") for cell in spreadsheet._sheet_cells(BytesIO(xml))] == every
+
+    def test_scan_takes_off_what_stands_before_a_row_at_its_first_cell(self, monkeypatch):
+        """Not when the row ends: what stood between two rows would be held while the cells of the second are read."""
+        held = []
+        xml = _sheet_xml('<row r="1"><c r="A1"/></row>' + "<x/>" * 5_000 + '<row r="2"><c r="A2"/><c r="B2"/></row>').encode()
+        for cell in spreadsheet._sheet_cells(BytesIO(xml)):
+            held.append(sum(1 for _ in cell.getroottree().iter()))
+
+        assert held[-1] < 10
+
     @pytest.mark.parametrize("quick", [True, False], ids=["quick rows", "openpyxl parser"])
     def test_sheet_parser_keeps_no_rows(self, monkeypatch, quick):
         rows = "".join(_text_row(row, f"item {row}", "x") for row in range(1, 3_001))

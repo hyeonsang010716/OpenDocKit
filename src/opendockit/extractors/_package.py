@@ -278,6 +278,12 @@ def has_password_protected_part(data: bytes) -> bool:
         return False
 
 
+def parse_tree(data: bytes) -> etree._Element:
+    """The tree of a part, charged as `parse_part` charges it. A broken part raises `etree.XMLSyntaxError`."""
+    charge_markup(data)
+    return etree.fromstring(data, parser=_xml_parser())
+
+
 def parse_part(data: bytes) -> etree._Element | None:
     """Read part XML without entities or network access. A broken part gives None (only that object is skipped)."""
     charge_markup(data)
