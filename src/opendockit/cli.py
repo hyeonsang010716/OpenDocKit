@@ -24,6 +24,7 @@ from typing import Any, TextIO
 from opendockit import (
     ConversionError,
     ConversionResult,
+    ConvertOptions,
     __version__,
     convert_file,
     describe_images,
@@ -67,6 +68,7 @@ def main() -> int:
     parser.add_argument("-o", "--output", metavar="FILE",
                         help="write the output to FILE instead of standard output, as UTF-8 with LF line ends whatever the "
                              "shell (Windows PowerShell 5.1 re-encodes what a program prints)")
+    _add_conversion_options(parser)
     # As `opendockit-mcp` and `opendockit-open-webui` have it; the bug report form asks for the version
     # (Pinned by: test_cli.py::TestArguments::test_version_is_printed_without_a_file).
     parser.add_argument("--version", action=_Version, nargs=0, help="show program's version number and exit")
@@ -76,6 +78,7 @@ def main() -> int:
         _flush_errors()   # argparse's usage error: it ignores a failed write, and the message was flushed only at exit
 
     args.describe = args.describe or args.transcribe   # --transcribe alone is enough
+    options = _conversion_options(args)
     path = Path(args.path)
     target = Path(args.output) if args.output is not None else None
     if target is not None and _same_file(path, target):
@@ -98,7 +101,7 @@ def main() -> int:
     try:
         # convert_file refuses a regular file over the limit from its size before reading it, and reads anything else (a
         # pipe, /dev/stdin) only up to the limit, so a file over the limit is never read whole.
-        result = convert_file(path)
+        result = convert_file(path, options)
         if describer is not None and result.images:
             result = asyncio.run(_describe(result, describer))
     except ConversionError as exc:
@@ -127,6 +130,63 @@ def main() -> int:
     if target is not None:
         return _write_file(target, lambda stream: _print_result(result, args, stream))
     return _write(lambda: _print_result(result, args))
+
+
+# A limit left off the command line, told from 'none' given on it (no limit)
+_NOT_GIVEN = object()
+# The switches of `ConvertOptions` the command line sets: flag, field, the value the flag gives, and its help. Only
+# these: the others bound what the library is given by a program (sizes, pictures for the model).
+_SWITCHES = (
+    ("--no-images", "extract_images", False, "leave the pictures out: no [Image] placeholders and nothing to describe"),
+    ("--no-page-markers", "page_markers", False, "leave out the <!-- Page N --> markers between the pages of the text"),
+    ("--no-links", "keep_links", False, "write the text of a link without its address"),
+    ("--no-emphasis", "keep_emphasis", False, "write bold and italic text without ** and *"),
+    ("--headers-footers", "include_headers_footers", True,
+     "also convert the headers and footers of Word, Hangul and OpenDocument documents"),
+    ("--hidden-sheets", "include_hidden_sheets", True, "also convert the hidden sheets of a workbook"),
+    ("--no-speaker-notes", "include_speaker_notes", False, "leave out the speaker notes of slides"),
+    ("--no-footnotes", "include_footnotes", False, "leave out footnotes and endnotes"),
+    ("--keep-repeated-page-lines", "remove_repeated_page_lines", False,
+     "keep the header, footer and page-number lines a PDF repeats on its pages"),
+)
+
+
+def _add_conversion_options(parser: argparse.ArgumentParser) -> None:
+    """The options of the conversion, as `ConvertOptions` names them (docs/options.md); without them a conversion is the
+    library's default, as before they existed."""
+    group = parser.add_argument_group("conversion options")
+    group.add_argument("--max-chars", type=_limit(0), default=_NOT_GIVEN, metavar="N",
+                       help="stop at N characters ('exceeded'); 'none' converts to the end (default 500000)")
+    group.add_argument("--max-pages", type=_limit(1), default=_NOT_GIVEN, metavar="N",
+                       help="convert only the first N pages of a PDF")
+    group.add_argument("--pdf-time-budget", type=_limit(0, float), default=_NOT_GIVEN, metavar="SECONDS",
+                       help="seconds of PDF layout analysis before the remaining pages are read as plain text; 'none' for "
+                            "no limit (default 60)")
+    for flag, field, _, text in _SWITCHES:
+        group.add_argument(flag, action="store_true", dest=field, help=text)
+
+
+def _limit(minimum: int, kind: type = int) -> Callable[[str], int | float | None]:
+    """The parser of a limit given on the command line: a number of at least `minimum`, or 'none' for no limit."""
+    def parse(text: str) -> int | float | None:
+        if text.strip().lower() == "none":
+            return None
+        try:
+            value = kind(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+        if not value >= minimum:  # NaN too
+            raise argparse.ArgumentTypeError(f"must be at least {minimum}: {text!r}")
+        return value
+    return parse
+
+
+def _conversion_options(args: argparse.Namespace) -> ConvertOptions | None:
+    """The `ConvertOptions` the arguments ask for; None (the library's default) when they ask for none."""
+    given: dict[str, object] = {field: value for flag, field, value, _ in _SWITCHES if getattr(args, field)}
+    given.update((name, getattr(args, name)) for name in ("max_chars", "max_pages", "pdf_time_budget")
+                 if getattr(args, name) is not _NOT_GIVEN)
+    return ConvertOptions(**given) if given else None
 
 
 def _openable(path: Path) -> str:

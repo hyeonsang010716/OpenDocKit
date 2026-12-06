@@ -158,6 +158,7 @@ opendockit report.pdf                 # Markdown on stdout, warnings on stderr
 opendockit report.pdf --json          # sections, metadata, warnings, images
 opendockit report.pdf --count         # just the character count
 opendockit report.pdf -o report.md    # write it to a file instead (UTF-8; use it in Windows PowerShell)
+opendockit report.pdf --max-chars none --no-images   # options of the conversion (opendockit --help, docs/options.md)
 opendockit scan.pdf --describe        # describe images with a vision model (uses OPENAI_API_KEY)
 opendockit scan.pdf --describe --provider gemini   # or anthropic: Gemini (GEMINI_API_KEY), Claude (ANTHROPIC_API_KEY)
 opendockit scan.pdf --transcribe      # only the text in the images, no description (takes --provider too)
