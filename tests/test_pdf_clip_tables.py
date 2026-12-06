@@ -1,7 +1,7 @@
 """Tables read from the clipping path Hangul's own PDF export sets around each table cell (`_pdf_clip_tables`)."""
 
 from opendockit import ConvertOptions, convert
-from opendockit.extractors import _pdf_clip_tables
+from opendockit.extractors import _pdf_clip_tables, _pdf_ruled_tables, pdf
 from opendockit.extractors._pdf_clip_tables import _cell_groups
 from tests.builder import pdf_of_glyphs
 
@@ -42,11 +42,11 @@ class TestTablesFromCellClips:
         assert "| Kim | Lead | 1234 |" in text
         assert "| Lee | | 5678 |" in text
 
-    def test_only_a_document_hangul_wrote_is_read_so(self):
-        """Another program clips for other reasons (Word clips every run of text, a browser every block): the same page
-        is read as it is without its clips."""
+    def test_only_a_document_hangul_or_word_wrote_is_read_so(self):
+        """Another program clips for other reasons (a browser every block): the same page is read as it is without its
+        clips. Word's are read with conditions of their own (`TestWordClips`)."""
         runs, clips = _cells(*_GRID)
-        for producer in (None, "Microsoft Word for Microsoft 365", "Skia/PDF m158"):
+        for producer in (None, "Skia/PDF m158", "Microsoft Excel for Microsoft 365"):
             assert (convert(pdf_of_glyphs(runs, producer=producer, clips=clips), "a.pdf", _OPTIONS).text
                     == convert(pdf_of_glyphs(runs, producer=producer), "a.pdf", _OPTIONS).text)
 
@@ -252,3 +252,208 @@ class TestGroupsOfBoxes:
 
         assert "colspan" not in convert(pdf_of_glyphs(spanned[0], producer=_HANCOM, clips=spanned[1]), "a.pdf", _OPTIONS).text
         assert with_clips != without
+
+
+_WORD = "Microsoft Word for Microsoft 365"
+_PAIRS = ((72, 100, 172, 120, "Datum"), (172, 100, 400, 120, "21-6-2021"),
+          (72, 120, 172, 140, "Betreft"), (172, 120, 400, 140, "Voortgang subsidieregeling"))
+_AS_LINES = "Datum 21-6-2021\nBetreft Voortgang subsidieregeling"
+
+
+def _word(cells: tuple, *, without: tuple[int, ...] = (), **how) -> str:
+    """The cells as Word draws them; the clips of the cells numbered in `without` (from 0) are not set, as Word sets
+    none for a cell it draws nothing in."""
+    runs, clips = _cells(*cells)
+    for number in without:
+        clips.pop(number + 1)
+    return convert(pdf_of_glyphs(runs, producer=_WORD, clips=clips, **how), "a.pdf", _OPTIONS).text
+
+
+class TestWordClips:
+    """Word sets a clip around a table cell where it draws something in it. A group of its clip boxes is read as a
+    table when it covers its grid with no hole, stands alone, and is not in the header or footer; a tagged document is
+    read from its tags and a ruled table from its rules, as before."""
+
+    def test_a_table_without_borders_is_read_from_its_clips(self):
+        assert "| Datum | 21-6-2021 |\n| --- | --- |\n| Betreft | Voortgang subsidieregeling |" in _word(_PAIRS)
+
+    def test_word_through_acrobats_add_in_and_hangul_are_told_apart(self):
+        class Document:
+            def __init__(self, **information):
+                self.metadata = information
+
+        assert pdf._clips_its_cells(Document(Producer="Hancom PDF 1.3.0.550")) == "hancom"
+        assert pdf._clips_its_cells(Document(Producer="Microsoft\u00ae Word 2016")) == "word"
+        assert pdf._clips_its_cells(Document(Producer="Adobe PDF Library 11.0", Creator="Acrobat PDFMaker 11 for Word")) == "word"
+        assert pdf._clips_its_cells(Document(Producer="Adobe PDF Library 11.0", Creator="Acrobat PDFMaker 11 for Excel")) is False
+        assert pdf._clips_its_cells(Document(Producer="Microsoft: Print To PDF")) is False
+
+    def test_one_row_is_a_table_where_a_cell_holds_several_lines(self):
+        """As the DOCX reader writes Word's table of one row (a letterhead beside its date); one line of each is a line."""
+        assert "|" not in _word(_PAIRS[:2])
+        assert "| Athens | 18-03-2021<br>Ref. 1555 |" in _word(((72, 100, 172, 140, "Athens"), (172, 100, 400, 140, ["18-03-2021", "Ref. 1555"])))
+
+    def test_a_grid_with_a_hole_is_a_piece_of_a_table_and_not_read_so(self):
+        """An empty cell of Word has no clip: the boxes beside it are a piece of a table whose size is not known."""
+        cells = (*_PAIRS, (72, 140, 172, 160, "Kenmerk"), (172, 140, 400, 160, ""))
+
+        assert "|" not in _word(cells, without=(5,))
+        assert "| Kenmerk | |" in _word(cells)
+
+    def test_boxes_over_the_columns_just_below_make_it_a_piece(self):
+        """An empty row between them: the rest of the same table."""
+        assert "|" not in _word((*_PAIRS, (72, 155, 172, 175, "Bijlage")))
+        assert "| Datum |" in _word((*_PAIRS, (72, 175, 172, 195, "Bijlage")))   # more than a row away
+        # clipped twice a hair apart, as Word clips a cell's runs one by one: still a box below, not a box inside its twin
+        assert "|" not in _word((*_PAIRS, (72, 155, 172, 175, "Bijlage"), (72.1, 155.1, 172, 175, "")))
+
+    def test_boxes_over_the_columns_just_above_make_it_a_piece(self):
+        assert "|" not in _word(((72, 65, 172, 85, "Onderwerp"), *_PAIRS))
+        assert "| Datum |" in _word(((72, 45, 172, 65, "Onderwerp"), *_PAIRS))   # more than a row away
+
+    def test_a_table_inside_a_cell_is_alone_among_its_own(self):
+        """The cells of the table around it, beside and above, are of another table: its label and value stay apart."""
+        outer = ((72, 100, 172, 120, "Name"), (172, 100, 400, 120, "Detail"),
+                 (72, 120, 172, 170, "Kim"), (172, 120, 400, 170, ""))
+        inner = ((180, 124, 280, 144, "Phone"), (280, 124, 390, 144, "1234"),
+                 (180, 144, 280, 164, "Mail"), (280, 144, 390, 164, "k@x"))
+        text = _word((*outer, *inner))
+
+        assert "| Kim | Phone | 1234 |" in text and "| Kim | Mail | k@x |" in text
+
+    def test_a_table_in_the_header_or_the_footer_is_left_to_the_running_lines(self):
+        def moved(by: float) -> tuple:
+            return tuple((x0, top + by, x1, bottom + by, text) for x0, top, x1, bottom, text in _PAIRS)
+
+        assert "|" not in _word(moved(-60))    # 40pt to 80pt from the top of a page of 842
+        assert "|" not in _word(moved(660))    # 760pt to 800pt
+        assert "| Datum |" in _word(moved(0))
+
+    def test_a_tagged_document_is_read_from_its_tags(self, monkeypatch):
+        """Word tags every table it writes: one that states tables is left to them, its clips to nothing."""
+        monkeypatch.setattr(pdf, "_tagged_tables", lambda document: {999: []})
+
+        assert _AS_LINES in _word(_PAIRS)
+
+    def test_a_ruled_table_there_is_read_from_its_rules(self):
+        """Its header row drawn without clips: the clip boxes are its lower rows only, and the rules the whole."""
+        runs, clips = _cells(*_PAIRS)
+        runs += [(76, 842 - 92, 10, "Veld", False), (176, 842 - 92, 10, "Waarde", False)]   # a row above, unclipped
+        rules = b"".join(b"%d %d m %d %d l S\n" % line for line in (
+            (72, 762, 400, 762), (72, 742, 400, 742), (72, 722, 400, 722), (72, 702, 400, 702),
+            (72, 762, 72, 702), (172, 762, 172, 702), (400, 762, 400, 702)))
+        text = convert(pdf_of_glyphs(runs, producer=_WORD, clips=clips, around=(b"", b"0.5 w " + rules)), "a.pdf", _OPTIONS).text
+
+        assert "| Veld | Waarde |\n| --- | --- |\n| Datum | 21-6-2021 |" in text
+
+    def test_a_ruled_column_the_clips_leave_out_is_read_from_the_rules(self):
+        runs, clips = _cells(*_PAIRS)
+        runs += [(404, 842 - 112, 10, "open", False), (404, 842 - 132, 10, "closed", False)]   # a column, unclipped
+        rules = b"".join(b"%d %d m %d %d l S\n" % line for line in (
+            (72, 742, 500, 742), (72, 722, 500, 722), (72, 702, 500, 702),
+            (72, 742, 72, 702), (172, 742, 172, 702), (400, 742, 400, 702), (500, 742, 500, 702)))
+        text = convert(pdf_of_glyphs(runs, producer=_WORD, clips=clips, around=(b"", b"0.5 w " + rules)), "a.pdf", _OPTIONS).text
+
+        assert "| Datum | 21-6-2021 | open |" in text
+
+    def test_an_open_sided_ruled_table_there_is_read_from_its_rules(self):
+        """Word's plain table styles draw the rules across only."""
+        runs, clips = _cells(*_PAIRS)
+        runs += [(76, 842 - 92, 10, "Veld", False), (176, 842 - 92, 10, "Waarde", False)]
+        rules = b"".join(b"%d %d m %d %d l S\n" % line for line in ((72, 762, 400, 762), (72, 742, 400, 742), (72, 702, 400, 702)))
+        text = convert(pdf_of_glyphs(runs, producer=_WORD, clips=clips, around=(b"", b"0.5 w " + rules)), "a.pdf", _OPTIONS).text
+
+        assert "| Veld | Waarde |\n| --- | --- |\n| Datum | 21-6-2021 |" in text
+
+    def test_borders_and_rules_that_show_no_row_leave_the_table(self):
+        """A heading's bottom border, a heavy or a double border of the table, a shaded paragraph under it: no row of
+        the table lies between them and it."""
+        heading = [(76, 842 - 84, 12, "Projectgegevens", True)]
+        for drawn, extra in ((b"72 748 m 523 748 l S\n", heading),                       # under the heading, 6pt above
+                             (b"72 747.5 451 0.75 re f\n", heading),                     # the same, as Word fills it
+                             (b"72 699 328 3 re f\n", []),                                # a 3pt bottom border
+                             (b"72 699.5 328 0.5 re f 72 697.5 328 0.5 re f\n", []),      # a double one
+                             (b"72 742 328 2.25 re f\n", []),                             # a heavy top border
+                             (b"0.9 g 60 680 480 20 re f 0 g\n", [(76, 842 - 158, 10, "Toelichting volgt.", False)])):
+            runs, clips = _cells(*_PAIRS)
+            text = convert(pdf_of_glyphs(runs + extra, producer=_WORD, clips=clips, around=(b"", b"0.5 w " + drawn)),
+                           "a.pdf", _OPTIONS).text
+
+            assert "| Datum | 21-6-2021 |" in text, drawn
+
+    def test_rules_across_only_show_a_header_of_any_shape(self):
+        """With the rules across only: a header in both columns, in one, across both; the rules set a little in."""
+        def read(header: list, left: float = 72, right: float = 400) -> str:
+            runs, clips = _cells(*_PAIRS)
+            rules = b"".join(b"%g %d m %g %d l S\n" % (left, y, right, y) for y in (762, 742, 702))
+            return convert(pdf_of_glyphs(runs + header, producer=_WORD, clips=clips, around=(b"", b"0.5 w " + rules)),
+                           "a.pdf", _OPTIONS).text
+
+        both = [(76, 842 - 92, 10, "Veld", False), (176, 842 - 92, 10, "Waarde", False)]
+        assert "| Veld | Waarde |\n| --- | --- |\n| Datum | 21-6-2021 |" in read(both)
+        assert "| Veld | Waarde |\n| --- | --- |\n| Datum | 21-6-2021 |" in read(both, 72.9, 399.1)
+        assert "| Veld | |\n| --- | --- |\n| Datum | 21-6-2021 |" in read(both[:1])
+        assert "Gegevens |\n| --- | --- |\n| Datum | 21-6-2021 |" in read([(190, 842 - 92, 10, "Gegevens", False)])
+
+    def test_a_ruled_table_with_a_caption_in_a_shaded_band_under_it(self):
+        """Its own rules along its top and bottom, and a source line in a band as wide as the text column under it: the
+        band's edge is no rule of the table."""
+        runs, clips = _cells(*_PAIRS)
+        runs += [(76, 842 - 153, 9, "Bron: CBS", False)]
+        drawn = b"0.5 w 72 742 m 400 742 l S 72 702 m 400 702 l S 0.9 g 72 686 451 14 re f 0 g\n"
+        text = convert(pdf_of_glyphs(runs, producer=_WORD, clips=clips, around=(b"", drawn)), "a.pdf", _OPTIONS).text
+
+        assert "| Datum | 21-6-2021 |" in text
+
+    def test_a_merged_cell_is_no_column_of_its_own_beside_a_shaded_paragraph(self):
+        """A merged bottom row and a shaded paragraph under it: the paragraph's text lies in one column of the table,
+        not in the merged one too."""
+        cells = ((72, 100, 172, 120, "Datum"), (172, 100, 400, 120, "21-6-2021"), (72, 120, 400, 140, "Opmerking volgt"))
+        runs, clips = _cells(*cells)
+        runs += [(200, 842 - 156, 10, "Toelichting", False)]
+        text = convert(pdf_of_glyphs(runs, producer=_WORD, clips=clips, around=(b"", b"0.9 g 60 684 480 16 re f 0 g\n")),
+                       "a.pdf", _OPTIONS).text
+
+        assert "<th>Datum</th><th>21-6-2021</th>" in text
+
+    def test_a_rule_above_one_line_of_one_column_shows_no_row(self):
+        runs, clips = _cells(*_PAIRS)
+        runs += [(76, 842 - 92, 10, "Veld", False)]   # one cell of text only: a caption, not a row
+        text = convert(pdf_of_glyphs(runs, producer=_WORD, clips=clips, around=(b"", b"0.5 w 72 762 m 400 762 l S\n")),
+                       "a.pdf", _OPTIONS).text
+
+        assert "| Datum | 21-6-2021 |" in text
+
+    def test_past_the_bound_of_rules_in_a_band_the_rules_are_read(self):
+        """Fifty rules or fewer above the table are each looked at; more, and the page is read from its rules."""
+        def read(count: int) -> str:
+            runs, clips = _cells(*_PAIRS)
+            rules = b"".join(b"72 %.2f m 400 %.2f l S\n" % (743 + 0.3 * index, 743 + 0.3 * index) for index in range(count))
+            return convert(pdf_of_glyphs(runs, producer=_WORD, clips=clips, around=(b"", b"0.1 w " + rules)), "a.pdf", _OPTIONS).text
+
+        assert "| Datum | 21-6-2021 |" in read(_pdf_ruled_tables._CLIP_RULES_MAX)
+        assert "| Datum |" not in read(_pdf_ruled_tables._CLIP_RULES_MAX + 1)
+
+    def test_a_frame_of_the_page_is_no_ruled_table_over_it(self):
+        """A page border split under a header band: a box of the layout, read as no table, leaves the clips their table."""
+        frame = b"0.5 w 36 36 523 770 re S 36 790 m 559 790 l S\n"
+
+        assert "| Datum | 21-6-2021 |" in _word(_PAIRS, around=(b"", frame))
+
+    def test_the_margin_is_measured_on_the_page_where_it_starts_elsewhere(self):
+        """A media box that does not start at 0: the header band is the top tenth of the page, wherever it lies."""
+        moved = tuple((x0, top - 60, x1, bottom - 60, text) for x0, top, x1, bottom, text in _PAIRS)
+        runs, clips = _cells(*moved)
+        shifted = pdf_of_glyphs(runs, producer=_WORD, clips=clips).replace(b"/MediaBox [0 0 595 842]", b"/MediaBox [50 -100 645 742]")
+        assert b"/MediaBox [50 -100 645 742]" in shifted
+        runs = [(x + 50, y - 100, *rest) for x, y, *rest in runs]
+        clips = {number: (x0 + 50, y0 - 100, x1 + 50, y1 - 100) for number, (x0, y0, x1, y1) in clips.items()}
+        shifted = pdf_of_glyphs(runs, producer=_WORD, clips=clips).replace(b"/MediaBox [0 0 595 842]", b"/MediaBox [50 -100 645 742]")
+
+        assert "|" not in convert(shifted, "a.pdf", _OPTIONS).text
+        assert "Datum" in convert(shifted, "a.pdf", _OPTIONS).text
+
+    def test_hangul_tables_are_read_without_words_conditions(self):
+        """A hole, a box just below, the top tenth of the page: Hangul clips every cell, and its table is read."""
+        assert "| Datum | 21-6-2021 |" in _read((*_PAIRS, (72, 140, 172, 160, "Kenmerk")))
+        assert "| Datum | 21-6-2021 |" in _read(tuple((x0, top + 660, x1, bottom + 660, text) for x0, top, x1, bottom, text in _PAIRS))

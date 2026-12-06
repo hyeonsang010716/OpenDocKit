@@ -1794,7 +1794,8 @@ PDFGraphicState.copy = _copy_with_fill_alpha
 # reading of such a document (`_CELL_CLIPS`), each clip that is a rectangle along the axes of the page is noted on the
 # page's layout (`_CLIPS`, in pdfminer's coordinates, in drawing order). pdfminer reads the operators `W` and `W*` and
 # does nothing; outside such a document that is still all that happens. A page notes `_MAX_CLIPS` at most.
-_CELL_CLIPS: ContextVar[bool] = ContextVar("pdf_cell_clips", default=False)
+# The writer whose clips are read (`pdf._clips_its_cells`: "hancom" or "word"), False for any other
+_CELL_CLIPS: ContextVar[str | bool] = ContextVar("pdf_cell_clips", default=False)
 _CLIPS = "_opendockit_clips"
 _MAX_CLIPS = 20_000
 _CLIP_PATH_MAX = 6  # a rectangle is `re` or `m l l l h` (pdfminer keeps both as five segments), at most with its closing line

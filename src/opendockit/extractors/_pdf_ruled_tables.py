@@ -4,6 +4,7 @@ rules, tables open at the sides, text wrapped inside a cell, and the highlights 
 
 from bisect import bisect_left, bisect_right, insort
 from collections import Counter
+from itertools import pairwise
 import math
 import statistics
 
@@ -28,7 +29,7 @@ from opendockit.extractors._pdf_model import (
     _text_by_middle,
 )
 from opendockit.extractors._pdf_open_tables import _merge_split_header, _open_sided_tables
-from opendockit.extractors._pdf_pdfminer import _INFLATE_BUDGET
+from opendockit.extractors._pdf_pdfminer import _CELL_CLIPS, _INFLATE_BUDGET
 from opendockit.extractors._pdf_shaded_tables import _column_edges, _is_inner_part, _mark_filled_cells, _rule_line, _with_shaded_rows
 from opendockit.extractors._pdf_table_filters import _dropping_page_indexes
 from opendockit.markdown import TableGrid, render_table
@@ -328,6 +329,89 @@ def _is_caption_box(cells: list[list[str | None]]) -> bool:
     return bool(_CAPTION_LABEL.fullmatch(label)) and bool((cells[0][1] or "").strip())
 
 
+def _not_ruled_beyond(page: object, tables: list) -> list:
+    """The clip tables with no row the rules show and the clips leave out: no horizontal rule as wide as the table lies
+    outside it, within the height of one of its rows, with text between them in two of its columns or more, or in one
+    where a rule runs along the table's own edge there too (a header Word drew without a clip, read between rules
+    across only by `_pdf_banded_tables`). A heading's bottom border, a
+    heavy or double border of the table, a ruled table just above, a shaded paragraph below: no row of the table, and
+    the table is kept. The edges of the page are sorted once and each table looks at those in its two bands; past
+    `_CLIP_RULES_MAX` rules in a band the rules are read. (Pinned by: test_pdf_clip_tables.py::TestWordClips)"""
+    if not tables:
+        return tables
+    narrowest = min(table.bbox[2] - table.bbox[0] for table in tables) - 2 * _CLIP_RULE_SLACK   # the slack on each side
+    rules: dict[float, list[tuple[float, float]]] = {}
+    for edge in page.horizontal_edges:
+        if edge["x1"] - edge["x0"] >= narrowest:
+            rules.setdefault(float(edge["top"]), []).append((float(edge["x0"]), float(edge["x1"])))
+    if not rules:
+        return tables
+    heights = sorted(rules)
+    placed = sorted(((char["top"] + char["bottom"]) / 2, (char["x0"] + char["x1"]) / 2)
+                    for char in page.chars if char["text"].strip())
+    middles = [place[0] for place in placed]
+
+    def across(height: float, x0: float, x1: float) -> bool:
+        return any(start <= x0 + _CLIP_RULE_SLACK and end >= x1 - _CLIP_RULE_SLACK for start, end in rules[height])
+
+    def as_wide(height: float, x0: float, x1: float) -> bool:
+        """A rule across the table and no wider: a rule of the table, not a shaded paragraph's edge or a heading's
+        border, which run across the text column."""
+        return any(x0 - _CLIP_RULE_SLACK <= start <= x0 + _CLIP_RULE_SLACK and x1 - _CLIP_RULE_SLACK <= end <= x1 + _CLIP_RULE_SLACK
+                   for start, end in rules[height])
+
+    def beyond(table: object) -> bool:
+        x0, top, x1, bottom = table.bbox
+        reach = max(row.bbox[3] - row.bbox[1] for row in table.rows) + _CLIP_RULE_SLACK
+        # the columns between the cells' edges: a merged cell is not a column of its own over the others
+        edges = sorted({value for cell in table.cells for value in (cell[0], cell[2])})
+        spans = list(pairwise(edges))
+        for low, high, edge in ((top - reach, top - _CLIP_RULE_SLACK, top), (bottom + _CLIP_RULE_SLACK, bottom + reach, bottom)):
+            band = heights[bisect_left(heights, low):bisect_right(heights, high)]
+            if len(band) > _CLIP_RULES_MAX:
+                return True
+            # ruled along its own edge too, and by a rule as wide as it beyond, the row between is a row of it with text
+            # in one column (a header over one column or across all); a heading's border or a shaded paragraph, wider
+            # or without the table's own rule, is told by text in one column only
+            ruled_along = any(across(height, x0, x1) for height in
+                              heights[bisect_left(heights, edge - _CLIP_RULE_SLACK):bisect_right(heights, edge + _CLIP_RULE_SLACK)])
+            for height in band:
+                if not across(height, x0, x1):
+                    continue
+                upper, lower = min(height, edge), max(height, edge)
+                filled = {index for _, middle in placed[bisect_right(middles, upper):bisect_left(middles, lower)]
+                          for index, (start, end) in enumerate(spans) if start <= middle < end}
+                if len(filled) >= 2 or (filled and ruled_along and as_wide(height, x0, x1)):
+                    return True
+        return False
+
+    return [table for table in tables if not beyond(table)]
+
+
+# How far (pt) a rule may lie from the edge of a clip table and still be its edge, and how many rules in one band are
+# looked at before the rules are read instead
+_CLIP_RULE_SLACK = 1.0
+_CLIP_RULES_MAX = 50
+
+
+def _read_as_a_table(page: object, table: object, page_area: float) -> tuple[list, list] | None:
+    """The rows of a found table and those rows with a split header merged, or None for a box of the layout: a page
+    frame (a box over most of the page with hardly any cells), a border through running text, a box whose content is a
+    single column, a caption box."""
+    x0, top, x1, bottom = table.bbox
+    is_grid = len(table.rows) > _FRAME_MAX_ROWS and len(table.columns) >= 2
+    if (x1 - x0) * (bottom - top) >= page_area * _PAGE_FRAME_RATIO and not is_grid:
+        return None
+    if _border_through_running_text(page, table):
+        return None
+    cells = _cell_rows(table)
+    merged = _merge_split_header(cells)
+    filled_columns = {index for row in merged for index, cell in enumerate(row) if cell and cell.strip()}
+    if len(filled_columns) >= 2 and not _is_caption_box(cells):
+        return cells, merged
+    return None
+
+
 @_dropping_page_indexes
 def _real_tables(page: object) -> list[tuple[tuple[float, float, float, float], list[list[str]], list[tuple],
                                              tuple[list[str], list[str]] | None]]:
@@ -354,6 +438,12 @@ def _real_tables(page: object) -> list[tuple[tuple[float, float, float, float], 
         return any(_overlapping(table.bbox, other.bbox) for other in stated)
 
     ruled = page.find_tables(_TABLE_SETTINGS)
+    clipped = stated
+    if stated and _CELL_CLIPS.get() == "word":
+        # Word's clips are no more than the cells it drew something in: where the rules show a table, the rules are
+        # read; the rules are read to the end first (an open-sided table too), and a box of them that is a frame of the
+        # layout, no table, does not count (Pinned by: test_pdf_clip_tables.py::TestWordClips)
+        stated = []
     # a table that is left out in the end is not closed first: closing only adds to it
     regular = [table if left_out(table) else _closed_at_open_ends(page, _closed_at_the_bottom(page, table))
                for table in ruled]
@@ -365,20 +455,17 @@ def _real_tables(page: object) -> list[tuple[tuple[float, float, float, float], 
                                                   if not any(_encloses(other.bbox, table.bbox) for other in open_sided)])
     # after the shaded rows, which find a shaded table again from the page's own rules
     found = [_closed_above_open_header(page, table) for table in found]
+    if clipped is not stated:
+        read = [table for table in found if _read_as_a_table(page, table, page_area) is not None]
+        stated = _not_ruled_beyond(page, [table for table in clipped
+                                          if not any(_overlapping(table.bbox, other.bbox) for other in read)])
     if stated:
         found = stated + [table for table in found if not left_out(table)]
     candidates = []
     for table in found:
-        x0, top, x1, bottom = table.bbox
-        is_grid = len(table.rows) > _FRAME_MAX_ROWS and len(table.columns) >= 2
-        if (x1 - x0) * (bottom - top) >= page_area * _PAGE_FRAME_RATIO and not is_grid:
-            continue
-        if _border_through_running_text(page, table):
-            continue
-        cells = _cell_rows(table)
-        merged = _merge_split_header(cells)
-        filled_columns = {index for row in merged for index, cell in enumerate(row) if cell and cell.strip()}
-        if len(filled_columns) >= 2 and not _is_caption_box(cells):
+        read = _read_as_a_table(page, table, page_area)
+        if read is not None:
+            cells, merged = read
             header_rows = len(cells) - len(merged) + 1  # 2 if a two-level header was merged
             _mark_filled_cells(table, cells, header_rows)
             rows = [[cell or "" for cell in row] for row in (*merged[:1], *cells[header_rows:])]
