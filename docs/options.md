@@ -99,31 +99,34 @@ Values are checked when `ConvertOptions` is created.
 
 `ConversionResult.warnings` are sentences for a person to read. `ConversionResult.warning_codes` gives one code for each,
 in the same order, for a program to act on: send the pages of `needs_ocr` to OCR, mark a result with `text_limit` as cut
-short, retry the pictures of `images_not_described`. A code names what happened to the content, not which reader said
+short, call `describe_images` again for `images_not_described`. A code names what happened to the content, not which reader said
 it, and stays the same when the sentence is reworded; a new kind of warning gets a new code. A sentence this release does
 not know (one an older OpenDocKit stored, say) is `other`. The CLI's `--json` output carries them as `warning_codes`.
+A code carries no details: the pages, sheets or files a warning is about are in its sentence, which names at most ten
+pages (`1, 2, …, 10 and more`).
 
 | Code | Meaning |
 | --- | --- |
 | `text_limit` | The conversion stopped at the character limit (`max_chars`): the text is cut short (`exceeded`). |
 | `page_limit` | Only the first pages were converted (`max_pages`). |
-| `content_limit` | A bound of the reader left part of the content out: rows of a very large table, columns past `max_sheet_cols`, chapters, sections, messages, pages of a TIFF, pictures past a count or a size, parts that hold too much markup. |
+| `content_limit` | A bound of the reader left part of the content out: rows of a very large table, columns past `max_sheet_cols`, chapters, sections, messages, pages of a TIFF, pictures past a count or a size, parts that hold too much markup, pictures past `max_images` left undescribed. |
 | `needs_ocr` | Pages whose text exists only as a picture are empty: they were not read by a vision model. |
 | `pages_as_images` | Pages without body text in their text layer were handed over whole as pictures, for a vision model to read. |
 | `pages_simplified` | Pages were read with less analysis than the others (no tables or headings, or no reading order): the time budget ran out, or a page was too crowded or failed to be analysed. |
 | `pages_unread` | Pages could not be read at all and are empty. |
 | `characters_missing` | Some characters may be missing or wrong: a font gives no Unicode for them, or draws them as shapes. |
-| `damaged_part` | A damaged or missing part of the file was left out; the rest was read. |
-| `objects_not_converted` | Embedded objects or content of a kind that is not converted were left out (OLE objects, imported chunks, videos, charts of XLS, pages of an EPUB that are not text). |
-| `attachments_not_read` | Attachments of a mail or a PDF were not read: convert them separately. |
+| `damaged_part` | A damaged, missing or malformed part of the file was left out or read as well as it could be (cells, quoting, a part listed twice); the rest was read. |
+| `objects_not_converted` | Embedded objects or content of a kind that is not converted were left out (OLE objects, imported chunks, videos, charts of XLS, pages of an EPUB that are not text, a web page's body inside a frame). |
+| `attachments_not_read` | Attachments of a mail or a PDF were not read; the sentence names them. |
 | `hidden_content` | Hidden content was left out (hidden sheets, `include_hidden_sheets`). |
 | `images_not_read` | Pictures could not be read or were not extracted and stay as placeholders. |
-| `images_not_described` | Pictures were not described by the vision model (the call failed, or `max_images`) and stay as placeholders. |
+| `images_not_described` | The vision model call failed for some pictures, which stay as placeholders: `describe_images` may be asked again. |
 | `formulas_not_evaluated` | Formula results are not stored in the workbook: formulas are written as written, or their cells left blank. |
 | `encoding_uncertain` | The character encoding of the text was guessed or some bytes could not be decoded. |
 | `format_mismatch` | The file extension names another format than the content: the file was read as its content. |
 | `preview_text` | The body could not be read, and the preview text the program saved in the file was used (it may hold only the beginning). |
-| `converted_elsewhere` | A legacy document was converted by LibreOffice, or read without it with less than LibreOffice reads. |
+| `converted_elsewhere` | A legacy document was converted by LibreOffice before it was read: the layout may differ. |
+| `reader_missing` | A legacy document was read without LibreOffice, which is not installed: pictures, headers and footers are not kept. Installing LibreOffice reads them. |
 | `read_differently` | The document was read in a way other than usual (another parser, another order), so some content may be placed or kept differently. |
 | `no_text` | No text was extracted. |
 | `more_warnings` | The reader gave more warnings than a result lists; this one counts the rest. |
@@ -133,7 +136,7 @@ not know (one an older OpenDocKit stored, say) is `other`. The CLI's `--json` ou
 result = convert(data, filename)
 for code, warning in zip(result.warning_codes, result.warnings, strict=True):
     if code == "needs_ocr":
-        ...  # the pages named in the warning are empty
+        ...  # some pages are empty: render them for OCR
 ```
 
 ## Exceptions

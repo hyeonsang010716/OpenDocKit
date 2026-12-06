@@ -9,7 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - **A code for each warning.** `ConversionResult.warning_codes` gives, for each of `warnings` in the same order, one of
-  22 stable codes (`needs_ocr`, `text_limit`, `pages_simplified`, `damaged_part`, `attachments_not_read`, ...), so that a
+  23 stable codes or `other` (`needs_ocr`, `text_limit`, `pages_simplified`, `damaged_part`, `attachments_not_read`,
+  ...), so that a
   program can act on a warning without matching its English sentence: send the pages of a scan to OCR, mark a result
   that was cut short. The codes are listed in [docs/options.md](docs/options.md#warning-codes), and the CLI's `--json`
   output carries them. Every sentence the readers can write has its code; the sentences themselves do not change.

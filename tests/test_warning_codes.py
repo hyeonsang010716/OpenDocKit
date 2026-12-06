@@ -48,6 +48,8 @@ _PASSED_ON: dict[tuple[str, str], tuple[str, ...]] = {
     ("extractors/text.py", "(warning for warning in (mail_attachment_warning(*mails), mail_box_warning(len(mails), total)) "
                            "if warning)"): ("mail_box_warning",),
     ("extractors/xml_spreadsheet.py", "warning"): ("decoding_warning",),
+    ("extractors/html.py", "mail_attachment_warning(*mails)"): (),   # joined sentences: `test_joined_sentences`
+    ("extractors/text.py", "mail_attachment_warning(*mails)"): (),
 }
 # `mail_attachment_warning` joins the sentences it adds (read where they are added) into one: `test_joined_sentences`
 
@@ -181,7 +183,30 @@ def _sites() -> list[tuple[str, str, list[str] | None]]:
             added = node.args[-1]
             sites.append((path.relative_to(_SOURCE).as_posix(), ast.unparse(added),
                           _sentences(added, constants, local=_assigned(holder))))
+        for added, holder in _listed(tree, functions):
+            sites.append((path.relative_to(_SOURCE).as_posix(), ast.unparse(added),
+                          _sentences(added, constants, local=_assigned(holder))))
     return sites
+
+
+def _listed(tree: ast.Module, functions: list[ast.AST]) -> list[tuple[ast.expr, ast.AST | None]]:
+    """The sentences written into a list of warnings without a call to add them: the items of a tuple or list a loop
+    over `warning` goes through (`for warning in (decoding_warning(...), _TOO_DEEP_WARNING if ... else None)`), and
+    of a list given as `warnings=` (`Extraction(warnings=[...])`); each with the function that holds it."""
+    found = []
+    for node in ast.walk(tree):
+        if (isinstance(node, (ast.For, ast.comprehension)) and isinstance(node.target, ast.Name)
+                and "warning" in node.target.id.lower() and isinstance(node.iter, (ast.Tuple, ast.List))):
+            items = node.iter.elts
+        elif isinstance(node, ast.keyword) and node.arg == "warnings" and isinstance(node.value, (ast.Tuple, ast.List)):
+            items = node.value.elts
+        else:
+            continue
+        line = getattr(node, "lineno", None) or items[0].lineno if items else 0
+        holder = min((function for function in functions if function.lineno <= line <= function.end_lineno),
+                     key=lambda function: function.end_lineno - function.lineno, default=None)
+        found.extend((item, holder) for item in items if not isinstance(item, ast.Starred))
+    return found
 
 
 def test_every_warning_the_source_writes_has_a_code():

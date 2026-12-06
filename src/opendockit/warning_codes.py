@@ -21,7 +21,7 @@ WARNING_CODES: dict[str, str] = {
     "page_limit": "Only the first pages were converted (`max_pages`).",
     "content_limit": "A bound of the reader left part of the content out: rows of a very large table, columns past "
                      "`max_sheet_cols`, chapters, sections, messages, pages of a TIFF, pictures past a count or a size, "
-                     "parts that hold too much markup.",
+                     "parts that hold too much markup, pictures past `max_images` left undescribed.",
     "needs_ocr": "Pages whose text exists only as a picture are empty: they were not read by a vision model.",
     "pages_as_images": "Pages without body text in their text layer were handed over whole as pictures, for a vision "
                        "model to read.",
@@ -30,22 +30,24 @@ WARNING_CODES: dict[str, str] = {
     "pages_unread": "Pages could not be read at all and are empty.",
     "characters_missing": "Some characters may be missing or wrong: a font gives no Unicode for them, or draws them "
                           "as shapes.",
-    "damaged_part": "A damaged or missing part of the file was left out; the rest was read.",
+    "damaged_part": "A damaged, missing or malformed part of the file was left out or read as well as it could be "
+                    "(cells, quoting, a part listed twice); the rest was read.",
     "objects_not_converted": "Embedded objects or content of a kind that is not converted were left out (OLE objects, "
-                             "imported chunks, videos, charts of XLS, pages of an EPUB that are not text).",
-    "attachments_not_read": "Attachments of a mail or a PDF were not read: convert them separately.",
+                             "imported chunks, videos, charts of XLS, pages of an EPUB that are not text, a web page's body inside a frame).",
+    "attachments_not_read": "Attachments of a mail or a PDF were not read; the sentence names them.",
     "hidden_content": "Hidden content was left out (hidden sheets, `include_hidden_sheets`).",
     "images_not_read": "Pictures could not be read or were not extracted and stay as placeholders.",
-    "images_not_described": "Pictures were not described by the vision model (the call failed, or `max_images`) and "
-                            "stay as placeholders.",
+    "images_not_described": "The vision model call failed for some pictures, which stay as placeholders: "
+                            "`describe_images` may be asked again.",
     "formulas_not_evaluated": "Formula results are not stored in the workbook: formulas are written as written, or "
                               "their cells left blank.",
     "encoding_uncertain": "The character encoding of the text was guessed or some bytes could not be decoded.",
     "format_mismatch": "The file extension names another format than the content: the file was read as its content.",
     "preview_text": "The body could not be read, and the preview text the program saved in the file was used (it may "
                     "hold only the beginning).",
-    "converted_elsewhere": "A legacy document was converted by LibreOffice, or read without it with less than "
-                           "LibreOffice reads.",
+    "converted_elsewhere": "A legacy document was converted by LibreOffice before it was read: the layout may differ.",
+    "reader_missing": "A legacy document was read without LibreOffice, which is not installed: pictures, headers and "
+                      "footers are not kept. Installing LibreOffice reads them.",
     "read_differently": "The document was read in a way other than usual (another parser, another order), so some "
                         "content may be placed or kept differently.",
     "no_text": "No text was extracted.",
@@ -81,7 +83,7 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
     ("content_limit", r"\d+ picture\(s\) were not extracted because the pictures of the EPUB exceed \d+ MB in total\."),
     ("content_limit", r"The images take too much memory once prepared \(more than max_uncompressed_bytes\), so \d+ "
                       r"image\(s\) were left as placeholders only\."),
-    ("content_limit", r"(?:A chart was left out|The form controls of a sheet were left out because their drawing holds"
+    ("content_limit", r"(?:The form controls of a sheet were left out because their drawing holds"
                       r"|The cell comments of sheet '.*' were left out because they hold) too much markup to read\.|"
                       r"A chart was left out because it holds too much markup to read\."),
     ("content_limit", r"The workbook's style table is unusually large, so only number and date display formats were "
@@ -179,7 +181,7 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
     ("images_not_read", r"This is an image file, but .+ is turned off, so its content was not read\."),
     ("images_not_described", r"\d+ image\(s\) could not be described \(the vision model call failed\) and were left as "
                              r"placeholder text\."),
-    ("images_not_described", r"There are many images, so only \d+ were selected for description \(scanned pages "
+    ("content_limit", r"There are many images, so only \d+ were selected for description \(scanned pages "
                              r"first\) and \d+ were left as placeholders only\."),
     ("formulas_not_evaluated", r"(?:Sheet '.*': [\d,]+ formula\(s\) with no stored result were copied as written|Formula "
                                r"results are not stored in the file, so the formulas were copied as written|All formula "
@@ -190,7 +192,7 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
                                r"Excel converts them to values\)\."),
     ("encoding_uncertain", r"The text was read as .+ but some bytes could not be decoded and were replaced with �\."),
     ("encoding_uncertain", r"The character encoding could not be determined, so some characters may be garbled\."),
-    ("format_mismatch", r"The file extension \(.*\) does not match the actual format \(.*\), so the file was converted "
+    ("format_mismatch", r"The file extension \(.*\) does not match the actual format \([^()]*\), so the file was converted "
                         r"as the actual format\."),
     ("preview_text", r"No text was found in the body, so the preview text saved by Hancom Office was used instead \(it "
                      r"may contain only the beginning\)\."),
@@ -198,11 +200,11 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
                      r"was converted instead of the body\."),
     ("converted_elsewhere", r"The document was converted with LibreOffice before reading, so layout details may differ "
                             r"from the original\."),
-    ("converted_elsewhere", r"The (?:Word 97-2003 document|PowerPoint 97-2003 presentation|PowerPoint 95 presentation) "
-                            r"was read without LibreOffice: .*"),
+    ("reader_missing", r"The (?:Word 97-2003 document|PowerPoint 97-2003 presentation|PowerPoint 95 presentation) "
+                       r"was read without LibreOffice: .*"),
     ("read_differently", r"(?:The installed lxml bundles an HTML parser older than libxml2 2\.14 .*|This page is too "
                          r"large or too deeply nested to read with the HTML5 parser, .*)"),
-    ("read_differently", r"The body of the web page seems to be inside a frame \(iframe\)\..*"),
+    ("objects_not_converted", r"The body of the web page seems to be inside a frame \(iframe\)\..*"),
     ("read_differently", r"The EPUB has no reading order \(spine\), so its chapters were read in the order the package "
                          r"lists them\."),
     ("no_text", r"No text was extracted\."),
