@@ -328,6 +328,39 @@ def _is_caption_box(cells: list[list[str | None]]) -> bool:
     return bool(_CAPTION_LABEL.fullmatch(label)) and bool((cells[0][1] or "").strip())
 
 
+def _ruled_beyond(page: object, table: object) -> bool:
+    """Whether a horizontal rule as wide as the table lies outside it within the height of one of its rows: a row the
+    rules show and the clips leave out (a header Word drew without a clip, the table read between rules across only,
+    `_pdf_banded_tables`)."""
+    x0, top, x1, bottom = table.bbox
+    reach = max(row.bbox[3] - row.bbox[1] for row in table.rows) + _CLIP_RULE_SLACK
+    return any(edge["x0"] <= x0 + _CLIP_RULE_SLACK and edge["x1"] >= x1 - _CLIP_RULE_SLACK
+               and (top - reach <= edge["top"] < top - _CLIP_RULE_SLACK or bottom + _CLIP_RULE_SLACK < edge["top"] <= bottom + reach)
+               for edge in page.horizontal_edges)
+
+
+# How far (pt) a rule may lie from the edge of a clip table and still be its edge
+_CLIP_RULE_SLACK = 1.0
+
+
+def _read_as_a_table(page: object, table: object, page_area: float) -> tuple[list, list] | None:
+    """The rows of a found table and those rows with a split header merged, or None for a box of the layout: a page
+    frame (a box over most of the page with hardly any cells), a border through running text, a box whose content is a
+    single column, a caption box."""
+    x0, top, x1, bottom = table.bbox
+    is_grid = len(table.rows) > _FRAME_MAX_ROWS and len(table.columns) >= 2
+    if (x1 - x0) * (bottom - top) >= page_area * _PAGE_FRAME_RATIO and not is_grid:
+        return None
+    if _border_through_running_text(page, table):
+        return None
+    cells = _cell_rows(table)
+    merged = _merge_split_header(cells)
+    filled_columns = {index for row in merged for index, cell in enumerate(row) if cell and cell.strip()}
+    if len(filled_columns) >= 2 and not _is_caption_box(cells):
+        return cells, merged
+    return None
+
+
 @_dropping_page_indexes
 def _real_tables(page: object) -> list[tuple[tuple[float, float, float, float], list[list[str]], list[tuple],
                                              tuple[list[str], list[str]] | None]]:
@@ -354,10 +387,12 @@ def _real_tables(page: object) -> list[tuple[tuple[float, float, float, float], 
         return any(_overlapping(table.bbox, other.bbox) for other in stated)
 
     ruled = page.find_tables(_TABLE_SETTINGS)
+    clipped = stated
     if stated and _CELL_CLIPS.get() == "word":
-        # Word's clips are no more than the cells it drew something in: where the rules show a table, the rules are read
-        # (Pinned by: test_pdf_clip_tables.py::TestWordClips)
-        stated = [table for table in stated if not any(_overlapping(table.bbox, other.bbox) for other in ruled)]
+        # Word's clips are no more than the cells it drew something in: where the rules show a table, the rules are
+        # read; the rules are read to the end first (an open-sided table too), and a box of them that is a frame of the
+        # layout, no table, does not count (Pinned by: test_pdf_clip_tables.py::TestWordClips)
+        stated = []
     # a table that is left out in the end is not closed first: closing only adds to it
     regular = [table if left_out(table) else _closed_at_open_ends(page, _closed_at_the_bottom(page, table))
                for table in ruled]
@@ -369,20 +404,17 @@ def _real_tables(page: object) -> list[tuple[tuple[float, float, float, float], 
                                                   if not any(_encloses(other.bbox, table.bbox) for other in open_sided)])
     # after the shaded rows, which find a shaded table again from the page's own rules
     found = [_closed_above_open_header(page, table) for table in found]
+    if clipped is not stated:
+        read = [table for table in found if _read_as_a_table(page, table, page_area) is not None]
+        stated = [table for table in clipped
+                  if not any(_overlapping(table.bbox, other.bbox) for other in read) and not _ruled_beyond(page, table)]
     if stated:
         found = stated + [table for table in found if not left_out(table)]
     candidates = []
     for table in found:
-        x0, top, x1, bottom = table.bbox
-        is_grid = len(table.rows) > _FRAME_MAX_ROWS and len(table.columns) >= 2
-        if (x1 - x0) * (bottom - top) >= page_area * _PAGE_FRAME_RATIO and not is_grid:
-            continue
-        if _border_through_running_text(page, table):
-            continue
-        cells = _cell_rows(table)
-        merged = _merge_split_header(cells)
-        filled_columns = {index for row in merged for index, cell in enumerate(row) if cell and cell.strip()}
-        if len(filled_columns) >= 2 and not _is_caption_box(cells):
+        read = _read_as_a_table(page, table, page_area)
+        if read is not None:
+            cells, merged = read
             header_rows = len(cells) - len(merged) + 1  # 2 if a two-level header was merged
             _mark_filled_cells(table, cells, header_rows)
             rows = [[cell or "" for cell in row] for row in (*merged[:1], *cells[header_rows:])]

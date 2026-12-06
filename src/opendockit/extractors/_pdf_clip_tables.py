@@ -54,22 +54,27 @@ def _clip_tables(page: object) -> list[Table]:
         return []
     pictures = [(float(image["x0"]), float(image["top"]), float(image["x1"]), float(image["bottom"])) for image in page.images]
     groups = _cell_groups(sorted(boxes), page.chars, pictures)
-    if _CELL_CLIPS.get() == "word":
-        groups = [group for group in groups if _whole_word_table(group, boxes) and not _in_a_margin(group, top, height)]
+    if _CELL_CLIPS.get() == "word" and groups:
+        # as the groups are: a cell clipped twice a hair apart is one box, and no box lies inside its own twin
+        placed = _snapped(sorted(boxes))
+        homes = _homes(placed)
+        groups = [group for group in groups
+                  if _whole_word_table(group, set(placed), homes) and not _in_a_margin(group, top, height)]
     return [Table(page, group) for group in groups]
 
 
-def _whole_word_table(cells: list[_Box], boxes: set[_Box]) -> bool:
+def _whole_word_table(cells: list[_Box], boxes: set[_Box], homes: dict[_Box, _Box | None]) -> bool:
     """Whether a group of Word's clip boxes is a whole table. Word sets the clip of a cell only where it draws something
     in it, so the empty cells of a table leave holes, and the boxes that touch are pieces of it: against the tables the
     tags of 1,491 Word documents state, nearly half the groups were such pieces and a third the table. A group is taken
     only when its boxes cover its grid once each, with no hole (`_without_holes`), and no other box stands over its
     columns within a row's height above or below it, where the rest of a table with an empty row between would be
-    (`_alone`): a group so is the table the tags state two times in three, a piece of one once in twenty-five. A
+    (`_alone`; a box in another cell, or the cells of the table that holds the group, are not of it): a group so
+    is the table the tags state two times in three, a piece of one once in twenty-five. A
     group of one row is a table as for Hancom (a cell of several lines), as the DOCX reader writes Word's table of
     one row: the letterhead of a letter, the title block of a data sheet.
     (Pinned by: test_pdf_clip_tables.py::TestWordClips)"""
-    return _without_holes(cells) and _alone(cells, boxes)
+    return _without_holes(cells) and _alone(cells, boxes, homes)
 
 
 # A Word table wholly within this share of the page from its top or bottom edge is in its header or footer
@@ -101,14 +106,21 @@ def _without_holes(cells: list[_Box]) -> bool:
     return all(count == 1 for line in covered for count in line)
 
 
-def _alone(cells: list[_Box], boxes: set[_Box]) -> bool:
-    """Whether no clip box of the page outside the group stands over its columns within the height of its middle row
-    above or below it."""
+def _alone(cells: list[_Box], boxes: set[_Box], homes: dict[_Box, _Box | None]) -> bool:
+    """Whether no clip box of the page outside the group, in the same cell as the group (`homes`, the smallest box
+    each box lies in: the cell that holds a table inside it), stands over its columns within the height of its middle
+    row above or below it. The cells of an outer table are no part of the one inside one of them: a table in a cell
+    with a row above it was joined into that cell."""
     x0, top, x1, bottom = _around(cells)
+    holder = min((box for box in boxes if box[0] <= x0 + _EDGE and box[1] <= top + _EDGE and box[2] >= x1 - _EDGE
+                  and box[3] >= bottom - _EDGE and (box[2] - box[0]) * (box[3] - box[1]) > (x1 - x0) * (bottom - top)),
+                 key=lambda box: (box[2] - box[0]) * (box[3] - box[1]), default=None)
     reach = sorted(box[3] - box[1] for box in cells)[len(cells) // 2]
     for other in boxes:
         if other[0] >= x0 - _EDGE and other[2] <= x1 + _EDGE and other[1] >= top - _EDGE and other[3] <= bottom + _EDGE:
             continue   # one of the group's, or inside it
+        if homes.get(other) != holder:
+            continue   # in another cell, or a cell of the table around
         if (min(other[2], x1) - max(other[0], x0) > _EDGE
                 and (top - reach <= other[3] <= top + _EDGE or bottom - _EDGE <= other[1] <= bottom + reach)):
             return False
