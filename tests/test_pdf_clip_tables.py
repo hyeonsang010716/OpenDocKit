@@ -1,7 +1,7 @@
 """Tables read from the clipping path Hangul's own PDF export sets around each table cell (`_pdf_clip_tables`)."""
 
 from opendockit import ConvertOptions, convert
-from opendockit.extractors import _pdf_clip_tables, _pdf_ruled_tables, pdf
+from opendockit.extractors import _pdf_clip_tables, pdf
 from opendockit.extractors._pdf_clip_tables import _cell_groups
 from tests.builder import pdf_of_glyphs
 

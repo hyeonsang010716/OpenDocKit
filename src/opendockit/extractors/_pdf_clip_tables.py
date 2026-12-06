@@ -62,7 +62,7 @@ def _clip_tables(page: object) -> list[Table]:
 def _whole_word_table(cells: list[_Box], boxes: set[_Box]) -> bool:
     """Whether a group of Word's clip boxes is a whole table. Word sets the clip of a cell only where it draws something
     in it, so the empty cells of a table leave holes, and the boxes that touch are pieces of it: against the tables the
-    tags of 1,491 Word documents state, a third of the groups were such pieces and a third the table. A group is taken
+    tags of 1,491 Word documents state, nearly half the groups were such pieces and a third the table. A group is taken
     only when its boxes cover its grid once each, with no hole (`_without_holes`), and no other box stands over its
     columns within a row's height above or below it, where the rest of a table with an empty row between would be
     (`_alone`): a group so is the table the tags state two times in three, a piece of one once in twenty-five. A

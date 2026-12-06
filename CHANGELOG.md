@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- PDF: a table that Microsoft Word wrote without borders is read as a table, from the clipping path Word sets around
+  each cell it draws in (by its own export or Acrobat's add-in), where those boxes cover a whole grid with no other
+  box over its columns just above or below, outside the header and the footer. A tagged Word PDF is read from its tags
+  and a ruled table from its rules, as before. On the 320 PDFs of round 1, TEDS 0.593 to 0.650; no document fell.
+
 ### Changed
 
 - PDF: about 13 % less time for a PDF (the 320 PDFs of round 1: 128.7 s to 111.6 s), with the same text. Three
