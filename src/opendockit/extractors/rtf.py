@@ -498,7 +498,7 @@ class _Flow:
             rendered = grid.render(room=table.budget.room if table.budget is not None else None)
             self.reader.omitted_rows += grid.omitted_rows()
             # A table with one cell in every row is a layout box, written as paragraphs: a paragraph of it in a heading style
-            # is written as a heading, as in DOCX (`TableGrid.unfolded`; Pinned by: test_rtf.py::TestHeadingsInBoxes)
+            # is written as a heading, as in DOCX (`TableGrid.unfolded`; Pinned by: test_headings_in_boxes.py::TestHeadingsInBoxes)
             if all(len(cells) == 1 for cells, _ in table.rows):
                 cells = [getattr(cell, "paragraphs", None) or [cell] for row, _ in table.rows for cell in row]
                 for block in grid.unfolded(rendered, cells):
@@ -800,7 +800,7 @@ class _Reader:
 
     # ---- Reading -----------------------------------------------------------------------------------------------------
 
-    def read(self) -> None:
+    def read(self) -> None:  # noqa: C901
         data, size, match = self._data, len(self._data), _TOKEN.match
         pos = self._start
         closed = False
@@ -1254,7 +1254,7 @@ class _Reader:
 
     # ---- Control words in the body -----------------------------------------------------------------------------------
 
-    def _body_word(self, word: bytes, number: int | None, star: bool) -> None:
+    def _body_word(self, word: bytes, number: int | None, star: bool) -> None:  # noqa: C901
         state, flow = self._state, self._flow
         paragraph = flow.paragraph
         on = number is None or number != 0
@@ -1371,7 +1371,7 @@ class _Reader:
             # `\*` marks a destination that may be ignored when it is not known: its text is not body text.
             state.dest = _SKIP
 
-    def _other_word(self, dest: int, word: bytes, number: int | None, star: bool) -> None:
+    def _other_word(self, dest: int, word: bytes, number: int | None, star: bool) -> None:  # noqa: C901
         state = self._state
         if dest == _FONTTBL:
             if word == b"f":

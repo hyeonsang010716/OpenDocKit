@@ -148,7 +148,7 @@ def extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:
         _RAW_OUT_OF_RANGE_SERIALS.reset(token)
 
 
-def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:
+def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:  # noqa: C901
     # Parts stored in another case than their references name them are read under those names: openpyxl and the part readers
     # look a part up as named (Pinned by: test_office_robustness.py::TestTargetInAnotherCase::test_xlsx_parts_in_another_case).
     data = members_named_as_referenced(data) or data

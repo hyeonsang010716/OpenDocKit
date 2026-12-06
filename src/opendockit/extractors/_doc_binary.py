@@ -1164,7 +1164,7 @@ _INSTRUCTION_PARAGRAPHS = 3
 _INSTRUCTION_MAX = 4096
 
 
-def _shown_text(text: "str | list[str]", stack: list[bool] | None = None, looks: list[int] | None = None,
+def _shown_text(text: "str | list[str]", stack: list[bool] | None = None, looks: list[int] | None = None,  # noqa: C901
                 links: bool = True) -> str:
     """The text as shown: a field (0x13 instruction 0x14 result 0x15) by its result, nested fields alike; a field with no
     result shows nothing; marks of pictures and references dropped. `stack` (whether each open field's result has

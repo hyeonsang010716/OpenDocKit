@@ -494,7 +494,7 @@ class HwpRenderer:
                 self._bullets.pop()
         return blocks
 
-    def _render_paragraph(self, paragraph: Record) -> list[str]:
+    def _render_paragraph(self, paragraph: Record) -> list[str]:  # noqa: C901
         """Paragraph text and the controls at their places (table, text box, footnote, header, equation, ruby text, composed characters,
         auto number). Other controls are not read even if they have inner paragraphs.
         Not putting comments (field `%%me`) into the body is deliberate (same direction as DOCX comments. Pinned by: test_hwp.py::TestMemo)."""
@@ -1761,7 +1761,7 @@ def _section_streams(ole: olefile.OleFileIO) -> list[str]:
     return ["/".join(entry) for entry in sorted(sections, key=lambda entry: int(entry[1][7:]))]
 
 
-def extract_hwp(data: bytes, options: ConvertOptions) -> Extraction:
+def extract_hwp(data: bytes, options: ConvertOptions) -> Extraction:  # noqa: C901
     try:
         ole = OleFile(BytesIO(data))
     except OSError as exc:

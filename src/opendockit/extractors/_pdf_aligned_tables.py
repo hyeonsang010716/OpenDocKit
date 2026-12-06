@@ -295,7 +295,7 @@ def _cut_at_closing_rule(run: list[list[_Line]], rules: list[tuple[float, float,
     return run
 
 
-def _split_merged_cells(run: list[list[_Line]], rows: list[list[_Line]], taken: set[int],
+def _split_merged_cells(run: list[list[_Line]], rows: list[list[_Line]], taken: set[int],  # noqa: C901
                         max_cell: float, rules: list[tuple[float, float, float]],
                         starts: dict[int, list[list[_Line]]] | None = None, *,
                         settle: bool = True) -> tuple[list[list[_Line]], list[list[_Line]] | None]:

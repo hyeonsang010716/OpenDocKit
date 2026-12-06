@@ -1678,7 +1678,7 @@ class _Gap:
         self.opened: list[list] = []
 
 
-def _joined_runs(soup: BeautifulSoup, runs: list[_Run], *, links: bool, emphasis: bool) -> tuple[list[_Run], list[tuple[Tag, bool]]]:
+def _joined_runs(soup: BeautifulSoup, runs: list[_Run], *, links: bool, emphasis: bool) -> tuple[list[_Run], list[tuple[Tag, bool]]]:  # noqa: C901
     """Join struck runs (`_struck_runs`, in document order) that have nothing between them into one run, so that they get one
     pair of marks — `<del>가</del><del>나</del>` is `~~가나~~`, the same as consecutive struck runs of a DOCX
     (`_inline.resolve_strikes`). Marked one by one they gave `~~가~~~~나~~`, and four tildes in a row are not a strikethrough

@@ -869,7 +869,7 @@ def _doc_item_sprms(item: tuple[int | None, int | None] | None) -> bytes:
     return (struct.pack("<HB", 0x260A, ilvl) if ilvl is not None else b"") + (struct.pack("<Hh", 0x460B, ilfo) if ilfo is not None else b"")
 
 
-def doc_bytes(paragraphs: list[tuple[str, int, str]], *, styles: tuple[int, ...] = (0, 1, 2),
+def doc_bytes(paragraphs: list[tuple[str, int, str]], *, styles: tuple[int, ...] = (0, 1, 2),  # noqa: C901
               footnotes: tuple[str, ...] = (), word6: bool = False, utf16: bool = False, huge_rows: bool = False,
               lid: int = 0x0409, encoding: str = "cp1252", looks: tuple[tuple[int, int, bytes], ...] = (),
               style_looks: dict[int, tuple[int, int, bytes, int]] | None = None, footnote_istd: int | None = None,
@@ -1118,7 +1118,7 @@ def doc_bytes(paragraphs: list[tuple[str, int, str]], *, styles: tuple[int, ...]
     return ole_container(streams)
 
 
-def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]], *, outline: bool = False,
+def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]], *, outline: bool = False,  # noqa: C901
               listed: list[int] | None = None, edit_loop: bool = False, streams: bool = False, numbered: bool = False,
               hidden: frozenset[int] = frozenset(), edits: int = 1, references: int = 1,
               objects: dict[int, tuple[bytes, str, bool]] | None = None,

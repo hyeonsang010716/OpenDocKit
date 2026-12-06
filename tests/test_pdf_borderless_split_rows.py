@@ -373,7 +373,7 @@ class TestLowerPartOfATableAtThePageEnd:
         assert page[1].startswith("\n\n| 품목 | 수량 | 단가 | 메모 |\n| --- | --- | --- | --- |\n| 품목")
 
 
-def _random_ruled_tables(seed: int) -> tuple[bytes, list[str]]:
+def _random_ruled_tables(seed: int) -> tuple[bytes, list[str]]:  # noqa: C901
     """One or two pages of ruled, open-sided, partly ruled and shaded tables (1–14 rows, 1–7 columns, some columns and rows
     of almost no size) with a distinct word in every filled cell, drawn from `seed`. Returns the PDF and the words."""
     from io import BytesIO

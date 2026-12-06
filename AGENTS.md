@@ -61,6 +61,11 @@ document that justifies it.
 - No source holds a character that cannot be seen (a zero-width or direction mark, a soft hyphen, a private-use character,
   a space that is not the space): write it as an escape in Python (`"\u200b"`) and name it by its code point in prose
   (U+200B). A character typed as an escape into a tool can arrive in the file as the character itself; `tests/test_source_characters.py` fails when one does.
+- Code put in the place of a library's (a function, method or property of pdfminer, pdfplumber, openpyxl, xlrd,
+  python-docx) is listed in `tests/test_library_patches.py` with the fingerprint of the library code it replaces; when
+  that test fails after a dependency moved, read the library's new code before adding the new fingerprint.
+- A function is kept under 25 paths (ruff C901). One marked `noqa: C901` is past it already: split it when you change it
+  rather than letting it grow.
 - No copyleft dependencies in the default install (`heic` is an opt-in extra for that reason). Never commit real documents or keys.
 - Korean text in the source is data (patterns matched against documents, numbering tables, sample content in
   tests) — leave it. Everything the project itself says is English. The one exception is the translated READMEs,

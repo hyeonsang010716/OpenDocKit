@@ -1187,7 +1187,7 @@ class _Renderer:
         A table of the body with one cell in every row is a layout box, written as paragraphs: the blocks of its cells are
         kept, so that a heading among them is written as a heading (`TableGrid.unfolded`). In the text of a cell it was a line
         among lines, and a title the author had marked as one came out as text, as in DOCX (Pinned by:
-        test_odf.py::TestHeadingsInBoxes)."""
+        test_headings_in_boxes.py::TestHeadingsInBoxes)."""
         grid = TableGrid()
         # A top-level table checks the character limit cell by cell and stops reading rows once it is exceeded.
         budget = None if context.grid is not None or context.in_cell or context.in_note else TableBudget(self._extraction, self._options)
