@@ -734,11 +734,12 @@ def _only_zero_results(archive: zipfile.ZipFile, sheet_names: list[str]) -> bool
             continue  # do not XML-parse large export sheets without formulas (a 111MB sheet without formulas: 3.4s → 0.3s)
         with archive.open(name) as stream:
             for cell in _sheet_cells(stream):
-                value = cell.findtext("{*}v") if cell.find("{*}f") is not None else None
-                kind = cell.get("t", "n")
+                if cell.find("{*}f") is None:
+                    continue
+                value = cell.findtext("{*}v")
                 if value is None or not value.strip():
                     continue
-                if kind != "n" or _float_or_none(value) != 0:
+                if cell.get("t", "n") != "n" or _float_or_none(value) != 0:
                     return False
                 zeros += 1
     return zeros > 0
@@ -759,17 +760,26 @@ def _sheet_cells(source: object) -> Iterator[etree._Element]:
     reading = _READING.get()
     room = reading.markup_room if reading is not None else None
     bounded = _SheetSource(source, None, room) if room is not None else None
+    cleared = None   # the parent of the last cell, when nothing above it was left to take off
     for _, element in etree.iterparse(bounded or source, tag=("{*}c", "{*}row"), resolve_entities=False, no_network=True):
-        if element.tag.rpartition("}")[2] == "c":
+        is_cell = element.tag[-1] == "c"   # of the two names asked for, the one that ends so
+        if is_cell:
             yield element
         element.clear(keep_tail=False)
-        node = element
-        while (parent := node.getparent()) is not None:
-            while node.getprevious() is not None:
+        parent = element.getparent()
+        if is_cell and parent is not None and parent is cleared:
+            # the parser has stayed inside the parent since the cell before: only what stands before this cell in it is new
+            while element.getprevious() is not None:
                 del parent[0]
-            node = parent
-        if bounded is not None:
-            bounded.released()
+        else:
+            node = element
+            while (above := node.getparent()) is not None:
+                while node.getprevious() is not None:
+                    del above[0]
+                node = above
+            cleared = parent if is_cell else None
+        if bounded is not None and bounded.holds_a_read():   # nothing to forget between two reads: a cell of 120 rows of
+            bounded.released()                               # 16,000 cost the check 10 % (1.9 million calls)
 
 
 def _has_formula(archive: zipfile.ZipFile, name: str) -> bool:
@@ -808,8 +818,11 @@ def _unresolved_formulas(xml: bytes, max_cols: int) -> dict[int, dict[int, str]]
     formulas: dict[int, dict[int, str | MovedFormula]] = {}
 
     for cell in _sheet_cells(BytesIO(xml)):
-        formula, value, reference = cell.find("{*}f"), cell.find("{*}v"), cell.get("r", "")
-        if formula is not None and reference:
+        formula = cell.find("{*}f")
+        if formula is None:
+            continue
+        value, reference = cell.find("{*}v"), cell.get("r", "")
+        if reference:
             text: str | MovedFormula = formula.text or ""
             try:
                 if formula.get("t") == "dataTable":

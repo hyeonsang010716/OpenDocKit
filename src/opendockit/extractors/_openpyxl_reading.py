@@ -668,6 +668,10 @@ class _SheetSource:
             self._others += piece.count(b"=")
         self._pending.clear()
 
+    def holds_a_read(self) -> bool:
+        """Whether anything has been read since the count was last forgotten."""
+        return self._bytes > 0
+
     def released(self) -> None:
         """Everything read so far has been let go of."""
         self._tags = self._others = self._bytes = 0
