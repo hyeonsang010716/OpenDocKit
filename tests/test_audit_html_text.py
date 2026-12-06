@@ -799,6 +799,13 @@ class TestFrameCheckOfASavedPageWithoutFrames:
             return BeautifulSoup(markup, *args, **kwargs)
 
         monkeypatch.setattr(_html_base, "BeautifulSoup", counting)  # `parse_html` is the one place that calls the parser
+        counted_soup = _html_base._counted_soup   # and the other way it builds a tree, where html5lib is the builder
+
+        def counting_too(markup, *args, **kwargs):
+            sizes.append(len(markup))
+            return counted_soup(markup, *args, **kwargs)
+
+        monkeypatch.setattr(_html_base, "_counted_soup", counting_too)
         return sizes
 
     def test_page_without_a_frame_element_is_not_parsed_again(self, parses):
@@ -842,6 +849,13 @@ class TestLargeHtmlMailWithoutAPlainBranch:
             return BeautifulSoup(markup, *args, **kwargs)
 
         monkeypatch.setattr(_html_base, "BeautifulSoup", counting)  # `parse_html` is the one place that calls the parser
+        counted_soup = _html_base._counted_soup   # and the other way it builds a tree, where html5lib is the builder
+
+        def counting_too(markup, *args, **kwargs):
+            sizes.append(len(markup))
+            return counted_soup(markup, *args, **kwargs)
+
+        monkeypatch.setattr(_html_base, "_counted_soup", counting_too)
         return sizes
 
     def test_html_is_not_parsed_for_text_it_does_not_need(self, parses):

@@ -31,6 +31,7 @@ from opendockit.extractors._html_base import (
     _replace,
     _solid_length,
     parse_html,
+    parts_of,
     style_sets,
 )
 from opendockit.extractors._html_tables import (
@@ -572,6 +573,12 @@ def _reopen_raw_text_elements(soup: BeautifulSoup, closed: frozenset[str]) -> No
     (Pinned by: TestRawTextElementsLeftOpen::test_many_closed_elements_take_linear_time).
     """
     pending = deque(soup.find_all(_RAW_TEXT_TAGS))
+    if pending:
+        with parts_of(soup):   # what is read again is set into this tree, and has the room it left
+            _reopen(pending, closed)
+
+
+def _reopen(pending: deque[Tag], closed: frozenset[str]) -> None:
     reopened = 0
 
     while pending:

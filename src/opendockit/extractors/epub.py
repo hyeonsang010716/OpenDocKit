@@ -22,6 +22,7 @@ from lxml import etree
 
 from opendockit.exceptions import CorruptedDocumentError, EncryptedDocumentError
 from opendockit.extractors._encoding import decode_text, decoding_warning
+from opendockit.extractors._html_base import ensure_html_fits
 from opendockit.extractors._package import parse_part
 from opendockit.extractors._xml import charge_markup, markup_left, spend_markup, thread_parser
 from opendockit.extractors.html import extract_html
@@ -423,6 +424,7 @@ def _parse_chapter(data: bytes, warnings: list[str]) -> etree._Element | None:
     if before is not None:  # read as HTML, in the encoding found for it: what it holds there, when more than the bytes showed
         now = markup_left() or before
         spend_markup(max(0, text.count("<") - (before[0] - now[0])), max(0, text.count("=") + text.count("&") - (before[1] - now[1])))
+    ensure_html_fits(text)  # what the bytes charged above do not show (Pinned by: test_html_node_budget.py)
     try:
         root = etree.fromstring(_without_prolog(text), parser=etree.HTMLParser(no_network=True, remove_comments=True, remove_pis=True,
                                                                                huge_tree=True))
