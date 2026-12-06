@@ -8,13 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- **A code for each warning.** `ConversionResult.warning_codes` gives, for each of `warnings` in the same order, one of
-  23 stable codes or `other` (`needs_ocr`, `text_limit`, `pages_simplified`, `damaged_part`, `attachments_not_read`,
-  ...), so that a
-  program can act on a warning without matching its English sentence: send the pages of a scan to OCR, mark a result
-  that was cut short. The codes are listed in [docs/options.md](docs/options.md#warning-codes), and the CLI's `--json`
-  output carries them. Every sentence the readers can write has its code; the sentences themselves do not change.
-
+- **A code for each warning.** `ConversionResult.warning_codes` gives, for each of `warnings` in the same order, one
+  of 23 stable codes or `other` (`needs_ocr`, `text_limit`, `pages_simplified`, `damaged_part`,
+  `attachments_not_read`, ...), so that a program can act on a warning without matching its English sentence: send the
+  pages of a scan to OCR, mark a result that was cut short. The codes are listed in
+  [docs/options.md](docs/options.md#warning-codes), and the CLI's `--json` output carries them. Every sentence the
+  readers can write has its code; the sentences themselves do not change.
+- Command line: the options of the conversion as flags — `--max-chars`, `--max-pages`, `--pdf-time-budget` (a number
+  or `none`) and the switches `--no-images`, `--no-page-markers`, `--no-links`, `--no-emphasis`, `--headers-footers`,
+  `--hidden-sheets`, `--no-speaker-notes`, `--no-footnotes`, `--keep-repeated-page-lines` (docs/options.md). Without
+  them a conversion is as before.
 - PDF: a table that Microsoft Word wrote without borders is read as a table, from the clipping path Word sets around
   each cell it draws in (by its own export or Acrobat's add-in), where those boxes cover a whole grid with no other
   box over its columns just above or below, outside the header and the footer. A tagged Word PDF is read from its tags
