@@ -4,6 +4,7 @@ rules, tables open at the sides, text wrapped inside a cell, and the highlights 
 
 from bisect import bisect_left, bisect_right, insort
 from collections import Counter
+from itertools import pairwise
 import math
 import statistics
 
@@ -330,14 +331,15 @@ def _is_caption_box(cells: list[list[str | None]]) -> bool:
 
 def _not_ruled_beyond(page: object, tables: list) -> list:
     """The clip tables with no row the rules show and the clips leave out: no horizontal rule as wide as the table lies
-    outside it, within the height of one of its rows, with text between them in two of its columns or more (a header
-    Word drew without a clip, read between rules across only by `_pdf_banded_tables`). A heading's bottom border, a
+    outside it, within the height of one of its rows, with text between them in two of its columns or more, or in one
+    where a rule runs along the table's own edge there too (a header Word drew without a clip, read between rules
+    across only by `_pdf_banded_tables`). A heading's bottom border, a
     heavy or double border of the table, a ruled table just above, a shaded paragraph below: no row of the table, and
     the table is kept. The edges of the page are sorted once and each table looks at those in its two bands; past
     `_CLIP_RULES_MAX` rules in a band the rules are read. (Pinned by: test_pdf_clip_tables.py::TestWordClips)"""
     if not tables:
         return tables
-    narrowest = min(table.bbox[2] - table.bbox[0] for table in tables) - _CLIP_RULE_SLACK
+    narrowest = min(table.bbox[2] - table.bbox[0] for table in tables) - 2 * _CLIP_RULE_SLACK   # the slack on each side
     rules: dict[float, list[tuple[float, float]]] = {}
     for edge in page.horizontal_edges:
         if edge["x1"] - edge["x0"] >= narrowest:
@@ -349,21 +351,30 @@ def _not_ruled_beyond(page: object, tables: list) -> list:
                     for char in page.chars if char["text"].strip())
     middles = [place[0] for place in placed]
 
+    def across(height: float, x0: float, x1: float) -> bool:
+        return any(start <= x0 + _CLIP_RULE_SLACK and end >= x1 - _CLIP_RULE_SLACK for start, end in rules[height])
+
     def beyond(table: object) -> bool:
         x0, top, x1, bottom = table.bbox
         reach = max(row.bbox[3] - row.bbox[1] for row in table.rows) + _CLIP_RULE_SLACK
-        spans = [(column.bbox[0], column.bbox[2]) for column in table.columns]
+        # the columns between the cells' edges: a merged cell is not a column of its own over the others
+        edges = sorted({value for cell in table.cells for value in (cell[0], cell[2])})
+        spans = list(pairwise(edges))
         for low, high, edge in ((top - reach, top - _CLIP_RULE_SLACK, top), (bottom + _CLIP_RULE_SLACK, bottom + reach, bottom)):
             band = heights[bisect_left(heights, low):bisect_right(heights, high)]
             if len(band) > _CLIP_RULES_MAX:
                 return True
+            # ruled along its own edge too, the row beyond is a row of it with text in one column (a header over one
+            # column or across all); without, a heading's border or a shaded paragraph is told by text in one only
+            ruled_along = any(across(height, x0, x1) for height in
+                              heights[bisect_left(heights, edge - _CLIP_RULE_SLACK):bisect_right(heights, edge + _CLIP_RULE_SLACK)])
             for height in band:
-                if not any(start <= x0 + _CLIP_RULE_SLACK and end >= x1 - _CLIP_RULE_SLACK for start, end in rules[height]):
+                if not across(height, x0, x1):
                     continue
                 upper, lower = min(height, edge), max(height, edge)
-                filled = {index for _, across in placed[bisect_right(middles, upper):bisect_left(middles, lower)]
-                          for index, (start, end) in enumerate(spans) if start <= across <= end}
-                if len(filled) >= 2:
+                filled = {index for _, middle in placed[bisect_right(middles, upper):bisect_left(middles, lower)]
+                          for index, (start, end) in enumerate(spans) if start <= middle < end}
+                if len(filled) >= (1 if ruled_along else 2):
                     return True
         return False
 

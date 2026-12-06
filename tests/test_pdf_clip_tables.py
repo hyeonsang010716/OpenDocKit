@@ -381,6 +381,31 @@ class TestWordClips:
 
             assert "| Datum | 21-6-2021 |" in text, drawn
 
+    def test_rules_across_only_show_a_header_of_any_shape(self):
+        """With the rules across only: a header in both columns, in one, across both; the rules set a little in."""
+        def read(header: list, left: float = 72, right: float = 400) -> str:
+            runs, clips = _cells(*_PAIRS)
+            rules = b"".join(b"%g %d m %g %d l S\n" % (left, y, right, y) for y in (762, 742, 702))
+            return convert(pdf_of_glyphs(runs + header, producer=_WORD, clips=clips, around=(b"", b"0.5 w " + rules)),
+                           "a.pdf", _OPTIONS).text
+
+        both = [(76, 842 - 92, 10, "Veld", False), (176, 842 - 92, 10, "Waarde", False)]
+        assert "| Veld | Waarde |\n| --- | --- |\n| Datum | 21-6-2021 |" in read(both)
+        assert "| Veld | Waarde |\n| --- | --- |\n| Datum | 21-6-2021 |" in read(both, 72.9, 399.1)
+        assert "| Veld | |\n| --- | --- |\n| Datum | 21-6-2021 |" in read(both[:1])
+        assert "Gegevens |\n| --- | --- |\n| Datum | 21-6-2021 |" in read([(190, 842 - 92, 10, "Gegevens", False)])
+
+    def test_a_merged_cell_is_no_column_of_its_own_beside_a_shaded_paragraph(self):
+        """A merged bottom row and a shaded paragraph under it: the paragraph's text lies in one column of the table,
+        not in the merged one too."""
+        cells = ((72, 100, 172, 120, "Datum"), (172, 100, 400, 120, "21-6-2021"), (72, 120, 400, 140, "Opmerking volgt"))
+        runs, clips = _cells(*cells)
+        runs += [(200, 842 - 156, 10, "Toelichting", False)]
+        text = convert(pdf_of_glyphs(runs, producer=_WORD, clips=clips, around=(b"", b"0.9 g 60 684 480 16 re f 0 g\n")),
+                       "a.pdf", _OPTIONS).text
+
+        assert "<th>Datum</th><th>21-6-2021</th>" in text
+
     def test_a_rule_above_one_line_of_one_column_shows_no_row(self):
         runs, clips = _cells(*_PAIRS)
         runs += [(76, 842 - 92, 10, "Veld", False)]   # one cell of text only: a caption, not a row
