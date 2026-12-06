@@ -305,6 +305,12 @@ def _print_result(result: ConversionResult, args: argparse.Namespace, out: TextI
         payload = asdict(result)
         for key in ("base_warnings", "options", "fallbacks", "counted", "marker_key", "time_limited", "reached_sections"):
             payload.pop(key)
+        ordered = {}
+        for name, item in payload.items():
+            ordered[name] = item
+            if name == "warnings":
+                ordered["warning_codes"] = result.warning_codes  # the code of each warning (docs/options.md, Warning codes)
+        payload = ordered
         for section in payload["sections"]:
             section.pop("template")
         for image in payload["images"]:

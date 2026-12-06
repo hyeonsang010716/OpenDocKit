@@ -13,6 +13,8 @@ from typing import Final
 import unicodedata
 import warnings
 
+from opendockit.warning_codes import warning_code
+
 
 class DocumentFormat(StrEnum):
     """The actual document format, detected from the content (magic bytes). It may differ from the extension."""
@@ -254,6 +256,12 @@ class ConversionResult:
     @property
     def is_empty(self) -> bool:
         return not self.text.strip()
+
+    @property
+    def warning_codes(self) -> list[str]:
+        """A stable code for each of `warnings`, in the same order: what a program branches on where a person reads the
+        sentence (`opendockit.warning_codes.WARNING_CODES` lists them; docs/options.md)."""
+        return [warning_code(warning) for warning in self.warnings]
 
 
 @dataclass(slots=True)

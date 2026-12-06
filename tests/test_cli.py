@@ -69,6 +69,20 @@ def test_json_output_has_no_internal_fields(tmp_path, monkeypatch, capsys):
     assert not {"marker_key", "base_warnings", "options", "fallbacks", "counted", "time_limited", "reached_sections"} & payload.keys()
 
 
+
+def test_json_output_gives_the_code_of_each_warning_after_the_warnings(tmp_path, monkeypatch, capsys):
+    import json
+
+    path = tmp_path / "memo.pdf"
+    path.write_text("plain words", encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["opendockit", str(path), "--json"])
+
+    assert main() == 0
+    payload = json.loads(capsys.readouterr().out)
+    keys = list(payload)
+    assert keys[keys.index("warnings") + 1] == "warning_codes"
+    assert payload["warning_codes"] == ["format_mismatch"] and len(payload["warnings"]) == 1
+
 class TestFileErrors:
     """A path problem is reported with a one-line message and exit code 1 instead of a traceback."""
 
