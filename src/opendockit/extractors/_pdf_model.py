@@ -347,6 +347,9 @@ class _Page:
     # The lines (by `id`) of the would-be headings that stand in a row of labels (`_pdf_paragraphs._label_runs`), found by
     # `_heading_levels` for `_render_page`
     labels: frozenset[int] = frozenset()
+    # The level of each heading whose section number gives its depth ('2.1' one below '2'), by the `id` of its first
+    # line (`_pdf_paragraphs._levels_by_section_numbers`), found by `_heading_levels` for `_render_page`
+    numbered_levels: dict[int, int] = field(default_factory=dict)
     # Has many curves that look like characters converted to outlines (_OUTLINE_MIN_POINTS).
     has_outlines: bool = False
     # Page read with pdfium's simple extraction. It has no line positions or font sizes, so it is left out of header removal and
