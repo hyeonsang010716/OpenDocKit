@@ -899,6 +899,29 @@ def _is_heading(paragraph: _Paragraph, body_size: float, side_by_side: frozenset
             and not _slightly_larger_text(paragraph, body_size) and not _is_numbered_caption(paragraph))
 
 
+# The address of a web page or of mail, as written: 'https://example.org/apply', 'www.example.org', 'office@example.org'
+_ADDRESS = re.compile(r"(?i:https?://|www\.)\S|[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b")
+
+
+def _address_set_large(paragraph: _Paragraph) -> bool:
+    """Whether a paragraph set larger than the body holds the address of a web page or of mail (`_ADDRESS`): the contact
+    line of a cover, a flyer or a slide, not a title.
+
+    Deliberate: an address was no heading only where it was set in bold at the body size (`_is_value_text`); set larger it
+    was one ('## www.example.org', '## Informations et inscriptions sur www.example.com'). Only what is written as an
+    address is asked: `_hangul._CONTACT` also reads a name ending in '.com' and four digits after '15xx-' to '19xx-' as
+    contacts, and a larger line is often the title of a document ('Amazon.com Annual Report', '1998-1999 Annual Report').
+    The other values of `_is_value_text` are not asked either: the title of a Korean release holds a count or a list
+    ('사이버도박 집중단속으로 6,310명 검거', '“…”, 국회·정부, 상법 개정 본격화'), and with amounts and commas asked those
+    titles were body text; dates set large have a rule of their own (`_DATE_ONLY`)
+    (Pinned by: test_pdf_headings.py::TestAddressesSetLarge).
+
+    It is asked where a heading is written (`_heading_key`) and where the heading sizes of the document are collected
+    (`_heading_levels`), not by `_is_heading`: among the labels of a chart or the lines of a flyer an address still stands
+    in the row with the others (`_label_runs`), and taking it out of the row made headings of the rest."""
+    return bool(_ADDRESS.search(" ".join(" ".join(line.text for line in paragraph.lines).split())))
+
+
 def _is_numbered_caption(paragraph: _Paragraph) -> bool:
     """Whether the paragraph starts with the numbered label of a figure or table ('Table 13.2. Effect of …', 'Figure 1.6.',
     'TABLE 28: …', '표 3', `_CAPTION_LABEL`): a caption, however large it is set, not a heading of the text.
@@ -1629,7 +1652,7 @@ def _heading_key(paragraph: _Paragraph, heading_levels: dict[_HeadingKey, int], 
         return None
     size = _heading_size(paragraph)
     if (size, False) in heading_levels:
-        return None if _slightly_larger_text(paragraph, body_size) else (size, False)
+        return None if _slightly_larger_text(paragraph, body_size) or _address_set_large(paragraph) else (size, False)
     if (size, True) in heading_levels and (_is_bold_heading(paragraph, body_size, side_by_side, previous) or id(paragraph) in numbered):
         return (size, True)
     return None
@@ -1663,10 +1686,13 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
             previous = paragraph
         labels = _label_runs(page, paragraphs, found)
         page.labels = frozenset(id(line) for index in labels for line in paragraphs[index].lines)
-        keys.update(key for index, key in enumerate(found) if key and index not in labels)
+        # an address set large is no heading (`_address_set_large`): a size only addresses are set in is no heading size
+        # of the document, and a numbered one is no numbered title
+        headings = [(index, key) for index, key in enumerate(found) if key and index not in labels
+                    and (key[1] or not _address_set_large(paragraphs[index]))]
+        keys.update(key for _, key in headings)
         numbered_titles += [(page, paragraphs[index].lines[0], key, number, _outline_level(paragraphs[index]))
-                            for index, key in enumerate(found) if key and index not in labels
-                            and (number := _section_number(paragraphs[index].lines[0].text))]
+                            for index, key in headings if (number := _section_number(paragraphs[index].lines[0].text))]
     ranked = sorted(keys, key=lambda key: (-key[0], key[1]))
     levels = {key: min(rank, 3) for rank, key in enumerate(ranked, start=1)}
     _levels_by_section_numbers(numbered_titles, ranked, levels)
