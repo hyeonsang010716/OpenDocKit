@@ -377,6 +377,46 @@ class TestBoldSentences:
         assert f"# {label}\n\nThe next step" in text
 
 
+class TestTitlesCutShort:
+    """A bold line of its own that ends in three full stops is a title cut short where it was copied, not a sentence."""
+
+    @pytest.mark.parametrize("title", ["Lanterne Rouge: The Last Man in the Tour de France by ...",
+                                       "Bioprocess Engineering Basic Concepts Free...",
+                                       "Minimum And Maximum Modes For ..."])
+    def test_a_bold_title_cut_short_is_a_heading(self, title):
+        text = _text([*_body(80), (140, title, 10, "Times-Bold"), *_body(156)])
+
+        assert f"# {title}\n\nThe next step" in text
+
+    @pytest.mark.parametrize("line", ["He said no....", "Please bring the following, ...",
+                                      "Do you really want to discard this notice now?...",
+                                      "The following documents must be attached: ..."])
+    def test_what_stands_before_the_full_stops_is_still_judged(self, line):
+        text = _text([*_body(80), (140, line, 10, "Times-Bold"), *_body(156)])
+
+        assert "#" not in text and line in text
+
+    def test_a_line_that_is_not_bold_stays_text(self):
+        text = _text([*_body(80), (140, "Minimum And Maximum Modes For ...", 10, "Times-Roman"), *_body(156)])
+
+        assert "#" not in text
+
+    def test_only_a_bold_paragraph_of_its_own_is_asked(self):
+        from opendockit.extractors._pdf_paragraphs import _ends_like_a_sentence
+
+        assert _ends_like_a_sentence("Minimum And Maximum Modes For ...")
+        assert not _ends_like_a_sentence("Minimum And Maximum Modes For ...", capitals=True)
+        assert _ends_like_a_sentence("...", capitals=True) and _ends_like_a_sentence("and so on, ...", capitals=True)
+        assert _ends_like_a_sentence("....", capitals=True) and _ends_like_a_sentence("Results . . .", capitals=True)
+
+    def test_a_label_before_the_full_stops_is_a_title_as_it_is_without_them(self):
+        from opendockit.extractors._pdf_paragraphs import _ends_like_a_sentence
+
+        # 'Name:' and 'Why entropy?' are titles of a bold line of its own, so they are with the stops after them
+        assert not _ends_like_a_sentence("Name: ...", capitals=True)
+        assert not _ends_like_a_sentence("Why entropy?...", capitals=True)
+
+
 _KOREAN_BODY = [
     "본 계약은 갑과 을 사이의 용역 제공에 관한 기본적인 사항을 정하는 것을 목적으로",
     "하며 당사자는 신의에 따라 성실하게 이 계약을 이행하여야 하고 상대방의 권리를",

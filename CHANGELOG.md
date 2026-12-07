@@ -43,6 +43,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **PDF: a bold title cut short with '...' is a heading.** The titles in a list of search results or articles, cut
+  where they were copied ('The Last Man in the Tour de France by ...'), were written as body text because a bold line
+  ending in a full stop is read as a sentence. Three full stops at the end of a bold line of its own are now read as
+  an ellipsis already was.
+
 - **PDF: section titles set in a bold face whose name does not hold the word are headings.** A LaTeX document with T1
   fonts (`SFBX1000`, `SFBI1200`) and a journal article set in the typesetter's own faces (`AdvOT85fe19e1.B`) wrote
   their section titles as body text, because a face was read as bold only where its name held a word for it ('Bold',
