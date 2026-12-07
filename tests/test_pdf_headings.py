@@ -377,6 +377,53 @@ class TestBoldSentences:
         assert f"# {label}\n\nThe next step" in text
 
 
+class TestAddressesSetLarge:
+    """The address of a web page or of mail set larger than the body is the contact line of a cover, not a heading."""
+
+    @pytest.mark.parametrize("contact", ["www.example.org", "https://example.org/apply", "office@example.org",
+                                         "Informations et inscriptions sur www.example.com",
+                                         "Tel. 02-123-4567 office@example.org"])
+    def test_an_address_set_large_is_no_heading(self, contact):
+        text = _text([(80, "Annual Report", 20, "Times-Roman"), *_body(110), (180, contact, 14, "Times-Roman"), *_body(210)])
+
+        assert "# Annual Report" in text and contact in text
+        assert f"# {contact}" not in text
+
+    def test_a_size_only_addresses_are_set_in_is_no_heading_size(self):
+        """The title under the contact line is set in a third size: it keeps its level."""
+        with_contact = _text([(80, "Annual Report", 20, "Times-Roman"), (110, "www.example.org", 16, "Times-Roman"),
+                              *_body(140), (210, "Outlook", 13, "Times-Roman"), *_body(240)])
+        without = _text([(80, "Annual Report", 20, "Times-Roman"), *_body(140), (210, "Outlook", 13, "Times-Roman"),
+                         *_body(240)])
+
+        assert "# Annual Report" in with_contact and "\n## Outlook" in with_contact and "\n## Outlook" in without
+
+    @pytest.mark.parametrize("title", ["Sales of 6,310 units in 2024", "Budget, staff, and the 2024 plan",
+                                       "A grant of $3.3 billion", "1998-1999 Annual Report", "Amazon.com Annual Report",
+                                       "About Booking.com", "World War II (1939-1945)", "Life @ Work"])
+    def test_a_title_with_a_count_a_range_of_years_or_a_name_like_an_address_stays_a_heading(self, title):
+        text = _text([*_body(80), (150, title, 14, "Times-Roman"), *_body(180)])
+
+        assert f"# {title}" in text
+
+    def test_a_numbered_address_at_a_size_of_its_own_is_no_numbered_title(self):
+        """Its size is no heading size, and it is not counted among the section numbers (the document was refused)."""
+        text = _text([(80, "1 Introduction", 14, "Times-Roman"), *_body(110), (180, "1.1 Method", 14, "Times-Roman"),
+                      *_body(210), (280, "2 www.example.org", 16, "Times-Roman"), *_body(310)])
+
+        assert "# 1 Introduction" in text and "# 1.1 Method" in text
+        assert "www.example.org" in text and "# 2" not in text
+
+    def test_contacts_in_a_row_of_labels_keep_the_row_together(self):
+        """Four lines of one size in a row are labels, none a heading; a contact among them does not open the others."""
+        lines = [(80, "Annual Report", 20, "Times-Roman"), *_body(110), (180, "Head office", 14, "Times-Roman"),
+                 (200, "Springfield", 14, "Times-Roman"), (220, "www.example.org", 14, "Times-Roman"),
+                 (240, "Open daily", 14, "Times-Roman")]
+        text = _text(lines)
+
+        assert "# Head office" not in text and "# Springfield" not in text and "# Open daily" not in text
+
+
 class TestTitlesCutShort:
     """A bold line of its own that ends in three full stops is a title cut short where it was copied, not a sentence."""
 

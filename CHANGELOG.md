@@ -43,6 +43,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **PDF: a web or e-mail address set large is no heading.** The contact lines of a cover, a flyer or a slide
+  ('www.example.org', 'office@example.org') were written as headings because they are set larger than the body; set
+  in bold at the body size they never were. A title that holds a count, an amount, a range of years or a name like
+  'Amazon.com' is still a heading.
+
 - **PDF: a bold title cut short with '...' is a heading.** The titles in a list of search results or articles, cut
   where they were copied ('The Last Man in the Tour de France by ...'), were written as body text because a bold line
   ending in a full stop is read as a sentence. Three full stops at the end of a bold line of its own are now read as
