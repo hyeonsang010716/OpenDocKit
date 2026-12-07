@@ -278,6 +278,61 @@ class TestFontNamesAndLabels:
         assert _CAPTION_START.match("주: 단위 억원") and _CAPTION_START.match("주1) 잠정치")
 
 
+def _named_fonts_pdf(bold_font: str, body_font: str = "SFRM1000") -> bytes:
+    """A page whose section titles are set in `bold_font` at the size of the body, which is set in `body_font`: fonts
+    that are not embedded, each named by its descriptor, with the widths of a fixed pitch."""
+    widths = b" ".join([b"500"] * 95)
+    fonts = {name: b"<< /Type /Font /Subtype /Type1 /BaseFont /%s /FirstChar 32 /LastChar 126 /Widths [%s]"
+                   b" /FontDescriptor << /Type /FontDescriptor /FontName /%s /Flags 32 /FontBBox [0 -200 1000 800]"
+                   b" /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >> >>"
+                   % (font.encode(), widths, font.encode()) for name, font in (("F1", body_font), ("F2", bold_font))}
+    drawn, top = [], 760
+    for title in ("Background", "Methods"):
+        drawn.append(b"BT /F2 10 Tf 72 %d Td (%s) Tj ET" % (top, title.encode()))
+        top -= 16
+        for line in _BODY:
+            drawn.append(b"BT /F1 10 Tf 72 %d Td (%s) Tj ET" % (top, line.encode()))
+            top -= 12.5
+        top -= 10
+    stream = b"\n".join(drawn)
+    return _raw_pdf({
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R"
+           b" /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>",
+        4: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+        5: fonts["F1"], 6: fonts["F2"]})
+
+
+class TestBoldFontNames:
+    """A bold face whose name does not hold the word: the titles set in it at the size of the body are headings."""
+
+    @pytest.mark.parametrize("font", ["SFBX1000", "ABCDEF+SFBX1000", "SFBI1200", "AdvOT85fe19e1.B", "AdvTTaf7f9f4f.BI",
+                                      "CMBX10", "Times-Bold"])
+    def test_titles_in_a_bold_face_are_headings(self, font):
+        text = convert(_named_fonts_pdf(font), "a.pdf").sections[0].text
+
+        assert "# Background" in text and "# Methods" in text
+
+    @pytest.mark.parametrize("font", ["SFRM1000", "SFTI1000", "SFSS1000", "AdvOT85fe19e1", "AdvOT85fe19e1.I",
+                                      "H2hdrM", "H2gtrM", "F3"])
+    def test_titles_in_a_face_not_known_as_bold_stay_text(self, font):
+        text = convert(_named_fonts_pdf(font), "a.pdf").sections[0].text
+
+        assert "#" not in text and "Background" in text and "Methods" in text
+
+    def test_the_names(self):
+        from opendockit.extractors._pdf_model import _BOLD_FONT
+
+        for name in ("SFBX1440", "SFBL1000", "SFSX0600", "SFXC1200", "AdvOT6c1def61.B", "AdvOTd0125be5.BI",
+                     "NvryxbAdvTTaf7f9f4f.B"):
+            assert _BOLD_FONT.search(name), name
+        for name in ("SFRM1000", "SFCC1000", "SFSL1000", "SFTT0900", "SFB", "SFBXRegular", "AdvOT.Bc", "A.Book",
+                     "H2hdrM", "H2gtrE", "H2mjrE", "HCRBatang", "LMRoman10-Regular", "SFNS", "SFProText-Regular",
+                     "SFMono-Regular", "CMMIB10"):
+            assert not _BOLD_FONT.search(name), name
+
+
 class TestCaptionLabels:
     def test_a_word_beginning_like_a_label_is_no_figure_label(self):
         """A one-row box '| Tablet | iPad 10 units |' is a table, not a caption set in a box (`_is_caption_box`)."""

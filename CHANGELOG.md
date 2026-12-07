@@ -43,6 +43,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **PDF: section titles set in a bold face whose name does not hold the word are headings.** A LaTeX document with T1
+  fonts (`SFBX1000`, `SFBI1200`) and a journal article set in the typesetter's own faces (`AdvOT85fe19e1.B`) wrote
+  their section titles as body text, because a face was read as bold only where its name held a word for it ('Bold',
+  'Black', 'Heavy', 'Demi', 'CMBX' and the like). Those names now count as bold too.
+
 - Limits: an XLSX file is refused as too large when a part other than its sheets and shared strings (the workbook
   part, relationships, comments, a drawing) holds more than about a million tags, or one row of a sheet does, or what
   stands between two rows, or one shared string; a chart, the cell comments of a sheet or the drawing of its form
