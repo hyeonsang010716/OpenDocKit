@@ -12,8 +12,9 @@ _BODY = [
 ]
 
 
-def _pdf(headings: list[tuple[str, float]]) -> bytes:
-    """A PDF of the headings (text, size), each over three lines of body text at 10pt, as many to a page as fit."""
+def _pdf(headings: list[tuple[str, float]], outline: dict[str, int] | None = None) -> bytes:
+    """A PDF of the headings (text, size), each over three lines of body text at 10pt, as many to a page as fit; the
+    headings in `outline` are entries of the document's outline at that depth (0 the first)."""
     from reportlab.lib.pagesizes import A4
     from reportlab.pdfgen import canvas
 
@@ -25,6 +26,9 @@ def _pdf(headings: list[tuple[str, float]]) -> bytes:
             pdf.showPage()
             y = 80.0
         pdf.setFont("Helvetica", size)
+        if outline and text in outline:
+            pdf.bookmarkPage(text)
+            pdf.addOutlineEntry(text, text, level=outline[text])
         pdf.drawString(72, A4[1] - y, text)
         y += size * 1.6
         pdf.setFont("Times-Roman", 10)
@@ -36,8 +40,8 @@ def _pdf(headings: list[tuple[str, float]]) -> bytes:
     return buffer.getvalue()
 
 
-def _headings(headings: list[tuple[str, float]]) -> list[str]:
-    text = convert(_pdf(headings), "a.pdf").text
+def _headings(headings: list[tuple[str, float]], outline: dict[str, int] | None = None) -> list[str]:
+    text = convert(_pdf(headings, outline), "a.pdf").text
     return [line for line in text.splitlines() if line.startswith("#")]
 
 
@@ -103,6 +107,23 @@ class TestLevelsBySectionNumbers:
         """'4.2' and '4.3' are the top of what the document holds; '4.3.1' stands under '4.3'."""
         assert _headings([("4.2 Main Results", 14), ("4.3 Ablation Studies", 14), ("4.3.1 Instruction Tuning", 14)]) == [
             "# 4.2 Main Results", "# 4.3 Ablation Studies", "## 4.3.1 Instruction Tuning"]
+
+    def test_a_figure_in_a_line_set_like_a_heading_is_not_a_section(self):
+        """'18 sites' beside sections 1 to 3 has no neighbour among them: it keeps the level of its size."""
+        assert _headings([("Survey", 22), ("1 Scope", 18), ("2 Method", 18), ("2.1 Sample", 14), ("3 Results", 18),
+                          ("3.1 Use of the sidings", 14), ("18 Sites Plan To Expand", 14), ("3.2 Road", 14)]) == [
+            "# Survey", "## 1 Scope", "## 2 Method", "### 2.1 Sample", "## 3 Results", "### 3.1 Use of the sidings",
+            "### 18 Sites Plan To Expand", "### 3.2 Road"]
+
+    def test_the_outline_of_the_document_says_where_the_numbers_start(self):
+        """An outline that names the chapters and the first sections only: '4.1' and '4.1.1', set small and not in
+        it, stand under '4' as '1.1' stands under '1' in the outline, and the outline's levels stay."""
+        assert _headings([("Summary of the product", 18), ("1 Names", 18), ("1.1 Trade names", 12), ("2 Makers", 18),
+                          ("3 Hazards", 18), ("4 Uses", 18), ("4.1 Use on wood", 13), ("4.1.1 Instructions", 13),
+                          ("4.2 Use on stone", 13)],
+                         {"1 Names": 0, "1.1 Trade names": 1, "2 Makers": 0, "3 Hazards": 0, "4 Uses": 0}) == [
+            "# Summary of the product", "# 1 Names", "## 1.1 Trade names", "# 2 Makers", "# 3 Hazards", "# 4 Uses",
+            "## 4.1 Use on wood", "### 4.1.1 Instructions", "## 4.2 Use on stone"]
 
     def test_numbers_of_one_depth_change_nothing(self):
         assert _headings([("Guide", 20), ("1 Start", 16), ("2 Use", 16), ("3 Care", 13), ("4 End", 13)]) == [
