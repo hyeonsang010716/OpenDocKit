@@ -25,6 +25,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- PDF: a heading with a decimal section number has the level its number says. `2.1` is one level under `2` and
+  `2.1.1` one under that, down to `######`, where a document has three or more numbered headings that count upwards
+  with each subsection under its section (the times of a programme and amounts are not read as sections); a heading
+  without a number has the level of the numbered ones set like it. Until now the
+  level was the rank of the size alone, and never deeper than `###`, so sections and their subsections often stood
+  at one level. On 310 real web PDFs with headings marked by a vision model, the pairs of headings written in the
+  right relation rose from 0.69 to 0.74; only the number of `#` changes, in documents with such numbers.
 - PDF: about 13 % less time for a PDF (the 320 PDFs of round 1: 128.7 s to 111.6 s), with the same text. Three
   functions of pdfminer and pdfplumber that run for every character and operator are replaced by faster copies, only
   where the installed library is a version they were compared with.
