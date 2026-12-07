@@ -43,6 +43,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **PDF: a bold or slanted face with a tag after its name is read as one.** A font named 'Noto-Sans-Bold+0' or
+  'TimesNewRoman-Bold+RVWMRH' was read by what stands after the last '+', so its bold section titles ('REFERENCES')
+  were body text. The name is now read without the tag as well.
+
 - **PDF: a web or e-mail address set large is no heading.** The contact lines of a cover, a flyer or a slide
   ('www.example.org', 'office@example.org') were written as headings because they are set larger than the body; set
   in bold at the body size they never were. A title that holds a count, an amount, a range of years or a name like

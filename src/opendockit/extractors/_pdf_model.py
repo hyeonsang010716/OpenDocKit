@@ -4,6 +4,7 @@ small helpers for boxes and fill colours.
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import lru_cache
 import math
 import re
 import threading
@@ -257,13 +258,31 @@ def _space_at_end(chars: list[dict]) -> bool | None:
     return False if any(char.get("text") == " " for char in chars) else None
 
 
+# The subset prefix of a font name ('ABCDEF+'), and what some writers put after the name of the face: a '+' and a number
+# or a tag ('WarnockPro-Bold+20', 'Noto-Sans-Bold+0', 'LANPJU+TimesNewRomanDHMZ-Bold+RVWMRH')
+_SUBSET_PREFIX = re.compile(r"^[A-Z]{6}\+")
+_NAME_SUFFIX = re.compile(r"\+[A-Za-z0-9]{1,8}$")
+
+
+@lru_cache(maxsize=1024)
+def _named_like(pattern: re.Pattern[str], fontname: str) -> bool:
+    """Whether the name of a font says a face (`_BOLD_FONT`, `_ITALIC_FONT`): asked of the name without its subset prefix
+    and without what a writer put after a '+' behind it, and of what stands after the last '+' as it always was.
+
+    Deliberate: only the text after the last '+' was read, so a bold face named 'WarnockPro-Bold+20' was the face '20'
+    and its headings were body text. Both readings are asked, so no name that said a face stops saying it
+    (Pinned by: test_pdf_headings.py::TestBoldFontNames)."""
+    name = _SUBSET_PREFIX.sub("", fontname)
+    return bool(pattern.search(_NAME_SUFFIX.sub("", name)) or pattern.search(fontname.rpartition("+")[2]))
+
+
 def _is_bold_line(chars: list[dict]) -> bool:
     """Whether at least `_BOLD_LINE_RATIO` of the letters and digits (`_is_word_char`) of a line's characters are drawn in a bold
-    face (`_BOLD_FONT`, the subset prefix 'ABCDEF+' of the font name left out)."""
+    face (`_BOLD_FONT`, asked of the name by `_named_like`)."""
     letters = [char for char in chars if _is_word_char(char.get("text", ""))]
     if not letters:
         return False
-    bold = sum(1 for char in letters if _BOLD_FONT.search(str(char.get("fontname", "")).rpartition("+")[2]))
+    bold = sum(1 for char in letters if _named_like(_BOLD_FONT, str(char.get("fontname", ""))))
     return bold >= len(letters) * _BOLD_LINE_RATIO
 
 
@@ -276,7 +295,7 @@ def _is_italic_line(chars: list[dict]) -> bool:
     letters = [char for char in chars if _is_word_char(char.get("text", ""))]
     if not letters:
         return False
-    slanted = sum(1 for char in letters if _ITALIC_FONT.search(str(char.get("fontname", "")).rpartition("+")[2]))
+    slanted = sum(1 for char in letters if _named_like(_ITALIC_FONT, str(char.get("fontname", ""))))
     return slanted >= len(letters) * _BOLD_LINE_RATIO
 
 

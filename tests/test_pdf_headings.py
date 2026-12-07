@@ -321,6 +321,26 @@ class TestBoldFontNames:
 
         assert "#" not in text and "Background" in text and "Methods" in text
 
+    @pytest.mark.parametrize("font", ["WarnockPro-Bold+20", "Noto-Sans-Bold+0", "LANPJU+TimesNewRomanDHMZ-Bold+RVWMRH",
+                                      "ABCDEF+AdvOT85fe19e1.B+20", "CIDFont+Bold"])
+    def test_a_bold_face_with_a_tag_after_its_name_is_bold(self, font):
+        """What a writer puts after a '+' behind the name hid the name: the face was read as '20'."""
+        text = convert(_named_fonts_pdf(font), "a.pdf").sections[0].text
+
+        assert "# Background" in text and "# Methods" in text
+
+    @pytest.mark.parametrize("font", ["WarnockPro-Regular+20", "CIDFont+F1", "ABCDEF+Minion+03"])
+    def test_a_face_with_a_tag_that_is_not_bold_stays_text(self, font):
+        text = convert(_named_fonts_pdf(font), "a.pdf").sections[0].text
+
+        assert "#" not in text and "Background" in text
+
+    def test_a_slanted_face_with_a_tag_after_its_name_is_slanted(self):
+        from opendockit.extractors._pdf_model import _ITALIC_FONT, _named_like
+
+        assert _named_like(_ITALIC_FONT, "WarnockPro-It+20") and _named_like(_ITALIC_FONT, "ABCDEF+Times-Italic")
+        assert not _named_like(_ITALIC_FONT, "WarnockPro-Regular+20")
+
     def test_the_names(self):
         from opendockit.extractors._pdf_model import _BOLD_FONT
 
