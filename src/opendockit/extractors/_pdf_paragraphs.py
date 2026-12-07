@@ -929,7 +929,8 @@ def _is_bold_heading(paragraph: _Paragraph, body_size: float, side_by_side: froz
     """A heading set in a bold face at about the body size: every line is bold, the size is at least
     `_BOLD_HEADING_MIN_RATIO` of the body, it holds a letter, is not a caption or note label ('Figure 3.', 'Source:',
     `_CAPTION_START`), and does not end like a sentence (',' or ';'; '.' only when the whole text is a numbered label,
-    `_NUMBERED_LABEL`, such as 'CHAPTER 1.' or 'Part IV.'; `_ends_like_a_sentence`). A short heading may end in ':'
+    `_NUMBERED_LABEL`, such as 'CHAPTER 1.' or 'Part IV.', or it ends in three, a title cut short;
+    `_ends_like_a_sentence`). A short heading may end in ':'
     ('Procedure:'), '?' or '!'. A bold line with another bold line beside it on the same row (`side_by_side`,
     `_header_cells`) is a header cell of a table the page did not find, not a heading. Nor is a value line (an amount, a
     date, an address or a contact, `_is_value_text`) or the name under the closing of a letter (the paragraph before it,
@@ -972,12 +973,23 @@ def _ends_like_a_sentence(text: str, *, capitals: bool = False) -> bool:
     it holds a '!' or '?' with more text after it ('Questions? Call 1-800-555-0100'); or it ends like a Korean sentence
     without its full stop (`_hangul.korean_sentence_end`, the rule the Hangul readers tell sentences from titles by:
     `…합니다`, `…할 수 없다`) or like a Korean notice (`_korean_notice_end`). With `capitals` (a line that is bold and a
-    paragraph of its own, `_is_bold_heading`), a question whose every letter is a capital is a title however long.
+    paragraph of its own, `_is_bold_heading`; the name is the first thing it governed), a question whose every letter is
+    a capital is a title however long, and a text ending in three full stops ('...') is judged by what stands before
+    them, as one ending in an ellipsis (U+2026) is: a title cut short where it was copied. Full stops alone are a sentence.
 
     Deliberate: with only ',', ';' and '.' looked at, bold notices and lead-ins at the body size became headings ('# Do not
     discard this notice!', '# The following documents must be attached:', '# 을은 갑의 사전 동의 없이 업무를 위탁할 수
     없다'), where 'Procedure:', 'Why entropy?' and '제1조(목적)' are headings (Pinned by:
     test_pdf_headings.py::TestBoldSentences, TestBoldSentenceEnds)."""
+    if capitals and text.endswith("..."):
+        # A title cut short where it was copied (the titles of search results, of a list of articles: 'Lanterne Rouge:
+        # The Last Man in the Tour de France by ...') ends in three full stops as it would in an ellipsis, which was
+        # never read as the end of a sentence; what stands before them is judged. Only the three are taken off: a
+        # sentence that trails off after its own full stop ('He said no....') is still one
+        # (Pinned by: test_pdf_headings.py::TestTitlesCutShort)
+        text = text[:-3].rstrip()
+        if not text:
+            return True
     if text.endswith((",", ";")):
         return True
     if text.endswith("."):
