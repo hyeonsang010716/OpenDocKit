@@ -43,6 +43,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **PDF: the lines of a text in large print are no headings.** An introduction, a quotation or a slide set larger
+  than the body with wide line spacing came out line by line, each line a heading ('### to learn more about the
+  society, its'). Three such lines or more in a row, each going on with the sentence in small letters, are now body
+  text; a title that wraps onto a second line and a title set in small letters are headings as before.
+
 - **PDF: a web or e-mail address set large is no heading.** The contact lines of a cover, a flyer or a slide
   ('www.example.org', 'office@example.org') were written as headings because they are set larger than the body; set
   in bold at the body size they never were. A title that holds a count, an amount, a range of years or a name like

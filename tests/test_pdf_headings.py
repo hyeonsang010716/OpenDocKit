@@ -424,6 +424,50 @@ class TestAddressesSetLarge:
         assert "# Head office" not in text and "# Springfield" not in text and "# Open daily" not in text
 
 
+
+class TestSentencePiecesSetLarge:
+    """A text in large print whose lines stand too far apart to be one paragraph: the lines that go on with the sentence
+    in small letters, three in a row or more, are pieces of it, not titles."""
+
+    _PIECES = ["If you enjoy what you hear tonight and", "would like to be involved or simply would like",
+               "to learn more about the society and its", "history and present situation we have a web",
+               "site that will provide a mine of information"]
+
+    def _large(self, lines: list[str], top: float = 180, size: float = 14, font: str = "Times-Roman") -> list:
+        return [(top + index * size * 2.6, line, size, font) for index, line in enumerate(lines)]
+
+    def test_the_lines_of_a_text_in_large_print_are_no_headings(self):
+        text = _text([(80, "Annual Report", 20, "Times-Roman"), *_body(110), *self._large(self._PIECES), *_body(400)])
+
+        assert "# Annual Report" in text
+        for piece in self._PIECES[1:]:
+            assert piece in text and f"# {piece}" not in text
+
+    def test_the_second_line_of_a_title_that_wraps_is_left_as_it_was(self):
+        """Two lines alone are as often a title: taking the second would leave half of it."""
+        text = _text([*_body(80), *self._large(["Some principles that will apply to remote", "work in Ireland"], top=150),
+                      *_body(240)])
+
+        assert "# Some principles that will apply to remote" in text and "# work in Ireland" in text
+
+    @pytest.mark.parametrize(("font", "size"), [("Times-Bold", 14), ("Times-Roman", 22)])
+    def test_lines_in_bold_or_at_twice_the_body_size_are_left_as_they_were(self, font, size):
+        text = _text([*_body(80), *self._large(self._PIECES[:3], top=150, size=size, font=font), *_body(420)])
+
+        assert f"# {self._PIECES[2]}" in text
+
+    def test_lines_that_each_end_their_sentence_are_left_as_they_were(self):
+        lines = ["Opening hours:", "open every day;", "closed on holidays"]
+        text = _text([*_body(80), *self._large(lines, top=150), *_body(330)])
+
+        assert "# open every day" in text and "# closed on holidays" in text
+
+    def test_titles_in_small_letters_that_follow_text_are_headings(self):
+        text = _text([*_body(80), (150, "work in Ireland", 14, "Times-Roman"), *_body(180), (250, "project opportunities", 14, "Times-Roman"),
+                      *_body(280)])
+
+        assert "# work in Ireland" in text and "# project opportunities" in text
+
 class TestTitlesCutShort:
     """A bold line of its own that ends in three full stops is a title cut short where it was copied, not a sentence."""
 

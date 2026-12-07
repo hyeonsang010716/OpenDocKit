@@ -81,11 +81,12 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
     paragraphs = _group_paragraphs(page.lines, line_gap)
     side_by_side = _side_by_side_lines(page.lines, paragraphs, body_size) if heading_levels else frozenset()
     numbered = _numbered_headings(paragraphs, body_size) if heading_levels else frozenset()
+    pieces = _sentence_pieces(paragraphs, body_size) if heading_levels else frozenset()
     previous = None
     first_top = min([paragraph.top for paragraph in paragraphs] + [table.top for table in page.tables], default=0.0)
     bars = _attachment_bars(paragraphs, first_top, body_size)
     for index, paragraph in enumerate(paragraphs):
-        key = _heading_key(paragraph, heading_levels, body_size, side_by_side, previous, numbered)
+        key = _heading_key(paragraph, heading_levels, body_size, side_by_side, previous, numbered, pieces)
         previous = paragraph
         if id(paragraph.lines[0]) in page.labels:
             key = None  # one of a row of labels (`_label_runs`, found once for the document by `_heading_levels`)
@@ -922,6 +923,42 @@ def _address_set_large(paragraph: _Paragraph) -> bool:
     return bool(_ADDRESS.search(" ".join(" ".join(line.text for line in paragraph.lines).split())))
 
 
+def _goes_on(paragraph: _Paragraph, previous: _Paragraph, body_size: float) -> bool:
+    """Whether a paragraph goes on with the sentence of the one before it (`_sentence_pieces`)."""
+    if any(line.bold for line in paragraph.lines) or _heading_size(paragraph) >= body_size * 2:
+        return False
+    if _heading_size(previous) != _heading_size(paragraph) or previous.lines[-1].text.rstrip().endswith(_SENTENCE_CLOSED):
+        return False
+    words = " ".join(line.text for line in paragraph.lines).split()
+    first = words[0] if words else ""
+    return len(words) >= 2 and len(first) >= 2 and first.isalpha() and first.islower() and first.title() != first
+
+
+# What ends a sentence or a label, so that the next line in small letters does not go on with it (`_goes_on`)
+_SENTENCE_CLOSED = (".", "!", "?", ":", ";", "\u2026", "\u3002")
+
+
+def _sentence_pieces(paragraphs: list[_Paragraph], body_size: float) -> frozenset[int]:
+    """The paragraphs of a page (by `id`) that are pieces of a sentence in large print, not titles: a text set larger
+    than the body (an introduction, a quotation, a slide) whose lines stand too far apart to be joined into one
+    paragraph. A piece begins with a word in small letters and has a second word, the paragraph before it is set in
+    the same size and leaves its sentence open, and so does a third in the row: the one before goes on in the same way,
+    or the next one does.
+
+    Deliberate: every such line of the neutral heading truth was body text. Two lines alone are left as they were: they
+    are as often a title that wraps ('Some principles that will apply to a right to request remote' / 'work in
+    Ireland'), and taking the second line would leave half a title. Asked of the line alone, whatever stands before it,
+    the rule also took the titles that documents set in small letters (in German a title begins with an adjective:
+    'öffentlicher Teil'). Not asked: a bold line and one at twice the body size or more (a title set in small letters
+    by design), one word ('iPhone'), a first word that is not letters only ('a.', 'e-mail') or of one letter (the 'a'
+    or 'o' that numbers or marks an item), and a script that does not begin a title with a capital: one without small
+    letters, and Georgian, whose everyday letters are its small ones (`str.title` leaves them: the script twins fell)
+    (Pinned by: test_pdf_headings.py::TestSentencePiecesSetLarge). Asked where `_address_set_large` is, for the same
+    reason."""
+    on = [index > 0 and _goes_on(paragraph, paragraphs[index - 1], body_size) for index, paragraph in enumerate(paragraphs)]
+    return frozenset(id(paragraph) for index, paragraph in enumerate(paragraphs)
+                     if on[index] and (on[index - 1] or (index + 1 < len(on) and on[index + 1])))
+
 def _is_numbered_caption(paragraph: _Paragraph) -> bool:
     """Whether the paragraph starts with the numbered label of a figure or table ('Table 13.2. Effect of …', 'Figure 1.6.',
     'TABLE 28: …', '표 3', `_CAPTION_LABEL`): a caption, however large it is set, not a heading of the text.
@@ -1645,14 +1682,14 @@ def _begins_under(heading: _Paragraph, texts: list[tuple[float, float, float, in
 
 def _heading_key(paragraph: _Paragraph, heading_levels: dict[_HeadingKey, int], body_size: float,
                  side_by_side: frozenset[int] = frozenset(), previous: _Paragraph | None = None,
-                 numbered: frozenset[int] = frozenset()) -> _HeadingKey | None:
+                 numbered: frozenset[int] = frozenset(), pieces: frozenset[int] = frozenset()) -> _HeadingKey | None:
     """The level key of a paragraph that is a heading: its size when that is a heading size of the document, otherwise
     (size, True) when the document has bold headings at about the body size and the paragraph is one. None for body text."""
     if not _heading_shaped(paragraph, body_size) or any(id(line) in side_by_side for line in paragraph.lines) or _is_numbered_caption(paragraph):
         return None
     size = _heading_size(paragraph)
     if (size, False) in heading_levels:
-        return None if _slightly_larger_text(paragraph, body_size) or _address_set_large(paragraph) else (size, False)
+        return None if _slightly_larger_text(paragraph, body_size) or _address_set_large(paragraph) or id(paragraph) in pieces else (size, False)
     if (size, True) in heading_levels and (_is_bold_heading(paragraph, body_size, side_by_side, previous) or id(paragraph) in numbered):
         return (size, True)
     return None
@@ -1685,11 +1722,13 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
                 found.append(None)
             previous = paragraph
         labels = _label_runs(page, paragraphs, found)
+        pieces = _sentence_pieces(paragraphs, body_size)
         page.labels = frozenset(id(line) for index in labels for line in paragraphs[index].lines)
-        # an address set large is no heading (`_address_set_large`): a size only addresses are set in is no heading size
+        # an address or a piece of a sentence set large is no heading (`_address_set_large`, `_sentence_pieces`): a size only
+        # they use is no heading size
         # of the document, and a numbered one is no numbered title
         headings = [(index, key) for index, key in enumerate(found) if key and index not in labels
-                    and (key[1] or not _address_set_large(paragraphs[index]))]
+                    and (key[1] or not (_address_set_large(paragraphs[index]) or id(paragraphs[index]) in pieces))]
         keys.update(key for _, key in headings)
         numbered_titles += [(page, paragraphs[index].lines[0], key, number, _outline_level(paragraphs[index]))
                             for index, key in headings if (number := _section_number(paragraphs[index].lines[0].text))]
