@@ -1652,9 +1652,8 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
         labels = _label_runs(page, paragraphs, found)
         page.labels = frozenset(id(line) for index in labels for line in paragraphs[index].lines)
         keys.update(key for index, key in enumerate(found) if key and index not in labels)
-        numbered_titles += [(page, paragraphs[index].lines[0], key, number)
+        numbered_titles += [(page, paragraphs[index].lines[0], key, number, _outline_level(paragraphs[index]))
                             for index, key in enumerate(found) if key and index not in labels
-                            and not all(line.outline_level for line in paragraphs[index].lines)
                             and (number := _section_number(paragraphs[index].lines[0].text))]
     ranked = sorted(keys, key=lambda key: (-key[0], key[1]))
     levels = {key: min(rank, 3) for rank, key in enumerate(ranked, start=1)}
@@ -1675,7 +1674,14 @@ _SECTION_STEP_MAX = 2
 # The deepest level Markdown has
 _DEEPEST_LEVEL = 6
 
-_NumberedTitle = tuple[_Page, _Line, _HeadingKey, tuple[int, ...]]
+# A heading that starts with a section number: its page, first line, key, number, and the level the document's outline
+# gives it (0 for none)
+_NumberedTitle = tuple[_Page, _Line, _HeadingKey, tuple[int, ...], int]
+
+
+def _outline_level(paragraph: _Paragraph) -> int:
+    """The level the outline of the document gives a paragraph (`_pdf_outline`), 0 when it names not all of its lines."""
+    return min(line.outline_level for line in paragraph.lines) if all(line.outline_level for line in paragraph.lines) else 0
 
 
 def _section_number(text: str) -> tuple[int, ...]:
@@ -1720,33 +1726,45 @@ def _numbers_are_sections(numbers: list[tuple[int, ...]]) -> bool:
 def _levels_by_section_numbers(titles: list[_NumberedTitle], ranked: list[_HeadingKey],
                                levels: dict[_HeadingKey, int]) -> None:
     """Where the headings of a document carry the decimal numbers of its sections (`_numbers_are_sections`), a numbered
-    heading has the level its number says: the level most headings of the shallowest numbers have by their size, and
-    one more for each further part of the number (kept on its page, `_Page.numbered_levels`). A heading without a
-    number that is set like the numbered ones of one depth has their level, no smaller style stands higher than a
-    larger one, and no level is left empty between two (`levels` is changed in place).
+    heading has the level its number says: the level most headings of the shallowest numbers have, by their size or
+    by the outline of the document, and one more for each further part of the number (kept on its page,
+    `_Page.numbered_levels`; a heading of the outline keeps the outline's level). A heading without a number that is
+    set like the numbered ones of one depth has their level, no smaller style stands higher than a larger one, and no
+    level is left empty between two (`levels` is changed in place).
 
     The size alone gave '1.', '2.1' and '2.1.1' one level where they are set alike, and `###` to all of them from the
     fourth size of the document on: of 2,111 pairs of headings of different depths in 157 real documents, 1,294 were
     written at one level. Deliberate: only decimal numbers count. Letters, Roman numbers and the kinds of number one
     under another ('4.' over 'a.') were tried and told nothing reliably (Pinned by:
     test_pdf_heading_levels.py::TestLevelsBySectionNumbers)."""
-    if not _numbers_are_sections([number for *_, number in titles]):
+    if not _numbers_are_sections([title[3] for title in titles]):
         return
-    top = min(len(number) for *_, number in titles)
-    at_the_top = [levels[key] for _, _, key, number in titles if len(number) == top]
+    top = min(len(title[3]) for title in titles)
+    # A number of the shallowest depth with no neighbour among the others ('18 sites' beside sections 1 to 3) is a
+    # figure in a line set like a heading, not a section: it keeps the level of its size
+    tops = {title[3] for title in titles if len(title[3]) == top}
+    titles = [title for title in titles if len(title[3]) > top or title[3][-1] <= _SECTION_STEP_MAX
+              or any((*title[3][:-1], title[3][-1] + step) in tops for step in (-2, -1, 1))]
+    at_the_top = [outlined or levels[key] for _, _, key, number, outlined in titles if len(number) == top]
+    if not at_the_top:
+        return
     anchor = max(set(at_the_top), key=lambda level: (at_the_top.count(level), -level))
     shallowest: dict[_HeadingKey, int] = {}
-    for _, _, key, number in titles:
-        shallowest[key] = min(shallowest.get(key, len(number)), len(number))
+    for _, _, key, number, outlined in titles:
+        if not outlined:
+            shallowest[key] = min(shallowest.get(key, len(number)), len(number))
     floor = 0
     for key in ranked:
         if key in shallowest:
             levels[key] = anchor + shallowest[key] - top
         levels[key] = floor = max(levels[key], floor)
-    by_number = {id(line): anchor + len(number) - top for _, line, _, number in titles}
-    # the levels in use, counted from the first with none left out: `#` is not followed by `###`
-    dense = {level: place for place, level in enumerate(sorted({*levels.values(), *by_number.values()}), start=1)}
+    by_number = {id(line): anchor + len(number) - top for _, line, _, number, outlined in titles if not outlined}
+    # the levels in use, counted from the first with none left out: `#` is not followed by `###`. The levels of the
+    # outline stay what they are
+    outline = range(1, max((title[4] for title in titles), default=0) + 1)
+    dense = {level: place for place, level in enumerate(sorted({*levels.values(), *by_number.values(), *outline}), start=1)}
     for key in ranked:
         levels[key] = min(dense[levels[key]], _DEEPEST_LEVEL)
-    for page, line, _, _ in titles:
-        page.numbered_levels[id(line)] = min(dense[by_number[id(line)]], _DEEPEST_LEVEL)
+    for page, line, *_ in titles:
+        if id(line) in by_number:
+            page.numbered_levels[id(line)] = min(dense[by_number[id(line)]], _DEEPEST_LEVEL)
