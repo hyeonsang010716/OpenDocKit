@@ -4,12 +4,12 @@
 Hangul's PDF of a release sets such a line at the size and the spacing of the items under it, so it was a line of their
 paragraph and no heading. The readers of the Hangul formats write it as a heading of level 3 (`test_hwp_section_marks.py`),
 and so does this one: on the Korean documents whose headings were judged twice from their pages, the documents of the
-half the rule was found on rose from a mean F1 of 0.672 to 0.741 and none fell (`docs/decisions/pdf.md`).
+half the rule was found on rose from a mean F1 of 0.672 to 0.740 and none fell (`docs/decisions/pdf.md`).
 """
 
 import pytest
 
-from tests.test_pdf_headings import _KOREAN_BODY, _named_body, _named_font_pdf
+from tests.test_pdf_headings import _KOREAN_BODY, _named_body, _named_font_pages, _named_font_pdf
 
 
 _ITEMS = ["○ 일시와 장소는 다음과 같이 정하고 참석 대상은 관계 부처와 기관으로 한다",
@@ -110,10 +110,56 @@ class TestBoldAndLargeRows:
 
         assert not _headings(text)
 
-    def test_a_head_at_the_foot_of_a_page_stands_over_what_the_page_does_not_show(self):
-        text = _named_font_pdf([*_named_body(80), *_lines(150, ["□ 일시 : 11. 30.(월) 14:00", "□ 참석자"])])
+    def test_a_head_at_the_foot_of_a_page_stands_over_the_top_of_the_next(self):
+        foot = _lines(700, ["□ 일시 : 11. 30.(월) 14:00", "□ 참석자"])
+        over_items, over_text = ([[*_named_body(80), *foot], [*_lines(80, _ITEMS), *_named_body(150)]],
+                                 [[*_named_body(80), *foot], [*_named_body(80)]])
 
-        assert _headings(text) == ["### □ 참석자"]
+        assert _headings(_named_font_pages(over_items)[0]) == ["### □ 참석자"]
+        assert not _headings(_named_font_pages(over_text)[0]) and not _headings(_named_font_pdf([*_named_body(80), *foot]))
+
+    @pytest.mark.parametrize("step", [12.5, 22])
+    def test_a_check_list_that_runs_over_a_page_break_is_no_head_at_the_foot(self, step):
+        entries = ["□ 주민등록등본 1부(최근 3개월 이내 발급분)", "□ 사업자등록증 사본 1부(해당자에 한함)", "□ 통장 사본"]
+        first = [(72, 700 + index * step, entry, 10, "Batang") for index, entry in enumerate(entries)]
+        second = [(72, 80 + index * step, entry, 10, "Batang") for index, entry in enumerate(["□ 신분증 사본", entries[0]])]
+        pages = _named_font_pages([[*_named_body(80), *first], [*second, *_named_body(170)]])
+
+        assert not _headings(pages[0]) and not _headings(pages[1])
+
+    def test_the_last_choice_under_a_question_at_the_foot_of_a_page_is_a_line_of_its_paragraph(self):
+        lines = ["귀하는 이 사업에 참여한 적이 있습니까", "□ 참여한 적이 있다", "□ 참여한 적 없음"]
+        page = _named_font_pages([[*_named_body(80), *_lines(700, lines)], [*_named_body(80)]])[0]
+
+        assert not _headings(page) and "\n".join(lines) in page
+
+    def test_a_choice_under_a_statement_is_a_line_of_its_paragraph(self):
+        for under in ([], ["- 동의하지 않으면 신청이 제한될 수 있습니다"]):
+            lines = ["개인정보의 수집과 이용에 동의합니다", "□ 동의함", *under]
+            text = _named_font_pdf([*_named_body(80), *_lines(150, lines), (72, 230, "2026년 12월 8일", 10, "Batang"), *_named_body(260)])
+
+            assert not _headings(text) and "\n".join(lines) in text
+
+    def test_choices_set_in_two_columns_are_text(self):
+        grid = [(72, 160, "□ 신규", 10, "Batang"), (300, 160, "□ 변경", 10, "Batang"), (72, 175, "□ 해지", 10, "Batang"),
+                (300, 175, "□ 기타 사유", 10, "Batang")]
+
+        assert not _headings(_named_font_pages([[*_named_body(80), *grid, *_lines(200, _ITEMS)], [*_named_body(80)]])[0])
+
+    def test_a_marked_value_beside_its_label_is_text(self):
+        text = _named_font_pdf([(72, 40, "참가 신청서", 20, "Batang"), *_named_body(80), (72, 160, "신청 구분", 10, "Batang"),
+                                (250, 160, "□ 신규 신청", 10, "Batang"), (72, 185, "신청 내용", 10, "Batang"),
+                                (250, 185, "정책 방향의 공유와 우수 사례의 발표", 10, "Batang"), *_named_body(220)])
+
+        assert _headings(text) == ["# 참가 신청서"]
+
+    def test_a_marked_line_in_small_print_stays_in_its_paragraph(self):
+        lines = ["□ 유의 사항", "- 제출된 서류는 반환하지 않으며 허위로 적은 사실이 확인되면 선정을 취소합니다",
+                 "- 접수 마감 이후에는 서류를 보완할 수 없으니 미리 확인하시기 바랍니다"]
+        text = _named_font_pdf([*_named_body(80), *[(72, 160 + index * 10, line, 8, "Batang") for index, line in enumerate(lines)],
+                                *_named_body(220)])
+
+        assert not _headings(text) and "\n".join(lines) in text
 
     @pytest.mark.parametrize("under", [[], ["* 제출된 서류는 반환하지 않습니다"], ["- 제출된 서류는 반환하지 않습니다"],
                                        ["※ 제출된 서류는 반환하지 않습니다"]])
@@ -141,6 +187,23 @@ class TestBoldAndLargeRows:
         text = _named_font_pdf([*_named_body(80), *_lines(150, ["□ 일시 : 11. 30.(월) 14:00", "□ 참석자", *_ITEMS])])
 
         assert _headings(text) == ["### □ 참석자"]
+
+
+class TestTablesAndPicturesAround:
+    """A table or a picture between two marked lines sets them apart only when it stands over or under them."""
+
+    _CHOICES = [(72, 160, "□ 동의함", 10, "Batang"), (72, 190, "□ 동의하지 않음", 10, "Batang")]
+
+    def test_a_picture_beside_a_row_of_choices_does_not_set_them_apart(self):
+        text = _named_font_pdf([*_named_body(80), *self._CHOICES, *_named_body(220)], pictures=((400, 172, 120, 60),))
+
+        assert not _headings(text)
+
+    def test_a_picture_under_a_marked_line_and_over_the_next_sets_them_apart(self):
+        text = _named_font_pdf([*_named_body(80), (72, 160, "□ 수행 체계도", 10, "Batang"), (72, 260, "□ 전국 감시지점", 10, "Batang"),
+                                *_named_body(360)], pictures=((72, 175, 200, 70), (72, 275, 200, 70)))
+
+        assert _headings(text) == ["### □ 수행 체계도", "### □ 전국 감시지점"]
 
 
 class TestLevels:

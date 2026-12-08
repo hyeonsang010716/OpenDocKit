@@ -2,7 +2,6 @@
 the columns a paragraph belongs to.
 """
 
-import bisect
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -83,17 +82,18 @@ def _link_cells(table: _Table) -> tuple[tuple[int, float, float, float, float], 
 
 
 def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], line_gap: float,
-                 images: list[tuple[tuple[float, ...], str]] | None = None, body_size: float = 0.0) -> str:
+                 images: list[tuple[tuple[float, ...], str]] | None = None, body_size: float = 0.0,
+                 following: _Page | None = None) -> str:
     """Join the page's paragraphs, tables and pictures in reading order. `images` is a list of ((top, x0, x1, bottom),
-    placeholder)."""
+    placeholder); `following` is the next page, which says what the last line of this one stands over
+    (`_marked_headings`)."""
     items: list[tuple[float, str, bool]] = []
     spans: list[tuple[float, float]] = []  # horizontal ranges (x0, x1) in the same order as items
     sizes: list[tuple[float, int]] = []  # (bottom coordinate, line count) in the same order as items. Tables and pictures are (bottom, 0)
     boxes: list[tuple[float, float, float, float]] = []  # (top, bottom, x0, x1) of paragraphs. Tables and pictures are not included
     relink_lines(page.lines, page.link_entries)  # lines made after the links were set (`_pdf_links.relink_lines`)
-    paragraphs = _group_paragraphs(page.lines, line_gap)
+    paragraphs, marked = _paragraphs_with_heads(page, line_gap, body_size, following)
     side_by_side = _side_by_side_lines(page.lines, paragraphs, body_size) if heading_levels else frozenset()
-    marked = _marked_headings(page, paragraphs, body_size)
     numbered = _numbered_headings(paragraphs, body_size) if heading_levels else frozenset()
     previous = None
     first_top = min([paragraph.top for paragraph in paragraphs] + [table.top for table in page.tables], default=0.0)
@@ -106,8 +106,7 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
         level = heading_levels[key] if key else 0
         if key:
             level = page.numbered_levels.get(id(paragraph.lines[0]), level)  # '2.1' one below '2', whatever its size
-        if (key is None and id(paragraph) in marked and id(paragraph.lines[0]) not in page.labels
-                and not any(id(line) in side_by_side for line in paragraph.lines)):
+        if key is None and id(paragraph) in marked and id(paragraph.lines[0]) not in page.labels:
             level = _SECTION_MARK_LEVEL  # a head by its mark: the level the Hangul readers give it, whatever the page's sizes
         if all(line.outline_level for line in paragraph.lines):
             level = min(line.outline_level for line in paragraph.lines)  # the author's own heading (`_pdf_outline`)
@@ -595,43 +594,60 @@ def _position_in_column(items: list[tuple[float, str, bool]], spans: list[tuple[
 
 def _group_paragraphs(lines: list[_Line], line_gap: float) -> list[_Paragraph]:
     paragraphs: list[_Paragraph] = []
-    alone = False
-    for index, line in enumerate(lines):
-        joins = bool(paragraphs) and not alone and _continues(paragraphs[-1].lines[-1], line, line_gap)
-        own = line.text.startswith(_SECTION_MARK) and _own_paragraph(
-            line, lines[index + 1] if index + 1 < len(lines) else None, line_gap, paragraphs[-1] if joins else None)
-        if joins and not own:
+    for line in lines:
+        if paragraphs and _continues(paragraphs[-1].lines[-1], line, line_gap):
             paragraphs[-1].lines.append(line)
         else:
             paragraphs.append(_Paragraph([line]))
-        alone = own
     return paragraphs
 
 
-# The mark of an item under the head of a section of a Korean report ('○ …', 'ㅇ …', '- …', '* …', '※ …'): no box, whose
-# line is another head or another choice
-_ITEM_UNDER_A_HEAD = re.compile(r"^(?:[ㅇo❍](?=\s)|[○◦●·•∙\-–*※▸▶◆◇▪])")
+# The mark of an item or a note under the head of a section of a Korean report ('○ …', 'ㅇ …', '- …', '* …', '※ …'): no
+# box, whose line is another head or another choice
+_ITEM_OR_NOTE = re.compile(r"^(?:[ㅇo❍](?=\s)|[○◦●·•∙\-–*※▸▶◆◇▪])")
 
 
-def _own_paragraph(line: _Line, following: _Line | None, line_gap: float, over: _Paragraph | None) -> bool:
-    """Whether `line`, the head of a section by its mark (`_hangul.section_mark_title`: '□ 행사 개요'), is a paragraph
-    of its own: with the first item of its list right under it, or with nothing that goes on from it (a table, a
-    picture, the foot of the page). Set at the size and the spacing of the items, it was a line of their paragraph — and
-    of the one before, the items of the section above — where the Hangul document has a paragraph of its own; it is one
-    here too, and can be the heading it is (`_marked_headings`). On the Korean documents judged twice
-    (`docs/decisions/pdf.md`) such a line over its items was a heading 17 times and never text.
-
-    Deliberate: with a line of plain text right under it at the spacing of a paragraph, it stays a line of that
-    paragraph — the page does not say whether the text goes on from it; and where it goes on from a paragraph (`over`)
-    whose last item begins with a box it is the next entry of that list and stays in it, as before, unless that item is
-    none like itself and an item of its own stands under it or the page ends (`_marked_headings` has the same rule): the
-    last entry of a check list is not cut from its list
+def _paragraphs_with_heads(page: _Page, line_gap: float, body_size: float,
+                           following: _Page | None = None) -> tuple[list[_Paragraph], frozenset[int]]:
+    """The paragraphs of a page (`_group_paragraphs`) and the ids of those that are the head of a section by their mark
+    (`_marked_headings`: '□ 행사 개요'). Hangul's PDF of a release sets such a head at the size and the spacing of the
+    items under it, so it is a line of their paragraph — and of the one before, the items of the section above — where
+    the Hangul document has a paragraph of its own. Each line that reads as such a head is therefore tried as a
+    paragraph of its own, and one that is found to be no head goes back into the paragraph it was a line of: a page
+    without a head, a check list and the choices of a form are in the paragraphs they were in
     (Pinned by: test_pdf_section_marks.py::TestHeadOverItsItems, ::TestBoldAndLargeRows)."""
-    if not section_mark_title(line.text):
-        return False
-    if over is not None and (item := _last_boxed_item(over)) is not None:
-        return not section_mark_title(item) and (following is None or heads_its_items(following.text))
-    return following is None or bool(_ITEM_UNDER_A_HEAD.match(following.text)) or not _continues(line, following, line_gap)
+    paragraphs = _group_paragraphs(page.lines, line_gap)
+    cuts: dict[int, tuple[bool, bool]] = {}  # a line tried on its own: whether it went on from a line above, and into one under
+    tried: list[_Paragraph] = []
+    for paragraph in paragraphs:
+        if len(paragraph.lines) == 1 or not any(line.text.startswith(_SECTION_MARK) for line in paragraph.lines):
+            tried.append(paragraph)
+            continue
+        rest: list[_Line] = []
+        for index, line in enumerate(paragraph.lines):
+            if line.text.startswith(_SECTION_MARK) and section_mark_title(line.text):
+                if rest:
+                    tried.append(_Paragraph(rest))
+                    rest = []
+                tried.append(_Paragraph([line]))
+                cuts[id(tried[-1])] = (index > 0, index + 1 < len(paragraph.lines))
+            else:
+                rest.append(line)
+        if rest:
+            tried.append(_Paragraph(rest))
+    marked = _marked_headings(page, tried, body_size, cuts, following)
+    if not cuts:
+        return paragraphs, marked
+    kept: list[_Paragraph] = []
+    into_the_next = False
+    for paragraph in tried:
+        above, under = cuts.get(id(paragraph), (False, False)) if id(paragraph) not in marked else (False, False)
+        if kept and (into_the_next or above) and id(kept[-1]) not in marked and id(paragraph) not in marked:
+            kept[-1].lines.extend(paragraph.lines)
+        else:
+            kept.append(paragraph)
+        into_the_next = under
+    return kept, marked
 
 
 def _continues(previous: _Line, line: _Line, line_gap: float) -> bool:
@@ -1448,32 +1464,33 @@ def _number_kind(text: str) -> tuple[str, int]:
     return ("letter" if len(number) == 1 else "roman"), 1
 
 
-def _last_boxed_item(paragraph: _Paragraph) -> str | None:
-    """The first line of the last item of a paragraph when it begins with a box: its last line, or, where that line
-    goes on from the one before, the nearest line above it with a mark (the Hangul document has a paragraph for each
-    item, the page only lines)."""
+def _last_mark(paragraph: _Paragraph) -> str | None:
+    """The first line of the last item of a paragraph, where it begins with a box or the mark of an item: its last line,
+    or, where that line goes on from the one before, the nearest line above it with a mark (the Hangul document has a
+    paragraph for each item, the page only lines). None for plain text."""
     for line in reversed(paragraph.lines):
-        if starts_with_a_box(line.text):
+        if starts_with_a_box(line.text) or _ITEM_OR_NOTE.match(line.text):
             return line.text
-        if _ITEM_UNDER_A_HEAD.match(line.text):
-            return None
     return None
 
 
-
-
-def _marked_headings(page: _Page, paragraphs: list[_Paragraph], body_size: float) -> frozenset[int]:
+def _marked_headings(page: _Page, paragraphs: list[_Paragraph], body_size: float, cuts: dict[int, tuple[bool, bool]],
+                     following: _Page | None = None) -> frozenset[int]:
     """The ids of the one-line paragraphs that are the head of a section by their mark (`_hangul.section_mark_title`:
     '□ 추진 배경', '부칙') and are not set smaller than the text: the readers of the Hangul formats write the same
     lines as headings, and the page shows nothing more of them than the document holds — the size of the text, often
-    its weight. They are headings as the numbered titles are (`_numbered_headings`), and pass the test that keeps the
-    items of a list from being headings (`_heading_shaped`).
+    its weight. `cuts` says of a line tried on its own (`_paragraphs_with_heads`) whether it went on from the line above
+    it and into the one under it.
 
-    A head stands over something: a line over another that begins with a box is an item of a list or a choice of a
-    form; right under a line like itself it is the next of them, and right under another line that begins with a box
-    it is a head only over an item of its own, a table or a picture (the last short entry of a check list has a note,
-    a date or a signature under it; the last line of a page stands over what the page does not show) — unless a table or a
-    picture stands between the two lines ('□ 국가별' and '□ 품목별', each over its table).
+    A head stands over something. By what stands under it: nothing at the end of the document heads
+    nothing; over a line that begins with a box it is an item of a list or a choice of a form; a line that goes on
+    into the next at the spacing of a paragraph is a head only over an item or a note ('○ …', '- …', '※ …') — over
+    plain text the page does not say whether the text goes on from it. By what stands over it: right under a line like
+    itself it is the next of them; right under another item that begins with a box, or going on from plain text (a
+    choice under its question), it is a head only over an item of its own ('○ …', not a note) — the last short entry
+    of a check list has a note, a date or a signature under it. A table or a picture that stands between two lines,
+    over or under them and not beside, sets them apart ('□ 국가별' and '□ 품목별', each over its table). The last line
+    of a page stands over the first of the next. A line with a few words to its left on its row is the value of a label (`_labels`).
 
     No size and no weight makes such a line a heading by another way (`_heading_shaped` refuses a line that begins with
     a bullet), so a bold row of choices is no row of titles, and it takes no rank among the heading sizes of the
@@ -1489,26 +1506,70 @@ def _marked_headings(page: _Page, paragraphs: list[_Paragraph], body_size: float
               for text, paragraph in zip(texts, paragraphs, strict=True)]
     if not any(marked):
         return frozenset()
-    tops = sorted([table.top for table in page.tables] + [figure[1] for figure in page.figures])
+    objects = sorted([(table.top, table.x0, table.x1) for table in page.tables]
+                     + [(figure[1], figure[0], figure[2]) for figure in page.figures])
+    tops = [top for top, _, _ in objects]
 
-    def apart(first: _Paragraph, second: _Paragraph) -> bool:
-        place = bisect.bisect_right(tops, first.top)
-        return place < len(tops) and tops[place] < second.top
+    def apart(first: _Paragraph, second: _Paragraph | None) -> bool:
+        # a table or a picture that begins between the two (under the first, without a second) and stands over or
+        # under their lines, not beside them
+        lines = (*first.lines, *(second.lines if second is not None else ()))
+        left, right = min(line.x0 for line in lines), max(line.x1 for line in lines)
+        for place in range(bisect_right(tops, first.top), len(objects)):
+            top, x0, x1 = objects[place]
+            if second is not None and top >= second.top:
+                return False
+            if x0 < right and x1 > left:
+                return True
+        return False
 
     found = set()
     for index, paragraph in enumerate(paragraphs):
         if not marked[index]:
             continue
+        line = paragraph.lines[0]
         before = paragraphs[index - 1] if index else None
         after = paragraphs[index + 1] if index + 1 < len(paragraphs) else None
-        over_an_object = after is None or apart(paragraph, after)
-        if not over_an_object and starts_with_a_box(after.lines[0].text):
+        over_an_object = apart(paragraph, after)
+        under = after.lines[0].text if after is not None else None
+        if after is None and not over_an_object:
+            under, over_an_object = _top_of_the_page(following)
+        if not over_an_object and (under is None or starts_with_a_box(under)):
             continue
-        item = _last_boxed_item(before) if before is not None and not apart(before, paragraph) else None
-        if item is not None and (section_mark_title(item) or not (over_an_object or heads_its_items(after.lines[0].text))):
+        strict = over_an_object or (under is not None and heads_its_items(under))
+        above, below = cuts.get(id(paragraph), (False, False))
+        mark = _last_mark(before) if before is not None and not apart(before, paragraph) else None
+        if mark is not None and starts_with_a_box(mark) and (section_mark_title(mark) or not strict):
+            continue
+        if above and mark is None and not strict:
+            continue
+        if below and not over_an_object and not _ITEM_OR_NOTE.match(under or ""):
+            continue
+        if any(_labels(other, line) for other in page.lines):
             continue
         found.add(id(paragraph))
     return frozenset(found)
+
+
+# How long the label of a field of a form is at most, in characters ('신청 구분', '성명')
+_FIELD_LABEL_MAX_CHARS = 12
+
+
+def _labels(other: _Line, line: _Line) -> bool:
+    """Whether `other` is the label of the field `line` is the value of: a few words on the same row, to its left
+    ('신청 구분' and '□ 신규 신청'). A line of the column beside it stands a little higher or lower, or is a line of
+    text: on a page set in two columns the heads of the right one were lost when any line beside counted."""
+    return (other is not line and other.x1 <= line.x0 and abs(other.top - line.top) <= 2 and abs(other.bottom - line.bottom) <= 2
+            and len(other.text.strip()) <= _FIELD_LABEL_MAX_CHARS)
+
+
+def _top_of_the_page(page: _Page | None) -> tuple[str | None, bool]:
+    """The first line of text of a page, and whether a table or a picture stands over it: what the last line of the
+    page before stands over. (None, False) without a page that has its lines."""
+    if page is None or page.simple or not page.lines:
+        return None, False
+    first = min(page.lines, key=lambda line: line.top)
+    return first.text, any(top < first.top for top in (*(table.top for table in page.tables), *(figure[1] for figure in page.figures)))
 
 
 def _numbered_headings(paragraphs: list[_Paragraph], body_size: float) -> frozenset[int]:
@@ -1778,14 +1839,14 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
     bold_allowed = not _bold_body(pages)
     keys: set[_HeadingKey] = set()
     numbered_titles: list[_NumberedTitle] = []
-    for page in pages:
+    for number, page in enumerate(pages):
         if page.simple:
             continue
-        paragraphs = _group_paragraphs(page.lines, line_gap)
+        # the paragraphs as they are written (`_render_page`): a head by its mark is one of its own, and text to the titles
+        paragraphs, _ = _paragraphs_with_heads(page, line_gap, body_size, pages[number + 1] if number + 1 < len(pages) else None)
         side_by_side = _side_by_side_lines(page.lines, paragraphs, body_size)
         previous = None
         # a document that sets its body in bold has no headings at the body size: a numbered one would open them to every bold line
-        marked = _marked_headings(page, paragraphs, body_size)
         numbered = _numbered_headings(paragraphs, body_size) if bold_allowed else frozenset()
         found: list[_HeadingKey | None] = []
         for paragraph in paragraphs:
@@ -1795,8 +1856,6 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
                     id(paragraph) in numbered and _heading_shaped(paragraph, body_size) and not _is_numbered_caption(paragraph)
                     and not any(id(line) in side_by_side for line in paragraph.lines)):
                 found.append((_heading_size(paragraph), True))
-            elif id(paragraph) in marked:
-                found.append(None)  # no size of the document's titles, and text to the titles around it, as before
             else:
                 found.append(None)
             previous = paragraph

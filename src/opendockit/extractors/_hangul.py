@@ -326,7 +326,10 @@ _ADDENDA = re.compile(r"부\s*칙")
 _ENDS_IN_A_NUMBER = re.compile(r"\s(?:p\.?\s*)?\d[\d,]*\s*(?:쪽|면|부)?$")
 # A day of a month ('3월 19일', '11. 30.'): the line says when something is or begins. An amount is no such sign: a head
 # may hold one ('□ 하루 평균 수출액 42.3억 달러' heads its chart, by the judged pages)
-_DAY = re.compile(r"\d\s*월\s*\d+\s*일|\d{1,2}\.\s*\d{1,2}\.")
+_DAY = re.compile(r"\d\s*월\s*\d+\s*일|\d{1,2}\.\s*\d{1,2}\.|\([월화수목금토일]\)")
+# What a line of a form holds and the title of a section does not: a telephone number ('02)123-4567', '044.123.4567'),
+# a blank to fill in ('기타 (   )', '성명 ____')
+_FORM_FIELD = re.compile(r"\d{2,4}\s*[)\-.]\s*\d{3,4}\s*[\-.]\s*\d{4}|\(\s*\)|_{2,}")
 
 
 def section_mark_title(plain: str) -> bool:
@@ -334,12 +337,13 @@ def section_mark_title(plain: str) -> bool:
     it, or '부칙'. Such a line is set at the size of the text and often not bold, so neither its size nor its weight says
     what it is, and a release of a Korean ministry came out with the bar of its attachment as its last heading and the
     five sections under it as text. Read against the pages of 134 Korean documents judged twice
-    (`docs/decisions/hwp.md`), a line of at most `_SECTION_TITLE_MAX_CHARS` characters after the square was a heading 58
+    (`docs/decisions/hwp.md`), a line of at most `_SECTION_TITLE_MAX_CHARS` characters with its square was a heading 58
     times and text once, '부칙' alone 31 times and never text; a longer paragraph that begins with the square was a
     heading 15 times and text 146.
 
     Deliberate, each read in real documents: no item with its value ('□ 일시 : 11. 30.', '□ (시기) 분기별 시행'), no
-    line that states a day ('□ 2020년 3월 19일 대출취급분부터 적용'), no
+    line that states a day ('□ 2020년 3월 19일 대출취급분부터 적용', '□ 10.15(수) 개최'), no line broken in two by hand
+    and no value after a tab, no blank to fill in ('□ 기타 (   )'), no
     line that goes on in the next ('□ 이번 인사는'), no sentence, no entry of a contents list ('□ 통계표 48'), no choice
     of a form ('□ 동의함 □ 동의하지 않음'), no contact, signature or addressee line ('□ 문의 02-123-4567',
     '□ 신청인 (인)'), and nothing without a Korean word of two syllables ('□ 예'). The reader of each format asks it only of a
@@ -353,11 +357,13 @@ def section_mark_title(plain: str) -> bool:
     if match is None or len(text) > _SECTION_TITLE_MAX_CHARS:
         return False
     title = match.group("title")
+    if any(char in plain.strip()[1:].lstrip() for char in "\n\t"):
+        return False  # two lines broken by hand, or a value after a tab ('□ 장소<tab>세종컨벤션센터'): no line of its own
     if title[0] in "(（" or title[-1] in ".,;는은" or any(char in title for char in ":：" + _BOX_MARKS):
         return False
     if _ENDS_IN_A_NUMBER.search(title) or _DAY.search(title) or sum("가" <= char <= "힣" for char in title) < 2:
         return False
-    if _CONTACT.search(title) or _SIGNATURE.search(title) or _ADDRESSEE.search(title):
+    if _CONTACT.search(title) or _SIGNATURE.search(title) or _ADDRESSEE.search(title) or _FORM_FIELD.search(title):
         return False
     return not korean_sentence_end(title)
 
