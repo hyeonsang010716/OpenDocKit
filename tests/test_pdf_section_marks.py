@@ -115,6 +115,28 @@ class TestBoldAndLargeRows:
 
         assert _headings(text) == ["### □ 참석자"]
 
+    @pytest.mark.parametrize("under", [[], ["* 제출된 서류는 반환하지 않습니다"], ["- 제출된 서류는 반환하지 않습니다"],
+                                       ["※ 제출된 서류는 반환하지 않습니다"]])
+    def test_a_check_list_set_at_the_spacing_of_its_lines_is_one_paragraph_as_before(self, under):
+        entries = ["□ 신청서", "□ 통장 사본", "□ 신분증 사본", *under]
+        for after in ([], _named_body(230)):
+            text = _named_font_pdf([*_named_body(80), *_lines(150, entries), *after])
+
+            assert not _headings(text) and "\n".join(entries) in text
+
+    def test_the_choices_under_a_question_are_lines_of_its_paragraph_as_before(self):
+        lines = ["개인정보의 수집과 이용에 동의하십니까", "□ 동의함", "□ 동의하지 않음"]
+        text = _named_font_pdf([*_named_body(80), *_lines(150, lines)])
+
+        assert not _headings(text) and "\n".join(lines) in text
+
+    def test_bold_titles_in_a_row_over_a_marked_head_keep_their_headings(self):
+        titles = ["행사 안내", "참가 안내", "접수 안내", "일정 안내"]
+        text = _named_font_pdf([*_named_body(60), *[(72, 130 + 25 * index, title, 10, "Batang-Bold") for index, title in enumerate(titles)],
+                                *_lines(242.5, ["□ 추진 배경", *_ITEMS]), *_named_body(320)])
+
+        assert _headings(text) == [*(f"# {title}" for title in titles), "### □ 추진 배경"]
+
     def test_a_head_after_an_item_with_the_square_stands_over_its_own_items(self):
         text = _named_font_pdf([*_named_body(80), *_lines(150, ["□ 일시 : 11. 30.(월) 14:00", "□ 참석자", *_ITEMS])])
 

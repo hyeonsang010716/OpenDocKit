@@ -103,6 +103,17 @@ class TestRowsOfMarkedLines:
         for text in _both(_BODY, "□ 일시 : 11. 30.(월) 14:00", "□ 기타", "2026. 11. 30.", "신청인 홍길동 (인)"):
             assert "#" not in text
 
+    @pytest.mark.parametrize("note", ["* 제출된 서류는 반환하지 않습니다", "- 제출된 서류는 반환하지 않습니다"])
+    def test_a_note_with_a_star_or_a_dash_under_the_last_entry_is_no_item_of_it(self, note):
+        for text in _both(_BODY, "□ 주민등록등본 1부(최근 3개월 이내 발급분)", "□ 기타 증빙자료", note, _BODY):
+            assert "#" not in text
+
+    def test_the_marks_of_bold_are_no_mark_of_an_item(self):
+        from opendockit.extractors._hangul import heads_its_items
+
+        assert not heads_its_items("**유의사항** 제출된 서류는 일체 반환하지 않습니다") and not heads_its_items("* 제출된 서류")
+        assert heads_its_items("**○ 일시** : 11. 30.") and heads_its_items("ㅇ 일시 : 11. 30.")
+
     def test_the_last_line_of_a_document_heads_nothing(self):
         for text in _both(_BODY, "□ 추진 배경"):
             assert "#" not in text and "□ 추진 배경" in text
@@ -150,42 +161,41 @@ class TestMarkedHeadsInBoxes:
 
 
 class TestHeadsOverPictures:
-    """A head over a picture is a head, and two of them, each over its picture, are no row of items — whether or not the
-    pictures are written (`SizeHeadings.picture_left_out`): a picture that is not extracted leaves no block."""
+    """A head over a picture is a head, and two of them, each over its picture, are no row of items."""
 
     _PICTURE = f'<hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">{_hwpx_picture()}</hp:run></hp:p>'
 
-    @pytest.mark.parametrize("extract_images", [True, False])
-    def test_two_heads_each_over_its_picture_are_headings_with_and_without_pictures(self, extract_images):
+    def _converted(self, *paragraphs: str, extract_images: bool = True) -> list[str]:
         from tests import builder
 
-        body = "".join((_hwpx_paragraph(_BODY), _hwpx_paragraph("□ 수행 체계도"), self._PICTURE, _hwpx_paragraph("□ 전국 감시지점"),
-                        self._PICTURE, _hwpx_paragraph(_BODY)))
-        data = builder.zip_with(builder.hwpx_with_picture(body), edit={
+        data = builder.zip_with(builder.hwpx_with_picture("".join(paragraphs)), edit={
             "Contents/header.xml": lambda xml: xml.replace("</hh:refList>", _HWPX_HEAD + "</hh:refList>")})
         text = convert(data, "a.hwpx", options=ConvertOptions(extract_images=extract_images)).text
+        return [line for line in text.splitlines() if line.startswith("#")]
 
-        assert [line for line in text.splitlines() if line.startswith("#")] == ["### □ 수행 체계도", "### □ 전국 감시지점"]
+    def test_two_heads_each_over_its_picture_are_headings(self):
+        paragraphs = (_hwpx_paragraph(_BODY), _hwpx_paragraph("□ 수행 체계도"), self._PICTURE, _hwpx_paragraph("□ 전국 감시지점"),
+                      self._PICTURE, _hwpx_paragraph(_BODY))
 
-    def test_a_head_over_the_picture_that_ends_the_document_is_a_heading_without_pictures_too(self):
-        from tests import builder
+        assert self._converted(*paragraphs) == ["### □ 수행 체계도", "### □ 전국 감시지점"]
 
-        body = "".join((_hwpx_paragraph(_BODY), _hwpx_paragraph(_BODY), _hwpx_paragraph("□ 수행 체계도"), self._PICTURE))
-        data = builder.zip_with(builder.hwpx_with_picture(body), edit={
-            "Contents/header.xml": lambda xml: xml.replace("</hh:refList>", _HWPX_HEAD + "</hh:refList>")})
+    def test_without_the_pictures_the_two_heads_are_a_row(self):
+        # deliberate: a picture that is not written leaves no block, and nothing tells the two lines from a list
+        paragraphs = (_hwpx_paragraph(_BODY), _hwpx_paragraph("□ 수행 체계도"), self._PICTURE, _hwpx_paragraph("□ 전국 감시지점"),
+                      self._PICTURE, _hwpx_paragraph(_BODY))
 
-        for extract_images in (True, False):
-            assert "### □ 수행 체계도" in convert(data, "a.hwpx", options=ConvertOptions(extract_images=extract_images)).text.splitlines()
+        assert self._converted(*paragraphs, extract_images=False) == []
 
-    def test_a_picture_under_other_text_does_not_stand_under_the_head_before_it(self):
-        from tests import builder
+    @pytest.mark.parametrize("extract_images", [True, False])
+    def test_a_picture_in_the_paragraph_under_a_marked_line_makes_no_head_of_it(self, extract_images):
+        with_text = ('<hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>위 내용을 확인하고 서명한 뒤 접수 창구에 '
+                     f'내 주시기 바랍니다.</hp:t>{_hwpx_picture()}</hp:run></hp:p>')
+        choice = f'<hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>□ 동의하지 않음</hp:t>{_hwpx_picture()}</hp:run></hp:p>'
 
-        body = "".join((_hwpx_paragraph(_BODY), _hwpx_paragraph("□ 일시 : 11. 30.(월) 14:00"), _hwpx_paragraph("□ 기타 증빙자료"),
-                        _hwpx_paragraph(_BODY), self._PICTURE, _hwpx_paragraph(_BODY)))
-        data = builder.zip_with(builder.hwpx_with_picture(body), edit={
-            "Contents/header.xml": lambda xml: xml.replace("</hh:refList>", _HWPX_HEAD + "</hh:refList>")})
-
-        assert "#" not in convert(data, "a.hwpx", options=ConvertOptions(extract_images=False)).text
+        assert self._converted(_hwpx_paragraph(_BODY), _hwpx_paragraph("□ 일시 : 11. 30.(월) 14:00"), _hwpx_paragraph("□ 기타 증빙자료"),
+                               with_text, _hwpx_paragraph(_BODY), extract_images=extract_images) == []
+        assert self._converted(_hwpx_paragraph(_BODY), _hwpx_paragraph("□ 동의함"), choice, _hwpx_paragraph(_BODY),
+                               extract_images=extract_images) == []
 
 
 class TestMarkedLinesElsewhere:

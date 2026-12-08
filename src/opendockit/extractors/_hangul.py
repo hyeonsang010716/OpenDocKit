@@ -314,7 +314,6 @@ class _SizeCandidate(str):
     heading: str
     size: int
     marked: bool
-    pictured: bool
 
 
 # The head of a section of a Korean report written in 개조식: the square, a short title, a line of its own ('□ 추진 배경',
@@ -368,8 +367,9 @@ def starts_with_a_box(text: str) -> bool:
     return text.lstrip("*_ \t")[:1] in tuple(_BOX_MARKS)
 
 
-# The mark of an item one level under the head of a section ('ㅇ …', '○ …', '- …', '* …'), behind the marks of bold
-_ITEM_UNDER_A_HEAD = re.compile(r"[*_ \t]*(?:[ㅇo❍](?=\s)|[○◦●·•∙\-–*▸▶◆◇▪])")
+# The mark of an item one level under the head of a section ('ㅇ …', '○ …'), behind the marks of bold. No '*' and no '-':
+# a note under the last entry of a check list begins with one ('* 제출된 서류는 반환하지 않습니다'), and '**' opens bold
+_ITEM_UNDER_A_HEAD = re.compile(r"[*_ \t]*(?:[ㅇo❍](?=\s)|[○◦●·•∙▸▶◆◇▪])")
 
 
 def heads_its_items(under: str) -> bool:
@@ -672,7 +672,6 @@ class SizeHeadings:
     def __init__(self) -> None:
         self._sizes: dict[int, int] = {}   # character size → number of characters written in it, top-level body paragraphs
         self._all_sizes: dict[int, int] = {}   # the same over every paragraph but notes (cells, text boxes, headers)
-        self._last: _SizeCandidate | None = None   # the candidate of the paragraph read last, while no other was read
 
     def count(self, size: int, text: str, *, body: bool = True) -> None:
         """Count the characters of `text`, written in `size`, of a top-level body paragraph (the paragraphs a candidate comes
@@ -706,21 +705,8 @@ class SizeHeadings:
 
     def candidate(self, body: str, heading: str, size: int, marked: bool = False) -> str:
         candidate = _SizeCandidate(body)
-        candidate.heading, candidate.size, candidate.marked, candidate.pictured = heading, size, marked, False
-        self._last = candidate
+        candidate.heading, candidate.size, candidate.marked = heading, size, marked
         return candidate
-
-    def paragraph(self) -> None:
-        """A paragraph with text is being written: a picture that follows stands under it, not under the one before."""
-        self._last = None
-
-    def picture_left_out(self) -> None:
-        """A picture that is not extracted (`extract_images` off) leaves no block, but it still stands under the paragraph
-        read last: a head by its mark over a picture is a head whether or not the picture is written (`_marked`), so the
-        headings of a document do not depend on the option
-        (Pinned by: test_hwp_section_marks.py::TestHeadsOverPictures)."""
-        if self._last is not None:
-            self._last.pictured = True
 
     def box(self, written: str, cells: list[list[str]], grid: TableGrid) -> str:
         """`written`, a one-column table of the top-level body unfolded into paragraphs, remembering the paragraphs of its
@@ -804,8 +790,10 @@ class SizeHeadings:
         attachment is often a point smaller than the release's) and stands over something: not the last block of the
         document, not over another line that begins with a box nor right under one like itself (a row of them is a list
         or the choices of a form), and, right under another line that begins with a box, only over an item of its own, a
-        table or a picture — the last short
-        entry of a check list has a note, a date or a signature under it
+        table or a picture — the last short entry of a check list has a note, a date or a signature under it.
+
+        Deliberate: a picture that is not written (`extract_images` off) leaves no block, so a head is then judged by
+        the text around it, and two heads, each over its picture, are a row
         (Pinned by: test_hwp_section_marks.py::TestRowsOfMarkedLines, ::TestMarkedHeadsInBoxes)."""
         sequence = [pair for block in blocks
                     for pair in (((paragraph, boxed_body) for cell in block.cells for paragraph in cell)
@@ -814,17 +802,13 @@ class SizeHeadings:
         for index, (block, size) in enumerate(sequence):
             if type(block) is not _SizeCandidate or not block.marked or block.size < size * _SECTION_MARK_SIZE:
                 continue
-            if index + 1 == len(sequence) and not block.pictured:
+            if index + 1 == len(sequence):
                 continue
-            under = str(sequence[index + 1][0]) if index + 1 < len(sequence) else ""
+            under = str(sequence[index + 1][0])
             over = sequence[index - 1][0] if index else ""
-            over_an_object = block.pictured or _is_object(under)
-            under_an_object = type(over) is _SizeCandidate and over.pictured
-            if not over_an_object and starts_with_a_box(under):
+            if starts_with_a_box(under) or (type(over) is _SizeCandidate and over.marked):
                 continue
-            if not under_an_object and type(over) is _SizeCandidate and over.marked:
-                continue
-            if under_an_object or not starts_with_a_box(str(over)) or over_an_object or heads_its_items(under):
+            if not starts_with_a_box(str(over)) or heads_its_items(under) or _is_object(under):
                 found.add(id(block))
         return frozenset(found)
 
@@ -906,8 +890,6 @@ def decorated_text(text: str, mark: str, level: int, style_name: str, margin: in
     test_hwp_size_headings.py::TestOutlineHeads::test_numbered_clause_sentences_stay_numbered_paragraphs).
     """
     plain = text if plain is None else plain
-    if size_headings is not None:
-        size_headings.paragraph()
     if in_cell or in_note or no_heading:
         styled = 0
     else:

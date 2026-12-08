@@ -597,8 +597,10 @@ def _group_paragraphs(lines: list[_Line], line_gap: float) -> list[_Paragraph]:
     paragraphs: list[_Paragraph] = []
     alone = False
     for index, line in enumerate(lines):
-        own = line.text.startswith(_SECTION_MARK) and _own_paragraph(line, lines[index + 1] if index + 1 < len(lines) else None, line_gap)
-        if paragraphs and not alone and not own and _continues(paragraphs[-1].lines[-1], line, line_gap):
+        joins = bool(paragraphs) and not alone and _continues(paragraphs[-1].lines[-1], line, line_gap)
+        own = line.text.startswith(_SECTION_MARK) and _own_paragraph(
+            line, lines[index + 1] if index + 1 < len(lines) else None, line_gap, paragraphs[-1] if joins else None)
+        if joins and not own:
             paragraphs[-1].lines.append(line)
         else:
             paragraphs.append(_Paragraph([line]))
@@ -611,7 +613,7 @@ def _group_paragraphs(lines: list[_Line], line_gap: float) -> list[_Paragraph]:
 _ITEM_UNDER_A_HEAD = re.compile(r"^(?:[ㅇo❍](?=\s)|[○◦●·•∙\-–*※▸▶◆◇▪])")
 
 
-def _own_paragraph(line: _Line, following: _Line | None, line_gap: float) -> bool:
+def _own_paragraph(line: _Line, following: _Line | None, line_gap: float, over: _Paragraph | None) -> bool:
     """Whether `line`, the head of a section by its mark (`_hangul.section_mark_title`: '□ 행사 개요'), is a paragraph
     of its own: with the first item of its list right under it, or with nothing that goes on from it (a table, a
     picture, the foot of the page). Set at the size and the spacing of the items, it was a line of their paragraph — and
@@ -620,10 +622,15 @@ def _own_paragraph(line: _Line, following: _Line | None, line_gap: float) -> boo
     (`docs/decisions/pdf.md`) such a line over its items was a heading 17 times and never text.
 
     Deliberate: with a line of plain text right under it at the spacing of a paragraph, it stays a line of that
-    paragraph — the page does not say whether the text goes on from it
-    (Pinned by: test_pdf_section_marks.py::TestHeadOverItsItems)."""
+    paragraph — the page does not say whether the text goes on from it; and where it goes on from a paragraph (`over`)
+    whose last item begins with a box it is the next entry of that list and stays in it, as before, unless that item is
+    none like itself and an item of its own stands under it or the page ends (`_marked_headings` has the same rule): the
+    last entry of a check list is not cut from its list
+    (Pinned by: test_pdf_section_marks.py::TestHeadOverItsItems, ::TestBoldAndLargeRows)."""
     if not section_mark_title(line.text):
         return False
+    if over is not None and (item := _last_boxed_item(over)) is not None:
+        return not section_mark_title(item) and (following is None or heads_its_items(following.text))
     return following is None or bool(_ITEM_UNDER_A_HEAD.match(following.text)) or not _continues(line, following, line_gap)
 
 
@@ -1441,20 +1448,18 @@ def _number_kind(text: str) -> tuple[str, int]:
     return ("letter" if len(number) == 1 else "roman"), 1
 
 
-def _ends_in_a_boxed_item(paragraph: _Paragraph) -> bool:
-    """Whether the last item of a paragraph begins with a box: its last line, or, where that line goes on from the one
-    before, the nearest line above it with a mark (the Hangul document has a paragraph for each item, the page only
-    lines)."""
+def _last_boxed_item(paragraph: _Paragraph) -> str | None:
+    """The first line of the last item of a paragraph when it begins with a box: its last line, or, where that line
+    goes on from the one before, the nearest line above it with a mark (the Hangul document has a paragraph for each
+    item, the page only lines)."""
     for line in reversed(paragraph.lines):
         if starts_with_a_box(line.text):
-            return True
+            return line.text
         if _ITEM_UNDER_A_HEAD.match(line.text):
-            return False
-    return False
+            return None
+    return None
 
 
-# What stands for the key of a head by its mark among the keys of a page (`_heading_levels`): no size, no weight
-_MARKED: _HeadingKey = (-1.0, True)
 
 
 def _marked_headings(page: _Page, paragraphs: list[_Paragraph], body_size: float) -> frozenset[int]:
@@ -1475,7 +1480,7 @@ def _marked_headings(page: _Page, paragraphs: list[_Paragraph], body_size: float
     document: it is written at `_SECTION_MARK_LEVEL`, also set large, and in a document without any other heading.
 
     On the Korean documents judged twice (`docs/decisions/pdf.md`) the documents of the half the rule was found on rose
-    from a mean F1 of 0.672 to 0.741 and none fell; on the other half, run and not read, from 0.629 to 0.668
+    from a mean F1 of 0.672 to 0.740 and none fell; on the other half, run and not read, from 0.629 to 0.668
     (Pinned by: test_pdf_section_marks.py)."""
     if not body_size:
         return frozenset()
@@ -1499,8 +1504,8 @@ def _marked_headings(page: _Page, paragraphs: list[_Paragraph], body_size: float
         over_an_object = after is None or apart(paragraph, after)
         if not over_an_object and starts_with_a_box(after.lines[0].text):
             continue
-        under_a_box = before is not None and _ends_in_a_boxed_item(before) and not apart(before, paragraph)
-        if under_a_box and (marked[index - 1] or not (over_an_object or heads_its_items(after.lines[0].text))):
+        item = _last_boxed_item(before) if before is not None and not apart(before, paragraph) else None
+        if item is not None and (section_mark_title(item) or not (over_an_object or heads_its_items(after.lines[0].text))):
             continue
         found.add(id(paragraph))
     return frozenset(found)
@@ -1791,7 +1796,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
                     and not any(id(line) in side_by_side for line in paragraph.lines)):
                 found.append((_heading_size(paragraph), True))
             elif id(paragraph) in marked:
-                found.append(_MARKED)  # no size of the document's titles: seen here so that a row of them is one of labels
+                found.append(None)  # no size of the document's titles, and text to the titles around it, as before
             else:
                 found.append(None)
             previous = paragraph
@@ -1799,7 +1804,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
         page.labels = frozenset(id(line) for index in labels for line in paragraphs[index].lines)
         # an address set large is no heading (`_address_set_large`): a size only addresses are set in is no heading size
         # of the document, and a numbered one is no numbered title
-        headings = [(index, key) for index, key in enumerate(found) if key and key is not _MARKED and index not in labels
+        headings = [(index, key) for index, key in enumerate(found) if key and index not in labels
                     and (key[1] or not _address_set_large(paragraphs[index]))]
         keys.update(key for _, key in headings)
         numbered_titles += [(page, paragraphs[index].lines[0], key, number, _outline_level(paragraphs[index]))

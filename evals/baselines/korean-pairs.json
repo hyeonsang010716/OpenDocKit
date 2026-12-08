@@ -1,7 +1,7 @@
 {
  "means": {
   "overall": {
-   "mean": 0.9336,
+   "mean": 0.9325,
    "documents": 57
   },
   "nid": {
@@ -9,7 +9,7 @@
    "documents": 57
   },
   "nid_s": {
-   "mean": 0.9811,
+   "mean": 0.981,
    "documents": 57
   },
   "teds": {
@@ -21,11 +21,11 @@
    "documents": 57
   },
   "mhs": {
-   "mean": 0.8675,
+   "mean": 0.8642,
    "documents": 55
   },
   "mhs_s": {
-   "mean": 0.9066,
+   "mean": 0.9037,
    "documents": 55
   },
   "words": {
@@ -185,13 +185,13 @@
    "words": 0.9427
   },
   "156790073": {
-   "overall": 0.9473,
-   "nid": 0.9816,
-   "nid_s": 0.9801,
+   "overall": 0.8878,
+   "nid": 0.9811,
+   "nid_s": 0.9788,
    "teds": 0.9998,
    "teds_s": 1.0,
-   "mhs": 0.8604,
-   "mhs_s": 0.8947,
+   "mhs": 0.6826,
+   "mhs_s": 0.7368,
    "words": 0.9946
   },
   "156790076": {

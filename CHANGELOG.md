@@ -32,7 +32,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   rows of check boxes and the entries of a contents list stay text. On 225 Korean PDFs with headings marked from
   their pages by a vision model, the headings found rose from 49 % to 60 % on the half the rule was written on and
   from 38 % to 47 % on the other, with as many of the written ones right as before; of 878 real HWP and HWPX files
-  133 gain headings and none loses one.
+  132 gain headings and none loses one. With `extract_images` off, two such lines with only a picture under each
+  stay text.
 - PDF: a heading with a decimal section number has the level its number says. `2.1` is one level under `2` and
   `2.1.1` one under that, down to `######`, where a document has three or more numbered headings that count upwards
   with each subsection under its section (the times of a programme and amounts are not read as sections); a heading
