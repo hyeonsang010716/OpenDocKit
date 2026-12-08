@@ -14,6 +14,15 @@ def _title(top: float, text: str, size: float = 10, font: str = "Batang") -> tup
     return (72, top, text, size, font)
 
 
+_LONG = "이 사업의 내용을 적은 줄로서 오른쪽 끝까지 길게 이어 적습니다"
+_NEXT = "그 다음 줄도 이어서 적고 이번 사업의 절차"
+
+
+def _block(top: float, lines: list[str]) -> list[tuple[float, float, str, float, str]]:
+    """Lines of one paragraph, set at the spacing of the text."""
+    return [(72, top + index * 12.5, line, 10, "Batang") for index, line in enumerate(lines)]
+
+
 def _text(top: float, word: str) -> list[tuple[float, float, str, float, str]]:
     """Three lines of text that no other page holds (the lines every page repeats are removed as its header)."""
     return [(72, top + index * 12.5, f"{word} 쪽의 본문 {index + 1}번째 줄을 여기에 길게 적어 둡니다", 10, "Batang") for index in range(3)]
@@ -140,14 +149,34 @@ class TestNumberedLinesThatAreNoTitles:
 
         assert _headings(text) == ["## 1. 사업 개요", "## 2. 제출 서류"]
 
-    def test_a_numbered_line_set_as_the_first_of_its_paragraph_is_text(self):
-        # at the spacing of the lines the page does not say where the title ends: the paragraph is not a heading
-        def block(top: float, title: str) -> list:
-            return [(72, top + index * 12.5, entry, 10, "Batang") for index, entry in enumerate([title, "이 사업의 내용을 적은 줄입니다",
-                                                                                                "그 다음 줄도 이어서 적습니다"])]
-        text = _named_font_pdf([*_named_body(60), *block(130, "1. 사업개요"), *_named_body(190), *block(260, "2. 공급개요"), *_named_body(320)])
+    def test_a_numbered_title_set_as_the_first_line_of_its_paragraph_is_a_heading(self):
+        # at the spacing of the lines the title is told by where it ends: short of the edge of the lines under it,
+        # though the first word of the next line had room there; the Hangul document has it as a paragraph of its own
+        text = _named_font_pdf([*_named_body(60), *_block(130, ["1. 사업개요", _LONG, _NEXT]), *_named_body(190),
+                                *_block(260, ["2. 공급개요", _LONG, _NEXT]), *_named_body(320)])
 
-        assert not _headings(text) and "1. 사업개요\n\n이 사업의" in text
+        assert _headings(text) == ["## 1. 사업개요", "## 2. 공급개요"]
+        assert f"## 1. 사업개요\n\n{_LONG}\n{_NEXT}" in text
+
+    def test_a_numbered_title_inside_a_paragraph_is_cut_out_of_it(self):
+        text = _named_font_pdf([*_named_body(60), *_block(130, [_LONG, "그 다음 줄도 이어", "1. 사업개요", _LONG, _NEXT]),
+                                *_named_body(210), *_block(280, ["2. 공급개요", _LONG, _NEXT]), *_named_body(340)])
+
+        assert _headings(text) == ["## 1. 사업개요", "## 2. 공급개요"]
+        assert f"{_LONG}\n그 다음 줄도 이어\n\n## 1. 사업개요\n\n{_LONG}" in text
+
+    def test_a_numbered_line_that_reaches_the_edge_is_an_item_going_on_in_the_next_line(self):
+        text = _named_font_pdf([*_named_body(60), *_block(130, ["1. 신청서를 작성하여 담당 부서에 제출하고 확인을 받은", "뒤에 다음 단계로 넘어갑니다"]),
+                                *_named_body(190), *_block(260, ["2. 접수된 서류는 담당 부서에서 검토하고 결과를 회신하여", "드립니다"]),
+                                *_named_body(320)])
+
+        assert not _headings(text)
+
+    def test_short_numbered_lines_one_under_another_inside_a_paragraph_are_a_list(self):
+        text = _named_font_pdf([*_named_body(60), *_block(130, [_LONG, "1. 신청서", "2. 통장 사본", "3. 신분증 사본", _NEXT]),
+                                *_named_body(220)])
+
+        assert not _headings(text)
 
     def test_the_points_of_a_slide_set_large_are_text(self):
         points = [_title(150 + index * 80, entry, 18) for index, entry in enumerate(["1. 추진 배경", "추진 전략 요약", "2. 기대 효과",
