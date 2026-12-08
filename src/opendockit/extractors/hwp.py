@@ -724,6 +724,8 @@ class HwpRenderer:
                     markers.append(f" {_OLE_MARK} ")
                 elif chart:
                     charts.append(chart)
+            if record.tag == TAG_SHAPE_PICTURE and not self._options.extract_images:
+                self.size_headings.picture_left_out()
             if not pictures or record.tag != TAG_SHAPE_PICTURE or len(record.payload) < _PICTURE_BIN_ID_OFFSET + 2:
                 continue
             (item_id,) = struct.unpack_from("<H", record.payload, _PICTURE_BIN_ID_OFFSET)

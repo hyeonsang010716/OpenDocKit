@@ -631,6 +631,7 @@ class HwpxRenderer:
     def _picture_marker(self, picture: etree._Element) -> str:
         """binaryItemIDRef of hc:img → content.hpf manifest → file under BinData/."""
         if not self._options.extract_images:
+            self.size_headings.picture_left_out()
             return ""
         image = next((node for node in picture.iter() if _local(node) == "img"), None)
         data = self._load_binary(image.get("binaryItemIDRef", "")) if image is not None else None
