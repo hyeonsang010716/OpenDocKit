@@ -6,7 +6,7 @@ here once, so the two formats cannot drift apart.
 """
 
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 import re
 
 from opendockit.extractors._hancom_symbols import hancom_symbols
@@ -305,15 +305,21 @@ def command_link(command: str) -> str | None:
     return link_target(_COMMAND_ESCAPE.sub(r"\1", _COMMAND_ADDRESS.match(command).group()))
 
 
+# The number of a numbered title: its kind ('.', ')' or 'decimal') and its parts ((2,) of '2.', (2, 1) of '2.1')
+SectionNumber = tuple[str, tuple[int, ...]]
+
+
 class _SizeCandidate(str):
     """A top-level paragraph that may be a heading by its character size (`SizeHeadings`). Its value is the paragraph as body text;
     `heading` is the same paragraph written as a heading (the number without a list bullet), `size` its character size,
-    `marked` whether it is a section head by its mark at any size (`section_mark_title`). (A `str` subclass cannot have
+    `marked` whether it is a section head by its mark at any size (`section_mark_title`), `numbered` its section number
+    when it reads as a numbered title (`numbered_title`). (A `str` subclass cannot have
     `__slots__` that hold values.)"""
 
     heading: str
     size: int
     marked: bool
+    numbered: SectionNumber | None
 
 
 # The head of a section of a Korean report written in 개조식: the square, a short title, a line of its own ('□ 추진 배경',
@@ -366,6 +372,157 @@ def section_mark_title(plain: str) -> bool:
     if _CONTACT.search(title) or _SIGNATURE.search(title) or _ADDRESSEE.search(title) or _FORM_FIELD.search(title):
         return False
     return not korean_sentence_end(title)
+
+
+# The numbered title of a section of a Korean report or notice at the size of its text ('1. 사업개요', '2) 신청 방법',
+# '2.1 실험 방법'): a number of one or two digits, a title that begins with a Korean word
+_NUMBERED_TITLE = re.compile(r"(?P<n>\d{1,2})(?P<kind>[.)])\s+(?P<title>\S.*)|(?P<decimal>\d{1,2}(?:\.\d{1,2}){1,2})\.?\s+(?P<under>\S.*)")
+_NUMBERED_TITLE_MAX_CHARS = 30
+_SECTION_NUMBER_MAX = 20
+_ENDS_IN_A_COUNT = re.compile(r"\d[\d,]*\s*(?:쪽|면|부|개|명|건|원|매|통|%)?$")
+# How a sentence of a report written in 개조식 ends, where a title does not ('… 운영하고 있음', '… 개최할 예정임')
+_ENDS_AS_A_NOTE = re.compile(r"(?:있음|없음|였음|했음|예정임)$")
+# The level of a numbered title by the kind of its number: '1.' over '1)' and over the squares under it ('□', level 3)
+_NUMBERED_LEVELS = {".": 2, ")": 3}
+
+
+def numbered_title(plain: str) -> SectionNumber | None:
+    """The section number of a paragraph that reads as the numbered title of a section in Korean, None for any other:
+    '1. 사업개요', '2) 신청 방법', '2.1 실험 방법'. Such a title is set at the size of the text, in the body style, so
+    neither a style nor a size says what it is; whether it is a heading is then decided by the numbers around it
+    (`titles_among`) and by what stands next to it (`SizeHeadings._numbered`, `_pdf_paragraphs._numbered_lines`).
+
+    Deliberate, as for a head by its mark (`section_mark_title`): no item with its value ('1. 운영기간 : …'), no
+    sentence ('1. 귀 기관의 무궁한 발전을 기원합니다.', '2. 외교부는 과정을 운영하고 있음'), no line that ends in a
+    count ('2. 사전점검표 1부'), a day, a
+    contact or a blank to fill in, no number over `_SECTION_NUMBER_MAX` ('27. 기초연구 생태계 조성'), and nothing that
+    does not begin with a Korean word. Pinned by: test_hwp_numbered_titles.py::TestNumberedTitles."""
+    if any(char in plain.strip() for char in "\n\t"):
+        return None
+    text = " ".join(plain.split())
+    match = _NUMBERED_TITLE.fullmatch(text)
+    if match is None:
+        return None
+    title = match.group("title") or match.group("under")
+    if len(title) > _NUMBERED_TITLE_MAX_CHARS or not "가" <= title[0] <= "힣" or title[-1] in ".,;?는은":
+        return None
+    if any(char in title for char in ":：" + _BOX_MARKS):
+        return None
+    if _DAY.search(title) or _ENDS_IN_A_COUNT.search(title) or _FORM_FIELD.search(title) or _ENDS_AS_A_NOTE.search(title):
+        return None
+    if _CONTACT.search(title) or _SIGNATURE.search(title) or _ADDRESSEE.search(title):
+        return None
+    if match.group("decimal"):
+        return "decimal", tuple(int(part) for part in match.group("decimal").split("."))
+    number = int(match.group("n"))
+    return (match.group("kind"), (number,)) if number <= _SECTION_NUMBER_MAX else None
+
+
+def numbers_in_order(found: Sequence[SectionNumber | None]) -> dict[int, int]:
+    """The places in `found` (the section numbers of the paragraphs of a document that read as numbered titles, in
+    order) whose number goes on from the one before it, each with the count it belongs to (a number that tells one run
+    '1. 2. 3.' from the next): '2.' after '1.', and '1.' where '2.' comes after it. Each kind counts for itself, the
+    brackets again under each section, and a decimal number among those of its section ('2.1', '2.2': the last part
+    counts, so '5.18 민주화운동 기념식' under '5.' is no part of anything).
+
+    The second entry of the attachments of a release ('붙임 1. … / 2. 우수사례', where only the second line reads as a
+    title) follows no first and is none. A number ahead of its turn is passed over (the '5.' of the column beside,
+    read between '3.' and '4.'); one that goes back ends the count
+    (Pinned by: test_hwp_numbered_titles.py::TestNumbersInOrder)."""
+    following: dict[int, int] = {}  # the number of the next entry counted with this one
+    later: dict[tuple, int] = {}
+    for index in range(len(found) - 1, -1, -1):
+        if (number := found[index]) is not None:
+            key = (number[0], number[1][:-1])
+            following[index] = later.get(key, 0)
+            later[key] = number[1][-1]
+    counts: dict[int, int] = {}
+    last: dict[tuple, tuple[int, int]] = {}  # of each kind and section: the last number counted and its count
+    for index, number in enumerate(found):
+        if number is None:
+            continue
+        key = (number[0], number[1][:-1])
+        before, count = last.get(key, (0, 0))
+        if before and number[1][-1] == before + 1:
+            counts[index] = count
+        elif number[1][-1] == 1 and following[index] == 2:
+            counts[index] = count = len(counts) + 1
+        else:
+            if number[1][-1] < before:
+                del last[key]
+            continue
+        last[key] = (number[1][-1], count)
+        if number[0] == ".":
+            last.pop((")", ()), None)
+    return counts
+
+
+def follow_each_other(first: SectionNumber | None, second: SectionNumber | None) -> bool:
+    """Whether two paragraphs, one right under the other, are numbered as two items of a list are: the same kind of
+    number, the second one more than the first ('1. 신청서' / '2. 통장 사본'; '2.1' / '2.2')."""
+    if first is None or second is None or first[0] != second[0]:
+        return False
+    return first[1][:-1] == second[1][:-1] and second[1][-1] == first[1][-1] + 1
+
+
+# A paragraph that begins with a typed number, whatever comes after it: an item of a list as much as a title
+_TYPED_NUMBER = re.compile(r"[*_]*(?:(?P<n>\d{1,2})(?P<kind>[.)])|(?P<decimal>\d{1,2}(?:\.\d{1,2}){1,2})\.?)\s")
+
+
+def typed_number(text: str) -> SectionNumber | None:
+    """The number a paragraph or a line begins with ('3. 신분증 사본 1부' → ('.', (3,))), None without one."""
+    match = _TYPED_NUMBER.match(text)
+    if match is None:
+        return None
+    if match.group("decimal"):
+        return "decimal", tuple(int(part) for part in match.group("decimal").split("."))
+    return match.group("kind"), (int(match.group("n")),)
+
+
+def titles_among(numbers: Sequence[SectionNumber | None], typed: Sequence[SectionNumber | None], texts: Sequence[str],
+                 joined: Sequence[bool] | None = None) -> list[int]:
+    """The places that are numbered titles among the paragraphs of a document in order: `numbers` the section number
+    of each that reads as one (`numbered_title`), `typed` the number each begins with whatever it says
+    (`typed_number`), `texts` what each says, `joined` whether each stands right under the one before it (all of
+    them without it). A title is in order (`numbers_in_order`), in a count of two or more.
+
+    Deliberate, each built by a reviewer as a document that came out with false headings:
+    - The items of a list are taken out before the numbers are counted: two paragraphs, one right under the other,
+      the second numbered one more than the first, whatever they say ('1. 사업자등록증 사본 1부' / '2. 통장 사본').
+      A list inside a section then leaves the numbers of the sections as they are ('2. 제출 서류' / the list /
+      '3. 심사 절차').
+    - The number that goes on from a list is an item of it: the item after a note ('※ 본인 명의에 한함' /
+      '3. 신분증 사본'). The section after a list of two is taken for one too, and stays text: the numbers do not
+      say which it is.
+    - A title met twice is none: the running header of a chapter ('1. 사업개요' on each of its pages) is counted in
+      place of the title, on the wrong page.
+    Pinned by: test_hwp_numbered_titles.py::TestTitlesAmong."""
+    items = set()
+    for place in range(1, len(typed)):
+        if (joined is None or joined[place]) and follow_each_other(typed[place - 1], typed[place]):
+            items.add(place - 1)  # and the second of the two as the number that goes on from it, below
+    open_lists: dict[tuple, int] = {}  # of each kind and section: the number of the last item of a list
+    for place, number in enumerate(typed):
+        if number is None:
+            continue
+        key = (number[0], number[1][:-1])
+        if place in items or open_lists.get(key) == number[1][-1] - 1:
+            items.add(place)
+            open_lists[key] = number[1][-1]
+        else:
+            open_lists.pop(key, None)
+    kept = [None if place in items else number for place, number in enumerate(numbers)]
+    met = Counter(text for text, number in zip(texts, kept, strict=True) if number is not None)
+    counts = numbers_in_order([number if number is not None and met[text] == 1 else None
+                               for text, number in zip(texts, kept, strict=True)])
+    sizes = Counter(counts.values())
+    return [place for place, count in counts.items() if sizes[count] > 1]
+
+
+def numbered_title_level(number: SectionNumber) -> int:
+    """'1.' is level 2, '1)' level 3, '2.1' level 3 and '2.1.1' level 4."""
+    kind, parts = number
+    return _NUMBERED_LEVELS[kind] if kind != "decimal" else 1 + len(parts)
 
 
 def starts_with_a_box(text: str) -> bool:
@@ -709,9 +866,9 @@ class SizeHeadings:
             body = _most_frequent(smaller) if smaller else _most_frequent(self._all_sizes)
         return body
 
-    def candidate(self, body: str, heading: str, size: int, marked: bool = False) -> str:
+    def candidate(self, body: str, heading: str, size: int, marked: bool = False, numbered: SectionNumber | None = None) -> str:
         candidate = _SizeCandidate(body)
-        candidate.heading, candidate.size, candidate.marked = heading, size, marked
+        candidate.heading, candidate.size, candidate.marked, candidate.numbered = heading, size, marked, numbered
         return candidate
 
     def box(self, written: str, cells: list[list[str]], grid: TableGrid) -> str:
@@ -775,21 +932,46 @@ class SizeHeadings:
         # text of a document stands in boxes, the little outside them is not its body.
         boxed_body = max(body, _most_frequent(self._all_sizes))
 
-        marked = self._marked(blocks, body, boxed_body)
+        sequence = [pair for block in blocks
+                    for pair in (((paragraph, boxed_body) for cell in block.cells for paragraph in cell)
+                                 if type(block) is _Box else ((block, body),))]
+        heads = {**self._numbered(sequence), **dict.fromkeys(self._marked(sequence), _SECTION_MARK_LEVEL)}
         settled = []
         for block in blocks:
             if type(block) is _Box:
-                settled.extend(self._unfolded(block, lambda inner: level_of(inner, boxed_body), marked))
-            elif level := level_of(block) or (_SECTION_MARK_LEVEL if id(block) in marked else 0):
+                settled.extend(self._unfolded(block, lambda inner: level_of(inner, boxed_body), heads))
+            elif level := level_of(block) or heads.get(id(block), 0):
                 settled.append(f"{'#' * level} {block.heading}")
             else:
                 settled.append(str(block) if type(block) is _SizeCandidate else block)
         return settled
 
     @staticmethod
-    def _marked(blocks: list[str], body: int, boxed_body: int) -> frozenset[int]:
+    def _numbered(sequence: list[tuple[str, int]]) -> dict[int, int]:
+        """The ids of the paragraphs that are the numbered title of a section at the size of the text
+        (`numbered_title`: '1. 사업개요'), each with its level (`numbered_title_level`), among the blocks of the body and
+        the paragraphs of its layout boxes read as one sequence, each with the size its own is measured against.
+
+        Such a paragraph is a title when its number goes on from the one before it (`numbers_in_order`), it is not set
+        clearly smaller than the text, and it is no item of a list: a paragraph that begins with a number, whatever
+        it says, right over the next number ('1. 신청서' / '2. 통장 사본'; `titles_among`). The last block of the
+        document heads nothing. A
+        paragraph numbered by Hangul itself (a paragraph head) is not asked: that is how its lists are numbered, and
+        a list with its lower levels between the items would be cut into headings
+        (Pinned by: test_hwp_numbered_titles.py)."""
+        numbers = [block.numbered if type(block) is _SizeCandidate and block.size >= size * _SECTION_MARK_SIZE else None
+                   for block, size in sequence]
+        if not any(numbers):
+            return {}
+        texts = [str(block) for block, _ in sequence]
+        return {id(sequence[index][0]): numbered_title_level(numbers[index])
+                for index in titles_among(numbers, [typed_number(text) for text in texts], texts) if index + 1 < len(numbers)}
+
+    @staticmethod
+    def _marked(sequence: list[tuple[str, int]]) -> frozenset[int]:
         """The ids of the paragraphs that are the head of a section by their mark (`section_mark_title`), among the
-        blocks of the body and the paragraphs of its layout boxes read as one sequence: the text of an attachment often
+        blocks of the body and the paragraphs of its layout boxes read as one sequence (each with the size its own is
+        measured against): the text of an attachment often
         stands in a box under its bar, and a list goes on from a box into the next cell or the paragraph after it.
 
         Such a paragraph is a head when it is not set clearly smaller than the text (`_SECTION_MARK_SIZE`: the text of an
@@ -801,9 +983,6 @@ class SizeHeadings:
         Deliberate: a picture that is not written (`extract_images` off) leaves no block, so a head is then judged by
         the text around it, and two heads, each over its picture, are a row
         (Pinned by: test_hwp_section_marks.py::TestRowsOfMarkedLines, ::TestMarkedHeadsInBoxes)."""
-        sequence = [pair for block in blocks
-                    for pair in (((paragraph, boxed_body) for cell in block.cells for paragraph in cell)
-                                 if type(block) is _Box else ((block, body),))]
         found = set()
         for index, (block, size) in enumerate(sequence):
             if type(block) is not _SizeCandidate or not block.marked or block.size < size * _SECTION_MARK_SIZE:
@@ -819,22 +998,22 @@ class SizeHeadings:
         return frozenset(found)
 
     @staticmethod
-    def _unfolded(box: _Box, level_of: Callable[[str | None], int], marked: frozenset[int]) -> list[str]:
+    def _unfolded(box: _Box, level_of: Callable[[str | None], int], heads: dict[int, int]) -> list[str]:
         """The blocks of a box: as it was written when it holds no heading, and otherwise as the table unfolds it around its
         headings (`TableGrid.unfold`), so that everything but the heading mark reads as before. Headings of one size
         following each other in a cell are one title set on several lines ('과기정통부-기후부,' / 'AI 데이터센터 신속 구축을
-        위한' / '전력계통영향평가 제도 개선 추진') and are written as one. The head of a section by its mark (`_marked`) is
-        one in a box as outside it, and never a line of such a title."""
+        위한' / '전력계통영향평가 제도 개선 추진') and are written as one. The head of a section by its mark or its number
+        (`heads`: `_marked`, `_numbered`, each with its level) is one in a box as outside it, and never a line of such a title."""
         def heading_of(block: str) -> tuple[int, str] | None:
             level = level_of(block)
             if 0 < level <= _BOX_HEADING_MAX_LEVEL:
                 return level, block.heading
-            return (_SECTION_MARK_LEVEL, block.heading) if id(block) in marked else None
+            return (heads[id(block)], block.heading) if id(block) in heads else None
 
         if not any(heading_of(block) for cell in box.cells for block in cell):
             return [str(box)]
         return box.grid.unfold(box.cells, heading_of, lambda block, following: (
-            following.size == block.size and id(block) not in marked and id(following) not in marked))
+            following.size == block.size and id(block) not in heads and id(following) not in heads))
 
 
 def _is_object(block: str) -> bool:
@@ -928,7 +1107,8 @@ def decorated_text(text: str, mark: str, level: int, style_name: str, margin: in
         title = text if heading_text is None else heading_text()
         # a title broken by hand is one heading line (a line break inside a heading would end it)
         return size_headings.candidate(head + written, heading_head + " ".join(title.split("\n")) if "\n" in title else heading_head + title, size,
-                                       marked=(top or boxed) and not mark and section_mark_title(plain))
+                                       marked=(top or boxed) and not mark and section_mark_title(plain),
+                                       numbered=numbered_title(plain) if (top or boxed) and not mark else None)
     return head + written
 
 

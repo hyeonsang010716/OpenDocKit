@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from itertools import accumulate, pairwise
 import math
 import re
+from typing import NamedTuple
 import unicodedata
 
 from opendockit.extractors._hangul import (
@@ -18,10 +19,15 @@ from opendockit.extractors._hangul import (
     _SECTION_MARK_LEVEL,
     _SECTION_MARK_SIZE,
     _WEEKDAY,
+    SectionNumber,
     heads_its_items,
     korean_sentence_end,
+    numbered_title,
+    numbered_title_level,
     section_mark_title,
     starts_with_a_box,
+    titles_among,
+    typed_number,
 )
 from opendockit.extractors._inline import resolve_inline
 from opendockit.extractors._pdf_links import _mark_links, link_table_text, relink_lines
@@ -108,6 +114,8 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
             level = page.numbered_levels.get(id(paragraph.lines[0]), level)  # '2.1' one below '2', whatever its size
         if key is None and id(paragraph) in marked and id(paragraph.lines[0]) not in page.labels:
             level = _SECTION_MARK_LEVEL  # a head by its mark: the level the Hangul readers give it, whatever the page's sizes
+        elif key is None and id(paragraph.lines[0]) not in page.labels:
+            level = page.section_heads.get(id(paragraph.lines[0]), level)  # a numbered title at the size of the text
         if all(line.outline_level for line in paragraph.lines):
             level = min(line.outline_level for line in paragraph.lines)  # the author's own heading (`_pdf_outline`)
         if index in bars:
@@ -1506,23 +1514,7 @@ def _marked_headings(page: _Page, paragraphs: list[_Paragraph], body_size: float
               for text, paragraph in zip(texts, paragraphs, strict=True)]
     if not any(marked):
         return frozenset()
-    objects = sorted([(table.top, table.x0, table.x1) for table in page.tables]
-                     + [(figure[1], figure[0], figure[2]) for figure in page.figures])
-    tops = [top for top, _, _ in objects]
-
-    def apart(first: _Paragraph, second: _Paragraph | None) -> bool:
-        # a table or a picture that begins between the two (under the first, without a second) and stands over or
-        # under their lines, not beside them
-        lines = (*first.lines, *(second.lines if second is not None else ()))
-        left, right = min(line.x0 for line in lines), max(line.x1 for line in lines)
-        for place in range(bisect_right(tops, first.top), len(objects)):
-            top, x0, x1 = objects[place]
-            if second is not None and top >= second.top:
-                return False
-            if x0 < right and x1 > left:
-                return True
-        return False
-
+    apart = _set_apart(page)
     found = set()
     for index, paragraph in enumerate(paragraphs):
         if not marked[index]:
@@ -1553,6 +1545,27 @@ def _marked_headings(page: _Page, paragraphs: list[_Paragraph], body_size: float
 
 # How long the label of a field of a form is at most, in characters ('신청 구분', '성명')
 _FIELD_LABEL_MAX_CHARS = 12
+
+
+def _set_apart(page: _Page) -> Callable[[_Paragraph, _Paragraph | None], bool]:
+    """A function that tells whether a table or a picture of the page begins between two paragraphs (under the first,
+    without a second) and stands over or under their lines, not beside them."""
+    objects = sorted([(table.top, table.x0, table.x1) for table in page.tables]
+                     + [(figure[1], figure[0], figure[2]) for figure in page.figures])
+    tops = [top for top, _, _ in objects]
+
+    def apart(first: _Paragraph, second: _Paragraph | None) -> bool:
+        lines = (*first.lines, *(second.lines if second is not None else ()))
+        left, right = min(line.x0 for line in lines), max(line.x1 for line in lines)
+        for place in range(bisect_right(tops, first.top), len(objects)):
+            top, x0, x1 = objects[place]
+            if second is not None and top >= second.top:
+                return False
+            if x0 < right and x1 > left:
+                return True
+        return False
+
+    return apart
 
 
 def _labels(other: _Line, line: _Line) -> bool:
@@ -1839,8 +1852,11 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
     bold_allowed = not _bold_body(pages)
     keys: set[_HeadingKey] = set()
     numbered_titles: list[_NumberedTitle] = []
+    numbered_lines: list[_NumberedLine] = []
+    over_the_break = False
     for number, page in enumerate(pages):
         if page.simple:
+            over_the_break = False
             continue
         # the paragraphs as they are written (`_render_page`): a head by its mark is one of its own, and text to the titles
         paragraphs, _ = _paragraphs_with_heads(page, line_gap, body_size, pages[number + 1] if number + 1 < len(pages) else None)
@@ -1861,6 +1877,9 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
             previous = paragraph
         labels = _label_runs(page, paragraphs, found)
         page.labels = frozenset(id(line) for index in labels for line in paragraphs[index].lines)
+        page.section_heads = {}
+        numbered_lines += _numbered_lines(page, paragraphs, body_size, over_the_break)
+        over_the_break = _number_at_the_foot(page, paragraphs)
         # an address set large is no heading (`_address_set_large`): a size only addresses are set in is no heading size
         # of the document, and a numbered one is no numbered title
         headings = [(index, key) for index, key in enumerate(found) if key and index not in labels
@@ -1868,10 +1887,139 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
         keys.update(key for _, key in headings)
         numbered_titles += [(page, paragraphs[index].lines[0], key, number, _outline_level(paragraphs[index]))
                             for index, key in headings if (number := _section_number(paragraphs[index].lines[0].text))]
+    for place in titles_among([entry.number for entry in numbered_lines], [entry.typed for entry in numbered_lines],
+                              [" ".join(entry.line.text.split()) for entry in numbered_lines],
+                              [entry.joined for entry in numbered_lines]):
+        entry = numbered_lines[place]
+        if entry.heads:
+            entry.page.section_heads[id(entry.line)] = numbered_title_level(entry.number)
     ranked = sorted(keys, key=lambda key: (-key[0], key[1]))
     levels = {key: min(rank, 3) for rank, key in enumerate(ranked, start=1)}
     _levels_by_section_numbers(numbered_titles, ranked, levels)
     return levels
+
+
+class _NumberedLine(NamedTuple):
+    """A line that begins with a typed number ('3. 신분증 사본 1부' as much as '3. 신청자격')."""
+
+    page: _Page
+    line: _Line
+    typed: SectionNumber
+    number: SectionNumber | None  # as the numbered title of a section in Korean (`_hangul.numbered_title`), or None
+    heads: bool  # it can head a section where it stands
+    joined: bool  # it stands right under the numbered line before it: nothing but its own lines between the two
+
+
+def _numbered_lines(page: _Page, paragraphs: list[_Paragraph], body_size: float, over_the_break: bool) -> list[_NumberedLine]:
+    """The lines of a page that begin with a typed number, in order, to find the numbered titles of the sections of
+    a Korean document at the size of its text ('1. 사업개요', '2) 신청 방법', '2.1 실험 방법'). The readers of the
+    Hangul formats write such a title as a heading (`SizeHeadings._numbered`), and so does this one, by the same rule
+    (`_hangul.titles_among`, asked in `_heading_levels` over all pages): its number goes on from the one before it in
+    the document and it is no item of a list.
+
+    A title is a paragraph of one line, not set under 0.9 times the size of the text, that reads as one
+    (`_hangul.numbered_title`) and has something to head (`_heads_what_is_under`); a line that is a heading by its
+    size or weight keeps that level, and a label of a run of them (`_label_runs`: the points of a slide set large)
+    stays text (`_render_page`). No larger size and no weight is asked: such a title has neither, and it takes no
+    rank among the heading sizes of the document.
+
+    Two numbered lines are joined, and so the items of a list when their numbers follow each other, as two lines of
+    a paragraph or as the first lines of two paragraphs with no other paragraph, no table and no picture between
+    them, however far apart they are set (the cells of a table that was not found are read one under the other
+    too; the titles of a report of tables stand each over its table), and over the break of a page
+    (`over_the_break`: the text of the page before ends with a numbered paragraph, `_number_at_the_foot`)
+    (Pinned by: test_pdf_numbered_titles.py)."""
+    apart = _set_apart(page)
+    lines: list[_NumberedLine] = []
+    previous = None
+    ordered = sorted(page.lines, key=lambda line: line.top)
+    tops = [line.top for line in ordered]
+    # a single line over the text of the page (its number, a running header that was not removed) is not what the
+    # first numbered line of the page stands under
+    head = 1 if len(paragraphs) > 1 and len(paragraphs[0].lines) == 1 and typed_number(paragraphs[0].lines[0].text) is None else 0
+    for index, paragraph in enumerate(paragraphs):
+        first = paragraph.lines[0]
+        for line in paragraph.lines:
+            if (typed := typed_number(line.text)) is None:
+                continue
+            title = len(paragraph.lines) == 1 and line.size >= body_size * _SECTION_MARK_SIZE
+            number = numbered_title(line.text) if title else None
+            lines.append(_NumberedLine(
+                page, line, typed, number,
+                heads=number is not None and _heads_what_is_under(page, paragraphs, index, ordered, tops),
+                joined=line is not first or (over_the_break if index <= head else (
+                    typed_number(previous.lines[0].text) is not None and not apart(previous, paragraph)))))
+        previous = paragraph
+    return lines
+
+
+# How far under a numbered title, in its sizes, its text begins at most, and the next line of that text under the
+# first; and how far under it a table or a picture begins at most (a line such as '(단위 : 억 원)' may stand between)
+_TITLE_TEXT_REACH = 3.0
+_TITLE_OBJECT_REACH = 4.0
+# How many single lines under the last numbered paragraph of a page are its foot (the number of the page, a footer)
+_FOOT_LINES_MAX = 2
+
+
+def _object_under(page: _Page, line: _Line) -> bool:
+    """Whether a table or a picture begins right under the line (within `_TITLE_OBJECT_REACH` sizes of it) and stands
+    over or under it, not beside it. Not when another one ends over the line, nearer to it than this one begins: the
+    line between two pictures is then the caption of the upper one ('1. 착공 전 전경' under each photograph of a
+    sheet of them), where a title stands nearer to what it heads."""
+    objects = [(table.top, table.bottom) for table in page.tables if table.x0 < line.x1 and table.x1 > line.x0]
+    objects += [(figure[1], figure[3]) for figure in page.figures if figure[0] < line.x1 and figure[2] > line.x0]
+    under = [top - line.bottom for top, _ in objects if line.top <= top <= line.bottom + line.size * _TITLE_OBJECT_REACH]
+    return bool(under) and not any(0 <= line.top - bottom < min(under) for _, bottom in objects)
+
+
+def _number_at_the_foot(page: _Page, paragraphs: list[_Paragraph]) -> bool:
+    """Whether the text of a page ends with a paragraph that begins with a typed number, so that a numbered line at
+    the top of the next page may go on from it: the last paragraph, or one with only single lines under it (the
+    number of the page, a running footer that was not removed), and no table and no picture right under it (a title
+    over its table)."""
+    for paragraph in reversed(paragraphs[-1 - _FOOT_LINES_MAX:]):
+        if typed_number(paragraph.lines[0].text) is not None:
+            return not _object_under(page, paragraph.lines[0])
+        if len(paragraph.lines) > 1:
+            return False
+    return False
+
+
+def _heads_what_is_under(page: _Page, paragraphs: list[_Paragraph], index: int, ordered: list[_Line], tops: list[float]) -> bool:
+    """Whether the one-line paragraph at `index`, a numbered title by what it says, has something to head where it
+    stands, told by the place of things on the page (`ordered`: its lines from the top, `tops` their tops). Deliberate,
+    each built by a reviewer as a page that came out with false headings; asked in this order:
+    - It is no value of a field: no short label stands to its left on its row (`_labels`).
+    - It is no label of a field: the paragraph read after it does not begin on its row, to its right ('1. 행사명'
+      and '2026년 지역 정책 토론회', set far enough apart to be two paragraphs, the value in a smaller size too; the
+      last of such rows stands over whatever comes next, a table too). The text under a title is read before the
+      column beside it.
+    - A table or a picture begins right under it (`_object_under`: the titles of a report of tables), or two lines
+      of text stand under it in its column, the first within `_TITLE_TEXT_REACH` sizes of it and the second of the
+      first. The last line of a page or of a column heads nothing, and neither does the line over the number of the
+      page or over the lines of a footer: a note at the foot of each page ('1) 한국은행 경제통계시스템' on the
+      first, '2) …' on the second) counts up through the document as titles do. A table far down the page is not
+      under it."""
+    line = paragraphs[index].lines[0]
+    if any(_labels(other, line) for other in ordered[bisect_left(tops, line.top - 2):bisect_right(tops, line.top + 2)]):
+        return False
+    if index + 1 < len(paragraphs):
+        after = paragraphs[index + 1].lines[0]
+        if after.x0 >= line.x1 and after.top < line.bottom and after.bottom > line.top:
+            return False
+    if _object_under(page, line):
+        return True
+    reach = line.size * _TITLE_TEXT_REACH
+    bottom = line.bottom  # of the line the next one is to stand under
+    found = 0
+    for other in ordered[bisect_left(tops, line.bottom - 1):]:
+        if other.top - bottom > reach:
+            return False
+        if other.x0 < line.x1 and other.x1 > line.x0:
+            found, bottom = found + 1, other.bottom
+            if found == 2:
+                return True
+    return False
 
 
 # The decimal number of a section in front of its title ('2', '2.', '2.1', '3.2.1.'), each part of one or two digits
