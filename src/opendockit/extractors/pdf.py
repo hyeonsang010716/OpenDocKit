@@ -775,12 +775,13 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
     try:
         heading_levels = _heading_levels(pages, body_size, line_gap)
         renderer = _PageRenderer(data, options) if options.extract_images and not extraction.exceeded else None
-        for page in pages:
+        for index, page in enumerate(pages):
             skipped = renderer.skipped if renderer else 0
             images = _page_images(page, renderer, extraction) if renderer else []
             if page.text_untrusted and not images:
                 (unrendered if renderer.skipped > skipped else undrawable).append(page.number)
-            text = _render_page(page, heading_levels, line_gap, images, body_size)
+            text = _render_page(page, heading_levels, line_gap, images, body_size,
+                                pages[index + 1] if index + 1 < len(pages) else None)
             if _CID.search(text):
                 has_cid = True
                 text = _CID.sub("", text)

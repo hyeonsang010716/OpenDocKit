@@ -492,24 +492,41 @@ _KOREAN_BODY = [
 ]
 
 
-def _named_font_pdf(items: list[tuple[float, float, str, float, str]]) -> str:
+def _named_font_pdf(items: list[tuple[float, float, str, float, str]],
+                    pictures: tuple[tuple[float, float, float, float], ...] = ()) -> str:
     """The text of a one-page PDF drawing each (x, y from the top, text, size, font name) in a font of exactly that name (not
     embedded, Identity-H, a character's code is its code point, 500 units wide below U+3000 and 1000 above), so a Korean
-    line can be set in a bold font name ('Batang-Bold') as Korean PDFs do."""
-    names = list(dict.fromkeys(item[4] for item in items))
-    highs = sorted({ord(char) >> 8 for item in items for char in item[2]})
+    line can be set in a bold font name ('Batang-Bold') as Korean PDFs do. Each of `pictures` (x, y from the top, width,
+    height) is a grey picture drawn there."""
+    return _named_font_pages([items], pictures)[0]
+
+
+def _named_font_pages(pages: list[list[tuple[float, float, str, float, str]]],
+                      pictures: tuple[tuple[float, float, float, float], ...] = ()) -> list[str]:
+    """The text of each page of a PDF drawn as `_named_font_pdf` draws one; the pictures are on the first page."""
+    names = list(dict.fromkeys(item[4] for items in pages for item in items))
+    highs = sorted({ord(char) >> 8 for items in pages for item in items for char in item[2]})
     cmap = ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /U def 1 begincodespacerange <0000> <FFFF>"
             f" endcodespacerange {len(highs)} beginbfrange " + " ".join(f"<{h:02X}00> <{h:02X}FF> <{h:02X}00>" for h in highs)
             + " endbfrange endcmap CMapName currentdict /CMap defineresource pop end end").encode()
-    content = "\n".join(f"BT /F{names.index(font)} {size} Tf {x} {842 - y} Td <{''.join(f'{ord(c):04X}' for c in text)}> Tj ET"
-                         for x, y, text, size, font in items).encode()
-    objects = {1: b"<< /Type /Catalog /Pages 2 0 R >>", 2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-               3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << %s >> >> >>"
-                  % b" ".join(b"/F%d %d 0 R" % (index, 10 + 3 * index) for index in range(len(names))),
-               4: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
+    fonts = b" ".join(b"/F%d %d 0 R" % (index, 100 + 3 * index) for index in range(len(names)))
+    objects = {1: b"<< /Type /Catalog /Pages 2 0 R >>",
+               2: b"<< /Type /Pages /Kids [%s] /Count %d >>" % (b" ".join(b"%d 0 R" % (10 + 2 * index) for index in range(len(pages))),
+                                                               len(pages)),
                5: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(cmap), cmap)}
+    for number, items in enumerate(pages):
+        content = "\n".join(f"BT /F{names.index(font)} {size} Tf {x} {842 - y} Td <{''.join(f'{ord(c):04X}' for c in text)}> Tj ET"
+                             for x, y, text, size, font in items).encode()
+        drawn = pictures if number == 0 else ()
+        content += "".join(f"\nq {width} 0 0 {height} {x} {842 - y - height} cm /Im0 Do Q" for x, y, width, height in drawn).encode()
+        objects[10 + 2 * number] = (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents %d 0 R /Resources << /Font << %s >> %s >> >>"
+                                    % (11 + 2 * number, fonts, b"/XObject << /Im0 6 0 R >>" if drawn else b""))
+        objects[11 + 2 * number] = b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content)
+    if pictures:
+        objects[6] = (b"<< /Type /XObject /Subtype /Image /Width 64 /Height 64 /ColorSpace /DeviceGray /BitsPerComponent 8"
+                      b" /Length 4096 >>\nstream\n" + bytes(range(64)) * 64 + b"\nendstream")
     for index, name in enumerate(names):
-        base = 10 + 3 * index
+        base = 100 + 3 * index
         objects[base] = (b"<< /Type /Font /Subtype /Type0 /BaseFont /%s /Encoding /Identity-H /DescendantFonts [%d 0 R]"
                          b" /ToUnicode 5 0 R >>" % (name.encode(), base + 1))
         objects[base + 1] = (b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /%s /CIDSystemInfo << /Registry (Adobe)"
@@ -518,7 +535,7 @@ def _named_font_pdf(items: list[tuple[float, float, str, float, str]]) -> str:
                              % (name.encode(), base + 2))
         objects[base + 2] = (b"<< /Type /FontDescriptor /FontName /%s /Flags 32 /FontBBox [0 -200 1000 900] /ItalicAngle 0"
                              b" /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>" % name.encode())
-    return convert(_raw_pdf(objects), "a.pdf").sections[0].text
+    return [section.text for section in convert(_raw_pdf(objects), "a.pdf").sections]
 
 
 def _named_body(top: float, font: str = "Batang", lines: list[str] = _KOREAN_BODY) -> list[tuple[float, float, str, float, str]]:

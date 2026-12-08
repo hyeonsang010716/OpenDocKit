@@ -41,6 +41,10 @@ class TestSectionMarkTitles:
         "□ 동의함 □ 동의하지 않음", "□ 예 ■ 아니오", "□ 예",        # the choices of a form
         "□ 추진 배경 3쪽", "□ 추진 배경 p.3", "□ 사업비 1,000", "□ 붙임 1부",   # a page, a figure or a count at the end
         "□ 문의 02-123-4567", "□ 신청인 (인)", "□ 홍길동 귀하", "□ 누리집 www.example.kr",  # contact, signature, addressee
+        "□ 문의 02)123-4567", "□ 문의 (02) 123-4567", "□ 문의 044.123.4567",      # a telephone number however it is written
+        "□ 10.15(수) 개최", "□ 11/30(월) 개최",                                  # a day told by its weekday
+        "□ 기타 (        )", "□ 기타 ________", "□ 성명 ______",                 # a blank to fill in
+        "□ 장소\t세종컨벤션센터", "□ 신청 대상\n중소기업",                        # a value after a tab, a second line
         "□ 2026. 11. 30.", "□ KOSIS", "□",                         # nothing with a Korean word
         "□ 관계 부처와 기관이 함께 추진하는 사업 개요",               # longer than a title
         "■ 추진 배경", "○ 추진 배경", "- 추진 배경", "부칙 제1조", "부칙 <제123호>"])
