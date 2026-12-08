@@ -25,6 +25,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **HWP, HWPX, PDF: the head of a section of a Korean report is a heading.** A line of its own that is '□' and a short
+  title ('□ 추진 배경', '□ 행사 개요'), or '부칙' alone, is written as a heading of level 3 in all three formats. Such a
+  line is set at the size of the text under it, so a release of a Korean ministry came out with the bar of its
+  attachment as its last heading and the sections under it as text. Items with a value ('□ 일시 : …'), sentences,
+  rows of check boxes and the entries of a contents list stay text. On 225 Korean PDFs with headings marked from
+  their pages by a vision model, the headings found rose from 49 % to 60 % on the half the rule was written on and
+  from 38 % to 47 % on the other, with as many of the written ones right as before; of 878 real HWP and HWPX files
+  132 gain headings and none loses one. With `extract_images` off, two such lines with only a picture under each
+  stay text.
 - PDF: a heading with a decimal section number has the level its number says. `2.1` is one level under `2` and
   `2.1.1` one under that, down to `######`, where a document has three or more numbered headings that count upwards
   with each subsection under its section (the times of a programme and amounts are not read as sections); a heading

@@ -307,11 +307,76 @@ def command_link(command: str) -> str | None:
 
 class _SizeCandidate(str):
     """A top-level paragraph that may be a heading by its character size (`SizeHeadings`). Its value is the paragraph as body text;
-    `heading` is the same paragraph written as a heading (the number without a list bullet), `size` its character size. (A `str`
-    subclass cannot have `__slots__` that hold values.)"""
+    `heading` is the same paragraph written as a heading (the number without a list bullet), `size` its character size,
+    `marked` whether it is a section head by its mark at any size (`section_mark_title`). (A `str` subclass cannot have
+    `__slots__` that hold values.)"""
 
     heading: str
     size: int
+    marked: bool
+
+
+# The head of a section of a Korean report written in 개조식: the square, a short title, a line of its own ('□ 추진 배경',
+# '□ 행사 개요'), set at the size of the text under it; and the word over the addenda of a statute ('부칙', '부 칙').
+_SECTION_MARK = "□"
+_BOX_MARKS = "□■☐☑☒"
+_SECTION_TITLE = re.compile(rf"{_SECTION_MARK}\s*(?P<title>\S.*)")
+_SECTION_TITLE_MAX_CHARS = 20
+_ADDENDA = re.compile(r"부\s*칙")
+_ENDS_IN_A_NUMBER = re.compile(r"\s(?:p\.?\s*)?\d[\d,]*\s*(?:쪽|면|부)?$")
+# A day of a month ('3월 19일', '11. 30.'): the line says when something is or begins. An amount is no such sign: a head
+# may hold one ('□ 하루 평균 수출액 42.3억 달러' heads its chart, by the judged pages)
+_DAY = re.compile(r"\d\s*월\s*\d+\s*일|\d{1,2}\.\s*\d{1,2}\.")
+
+
+def section_mark_title(plain: str) -> bool:
+    """Whether a paragraph is the head of a section by its mark alone: '□' and a title of a few words with nothing after
+    it, or '부칙'. Such a line is set at the size of the text and often not bold, so neither its size nor its weight says
+    what it is, and a release of a Korean ministry came out with the bar of its attachment as its last heading and the
+    five sections under it as text. Read against the pages of 134 Korean documents judged twice
+    (`docs/decisions/hwp.md`), a line of at most `_SECTION_TITLE_MAX_CHARS` characters after the square was a heading 58
+    times and text once, '부칙' alone 31 times and never text; a longer paragraph that begins with the square was a
+    heading 15 times and text 146.
+
+    Deliberate, each read in real documents: no item with its value ('□ 일시 : 11. 30.', '□ (시기) 분기별 시행'), no
+    line that states a day ('□ 2020년 3월 19일 대출취급분부터 적용'), no
+    line that goes on in the next ('□ 이번 인사는'), no sentence, no entry of a contents list ('□ 통계표 48'), no choice
+    of a form ('□ 동의함 □ 동의하지 않음'), no contact, signature or addressee line ('□ 문의 02-123-4567',
+    '□ 신청인 (인)'), and nothing without a Korean word of two syllables ('□ 예'). The reader of each format asks it only of a
+    paragraph of its own in the body and leaves a row of such lines as the items they are (`SizeHeadings.resolve`,
+    `_pdf_paragraphs._marked_headings`).
+    Pinned by: test_hwp_section_marks.py::TestSectionMarkTitles."""
+    text = " ".join(plain.split())
+    if _ADDENDA.fullmatch(text):
+        return True
+    match = _SECTION_TITLE.fullmatch(text)
+    if match is None or len(text) > _SECTION_TITLE_MAX_CHARS:
+        return False
+    title = match.group("title")
+    if title[0] in "(（" or title[-1] in ".,;는은" or any(char in title for char in ":：" + _BOX_MARKS):
+        return False
+    if _ENDS_IN_A_NUMBER.search(title) or _DAY.search(title) or sum("가" <= char <= "힣" for char in title) < 2:
+        return False
+    if _CONTACT.search(title) or _SIGNATURE.search(title) or _ADDRESSEE.search(title):
+        return False
+    return not korean_sentence_end(title)
+
+
+def starts_with_a_box(text: str) -> bool:
+    """Whether a written block begins with a square or a check box, behind the marks of bold or italic."""
+    return text.lstrip("*_ \t")[:1] in tuple(_BOX_MARKS)
+
+
+# The mark of an item one level under the head of a section ('ㅇ …', '○ …'), behind the marks of bold. No '*' and no '-':
+# a note under the last entry of a check list begins with one ('* 제출된 서류는 반환하지 않습니다'), and '**' opens bold
+_ITEM_UNDER_A_HEAD = re.compile(r"[*_ \t]*(?:[ㅇo❍](?=\s)|[○◦●·•∙▸▶◆◇▪])")
+
+
+def heads_its_items(under: str) -> bool:
+    """Whether what stands under a marked line is an item one level under it: the test of a head that follows another
+    line with a box, where a note, a date or a signature under it says it is the last item of that list
+    (`SizeHeadings._marked`, `_pdf_paragraphs._marked_headings`)."""
+    return bool(_ITEM_UNDER_A_HEAD.match(under))
 
 
 # The start of the placeholder a table nested in a cell leaves in its text (`markdown.TableGrid.embed`)
@@ -397,6 +462,10 @@ _TITLE_LINES = 3
 # The lowest heading level a paragraph of a layout box takes by its size (`SizeHeadings.box`): 1.3 times the body size and
 # more. A box holds the text of an attachment as often as a title, and its items set a little larger are items.
 _BOX_HEADING_MAX_LEVEL = 2
+# The level of a section head told by its mark (`section_mark_title`): the lowest a title by size has
+_SECTION_MARK_LEVEL = 3
+# ... and the least of the body size it is set in: a line a little smaller than the text is a head still, a note is not
+_SECTION_MARK_SIZE = 0.9
 # A word in any script: a paragraph without one (a date `2025.12.12`, a blank form date `202 . .`, a page number) is no heading.
 _LETTER = re.compile(r"[^\W\d_]")
 _EQUATION = re.compile(r"\$[^$\n]*\$")
@@ -634,9 +703,9 @@ class SizeHeadings:
             body = _most_frequent(smaller) if smaller else _most_frequent(self._all_sizes)
         return body
 
-    def candidate(self, body: str, heading: str, size: int) -> str:
+    def candidate(self, body: str, heading: str, size: int, marked: bool = False) -> str:
         candidate = _SizeCandidate(body)
-        candidate.heading, candidate.size = heading, size
+        candidate.heading, candidate.size, candidate.marked = heading, size, marked
         return candidate
 
     def box(self, written: str, cells: list[list[str]], grid: TableGrid) -> str:
@@ -700,29 +769,72 @@ class SizeHeadings:
         # text of a document stands in boxes, the little outside them is not its body.
         boxed_body = max(body, _most_frequent(self._all_sizes))
 
+        marked = self._marked(blocks, body, boxed_body)
         settled = []
         for block in blocks:
             if type(block) is _Box:
-                settled.extend(self._unfolded(block, lambda inner: level_of(inner, boxed_body)))
-            elif level := level_of(block):
+                settled.extend(self._unfolded(block, lambda inner: level_of(inner, boxed_body), marked))
+            elif level := level_of(block) or (_SECTION_MARK_LEVEL if id(block) in marked else 0):
                 settled.append(f"{'#' * level} {block.heading}")
             else:
                 settled.append(str(block) if type(block) is _SizeCandidate else block)
         return settled
 
     @staticmethod
-    def _unfolded(box: _Box, level_of: Callable[[str | None], int]) -> list[str]:
+    def _marked(blocks: list[str], body: int, boxed_body: int) -> frozenset[int]:
+        """The ids of the paragraphs that are the head of a section by their mark (`section_mark_title`), among the
+        blocks of the body and the paragraphs of its layout boxes read as one sequence: the text of an attachment often
+        stands in a box under its bar, and a list goes on from a box into the next cell or the paragraph after it.
+
+        Such a paragraph is a head when it is not set clearly smaller than the text (`_SECTION_MARK_SIZE`: the text of an
+        attachment is often a point smaller than the release's) and stands over something: not the last block of the
+        document, not over another line that begins with a box nor right under one like itself (a row of them is a list
+        or the choices of a form), and, right under another line that begins with a box, only over an item of its own, a
+        table or a picture — the last short entry of a check list has a note, a date or a signature under it.
+
+        Deliberate: a picture that is not written (`extract_images` off) leaves no block, so a head is then judged by
+        the text around it, and two heads, each over its picture, are a row
+        (Pinned by: test_hwp_section_marks.py::TestRowsOfMarkedLines, ::TestMarkedHeadsInBoxes)."""
+        sequence = [pair for block in blocks
+                    for pair in (((paragraph, boxed_body) for cell in block.cells for paragraph in cell)
+                                 if type(block) is _Box else ((block, body),))]
+        found = set()
+        for index, (block, size) in enumerate(sequence):
+            if type(block) is not _SizeCandidate or not block.marked or block.size < size * _SECTION_MARK_SIZE:
+                continue
+            if index + 1 == len(sequence):
+                continue
+            under = str(sequence[index + 1][0])
+            over = sequence[index - 1][0] if index else ""
+            if starts_with_a_box(under) or (type(over) is _SizeCandidate and over.marked):
+                continue
+            if not starts_with_a_box(str(over)) or heads_its_items(under) or _is_object(under):
+                found.add(id(block))
+        return frozenset(found)
+
+    @staticmethod
+    def _unfolded(box: _Box, level_of: Callable[[str | None], int], marked: frozenset[int]) -> list[str]:
         """The blocks of a box: as it was written when it holds no heading, and otherwise as the table unfolds it around its
         headings (`TableGrid.unfold`), so that everything but the heading mark reads as before. Headings of one size
         following each other in a cell are one title set on several lines ('과기정통부-기후부,' / 'AI 데이터센터 신속 구축을
-        위한' / '전력계통영향평가 제도 개선 추진') and are written as one."""
+        위한' / '전력계통영향평가 제도 개선 추진') and are written as one. The head of a section by its mark (`_marked`) is
+        one in a box as outside it, and never a line of such a title."""
         def heading_of(block: str) -> tuple[int, str] | None:
             level = level_of(block)
-            return (level, block.heading) if 0 < level <= _BOX_HEADING_MAX_LEVEL else None
+            if 0 < level <= _BOX_HEADING_MAX_LEVEL:
+                return level, block.heading
+            return (_SECTION_MARK_LEVEL, block.heading) if id(block) in marked else None
 
         if not any(heading_of(block) for cell in box.cells for block in cell):
             return [str(box)]
-        return box.grid.unfold(box.cells, heading_of, lambda block, following: following.size == block.size)
+        return box.grid.unfold(box.cells, heading_of, lambda block, following: (
+            following.size == block.size and id(block) not in marked and id(following) not in marked))
+
+
+def _is_object(block: str) -> bool:
+    """Whether a written block is a table or a picture: what a head by its mark stands over as often as over items."""
+    text = block.lstrip()
+    return text.startswith(("|", "<table", _EMBEDDED_TABLE)) or bool(_OBJECT_PLACEHOLDERS.match(text))
 
 
 def _most_frequent(sizes: dict[int, int]) -> int:
@@ -809,7 +921,8 @@ def decorated_text(text: str, mark: str, level: int, style_name: str, margin: in
         heading_head = paragraph_head(mark, level, in_cell=False, heading=True) + check
         title = text if heading_text is None else heading_text()
         # a title broken by hand is one heading line (a line break inside a heading would end it)
-        return size_headings.candidate(head + written, heading_head + " ".join(title.split("\n")) if "\n" in title else heading_head + title, size)
+        return size_headings.candidate(head + written, heading_head + " ".join(title.split("\n")) if "\n" in title else heading_head + title, size,
+                                       marked=(top or boxed) and not mark and section_mark_title(plain))
     return head + written
 
 
