@@ -375,6 +375,9 @@ class _Page:
     # The level of each heading whose section number gives its depth ('2.1' one below '2'), by the `id` of its first
     # line (`_pdf_paragraphs._levels_by_section_numbers`), found by `_heading_levels` for `_render_page`
     numbered_levels: dict[int, int] = field(default_factory=dict)
+    # The lines (by `id`) that are the numbered title of a section at the size of the text, each with its level
+    # (`_pdf_paragraphs._numbered_lines`, found once for the document by `_heading_levels`: the numbers go on over pages).
+    section_heads: dict[int, int] = field(default_factory=dict)
     # Has many curves that look like characters converted to outlines (_OUTLINE_MIN_POINTS).
     has_outlines: bool = False
     # Page read with pdfium's simple extraction. It has no line positions or font sizes, so it is left out of header removal and

@@ -25,6 +25,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **HWP, HWPX, PDF: the numbered title of a section of a Korean document is a heading.** A line of its own that is a
+  number and a short Korean title ('1. 사업개요', '2) 신청 방법', '2.1 실험 방법') is written as a heading in all
+  three formats when the numbers count up through the document: '1.' at level 2, '1)' and '2.1' at level 3. Such a
+  title is typed at the size of the text, so it came out as text. The items of a list (one number right under the
+  other), items with a value ('1. 운영기간 : …'), sentences, lines that end in a count, the second attachment of a
+  release, notes at the foot of a page and paragraphs numbered by Hangul itself stay as they were. On the Korean
+  PDFs with headings marked from their pages the mean score a document rose from 0.741 to 0.754 on the half the rule
+  was written on and from 0.668 to 0.676 on the other, with no document worse; of 878 real HWP and HWPX files 31
+  gain headings and none loses one.
 - **HWP, HWPX, PDF: the head of a section of a Korean report is a heading.** A line of its own that is '□' and a short
   title ('□ 추진 배경', '□ 행사 개요'), or '부칙' alone, is written as a heading of level 3 in all three formats. Such a
   line is set at the size of the text under it, so a release of a Korean ministry came out with the bar of its
