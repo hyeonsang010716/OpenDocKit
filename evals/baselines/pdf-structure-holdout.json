@@ -31,6 +31,10 @@
   "words": {
    "mean": 0.9413,
    "documents": 100
+  },
+  "paras": {
+   "mean": 0.7574,
+   "documents": 97
   }
  },
  "documents": {
@@ -42,7 +46,8 @@
    "teds_s": null,
    "mhs": 0.96,
    "mhs_s": 1.0,
-   "words": 0.9491
+   "words": 0.9491,
+   "paras": 0.5
   },
   "01030000000005": {
    "overall": 0.9048,
@@ -52,7 +57,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.8684
+   "words": 0.8684,
+   "paras": null
   },
   "01030000000006": {
    "overall": 0.9524,
@@ -62,7 +68,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9444
+   "words": 0.9444,
+   "paras": null
   },
   "01030000000008": {
    "overall": 0.9572,
@@ -72,7 +79,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9525
+   "words": 0.9525,
+   "paras": 0.3333
   },
   "01030000000009": {
    "overall": 0.7708,
@@ -82,7 +90,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9508
+   "words": 0.9508,
+   "paras": 1.0
   },
   "01030000000011": {
    "overall": 0.9283,
@@ -92,7 +101,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9761
+   "words": 0.9761,
+   "paras": 0.5
   },
   "01030000000012": {
    "overall": 0.9813,
@@ -102,7 +112,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9802
+   "words": 0.9802,
+   "paras": 0.8
   },
   "01030000000014": {
    "overall": 0.6895,
@@ -112,7 +123,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9683
+   "words": 0.9683,
+   "paras": 0.1667
   },
   "01030000000018": {
    "overall": 0.7081,
@@ -122,7 +134,8 @@
    "teds_s": null,
    "mhs": 0.812,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "01030000000021": {
    "overall": 0.8732,
@@ -132,7 +145,8 @@
    "teds_s": null,
    "mhs": 0.7494,
    "mhs_s": 0.75,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "01030000000024": {
    "overall": 0.9996,
@@ -142,7 +156,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "01030000000028": {
    "overall": 0.9891,
@@ -152,7 +167,8 @@
    "teds_s": null,
    "mhs": 0.9902,
    "mhs_s": 1.0,
-   "words": 0.9841
+   "words": 0.9841,
+   "paras": 0.1
   },
   "01030000000030": {
    "overall": 0.9614,
@@ -162,7 +178,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9535
+   "words": 0.9535,
+   "paras": 0.625
   },
   "01030000000031": {
    "overall": 0.9408,
@@ -172,7 +189,8 @@
    "teds_s": null,
    "mhs": 0.9433,
    "mhs_s": 1.0,
-   "words": 0.9285
+   "words": 0.9285,
+   "paras": 0.0
   },
   "01030000000035": {
    "overall": 0.794,
@@ -182,7 +200,8 @@
    "teds_s": null,
    "mhs": 0.6757,
    "mhs_s": 0.75,
-   "words": 0.9421
+   "words": 0.9421,
+   "paras": 0.6667
   },
   "01030000000038": {
    "overall": 0.7911,
@@ -192,7 +211,8 @@
    "teds_s": null,
    "mhs": 0.8323,
    "mhs_s": 1.0,
-   "words": 0.9693
+   "words": 0.9693,
+   "paras": 0.7143
   },
   "01030000000042": {
    "overall": 0.9853,
@@ -202,7 +222,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9932
+   "words": 0.9932,
+   "paras": 0.875
   },
   "01030000000043": {
    "overall": 0.8272,
@@ -212,7 +233,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 0.8
   },
   "01030000000044": {
    "overall": 1.0,
@@ -222,7 +244,8 @@
    "teds_s": null,
    "mhs": 1.0,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 0.0
   },
   "01030000000045": {
    "overall": 0.97,
@@ -232,7 +255,8 @@
    "teds_s": 1.0,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9821
+   "words": 0.9821,
+   "paras": 1.0
   },
   "01030000000046": {
    "overall": 0.9162,
@@ -242,7 +266,8 @@
    "teds_s": 0.9406,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9846
+   "words": 0.9846,
+   "paras": 0.6667
   },
   "01030000000048": {
    "overall": 0.9973,
@@ -252,7 +277,8 @@
    "teds_s": null,
    "mhs": 0.9989,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "01030000000052": {
    "overall": 0.9767,
@@ -262,7 +288,8 @@
    "teds_s": 1.0,
    "mhs": null,
    "mhs_s": null,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "01030000000056": {
    "overall": 0.9034,
@@ -272,7 +299,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9082
+   "words": 0.9082,
+   "paras": 1.0
   },
   "01030000000059": {
    "overall": 0.7555,
@@ -282,7 +310,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.75
+   "words": 0.75,
+   "paras": 1.0
   },
   "01030000000061": {
    "overall": 0.9739,
@@ -292,7 +321,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 0.6
   },
   "01030000000062": {
    "overall": 0.4994,
@@ -302,7 +332,8 @@
    "teds_s": null,
    "mhs": 0.0,
    "mhs_s": 0.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 0.75
   },
   "01030000000064": {
    "overall": 0.9853,
@@ -312,7 +343,8 @@
    "teds_s": 1.0,
    "mhs": null,
    "mhs_s": null,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "01030000000065": {
    "overall": 1.0,
@@ -322,7 +354,8 @@
    "teds_s": null,
    "mhs": 1.0,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 0.6667
   },
   "01030000000066": {
    "overall": 0.9698,
@@ -332,7 +365,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9677
+   "words": 0.9677,
+   "paras": 0.875
   },
   "01030000000070": {
    "overall": 0.8469,
@@ -342,7 +376,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.8614
+   "words": 0.8614,
+   "paras": 0.3333
   },
   "01030000000073": {
    "overall": 0.8399,
@@ -352,7 +387,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.8276
+   "words": 0.8276,
+   "paras": 0.0
   },
   "01030000000074": {
    "overall": 0.9562,
@@ -362,7 +398,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9673
+   "words": 0.9673,
+   "paras": 1.0
   },
   "01030000000076": {
    "overall": 0.7929,
@@ -372,7 +409,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9755
+   "words": 0.9755,
+   "paras": 0.6667
   },
   "01030000000077": {
    "overall": 0.9586,
@@ -382,7 +420,8 @@
    "teds_s": null,
    "mhs": 0.9434,
    "mhs_s": 1.0,
-   "words": 0.9818
+   "words": 0.9818,
+   "paras": 1.0
   },
   "01030000000080": {
    "overall": 0.8634,
@@ -392,7 +431,8 @@
    "teds_s": null,
    "mhs": 0.7463,
    "mhs_s": 0.75,
-   "words": 0.986
+   "words": 0.986,
+   "paras": 1.0
   },
   "01030000000086": {
    "overall": 0.9967,
@@ -402,7 +442,8 @@
    "teds_s": null,
    "mhs": 0.9982,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "01030000000090": {
    "overall": 0.9817,
@@ -412,7 +453,8 @@
    "teds_s": 1.0,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.991
+   "words": 0.991,
+   "paras": 1.0
   },
   "01030000000091": {
    "overall": 0.7969,
@@ -422,7 +464,8 @@
    "teds_s": null,
    "mhs": 0.6024,
    "mhs_s": 0.7143,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 0.6
   },
   "01030000000094": {
    "overall": 0.9248,
@@ -432,7 +475,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9312
+   "words": 0.9312,
+   "paras": 1.0
   },
   "01030000000095": {
    "overall": 0.9387,
@@ -442,7 +486,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.915
+   "words": 0.915,
+   "paras": 0.3333
   },
   "01030000000096": {
    "overall": 0.9615,
@@ -452,7 +497,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9641
+   "words": 0.9641,
+   "paras": 1.0
   },
   "01030000000097": {
    "overall": 0.9583,
@@ -462,7 +508,8 @@
    "teds_s": null,
    "mhs": 0.9638,
    "mhs_s": 1.0,
-   "words": 0.9354
+   "words": 0.9354,
+   "paras": 0.5
   },
   "01030000000098": {
    "overall": 0.8542,
@@ -472,7 +519,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.8147
+   "words": 0.8147,
+   "paras": 1.0
   },
   "01030000000100": {
    "overall": 0.8294,
@@ -482,7 +530,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.8108
+   "words": 0.8108,
+   "paras": 1.0
   },
   "01030000000101": {
    "overall": 0.9898,
@@ -492,7 +541,8 @@
    "teds_s": null,
    "mhs": 0.9915,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 0.3333
   },
   "01030000000107": {
    "overall": 0.2191,
@@ -502,7 +552,8 @@
    "teds_s": null,
    "mhs": 0.0,
    "mhs_s": 0.0,
-   "words": 0.4487
+   "words": 0.4487,
+   "paras": 0.0
   },
   "01030000000110": {
    "overall": 0.2593,
@@ -512,7 +563,8 @@
    "teds_s": 0.0,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.6172
+   "words": 0.6172,
+   "paras": 1.0
   },
   "01030000000116": {
    "overall": 0.7948,
@@ -522,7 +574,8 @@
    "teds_s": 0.7027,
    "mhs": null,
    "mhs_s": null,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "01030000000117": {
    "overall": 0.7712,
@@ -532,7 +585,8 @@
    "teds_s": 0.7619,
    "mhs": 0.6315,
    "mhs_s": 0.75,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "01030000000118": {
    "overall": 0.6416,
@@ -542,7 +596,8 @@
    "teds_s": null,
    "mhs": 0.4349,
    "mhs_s": 0.6667,
-   "words": 0.9452
+   "words": 0.9452,
+   "paras": 1.0
   },
   "01030000000119": {
    "overall": 0.8428,
@@ -552,7 +607,8 @@
    "teds_s": 0.76,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9903
+   "words": 0.9903,
+   "paras": 1.0
   },
   "01030000000120": {
    "overall": 0.9627,
@@ -562,7 +618,8 @@
    "teds_s": 1.0,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9668
+   "words": 0.9668,
+   "paras": 0.6667
   },
   "01030000000121": {
    "overall": 0.8703,
@@ -572,7 +629,8 @@
    "teds_s": 1.0,
    "mhs": 0.7262,
    "mhs_s": 0.8,
-   "words": 0.9898
+   "words": 0.9898,
+   "paras": 1.0
   },
   "01030000000126": {
    "overall": 0.8723,
@@ -582,7 +640,8 @@
    "teds_s": null,
    "mhs": 0.8358,
    "mhs_s": 1.0,
-   "words": 0.891
+   "words": 0.891,
+   "paras": 1.0
   },
   "01030000000127": {
    "overall": 0.9712,
@@ -592,7 +651,8 @@
    "teds_s": 1.0,
    "mhs": null,
    "mhs_s": null,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "01030000000128": {
    "overall": 0.9397,
@@ -602,7 +662,8 @@
    "teds_s": 1.0,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9081
+   "words": 0.9081,
+   "paras": 1.0
   },
   "01030000000131": {
    "overall": 0.8626,
@@ -612,7 +673,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.7942
+   "words": 0.7942,
+   "paras": 1.0
   },
   "01030000000132": {
    "overall": 0.4678,
@@ -622,7 +684,8 @@
    "teds_s": 0.0,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9681
+   "words": 0.9681,
+   "paras": 1.0
   },
   "01030000000133": {
    "overall": 0.9918,
@@ -632,7 +695,8 @@
    "teds_s": null,
    "mhs": 0.9876,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "01030000000134": {
    "overall": 0.8251,
@@ -642,7 +706,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.7815
+   "words": 0.7815,
+   "paras": 1.0
   },
   "01030000000136": {
    "overall": 0.8422,
@@ -652,7 +717,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.8452
+   "words": 0.8452,
+   "paras": 1.0
   },
   "01030000000137": {
    "overall": 0.9762,
@@ -662,7 +728,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9609
+   "words": 0.9609,
+   "paras": 1.0
   },
   "01030000000138": {
    "overall": 0.9993,
@@ -672,7 +739,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "01030000000139": {
    "overall": 0.958,
@@ -682,7 +750,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9567
+   "words": 0.9567,
+   "paras": 1.0
   },
   "01030000000140": {
    "overall": 0.9032,
@@ -692,7 +761,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9696
+   "words": 0.9696,
+   "paras": 1.0
   },
   "01030000000141": {
    "overall": 0.0043,
@@ -702,7 +772,8 @@
    "teds_s": null,
    "mhs": 0.0,
    "mhs_s": 0.0,
-   "words": 0.0102
+   "words": 0.0102,
+   "paras": null
   },
   "01030000000143": {
    "overall": 0.9609,
@@ -712,7 +783,8 @@
    "teds_s": null,
    "mhs": 0.9463,
    "mhs_s": 1.0,
-   "words": 0.9892
+   "words": 0.9892,
+   "paras": 0.6667
   },
   "01030000000146": {
    "overall": 0.8595,
@@ -722,7 +794,8 @@
    "teds_s": 0.7143,
    "mhs": 0.9307,
    "mhs_s": 1.0,
-   "words": 0.9618
+   "words": 0.9618,
+   "paras": 0.8333
   },
   "01030000000149": {
    "overall": 0.429,
@@ -732,7 +805,8 @@
    "teds_s": 0.0,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9655
+   "words": 0.9655,
+   "paras": 1.0
   },
   "01030000000150": {
    "overall": 0.7063,
@@ -742,7 +816,8 @@
    "teds_s": 0.8125,
    "mhs": 0.4604,
    "mhs_s": 0.5,
-   "words": 0.9731
+   "words": 0.9731,
+   "paras": 1.0
   },
   "01030000000151": {
    "overall": 0.9345,
@@ -752,7 +827,8 @@
    "teds_s": null,
    "mhs": 0.874,
    "mhs_s": 0.875,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "01030000000154": {
    "overall": 0.907,
@@ -762,7 +838,8 @@
    "teds_s": null,
    "mhs": 0.873,
    "mhs_s": 1.0,
-   "words": 0.9328
+   "words": 0.9328,
+   "paras": 1.0
   },
   "01030000000155": {
    "overall": 1.0,
@@ -772,7 +849,8 @@
    "teds_s": null,
    "mhs": 1.0,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 0.5
   },
   "01030000000156": {
    "overall": 0.9584,
@@ -782,7 +860,8 @@
    "teds_s": null,
    "mhs": 0.9552,
    "mhs_s": 1.0,
-   "words": 0.9692
+   "words": 0.9692,
+   "paras": 0.5
   },
   "01030000000159": {
    "overall": 0.9949,
@@ -792,7 +871,8 @@
    "teds_s": null,
    "mhs": 0.9966,
    "mhs_s": 1.0,
-   "words": 0.9964
+   "words": 0.9964,
+   "paras": 0.0
   },
   "01030000000161": {
    "overall": 0.9955,
@@ -802,7 +882,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "01030000000163": {
    "overall": 0.6984,
@@ -812,7 +893,8 @@
    "teds_s": null,
    "mhs": 0.4808,
    "mhs_s": 0.8,
-   "words": 0.9897
+   "words": 0.9897,
+   "paras": 1.0
   },
   "01030000000168": {
    "overall": 0.9377,
@@ -822,7 +904,8 @@
    "teds_s": null,
    "mhs": 0.944,
    "mhs_s": 1.0,
-   "words": 0.9484
+   "words": 0.9484,
+   "paras": 1.0
   },
   "01030000000170": {
    "overall": 0.8237,
@@ -832,7 +915,8 @@
    "teds_s": 0.7679,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.978
+   "words": 0.978,
+   "paras": 0.6
   },
   "01030000000172": {
    "overall": 0.9981,
@@ -842,7 +926,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 0.0
   },
   "01030000000173": {
    "overall": 0.9914,
@@ -852,7 +937,8 @@
    "teds_s": null,
    "mhs": 0.9893,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 0.0
   },
   "01030000000174": {
    "overall": 0.9755,
@@ -862,7 +948,8 @@
    "teds_s": null,
    "mhs": 0.9675,
    "mhs_s": 1.0,
-   "words": 0.9882
+   "words": 0.9882,
+   "paras": 1.0
   },
   "01030000000177": {
    "overall": 0.8437,
@@ -872,7 +959,8 @@
    "teds_s": null,
    "mhs": 0.8543,
    "mhs_s": 1.0,
-   "words": 0.9398
+   "words": 0.9398,
+   "paras": 1.0
   },
   "01030000000180": {
    "overall": 0.9668,
@@ -882,7 +970,8 @@
    "teds_s": 1.0,
    "mhs": 0.9564,
    "mhs_s": 1.0,
-   "words": 0.9721
+   "words": 0.9721,
+   "paras": 1.0
   },
   "01030000000181": {
    "overall": 0.6211,
@@ -892,7 +981,8 @@
    "teds_s": null,
    "mhs": 0.3166,
    "mhs_s": 0.4444,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 0.75
   },
   "01030000000183": {
    "overall": 0.6165,
@@ -902,7 +992,8 @@
    "teds_s": null,
    "mhs": 0.4638,
    "mhs_s": 0.7,
-   "words": 0.9787
+   "words": 0.9787,
+   "paras": 0.5
   },
   "01030000000184": {
    "overall": 0.6459,
@@ -912,7 +1003,8 @@
    "teds_s": null,
    "mhs": 0.6528,
    "mhs_s": 0.8462,
-   "words": 0.8676
+   "words": 0.8676,
+   "paras": 0.0
   },
   "01030000000185": {
    "overall": 0.9157,
@@ -922,7 +1014,8 @@
    "teds_s": null,
    "mhs": 0.8637,
    "mhs_s": 0.875,
-   "words": 0.981
+   "words": 0.981,
+   "paras": 0.3333
   },
   "01030000000186": {
    "overall": 0.9154,
@@ -932,7 +1025,8 @@
    "teds_s": null,
    "mhs": 0.8731,
    "mhs_s": 1.0,
-   "words": 0.9501
+   "words": 0.9501,
+   "paras": 0.3636
   },
   "01030000000187": {
    "overall": 0.8488,
@@ -942,7 +1036,8 @@
    "teds_s": 0.6579,
    "mhs": 0.9798,
    "mhs_s": 1.0,
-   "words": 0.9858
+   "words": 0.9858,
+   "paras": 0.625
   },
   "01030000000189": {
    "overall": 0.8985,
@@ -952,7 +1047,8 @@
    "teds_s": 0.8456,
    "mhs": 0.9589,
    "mhs_s": 1.0,
-   "words": 0.9935
+   "words": 0.9935,
+   "paras": 0.7778
   },
   "01030000000190": {
    "overall": 0.9333,
@@ -962,7 +1058,8 @@
    "teds_s": 0.8734,
    "mhs": 0.9781,
    "mhs_s": 1.0,
-   "words": 0.9946
+   "words": 0.9946,
+   "paras": 0.4
   },
   "01030000000192": {
    "overall": 0.9594,
@@ -972,7 +1069,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9551
+   "words": 0.9551,
+   "paras": 1.0
   },
   "01030000000193": {
    "overall": 0.9925,
@@ -982,7 +1080,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9755
+   "words": 0.9755,
+   "paras": 0.9474
   },
   "01030000000194": {
    "overall": 0.6817,
@@ -992,7 +1091,8 @@
    "teds_s": null,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9873
+   "words": 0.9873,
+   "paras": 1.0
   },
   "01030000000195": {
    "overall": 0.997,
@@ -1002,7 +1102,8 @@
    "teds_s": null,
    "mhs": 0.9976,
    "mhs_s": 1.0,
-   "words": 0.9866
+   "words": 0.9866,
+   "paras": 0.6
   },
   "01030000000197": {
    "overall": 0.9106,
@@ -1012,7 +1113,8 @@
    "teds_s": 0.7895,
    "mhs": 0.9787,
    "mhs_s": 1.0,
-   "words": 0.9941
+   "words": 0.9941,
+   "paras": 1.0
   },
   "01030000000198": {
    "overall": 0.9673,
@@ -1022,7 +1124,8 @@
    "teds_s": null,
    "mhs": 0.9732,
    "mhs_s": 1.0,
-   "words": 0.9583
+   "words": 0.9583,
+   "paras": 1.0
   },
   "01030000000199": {
    "overall": 0.503,
@@ -1032,7 +1135,8 @@
    "teds_s": null,
    "mhs": 0.2282,
    "mhs_s": 0.5,
-   "words": 0.9633
+   "words": 0.9633,
+   "paras": 1.0
   }
  },
  "texts": {

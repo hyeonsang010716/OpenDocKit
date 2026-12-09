@@ -31,6 +31,10 @@
   "words": {
    "mean": 0.967,
    "documents": 19
+  },
+  "paras": {
+   "mean": 0.973,
+   "documents": 19
   }
  },
  "documents": {
@@ -42,7 +46,8 @@
    "teds_s": 0.6098,
    "mhs": 0.9842,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "arb": {
    "overall": 1.0,
@@ -52,7 +57,8 @@
    "teds_s": 1.0,
    "mhs": 1.0,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "ben": {
    "overall": 0.8491,
@@ -62,7 +68,8 @@
    "teds_s": 0.6098,
    "mhs": 0.9924,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "cmn_hans": {
    "overall": 0.9799,
@@ -72,7 +79,8 @@
    "teds_s": 1.0,
    "mhs": 0.9924,
    "mhs_s": 1.0,
-   "words": 0.8408
+   "words": 0.8408,
+   "paras": 1.0
   },
   "ell_monotonic": {
    "overall": 0.8989,
@@ -82,7 +90,8 @@
    "teds_s": 0.7576,
    "mhs": 0.9951,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "heb": {
    "overall": 1.0,
@@ -92,7 +101,8 @@
    "teds_s": 1.0,
    "mhs": 1.0,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "hin": {
    "overall": 1.0,
@@ -102,7 +112,8 @@
    "teds_s": 1.0,
    "mhs": 1.0,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 0.9474
   },
   "hye": {
    "overall": 0.8757,
@@ -112,7 +123,8 @@
    "teds_s": 0.6765,
    "mhs": 0.9927,
    "mhs_s": 1.0,
-   "words": 0.9946
+   "words": 0.9946,
+   "paras": 0.913
   },
   "jpn": {
    "overall": 0.9661,
@@ -122,7 +134,8 @@
    "teds_s": 1.0,
    "mhs": 0.9536,
    "mhs_s": 1.0,
-   "words": 0.6835
+   "words": 0.6835,
+   "paras": 1.0
   },
   "kat": {
    "overall": 0.8954,
@@ -132,7 +145,8 @@
    "teds_s": 0.7667,
    "mhs": 0.9889,
    "mhs_s": 1.0,
-   "words": 0.9953
+   "words": 0.9953,
+   "paras": 0.7727
   },
   "khm": {
    "overall": 0.9856,
@@ -142,7 +156,8 @@
    "teds_s": 1.0,
    "mhs": 0.9953,
    "mhs_s": 1.0,
-   "words": 0.9816
+   "words": 0.9816,
+   "paras": 0.9524
   },
   "kor": {
    "overall": 0.8958,
@@ -152,7 +167,8 @@
    "teds_s": 0.7576,
    "mhs": 0.9935,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "mya": {
    "overall": 0.6,
@@ -162,7 +178,8 @@
    "teds_s": 0.0,
    "mhs": 0.8843,
    "mhs_s": 0.9655,
-   "words": 0.937
+   "words": 0.937,
+   "paras": 1.0
   },
   "pes_1": {
    "overall": 0.9422,
@@ -172,7 +189,8 @@
    "teds_s": 0.84,
    "mhs": 0.9969,
    "mhs_s": 1.0,
-   "words": 0.9958
+   "words": 0.9958,
+   "paras": 1.0
   },
   "rus": {
    "overall": 0.9876,
@@ -182,7 +200,8 @@
    "teds_s": 1.0,
    "mhs": 0.9981,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   },
   "tam": {
    "overall": 0.8364,
@@ -192,7 +211,8 @@
    "teds_s": 0.6098,
    "mhs": 0.9916,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 0.95
   },
   "tha": {
    "overall": 0.8559,
@@ -202,7 +222,8 @@
    "teds_s": 0.6098,
    "mhs": 0.9903,
    "mhs_s": 1.0,
-   "words": 0.9479
+   "words": 0.9479,
+   "paras": 0.9524
   },
   "urd": {
    "overall": 0.9426,
@@ -212,7 +233,8 @@
    "teds_s": 0.84,
    "mhs": 0.9966,
    "mhs_s": 1.0,
-   "words": 0.9963
+   "words": 0.9963,
+   "paras": 1.0
   },
   "vie": {
    "overall": 1.0,
@@ -222,7 +244,8 @@
    "teds_s": 1.0,
    "mhs": 1.0,
    "mhs_s": 1.0,
-   "words": 1.0
+   "words": 1.0,
+   "paras": 1.0
   }
  },
  "texts": {
