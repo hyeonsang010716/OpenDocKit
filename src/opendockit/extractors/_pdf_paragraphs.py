@@ -718,8 +718,8 @@ def _paragraph_text(paragraph: _Paragraph, joint: str = "\n") -> str:
     """The lines of a paragraph joined with `joint`; a bullet on a line of its own is joined to the next line, and a line
     broken inside a word to the rest of the word (`_breaks_inside_a_word`, `_hyphenated_word`)."""
     parts: list[str] = []
-    right = max(line.x1 for line in paragraph.lines)
-    previous = None
+    left, right = min(line.x0 for line in paragraph.lines), max(line.x1 for line in paragraph.lines)
+    above = previous = None
     for line in paragraph.lines:
         if parts and _LONE_BULLET.match(parts[-1]):
             parts[-1] = f"{parts[-1]} {line.text}"
@@ -727,10 +727,76 @@ def _paragraph_text(paragraph: _Paragraph, joint: str = "\n") -> str:
             parts[-1] += line.text
         elif previous is not None and (whole := _hyphenated_word(parts[-1], line.text)) is not None:
             parts[-1] = whole
+        elif previous is not None and joint == "\n" and _ends_its_paragraph(above, previous, line, left, right):
+            parts.append("\n" + line.text)  # with the joint, a blank line: the paragraph ends here
         else:
             parts.append(line.text)
-        previous = line
+        above, previous = previous, line
     return joint.join(parts)
+
+
+# How much room past the word that would have fit a line must leave to be the last of its paragraph, in text sizes
+_PARAGRAPH_END_SLACK = 0.5
+# Two lines are centred on each other when their middles lie no farther apart than this share of the text size while
+# their left ends lie farther apart than the text size
+_CENTRED_MIDDLES = 0.5
+# A line that ends no farther than this share of the text size from where the line above it ends ran to the edge both
+# were set to: the text beside a picture, a quotation set narrower than the text around it
+_SAME_EDGE = 0.5
+
+
+def _ends_its_paragraph(above: _Line | None, previous: _Line, line: _Line, left: float, right: float) -> bool:
+    """Whether `previous` is the last line of a paragraph and `line` the first of the next, where nothing but the line
+    break says so: a document set without space between its paragraphs. The line was broken where the first word of
+    the next one would still have fit — between the end of `previous` and the edge the lines of the block run to
+    (`left` and `right`, the ends of the lines `_continues` put together), with the space before it and
+    `_PARAGRAPH_END_SLACK` to spare — so the writer broke it and no margin did (`_first_word_width`). Lines centred on each other have the room on both sides; a line that reads from the right
+    ends at its left. A line that ends where the line above it ends, short of that edge, ran to an edge of its own
+    (`_SAME_EDGE`: the text beside a picture) and is no last line by its length."""
+    words = line.text.split()
+    if not words or previous.footnote or line.footnote:
+        return False  # the lines of a note stay with its definition (`_continues`)
+    if _DIVIDED_AT_THE_END.search(previous.text):
+        return False  # a word divided at the end of the line goes on
+    if previous.text.rstrip()[-1:].islower() and line.text.lstrip()[:1].islower():
+        # A sentence that goes on in small letters after a line that ended in one, with no mark between: the line was
+        # set short for another reason (beside a picture, by a break the writer put into the sentence)
+        return False
+    size = max(previous.size, line.size, 1.0)
+    needed = _first_word_width(line, words[0]) + size * _PARAGRAPH_END_SLACK
+    if (abs((previous.x0 + previous.x1) - (line.x0 + line.x1)) / 2 <= size * _CENTRED_MIDDLES
+            and abs(previous.x0 - line.x0) > size):
+        return (right - left) - (previous.x1 - previous.x0) > needed
+    if _reads_from_the_right(previous.text):
+        if above is not None and abs(above.x0 - previous.x0) <= size * _SAME_EDGE:
+            return False
+        return previous.x0 - left > needed
+    if above is not None and abs(above.x1 - previous.x1) <= size * _SAME_EDGE and previous.x1 < right - size * _SAME_EDGE:
+        return False
+    return right - previous.x1 > needed
+
+
+def _first_word_width(line: _Line, word: str) -> float:
+    """About how wide the first word of `line` is with the space before it: a wide character (Hangul, kana, an
+    ideograph, a full-width form) is as wide as the text is high, and the others share what the wide ones leave of the
+    line evenly — between a fifth of the size and the whole of it, half where the line says nothing."""
+    size = max(line.size, 1.0)
+    wide = sum(1 for character in line.text if unicodedata.east_asian_width(character) in "WF")
+    narrow = len(line.text) - wide
+    each = min(max((line.x1 - line.x0 - wide * size) / narrow, size * 0.2), size) if narrow else size * 0.5
+    wide_in_word = sum(1 for character in word if unicodedata.east_asian_width(character) in "WF")
+    return wide_in_word * size + (len(word) - wide_in_word + 1) * each
+
+
+def _reads_from_the_right(text: str) -> bool:
+    """Whether the first letter of `text` with a direction is Hebrew or Arabic."""
+    for character in text:
+        direction = unicodedata.bidirectional(character)
+        if direction in ("R", "AL"):
+            return True
+        if direction == "L":
+            return False
+    return False
 
 
 # A document writes the space a line was broken at when this many of its lines end in one.
@@ -787,6 +853,8 @@ def _breaks_inside_a_word(previous: _Line, line: _Line, right: float) -> bool:
 
 # The hyphens a line may end in, where a word was divided or a compound broken at its own hyphen: '-' and U+2010
 _HYPHENS = "-\u2010"
+# A line that ends in a letter or a digit and a hyphen: a word divided there, or a compound or a range broken at its hyphen
+_DIVIDED_AT_THE_END = re.compile(rf"[^\W_][{_HYPHENS}]$")
 # The word a line ends in before its hyphen, with the hyphens inside it ('state-of-the' before '-'), and the letters the
 # next line starts with
 _DIVIDED_HEAD = re.compile(rf"(?:[^\W\d_]+[{_HYPHENS}])*([^\W\d_]{{2,}})[{_HYPHENS}]$")

@@ -7,6 +7,8 @@ and so does this one: on the Korean documents whose headings were judged twice f
 half the rule was found on rose from a mean F1 of 0.672 to 0.740 and none fell (`docs/decisions/pdf.md`).
 """
 
+import re
+
 import pytest
 
 from tests.test_pdf_headings import _KOREAN_BODY, _named_body, _named_font_pages, _named_font_pdf
@@ -24,6 +26,12 @@ def _lines(top: float, lines: list[str], size: float = 10, font: str = "Batang")
 
 def _headings(text: str) -> list[str]:
     return [line for line in text.splitlines() if line.startswith("#")]
+
+
+def _follow(lines: list[str], text: str) -> bool:
+    """Whether `lines` stand in `text` one after the other as text, each a line of a paragraph or a paragraph of its own
+    (a line that stops short of the others ends its paragraph: `_pdf_paragraphs._ends_its_paragraph`)."""
+    return "\n".join(lines) in re.sub(r"\n+", "\n", text)
 
 
 class TestHeadOverItsItems:
@@ -53,7 +61,7 @@ class TestHeadOverItsItems:
     def test_other_lines_after_the_square_stay_lines_of_their_paragraph(self, line):
         text = _named_font_pdf([*_named_body(80), *_lines(150, [line, *_ITEMS])])
 
-        assert not _headings(text) and f"{line}\n○" in text
+        assert not _headings(text) and _follow([line, "○"], text)
 
 
 class TestRowsOfMarkedLines:
@@ -131,14 +139,14 @@ class TestBoldAndLargeRows:
         lines = ["귀하는 이 사업에 참여한 적이 있습니까", "□ 참여한 적이 있다", "□ 참여한 적 없음"]
         page = _named_font_pages([[*_named_body(80), *_lines(700, lines)], [*_named_body(80)]])[0]
 
-        assert not _headings(page) and "\n".join(lines) in page
+        assert not _headings(page) and _follow(lines, page)
 
     def test_a_choice_under_a_statement_is_a_line_of_its_paragraph(self):
         for under in ([], ["- 동의하지 않으면 신청이 제한될 수 있습니다"]):
             lines = ["개인정보의 수집과 이용에 동의합니다", "□ 동의함", *under]
             text = _named_font_pdf([*_named_body(80), *_lines(150, lines), (72, 230, "2026년 12월 8일", 10, "Batang"), *_named_body(260)])
 
-            assert not _headings(text) and "\n".join(lines) in text
+            assert not _headings(text) and _follow(lines, text)
 
     def test_choices_set_in_two_columns_are_text(self):
         grid = [(72, 160, "□ 신규", 10, "Batang"), (300, 160, "□ 변경", 10, "Batang"), (72, 175, "□ 해지", 10, "Batang"),
@@ -159,7 +167,7 @@ class TestBoldAndLargeRows:
         text = _named_font_pdf([*_named_body(80), *[(72, 160 + index * 10, line, 8, "Batang") for index, line in enumerate(lines)],
                                 *_named_body(220)])
 
-        assert not _headings(text) and "\n".join(lines) in text
+        assert not _headings(text) and _follow(lines, text)
 
     @pytest.mark.parametrize("under", [[], ["* 제출된 서류는 반환하지 않습니다"], ["- 제출된 서류는 반환하지 않습니다"],
                                        ["※ 제출된 서류는 반환하지 않습니다"]])
@@ -168,13 +176,13 @@ class TestBoldAndLargeRows:
         for after in ([], _named_body(230)):
             text = _named_font_pdf([*_named_body(80), *_lines(150, entries), *after])
 
-            assert not _headings(text) and "\n".join(entries) in text
+            assert not _headings(text) and _follow(entries, text)
 
     def test_the_choices_under_a_question_are_lines_of_its_paragraph_as_before(self):
         lines = ["개인정보의 수집과 이용에 동의하십니까", "□ 동의함", "□ 동의하지 않음"]
         text = _named_font_pdf([*_named_body(80), *_lines(150, lines)])
 
-        assert not _headings(text) and "\n".join(lines) in text
+        assert not _headings(text) and _follow(lines, text)
 
     def test_bold_titles_in_a_row_over_a_marked_head_keep_their_headings(self):
         titles = ["행사 안내", "참가 안내", "접수 안내", "일정 안내"]
