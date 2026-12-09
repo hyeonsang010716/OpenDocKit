@@ -47,7 +47,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 11,
+   "paras_asked": 11
   },
   "arb": {
    "overall": 1.0,
@@ -58,7 +60,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 19,
+   "paras_asked": 19
   },
   "ben": {
    "overall": 1.0,
@@ -69,7 +73,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 19,
+   "paras_asked": 19
   },
   "cmn_hans": {
    "overall": 1.0,
@@ -80,7 +86,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 12,
+   "paras_asked": 12
   },
   "ell_monotonic": {
    "overall": 1.0,
@@ -91,7 +99,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 22,
+   "paras_asked": 22
   },
   "heb": {
    "overall": 1.0,
@@ -102,7 +112,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 19,
+   "paras_asked": 19
   },
   "hin": {
    "overall": 1.0,
@@ -113,7 +125,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 19,
+   "paras_asked": 19
   },
   "hye": {
    "overall": 1.0,
@@ -124,7 +138,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 23,
+   "paras_asked": 23
   },
   "jpn": {
    "overall": 1.0,
@@ -135,7 +151,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 18,
+   "paras_asked": 18
   },
   "kat": {
    "overall": 1.0,
@@ -146,7 +164,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 22,
+   "paras_asked": 22
   },
   "khm": {
    "overall": 1.0,
@@ -157,7 +177,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 21,
+   "paras_asked": 21
   },
   "kor": {
    "overall": 1.0,
@@ -168,7 +190,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 16,
+   "paras_asked": 16
   },
   "mya": {
    "overall": 1.0,
@@ -179,7 +203,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 19,
+   "paras_asked": 19
   },
   "pes_1": {
    "overall": 1.0,
@@ -190,7 +216,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 20,
+   "paras_asked": 20
   },
   "rus": {
    "overall": 1.0,
@@ -201,7 +229,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 22,
+   "paras_asked": 22
   },
   "tam": {
    "overall": 1.0,
@@ -212,7 +242,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 20,
+   "paras_asked": 20
   },
   "tha": {
    "overall": 1.0,
@@ -223,7 +255,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 21,
+   "paras_asked": 21
   },
   "urd": {
    "overall": 1.0,
@@ -234,7 +268,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 21,
+   "paras_asked": 21
   },
   "vie": {
    "overall": 1.0,
@@ -245,7 +281,9 @@
    "mhs": 1.0,
    "mhs_s": 1.0,
    "words": 1.0,
-   "paras": 1.0
+   "paras": 1.0,
+   "paras_held": 22,
+   "paras_asked": 22
   }
  },
  "texts": {

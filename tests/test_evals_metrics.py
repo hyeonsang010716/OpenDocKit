@@ -82,7 +82,8 @@ class TestScore:
 
     def test_the_same_text_scores_one(self):
         scores = score(self.REFERENCE, self.REFERENCE)
-        assert scores.as_dict() == {"overall": 1.0, "nid": 1.0, "nid_s": 1.0, "teds": 1.0, "teds_s": 1.0, "mhs": 1.0, "mhs_s": 1.0, "words": 1.0, "paras": None}
+        assert scores.as_dict() == {"overall": 1.0, "nid": 1.0, "nid_s": 1.0, "teds": 1.0, "teds_s": 1.0, "mhs": 1.0, "mhs_s": 1.0, "words": 1.0, "paras": None,
+                                    "paras_held": 0, "paras_asked": 0}
 
     def test_an_html_table_scores_as_the_pipe_table_it_equals(self):
         as_html = self.REFERENCE.replace(
@@ -219,6 +220,69 @@ class TestParagraphs:
             f"{self.SECOND}", f"<!-- page 2 -->\n![chart](chart.png)\n{self.SECOND}")
         assert score(self.REFERENCE, marked).paras == 1.0
 
+    def test_the_links_text_is_text_and_a_comment_or_a_picture_on_a_line_of_its_own_is_no_blank_line(self):
+        linked = self.REFERENCE.replace("first paragraph", "[first paragraph](https://example.org)")
+        assert self._fates(self.REFERENCE, linked) == ["exact"] * 4
+        for mark in ("<!-- page 2 -->", "![chart](chart.png)"):
+            run_on = self.REFERENCE.replace(f"{self.FIRST}\n\n", f"{self.FIRST}\n{mark}\n")
+            assert self._fates(self.REFERENCE, run_on)[:2] == ["joined", "joined"], mark
+
+    def test_a_result_in_another_order_is_found(self):
+        swapped = f"{self.SECOND}\n\n{self.FIRST}\n"
+        assert self._fates(f"{self.FIRST}\n\n{self.SECOND}\n", swapped) == ["exact", "exact"]
+
+    def test_a_title_that_is_also_the_sentence_under_it_is_found_as_the_sentence(self):
+        doubled = f"# {self.FIRST}\n\n{self.FIRST}\n\n{self.SECOND}\n"
+        assert self._fates(doubled, doubled) == ["exact", "exact"]
+        in_a_cell = f"| {self.FIRST} |\n|---|\n\n{self.FIRST}\n"
+        assert self._fates(in_a_cell, in_a_cell) == ["exact"]
+
+    def test_the_mark_of_an_item_is_no_part_of_it(self):
+        dashes = f"- {self.ITEM}\n- second {self.ITEM}\n"
+        numbers = f"1. {self.ITEM}\n2) second {self.ITEM}\n"
+        indented = f"  \u25a1 {self.ITEM}\n  \u27a2 second {self.ITEM}\n"
+        for result in (numbers, indented):
+            assert self._fates(dashes, result) == ["exact", "exact"] and self._fates(result, dashes) == ["exact", "exact"]
+
+    @pytest.mark.parametrize("start", ["\u2192 the budget", "$ 5 million", "\u2026 and the rest", "\u201c the quoted", "& Sons", "\u00a7 4 of"])
+    def test_a_wrapped_line_that_begins_with_a_sign_or_a_mark_of_a_sentence_opens_no_item(self, start):
+        one_line = f"{self.FIRST} {start} of the year after was agreed."
+        wrapped = f"{self.FIRST}\n{start} of the year after was agreed."
+        assert self._fates(one_line, wrapped) == ["exact"] and self._fates(wrapped, one_line) == ["exact"]
+
+    def test_letters_are_compared_in_one_form_and_digits_are_letters(self):
+        assert self._fates("The \ufb01rst PARAGRAPH of 2026 says what was measured and where.",
+                           "the first paragraph of 2026 says what was measured and where.") == ["exact"]
+        assert self._fates(self.FIRST + " 2026", self.FIRST + " 2027") == ["absent"]
+
+    def test_a_paragraph_of_forty_letters_is_asked_about_and_one_of_thirty_nine_is_not(self):
+        assert len(self._fates("a" * 40, "a" * 40)) == 1 and not self._fates("a" * 39, "a" * 39)
+
+    def test_any_line_of_white_space_and_a_rule_end_a_block(self):
+        for between in ("  \t ", "\u00a0", "\u3000", "***", "- - -"):
+            assert self._fates(self.REFERENCE, self.REFERENCE.replace(f"{self.FIRST}\n\n", f"{self.FIRST}\n{between}\n"))[:2] == ["exact", "exact"], between
+
+    def test_tags_and_character_references_are_read_as_the_words_metric_reads_them(self):
+        marked = self.REFERENCE.replace("first paragraph", "first<br>paragraph").replace("measured and", "measured &amp; and")
+        plain = self.REFERENCE.replace("measured and", "measured & and")
+        assert self._fates(plain, marked) == ["exact"] * 4
+        assert self._fates("a < b in the first paragraph of the report and c > d in the second one",
+                           "a < b in the first paragraph of the report\nand c > d in the second one") == ["exact"]
+
+    def test_a_table_inside_a_cell_is_part_of_the_table_around_it(self):
+        nested = f"<table><tr><td>outer<table><tr><td>inner</td></tr></table></td><td>{self.FIRST}</td></tr></table>\n\n{self.SECOND}\n"
+        assert self._fates(f"{self.FIRST}\n\n{self.SECOND}\n", nested) == ["table", "exact"]
+
+    def test_the_share_comes_with_how_many_paragraphs_the_result_holds(self):
+        other = self.REFERENCE.replace("what was found", "what was f0und")
+        scores = score(self.REFERENCE, other)
+        assert (scores.paras, scores.paras_held, scores.paras_asked) == (1.0, 3, 4)
+
+    def test_twenty_thousand_paragraphs_are_scored_in_seconds(self):
+        """Each paragraph was once looked for among all the boundaries of the result: 26 seconds for this text."""
+        text = "\n\n".join(f"Paragraph number {number} of a long report says what was measured and where it was." for number in range(20000))
+        assert score(text, text).paras == 1.0
+
     def test_short_paragraphs_are_not_asked_about_and_none_leaves_the_measure_out(self):
         assert self._fates("Title\n\n2026-12-09\n\n" + self.FIRST, "Title 2026-12-09\n" + self.FIRST) == ["joined"]
         assert score("Title\n\nA date\n", "Title A date").paras is None
@@ -260,6 +324,20 @@ class TestCompare:
         lines, fell = compare(self._card(0.8, 0.95), self._card(0.7, 0.9), tolerance=0.002)
         assert not fell and any("mhs +0.050" in line for line in lines)
 
+
+    def test_the_mean_of_paragraphs_is_over_the_paragraphs_and_a_document_that_holds_others_is_named(self):
+        from evals.run import _means
+
+        def card(held: int, share: float | None) -> dict:
+            documents = {"a": dict.fromkeys(("overall", "nid", "nid_s", "teds", "teds_s", "mhs", "mhs_s", "words"), 0.9)
+                         | {"paras": share, "paras_held": held, "paras_asked": 9},
+                         "b": dict.fromkeys(("overall", "nid", "nid_s", "teds", "teds_s", "mhs", "mhs_s", "words"), 0.9)
+                         | {"paras": 0.5, "paras_held": 9, "paras_asked": 9}}
+            return {"means": _means(documents), "documents": documents}
+
+        assert card(1, 1.0)["means"]["paras"] == {"mean": 0.55, "documents": 2}
+        lines, fell = compare(card(0, None), card(1, 1.0), tolerance=0.002)
+        assert fell and any("hold more or fewer" in line and "a 1 to 0" in line for line in lines)
 
     def test_a_baseline_written_before_a_metric_was_added_is_compared_by_the_others(self):
         old = self._card(0.7, 0.9)

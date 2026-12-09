@@ -59,7 +59,13 @@ characters, so a title, a number and the text under them written as one paragrap
 reads the text under a heading as one string. `evals.metrics.paragraph_fates` names what became of each paragraph
 (`joined` with a neighbour, `split`, written as a `heading`, in a `table`), which is where to look when the number moves.
 A paragraph the result reads otherwise (a word divided, a letter read wrong) is left out of the share: that is what
-NID and Words are for. The references say where a paragraph ends in three ways, all of them what the writer did and
+NID and Words are for; `paras_held` and `paras_asked` of each document say how many were left, and a comparison names
+the documents that hold more or fewer than they did. The mean of a card is over its paragraphs and not its documents,
+so that a document of one paragraph does not move it by a hundredth. The mark of a list item is no part of it ('1.'
+for one converter, '-' for another). What it does not know: an item numbered '(1)' or 'a)' is a paragraph that begins
+with those letters; a title underlined with '===' and the lines of a code fence are read as text; and a paragraph of
+the reference that a converter writes as a heading counts as not written as a paragraph, so a change to the headings
+moves this number too. The references say where a paragraph ends in three ways, all of them what the writer did and
 not what a reader judged: the blocks of the benchmark's Markdown, from which the twins were made; the paragraphs of the
 HWPX of a Korean release; and the `P` and `LI` tags of a PDF in the fresh round below.
 
@@ -180,7 +186,7 @@ bold as a title is a paragraph here — so MHS on this card is low for every con
 seven) and is no measure of how well headings are found; TEDS is of plain grids. The baselines were written with
 Poppler 26.04, which accepts one document fewer than the round's own run did.
 
-On 2026-12-09 `paras` stood at 0.636 on all 320 (0.743 for kordoc and 0.677 for Docling, scored from what they wrote in
+On 2026-12-09 `paras` stood at 0.618 on all 320 (0.767 for kordoc and 0.680 for Docling, scored from what they wrote in
 the round): three paragraphs in ten came out in one block with a neighbour.
 
 ## Korean pairs: one document in two formats
