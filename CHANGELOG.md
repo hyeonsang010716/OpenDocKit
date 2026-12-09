@@ -28,17 +28,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **PDF: a paragraph ends where its last line stops short.** In a document set without space between its
   paragraphs, which is most office documents, a title, the number of a section, the text under them and each item of
   a list came out as lines of one block. A blank line is now written where a line was broken although the first word
-  of the next one, measured from its characters, would still have fit after it, and before each symbol bullet ('•', '○', '□',
-  '➢') at the start of a line; centred lines and lines set from the right are measured their own way. A sentence that goes on in a
-  small letter after a line that ends in one, a word divided at the end of its line, the lines of a linked note,
-  the indented first line of a paragraph, a row of boxes that went on to the next line and justified lines set to an
-  edge of their own (the text beside a picture) are not cut. Only blank lines are added: what is a heading or a table is
-  decided as before, and on 5,104 real PDFs no other character of the text moved. Measured by the new `paras` score
-  against the paragraphs the tags of 320 office PDFs mark: 0.62 to 0.79 of them come out as written (0.66 to 0.80 on the
-  half the rule was not written on); the benchmark 0.77 to 0.87, the Korean pairs 0.90 to 0.91. A program that cuts the
-  text of a PDF at blank lines gets more and smaller pieces than before. What the rule cannot know is in
-  [docs/limitations.md](docs/limitations.md): the longest line of a block is never a last line, and ragged lines
-  that share a block with wider ones can be cut in a sentence.
+  of the next one, measured from its characters, would still have fit after it, and before each symbol bullet ('•',
+  '○', '□') at the start of a line; centred lines and lines set from the right are measured their own way. A
+  sentence that goes on in a small letter after a line that ends in one, a word divided at the end of its line, the
+  lines of a linked note, the indented first line of a paragraph, a row of boxes that went on to the next line and
+  justified lines set to an edge of their own (the text beside a picture) are not cut. Only blank lines are added:
+  what is a heading or a table is decided as before, and on 5,104 real PDFs no other character of the text moved.
+  Measured by the new `paras` score against the paragraphs the tags of 320 office PDFs mark: 0.62 to 0.80 of them
+  come out as written (0.66 to 0.80 on the half the rule was not written on); the benchmark 0.77 to 0.87, the Korean
+  pairs 0.90 to 0.91. A program that cuts the text of a PDF at blank lines gets more and smaller pieces than before.
+  What the rule cannot know is in [docs/limitations.md](docs/limitations.md): the longest line of a block is never
+  a last line, and ragged lines that share a block with wider ones can be cut in a sentence.
 - **HWP, HWPX, PDF: the numbered title of a section of a Korean document is a heading.** A line of its own that is a
   number and a short Korean title ('1. 사업개요', '2) 신청 방법', '2.1 실험 방법') is written as a heading in all
   three formats when the numbers count up through the document: '1.' at level 2, '1)' and '2.1' at level 3. Such a
