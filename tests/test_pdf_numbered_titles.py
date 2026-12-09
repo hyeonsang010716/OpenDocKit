@@ -147,7 +147,7 @@ class TestNumberedLinesThatAreNoTitles:
                                                                                                 "그 다음 줄도 이어서 적습니다"])]
         text = _named_font_pdf([*_named_body(60), *block(130, "1. 사업개요"), *_named_body(190), *block(260, "2. 공급개요"), *_named_body(320)])
 
-        assert not _headings(text) and "1. 사업개요\n이 사업의" in text
+        assert not _headings(text) and "1. 사업개요\n\n이 사업의" in text
 
     def test_the_points_of_a_slide_set_large_are_text(self):
         points = [_title(150 + index * 80, entry, 18) for index, entry in enumerate(["1. 추진 배경", "추진 전략 요약", "2. 기대 효과",

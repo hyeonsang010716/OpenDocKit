@@ -223,6 +223,10 @@ class _Line:
     # ends without one, None when it draws none or was built from other lines. A generator that writes the space a line was
     # broken at leaves none where it broke the line inside a word (`_pdf_paragraphs._breaks_inside_a_word`).
     space_at_end: bool | None = None
+    # The first word of the line and how wide its characters stand on the page (`_first_word`); None where the line reads
+    # from the right, was built from other lines, or does not begin with the characters its text begins with. Says whether
+    # the word would have fit on the line above (`_pdf_paragraphs._ends_its_paragraph`).
+    first_word: tuple[str, float] | None = None
     # A line of a table of contents: an entry with its page number or a line among the entries
     # (`_pdf_row_joins._mark_the_entries`). No heading.
     among_entries: bool = False
@@ -247,6 +251,74 @@ def _is_marked_line(chars: list[dict]) -> bool:
     """`_Line.marked` of a line drawn with the characters `chars`: all that can be seen of it is marked an artifact."""
     seen = [char for char in chars if char.get("text", "").strip()]
     return bool(seen) and all(char.get("tag") == _ARTIFACT for char in seen)
+
+
+# Blanks no line is broken at: the words on either side of one were fitted into their line together
+_NO_BREAK_BLANKS = frozenset("\u00a0\u202f\u2007")
+
+
+def _first_word(chars: list[dict], text: str) -> tuple[str, float] | None:
+    """`_Line.first_word` of a line of `text` drawn with the characters `chars`: the characters farthest left that spell
+    its first word, with the words a blank of `_NO_BREAK_BLANKS` ties to it ('10 000 euros', 'v Praze': the line above
+    was broken before all of them). They are the first of `chars` where the line was drawn from left to right, which is
+    asked first: a search through every character of every line is time a page of text does not have."""
+    words = text.split()
+    if not words:
+        return None
+    run = _spelling(chars, words)
+    if run is None:
+        run = _spelling(sorted((char for char in chars if char.get("text")), key=lambda char: char["x0"]), words)
+    if run is None:
+        return None
+    return words[0], max(char["x1"] for char in run) - min(char["x0"] for char in run)
+
+
+# Marks French sets a blank before, which no line begins with
+_TIED_MARKS = frozenset(":;!?%\u00bb")
+# How many words after the first may be tied to it
+_TIED_WORDS_MAX = 3
+
+
+def _tied_by_habit(words: list[str], word: int) -> bool:
+    """Whether a writer keeps `words[word]` on one line with the word after it, where the blank between them arrives
+    as a plain space and cannot say so: a word of one small letter ('v Praze', 'a pak': the prepositions and
+    conjunctions Czech, Slovak and Polish never leave at the end of a line), a number before a group of three digits
+    ('10 000'), and any word before a mark French sets a blank before ('trop ?').
+
+    Deliberate, narrow: every word of two letters or fewer, every number and every abbreviation tied as well took the
+    cuts out of built French and English text and lost true ends on real documents, where a line begins with the
+    number of its clause (docs/decisions/pdf-flow.md). Pinned by:
+    test_pdf_paragraph_ends.py::TestALineThatStopsShort::test_words_a_writer_keeps_together_are_measured_together."""
+    if word >= _TIED_WORDS_MAX:
+        return False
+    first, after = words[word], words[word + 1]
+    return (len(first) == 1 and first.islower()) or (
+        first.isdigit() and len(after.rstrip(".,;:)")) == 3 and after[:3].isdigit()) or after in _TIED_MARKS
+
+
+def _spelling(chars: list[dict], words: list[str]) -> list[dict] | None:
+    """The first characters of `chars` when they stand from left to right and spell the first of `words`, and the words
+    after it for as long as a blank no line is broken at ties each to the one before (`_first_word`); None otherwise."""
+    taken: list[dict] = []
+    spelled, reached, word = "", -math.inf, 0
+    for char in chars:
+        drawn = char.get("text", "")
+        if not drawn:
+            continue
+        if char["x0"] < reached:
+            return None  # not drawn in order
+        reached = char["x0"]
+        if len(spelled) >= len(words[word]):  # a word is spelled: is the next one tied to it?
+            if spelled != words[word] or word + 1 == len(words) or not (
+                    drawn in _NO_BREAK_BLANKS or _tied_by_habit(words, word)):
+                break
+            word, spelled = word + 1, ""
+        if not drawn.isspace():  # a page may draw no blank at all between its words
+            taken.append(char)
+            spelled += drawn
+        elif spelled:
+            return None  # a blank inside the word
+    return taken if spelled == words[word] else None
 
 
 def _space_at_end(chars: list[dict]) -> bool | None:

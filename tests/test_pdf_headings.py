@@ -627,7 +627,7 @@ class TestBoldSentenceEnds:
         text = _text([(80, _BODY[0], 10, "Times-Roman"), (92.5, "of time, simply because there are so many more of that kind.", 10,
                        "Times-Roman"), (105, "Do not discard this notice!", 10, "Times-Bold"), *_body(130)])
 
-        assert "many more of that kind.\nDo not discard this notice!\n\nThe next step" in text
+        assert "#" not in text and "many more of that kind.\n\nDo not discard this notice!\n\nThe next step" in text
 
 
 class TestBoldValues:

@@ -1,6 +1,7 @@
 """PDF conversion: reading order, tables, paragraphs, headings, removal of repeated header lines."""
 
 from collections import Counter
+import re
 
 import pytest
 
@@ -2491,7 +2492,7 @@ class TestFlowJoins:
 
         result = convert(_korean_pdf(draw), "a.pdf")
 
-        assert "\n".join(f"{label} {value}" for label, value in pairs) in result.text
+        assert "\n".join(f"{label} {value}" for label, value in pairs) in re.sub(r"\n+", "\n", result.text)  # a row that stops short ends its paragraph
         assert "|" not in result.text
 
     @pytest.mark.parametrize("pairs", [
@@ -2515,7 +2516,7 @@ class TestFlowJoins:
 
         result = convert(_korean_pdf(draw), "a.pdf")
 
-        assert "\n".join(f"{label} {value}".strip() for label, value in pairs) in result.text
+        assert "\n".join(f"{label} {value}".strip() for label, value in pairs) in re.sub(r"\n+", "\n", result.text)  # a row that stops short ends its paragraph
 
     @pytest.mark.parametrize("long_row", [0, 2, 4])
     def test_label_value_rows_with_one_value_longer_than_half_the_page_keep_the_pairs(self, long_row):
@@ -2538,7 +2539,7 @@ class TestFlowJoins:
 
         result = convert(_korean_pdf(draw), "a.pdf")
 
-        assert "\n".join(f"{label} {value}" for label, value in zip(labels, values, strict=True)) in result.text
+        assert "\n".join(f"{label} {value}" for label, value in zip(labels, values, strict=True)) in re.sub(r"\n+", "\n", result.text)  # a row that stops short ends its paragraph
         assert result.text.index(values[-1]) < result.text.index("2. 추진 배경")
 
     @pytest.mark.parametrize("value_x", [150, 311])
@@ -3374,7 +3375,7 @@ class TestLinesDrawnInPieces:
     piece became a line and the paragraph was shuffled piece by piece."""
 
     _LINES = [("본 보고서는 2026년 3분기 사업 운영 실적과 ", "4분기 계획을 정리한 것이다. 3분기"),
-              ("매출은 전년 동기 대비 12.4% 증가한 ", "482억 원이며, 영업이익은 37억"),
+              ("매출은 전년 동기 대비 12.4% 증가한 ", "482억 원이며, 누적 영업이익은 모두 37억"),
               ("원으로 영업이익률 7.7%를 ", "기록하였다.")]
 
     def _draw_pieces(self, pdf, x, top, gap=0.0):
@@ -3504,7 +3505,7 @@ class TestLinesDrawnInPieces:
         characters differ in size and baseline, and the paragraph was shuffled piece by piece ('102,110¹' followed on the next line by
         '백만원으로 …'). The measurement uses the ordinary character before the footnote number."""
         lines = [("2025년 상반기 연결 매출액은 102,110", "1", "백만원으로 전년 동기 대비 증가하였으며,"),
-                 ("영업이익은 8,870", "2", "백만원을 기록하였다. 부채비율은 135"),
+                 ("영업이익은 8,870", "2", "백만원을 기록하였다. 연결 재무제표 기준 부채비율은 135"),
                  ("%로 전년 말 대비 소폭 상승하였다. 해외 매출 비중은 42.5", "3", "%로 확대되었다.")]
 
         def draw(pdf, index):
@@ -3568,7 +3569,7 @@ class TestLinesDrawnInPieces:
         space width (3pt) between the pieces before and after. A piece holding only a space could not be a piece to join and the gap
         exceeded the touching tolerance, so the line split in two and the line order of the paragraph became 'line 1 left → line 2 →
         line 1 right'."""
-        lines = [("본 사업의 감축 효과는 산식 기여도", "반영 결과를 기준으로 산정하며"), ("재생용기 투입량과 회수율", "80%를 곱해 구한다."),
+        lines = [("본 사업의 감축 효과는 산식 기여도", "반영 결과를 기준으로 산정하며"), ("재생용기 투입량과 회수율", "80%를 곱해 구한 값에 보정 계수를 더한다."),
                  ("나머지 값은 시장평균", "자료를 쓴다.")]
 
         def draw(pdf, index):
