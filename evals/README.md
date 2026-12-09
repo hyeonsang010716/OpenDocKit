@@ -51,6 +51,18 @@ PyMuPDF4LLM, scored from the Markdown that benchmark publishes for each. Convers
 options without page markers and picture placeholders (`evals/run.py::OPTIONS`), which are OpenDocKit's own marks and
 not text of the document.
 
+A fifth, **Paragraphs** (`paras`), is OpenDocKit's own too and stays out of `overall`: of the paragraphs and list items
+of the reference that the result holds (40 letters or more, letter for letter), the share written as one block of their
+own — beginning where a block begins, ending where one ends, with no boundary inside. A block is what a blank line, a
+heading, a table or a list item sets apart. None of the other numbers sees where a paragraph ends: NID compares
+characters, so a title, a number and the text under them written as one paragraph cost it three line breaks, and MHS
+reads the text under a heading as one string. `evals.metrics.paragraph_fates` names what became of each paragraph
+(`joined` with a neighbour, `split`, written as a `heading`, in a `table`), which is where to look when the number moves.
+A paragraph the result reads otherwise (a word divided, a letter read wrong) is left out of the share: that is what
+NID and Words are for. The references say where a paragraph ends in three ways, all of them what the writer did and
+not what a reader judged: the blocks of the benchmark's Markdown, from which the twins were made; the paragraphs of the
+HWPX of a Korean release; and the `P` and `LI` tags of a PDF in the fresh round below.
+
 ## Reading a comparison
 
 A run against a baseline prints the mean of each metric before and now, the documents one of whose scores moved by more
@@ -139,6 +151,37 @@ alone has learned its documents and is dropped. The whole 200 stay the gate they
 all 200 had been looked at (ours and five other converters'), the changed text of one holdout document
 (`01030000000030`) had been read when a rule moved it, and notes on the source of another converter name some forty
 benchmark documents by number with a line on each. None of it was used to pick the halves.
+
+## The fresh round: office PDFs with their tags as the answer
+
+```bash
+uv run python benchmarks/fresh_draw.py ../corpus/fresh-round-1 --seed drand:6698100     # fetches from Digital Corpora; needs Poppler and pikepdf
+F=../corpus/fresh-round-1/structure
+uv run python -m evals.run --documents $F/pdf --gold $F/reference --without evals/fresh_round_1_holdout.txt --baseline evals/baselines/fresh-round-1-dev.json
+uv run python -m evals.run --documents $F/pdf --gold $F/reference --only evals/fresh_round_1_holdout.txt --baseline evals/baselines/fresh-round-1-holdout.json
+```
+
+The 321 PDFs of the first fresh round of the public comparison (`benchmarks/ROUNDS.md`): exported with tags by Word,
+Excel, PowerPoint, Publisher, Acrobat and LibreOffice, drawn from 8.4 million PDFs of the web by a number nobody chose,
+and read here with the tags taken out. The reference of each is what its tags say (`benchmarks/fresh_truth.py`):
+headings, tables, and one block for every paragraph and list item. They are what the benchmark is not — letters, minutes,
+regulations, forms, slides, in many languages — and the only card whose paragraphs are those of real documents set by
+their writers: a writer who does not put space between paragraphs shows where one ends only by the line that stops
+short, and the tags say where that was.
+
+It is cut in two like the benchmark: the holdout is the 160 names whose SHA-256 sorts first
+(`evals/fresh_round_1_holdout.txt`, `test_evals_metrics.py::TestRun::test_the_holdout_of_the_fresh_round_is_the_half_a_hash_of_the_names_picks`),
+run and not read; the other half may be opened. Two documents had been read before the cut (5622025 and 0010026) and
+were put in the development half first. What was known of the holdout half before the cut: the scores of every
+document, ours and six other converters', and how many paragraphs of each were joined.
+
+What the tags cannot say is in `benchmarks/ROUNDS.md`: they are the writer's styles, not the page — a line typed in
+bold as a title is a paragraph here — so MHS on this card is low for every converter (0.44 here, 0.46 for the best of
+seven) and is no measure of how well headings are found; TEDS is of plain grids. The baselines were written with
+Poppler 26.04, which accepts one document fewer than the round's own run did.
+
+On 2026-12-09 `paras` stood at 0.636 on all 320 (0.743 for kordoc and 0.677 for Docling, scored from what they wrote in
+the round): three paragraphs in ten came out in one block with a neighbour.
 
 ## Korean pairs: one document in two formats
 

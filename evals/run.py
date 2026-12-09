@@ -26,7 +26,7 @@ from opendockit import ConversionError, ConvertOptions, convert
 from opendockit.cli import _write_output_as_utf8_lines
 
 
-METRICS = ("overall", "nid", "nid_s", "teds", "teds_s", "mhs", "mhs_s", "words")
+METRICS = ("overall", "nid", "nid_s", "teds", "teds_s", "mhs", "mhs_s", "words", "paras")
 # Page markers and picture placeholders are OpenDocKit's own marks, not text of the document, so they are left out of
 # what is scored; everything else is the default conversion.
 OPTIONS = ConvertOptions(page_markers=False, extract_images=False)
@@ -144,7 +144,7 @@ def compare(card: dict, baseline: dict, tolerance: float, gate: tuple[str, ...] 
         old = baseline["documents"].get(name)
         if old is None:
             continue
-        changes = [(scores[metric] - old[metric], metric) for metric in ("nid", "teds", "mhs", "words")
+        changes = [(scores[metric] - old[metric], metric) for metric in ("nid", "teds", "mhs", "words", "paras")
                    if scores[metric] is not None and old.get(metric) is not None and abs(scores[metric] - old[metric]) > MOVED]
         if changes:
             moved.append((min(change for change, _ in changes), name, changes))

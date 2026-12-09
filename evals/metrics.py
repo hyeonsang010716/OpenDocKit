@@ -19,8 +19,14 @@ One more is OpenDocKit's own and stays out of `overall`, which is the benchmark'
   hardly sees a space: a word a line break cut in two ('산림 청과' for '산림청과') costs it one character in thousands,
   and costs this metric two wrong words and a missing one.
 
-A metric is `None` when the reference has nothing to measure it by (no text, no table, no heading), and TEDS also when
-the tables are too large to compare (`MAX_TABLE_ELEMENTS`).
+- Paragraphs (`paras`): of the paragraphs of the reference whose text the result holds, the share that begin where a
+  block of the result begins and end where one ends, with no boundary in between. A block is what a blank line, a
+  heading, a table or a list item sets apart. None of the three above sees a paragraph end: NID compares characters, and
+  two paragraphs written as one cost it a line break.
+
+A metric is `None` when the reference has nothing to measure it by (no text, no table, no heading, no paragraph of
+`PARAGRAPH_LETTERS_MIN` letters that the result holds), and TEDS also when the tables are too large to compare
+(`MAX_TABLE_ELEMENTS`).
 """
 
 from collections import Counter
@@ -28,6 +34,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from html import escape, unescape
 import re
+import unicodedata
 
 from bs4 import BeautifulSoup
 from lxml import html as lxml_html
@@ -60,6 +67,7 @@ class Scores:
     mhs: float | None
     mhs_s: float | None
     words: float | None = None
+    paras: float | None = None
 
     @property
     def overall(self) -> float | None:
@@ -68,14 +76,14 @@ class Scores:
 
     def as_dict(self) -> dict[str, float | None]:
         return {"overall": self.overall, "nid": self.nid, "nid_s": self.nid_s, "teds": self.teds, "teds_s": self.teds_s,
-                "mhs": self.mhs, "mhs_s": self.mhs_s, "words": self.words}
+                "mhs": self.mhs, "mhs_s": self.mhs_s, "words": self.words, "paras": self.paras}
 
 
 def score(reference: str, result: str) -> Scores:
     """Score a converted `result` against the `reference` Markdown of the same document."""
     reference, result = tables_as_html(reference), tables_as_html(result)
     return Scores(*reading_order(reference, result), *tables(reference, result), *headings(reference, result),
-                  words(reference, result))
+                  words(reference, result), paragraphs(reference, result))
 
 
 # Sequences ----------------------------------------------------------------------------------------------------------
@@ -386,6 +394,100 @@ def words(reference: str, result: str) -> float | None:
         return None
     found = _words_of(result)
     return 2 * sum((wanted & found).values()) / (sum(wanted.values()) + sum(found.values()))
+
+
+# Paragraphs ---------------------------------------------------------------------------------------------------------
+
+# A paragraph of fewer letters is not asked about: a label, a page number or a date stands in a text more than once, and
+# where it was found would be chance.
+PARAGRAPH_LETTERS_MIN = 40
+_BLANK_LINES = re.compile(r"\n[ \t]*\n")
+# What opens a list item: the marks of Markdown, a number with '.' or ')', or a bullet of the document's own ('•', '□')
+_LIST_ITEM = re.compile(r"^\s*(?:[-*+]\s|\d{1,3}[.)]\s|[^\w\s(\[\"'#<|!\\]\s)")
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_PICTURE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+
+
+def _letters(text: str) -> str:
+    """The letters and digits of `text`, in the form two readers of one document agree on (NFKC, lower case)."""
+    return "".join(character for character in unicodedata.normalize("NFKC", text).lower() if character.isalnum())
+
+
+def blocks(markdown: str) -> list[tuple[str, str]]:
+    """The blocks of `markdown` (its tables already written as HTML) in order, each with its kind (`paragraph`, `item`,
+    `heading`, `table`) and its letters. A blank line ends a block, a heading is a block of its own, and inside a block a
+    line that opens a list item starts a new one, which holds the lines after it. Pictures and comments are no text, and
+    a link is its text."""
+    markdown = _LINK.sub(r"\1", _PICTURE.sub("", _COMMENT.sub("", markdown)))
+    found: list[list[str]] = []
+    position = 0
+    for table in [*_HTML_TABLE.finditer(markdown), None]:
+        text = markdown[position:table.start() if table else len(markdown)]
+        for block in _BLANK_LINES.split(text):
+            current: list[str] | None = None
+            for line in block.splitlines():
+                if not line.strip():
+                    continue
+                heading = _HEADING.match(line)
+                if heading:
+                    found.append(["heading", heading.group(2)])
+                    current = None
+                elif _LIST_ITEM.match(line):
+                    current = ["item", line]
+                    found.append(current)
+                elif current is None:
+                    current = ["paragraph", line]
+                    found.append(current)
+                else:
+                    current[1] += " " + line
+        if table:
+            found.append(["table", unescape(_TAG.sub(" ", table.group(0)))])
+            position = table.end()
+    return [(kind, letters) for kind, letters in ((kind, _letters(_INLINE_MARKS.sub("", text))) for kind, text in found) if letters]
+
+
+def paragraph_fates(reference: str, result: str) -> list[tuple[str, str]]:
+    """Each paragraph and list item of `reference` of `PARAGRAPH_LETTERS_MIN` letters or more with what became of it in
+    `result`: `exact` (it begins and ends with a block of text and holds no boundary), `joined` (a neighbour is in its
+    block), `split` (a boundary falls inside it), `split and joined`, `heading` or `table` (it lies in one), `absent`
+    (the result does not hold its letters in a row). A paragraph is looked for after the one before it first, so a
+    sentence a document repeats is found where it stands."""
+    text, starts, ends, kinds = "", set(), set(), []
+    for kind, letters in blocks(result):
+        starts.add(len(text))
+        text += letters
+        ends.add(len(text))
+        kinds.append((len(text), kind))
+    fates, after = [], 0
+    for kind, letters in blocks(reference):
+        if kind not in ("paragraph", "item") or len(letters) < PARAGRAPH_LETTERS_MIN:
+            continue
+        start = text.find(letters, after)
+        if start < 0:
+            start = text.find(letters)
+        if start < 0:
+            fates.append((letters, "absent"))
+            continue
+        end = after = start + len(letters)
+        holder = next(kind for limit, kind in kinds if start < limit)
+        cut = any(start < boundary < end for boundary in starts)
+        whole = start in starts and end in ends
+        if holder in ("heading", "table"):
+            fate = holder
+        elif cut:
+            fate = "split" if whole else "split and joined"
+        else:
+            fate = "exact" if whole else "joined"
+        fates.append((letters, fate))
+    return fates
+
+
+def paragraphs(reference: str, result: str) -> float | None:
+    """Of the paragraphs of the reference that the result holds, the share written as one block of their own (both texts
+    with their pipe tables already written as HTML)."""
+    fates = [fate for _, fate in paragraph_fates(reference, result) if fate != "absent"]
+    return fates.count("exact") / len(fates) if fates else None
 
 
 # Headings -----------------------------------------------------------------------------------------------------------
