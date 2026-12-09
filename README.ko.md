@@ -65,7 +65,7 @@ result.warnings    # 건너뛰었거나 근사 처리한 내용을 평이한 문
   하나를 연결하면 문서에서 그림이 있던 바로 그 자리에 설명을 넣거나, 글자만 옮겨 적습니다.
 - **엄격한 글자 수 예산.** `max_chars`는 변환을 끝낸 뒤 잘라 내는 것이 아니라 그 지점에서 작업을 *멈춥니다*.
   어차피 거절될 파일에 파싱 시간도 비전 모델 호출 비용도 쓰지 않습니다.
-- **Python 생태계에 바로 맞습니다.** `pip install` 한 번, 함수 하나면 됩니다. LangChain, LlamaIndex, LightRAG용 로더와
+- **Python 생태계에 바로 맞습니다.** `pip install` 한 번, 함수 하나면 됩니다. LangChain, LlamaIndex, LightRAG, Haystack용 로더와
   에이전트용 MCP 서버, Open WebUI용 문서 로더, 그리고 Dify, Hermes Agent, Claude Code 플러그인이 있습니다.
 - **기본 설치는 허용적 라이선스만.** MIT 라이선스이며, `pip install opendockit`으로 설치되는 것은 모두
   MIT / BSD / Apache 계열입니다(PyMuPDF, pyhwp 없음). ML 모델도 GPU도 필요 없습니다. 카피레프트 코드는 선택
@@ -84,6 +84,7 @@ pip install "opendockit[heic]"        # + HEIC/HEIF 이미지 (GPL/LGPL 라이�
 pip install "opendockit[langchain]"   # + LangChain 로더
 pip install "opendockit[llamaindex]"  # + LlamaIndex 리더
 pip install "opendockit[lightrag]"    # + LightRAG 파서 엔진
+pip install "opendockit[haystack]"    # + Haystack 변환 컴포넌트
 pip install "opendockit[mcp]"         # + 에이전트용 MCP 서버
 pip install "opendockit[open-webui]"  # + Open WebUI용 문서 로더
 ```

@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Haystack**: `opendockit.integrations.haystack.OpenDocKitConverter` (`pip install "opendockit[haystack]"`), a
+  converter component for Haystack pipelines. It takes paths and `ByteStream`s, gives one Document per file or one per
+  page, slide or sheet (`mode="sections"`, the same pieces and metadata as the LangChain and LlamaIndex loaders), leaves
+  out a source it cannot convert with a logged warning as Haystack's own converters do, and is saved and loaded with
+  its pipeline.
 - **A code for each warning.** `ConversionResult.warning_codes` gives, for each of `warnings` in the same order, one
   of 23 stable codes or `other` (`needs_ocr`, `text_limit`, `pages_simplified`, `damaged_part`,
   `attachments_not_read`, ...), so that a program can act on a warning without matching its English sentence: send the

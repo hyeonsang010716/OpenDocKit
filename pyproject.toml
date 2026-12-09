@@ -71,6 +71,11 @@ llamaindex = [
 lightrag = [
     "lightrag-hku>=1.5.8",
 ]
+# The `OpenDocKitConverter` component of Haystack pipelines (`opendockit.integrations.haystack`). 3.5 is the release its
+# conventions were read from and it is tested against (loading a saved pipeline names the modules it trusts from there).
+haystack = [
+    "haystack-ai>=3.5",
+]
 # The `opendockit-mcp` server. 2.0 renamed the server class the module is written against.
 mcp = [
     "mcp>=2.0",
@@ -105,7 +110,7 @@ Changelog = "https://github.com/hyeonsang010716/OpenDocKit/blob/main/CHANGELOG.m
 
 [dependency-groups]
 dev = [
-    "opendockit[heic,openai,anthropic,gemini,langchain,llamaindex,lightrag,mcp,open-webui]",
+    "opendockit[heic,openai,anthropic,gemini,langchain,llamaindex,lightrag,haystack,mcp,open-webui]",
     "cryptography>=46.0.3",  # tests/pdf_encryption.py writes AES; the newest release Windows on Arm has a wheel of, so the minimum-dependencies job reads PDFs with it
     "gevent>=26.9",  # the Dify plugin's runtime serves requests with it (tests/test_dify_plugin.py)
     "pytest>=8.3",

@@ -1,17 +1,18 @@
 # Integrations
 
-OpenDocKit's result can be handed straight to LangChain, to LlamaIndex, to LightRAG, to Dify, to Open WebUI, or to an agent through the Model Context Protocol.
+OpenDocKit's result can be handed straight to LangChain, to LlamaIndex, to LightRAG, to Haystack, to Dify, to Open WebUI, or to an agent through the Model Context Protocol.
 Each integration is an optional extra: none of them is installed, or imported, unless you ask for it.
 
 ```bash
 pip install "opendockit[langchain]"     # OpenDocKitLoader, OpenDocKitParser
 pip install "opendockit[llamaindex]"    # OpenDocKitReader
 pip install "opendockit[lightrag]"      # the `opendockit` parser engine of LightRAG
+pip install "opendockit[haystack]"      # OpenDocKitConverter
 pip install "opendockit[mcp]"           # the opendockit-mcp server
 pip install "opendockit[open-webui]"    # the opendockit-open-webui document loader
 ```
 
-The loaders of LangChain and LlamaIndex, the Dify plugin and the Open WebUI loader cut a document the same way and use
+The loaders of LangChain and LlamaIndex, the Haystack converter, the Dify plugin and the Open WebUI loader cut a document the same way and use
 the same metadata, so an index built with one cites the same pages as an index built with another. LightRAG is given
 the whole document and cuts it itself.
 
@@ -72,6 +73,33 @@ docs = reader.load_data("report.hwp")
 extensions = [".hwp", ".hwpx", ".pdf", ".docx", ".pptx", ".xlsx"]
 docs = SimpleDirectoryReader("inbox", file_extractor=dict.fromkeys(extensions, reader)).load_data()
 ```
+
+## Haystack
+
+```python
+from haystack import Pipeline
+from opendockit.integrations.haystack import OpenDocKitConverter
+
+converter = OpenDocKitConverter(mode="sections")
+documents = converter.run(sources=["report.hwp", "book.xlsx"])["documents"]
+
+pipeline = Pipeline()
+pipeline.add_component("converter", OpenDocKitConverter())
+```
+
+`sources` are paths or `ByteStream`s. A stream is named by the `file_path` in its `meta`; without one it is read by its
+content, with its `mime_type` as the hint a name would give (`text/csv`, `text/html`). The path is in
+`meta["file_path"]`, the name of the file only unless `store_full_path=True`; the `meta` of a `ByteStream` is laid over
+what the conversion found, and the `meta` given to `run` over both. A source that cannot be read or converted is left
+out with a logged warning, so that one damaged file does not stop a pipeline that indexes a folder; a file that gives
+no text (a scan that was not described) is left out and named in the log too.
+
+A pipeline holding the component is saved and loaded as any other (`to_dict`, `from_dict`; the options that were
+changed are written as their fields). Haystack loads only components of modules it trusts:
+`Pipeline.loads(text, allowed_modules=["opendockit.integrations.haystack"])`, and the same for `Pipeline.from_dict`.
+
+OpenDocKit itself sends nothing anywhere. Haystack collects anonymous usage statistics of its pipelines unless
+`HAYSTACK_TELEMETRY_ENABLED=False` is set in the environment.
 
 ## LightRAG
 

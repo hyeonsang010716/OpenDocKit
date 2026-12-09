@@ -64,7 +64,7 @@ result.warnings    # 被跳过或近似处理的内容，用平实的句子说�
   每张图都会在它原来的位置得到描述，或者只转写其中的文字。
 - **严格的字符预算。** `max_chars` 是让转换*停下来*，而不是转换完再截断，
   所以一个注定会被拒绝的文件既不会耗费解析时间，也不会产生视觉模型调用费用。
-- **融入 Python 生态。** 一次 `pip install`，一个函数。提供 LangChain、LlamaIndex 和 LightRAG 的加载器、
+- **融入 Python 生态。** 一次 `pip install`，一个函数。提供 LangChain、LlamaIndex、LightRAG 和 Haystack 的加载器、
   面向智能体的 MCP 服务器、Open WebUI 的文档加载器，以及 Dify、Hermes Agent 和 Claude Code 的插件。
 - **默认只依赖宽松许可证。** 采用 MIT 许可证；`pip install opendockit` 带来的所有依赖都是 MIT / BSD / Apache
   一类的许可证（没有 PyMuPDF，没有 pyhwp），不含机器学习模型，也不需要 GPU。唯一的 copyleft 代码在可选的
@@ -83,6 +83,7 @@ pip install "opendockit[heic]"        # + HEIC/HEIF 图片（会安装 GPL/LGPL 
 pip install "opendockit[langchain]"   # + LangChain 加载器
 pip install "opendockit[llamaindex]"  # + LlamaIndex 读取器
 pip install "opendockit[lightrag]"    # + LightRAG 解析引擎
+pip install "opendockit[haystack]"    # + Haystack 转换组件
 pip install "opendockit[mcp]"         # + 供智能体使用的 MCP 服务器
 pip install "opendockit[open-webui]"  # + Open WebUI 文档加载器
 ```

@@ -2,9 +2,12 @@ version = 1
 revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
-    "python_full_version >= '3.14' and sys_platform == 'win32'",
-    "python_full_version >= '3.14' and sys_platform == 'emscripten'",
-    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version >= '3.15' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version >= '3.15' and sys_platform == 'emscripten'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.15' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version < '3.14' and sys_platform == 'win32'",
     "python_full_version < '3.14' and sys_platform == 'emscripten'",
     "python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
@@ -1015,6 +1018,36 @@ wheels = [
 ]
 
 [[package]]
+name = "haystack-ai"
+version = "3.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "certifi" },
+    { name = "docstring-parser" },
+    { name = "filetype" },
+    { name = "httpx" },
+    { name = "jinja2" },
+    { name = "jsonschema" },
+    { name = "lazy-imports" },
+    { name = "markupsafe" },
+    { name = "more-itertools" },
+    { name = "networkx" },
+    { name = "numpy" },
+    { name = "openai" },
+    { name = "posthog" },
+    { name = "pydantic" },
+    { name = "python-dateutil" },
+    { name = "pyyaml" },
+    { name = "tenacity" },
+    { name = "tqdm" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/65/8d/84d94814e67679323a09a148a599d08fd92f10a436a10ecd0ec9b4f5c6a5/haystack_ai-3.5.0.tar.gz", hash = "sha256:afa27213cfa06ddf2283d06cf98e0c66c1f9500ba30196cf67c5b37612d22df5", size = 570805, upload-time = "2026-11-10T12:34:33.741Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ac/5f/96d140d9748fe6a85321f49b02b68f7791834e8a033babb369f748a77d54/haystack_ai-3.5.0-py3-none-any.whl", hash = "sha256:b0328db32cc7e33867296127afa501b47d20a88b22713c6b33338004f3eeb06c", size = 785673, upload-time = "2026-11-10T12:34:32.015Z" },
+]
+
+[[package]]
 name = "html5lib"
 version = "1.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1363,6 +1396,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/12/4b/c91526e3038d5d5869fa5dba647215826fb8b2b8a3c042d20581a3e5d735/langsmith-0.14.17.tar.gz", hash = "sha256:53efa2db8293d0a8d60efebe0945c595b635873774b302066ed0a746ddf87562", size = 5106102, upload-time = "2026-11-02T00:58:45.943Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a8/11/4da3faa7fd20c487c4770f14aa2b4247871e787ad305c2ba528fcf0f2bcc/langsmith-0.14.17-py3-none-any.whl", hash = "sha256:0aa2c79936c93c7cea9c55656f05e21cc5da715fecbdbda439d084adc08429be", size = 940828, upload-time = "2026-11-02T00:58:43.727Z" },
+]
+
+[[package]]
+name = "lazy-imports"
+version = "1.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/25/67/04432aae0c1e2729bff14e1841f4a3fb63a9e354318e66622251487760c3/lazy_imports-1.2.0.tar.gz", hash = "sha256:3c546b3c1e7c4bf62a07f897f6179d9feda6118e71ef6ecc47a339cab3d2e2d9", size = 24470, upload-time = "2025-12-28T13:51:51.218Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cd/62/60ed24fa8707f10c1c5aef94791252b820be3dd6bdfc6e2fcdb08bc8912f/lazy_imports-1.2.0-py3-none-any.whl", hash = "sha256:97134d6552e2ba16f1a278e316f05313ab73b360e848e40d593d08a5c2406fdf", size = 18681, upload-time = "2025-12-28T13:51:49.802Z" },
 ]
 
 [[package]]
@@ -1735,6 +1777,15 @@ wheels = [
 ]
 
 [[package]]
+name = "more-itertools"
+version = "11.2.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/52/b8/c63995bebbb9ac9c059350e0fb8c82c2420c85aeca7d34e40aecf3df9281/more_itertools-11.2.1.tar.gz", hash = "sha256:cbf08fd0af284dc69718b9b76a8e6203df624d70209ea511e4219d350c856f63", size = 154133, upload-time = "2026-10-14T18:50:30.407Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5d/57/3c4b1c6f2e0cc29ba023802458ea3d2a996f87085559e4a5f2192d549532/more_itertools-11.2.1-py3-none-any.whl", hash = "sha256:35a7377edd1dd6608dcb2cdf534ded55ea32d49448875ad042cd3f879fb1ded0", size = 74405, upload-time = "2026-10-14T18:50:29.116Z" },
+]
+
+[[package]]
 name = "multidict"
 version = "7.2.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2053,6 +2104,9 @@ anthropic = [
 gemini = [
     { name = "google-genai" },
 ]
+haystack = [
+    { name = "haystack-ai" },
+]
 heic = [
     { name = "pillow-heif" },
 ]
@@ -2082,7 +2136,7 @@ openai = [
 dev = [
     { name = "cryptography" },
     { name = "gevent" },
-    { name = "opendockit", extra = ["anthropic", "gemini", "heic", "langchain", "lightrag", "llamaindex", "mcp", "open-webui", "openai"] },
+    { name = "opendockit", extra = ["anthropic", "gemini", "haystack", "heic", "langchain", "lightrag", "llamaindex", "mcp", "open-webui", "openai"] },
     { name = "pytest" },
     { name = "pytest-rerunfailures" },
     { name = "pytest-xdist" },
@@ -2097,6 +2151,7 @@ requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.13,!=4.14.0" },
     { name = "charset-normalizer", specifier = ">=3.5" },
     { name = "google-genai", marker = "extra == 'gemini'", specifier = ">=1.30" },
+    { name = "haystack-ai", marker = "extra == 'haystack'", specifier = ">=3.5" },
     { name = "html5lib", marker = "sys_platform == 'win32'", specifier = ">=1.1" },
     { name = "httpx", marker = "extra == 'openai'", specifier = ">=0.27" },
     { name = "langchain-core", marker = "extra == 'langchain'", specifier = ">=1.0" },
@@ -2119,13 +2174,13 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'open-webui'", specifier = ">=0.31.1" },
     { name = "xlrd", specifier = ">=2.0.1" },
 ]
-provides-extras = ["heic", "openai", "langchain", "llamaindex", "lightrag", "mcp", "open-webui", "anthropic", "gemini"]
+provides-extras = ["heic", "openai", "langchain", "llamaindex", "lightrag", "haystack", "mcp", "open-webui", "anthropic", "gemini"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "cryptography", specifier = ">=46.0.3" },
     { name = "gevent", specifier = ">=26.9" },
-    { name = "opendockit", extras = ["heic", "openai", "anthropic", "gemini", "langchain", "llamaindex", "lightrag", "mcp", "open-webui"] },
+    { name = "opendockit", extras = ["heic", "openai", "anthropic", "gemini", "langchain", "llamaindex", "lightrag", "haystack", "mcp", "open-webui"] },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-rerunfailures", specifier = ">=16.6" },
     { name = "pytest-xdist", specifier = ">=3.6" },
@@ -2473,6 +2528,20 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/bf/db/7fc19e6f2dc92a966727031389fc2e08b558f0f25eb7403c1119ad4713cd/pluggy-1.7.0.tar.gz", hash = "sha256:d1eaa46ebb595891b860ab086b4d09c8588af65ebd4361b8e8f4bb8920b90ba8", size = 123304, upload-time = "2026-10-15T09:50:58.343Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl", hash = "sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec", size = 27082, upload-time = "2026-10-15T09:50:56.808Z" },
+]
+
+[[package]]
+name = "posthog"
+version = "8.15.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "distro" },
+    { name = "requests" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f1/39/fd1eeb6b80e8f436b7f0179e117d4478f12ab892f8a5bb55dbaf0375e963/posthog-8.15.2.tar.gz", hash = "sha256:2aa435ee73065eac621c9a3cd2b1afe2e6588d4955667665370c3871cc1cc8e1", size = 592169, upload-time = "2026-12-08T20:14:55.428Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c2/05/2e73fee40b1ef448a4855c1757d0b4989e149ecb88cf77b04b4844cc15ef/posthog-8.15.2-py3-none-any.whl", hash = "sha256:1fac77761af6899b3c0e5e86d5d4f98a0c94e3a8825374881ae53eb6c12c3a4d", size = 674138, upload-time = "2026-12-08T20:14:53.596Z" },
 ]
 
 [[package]]

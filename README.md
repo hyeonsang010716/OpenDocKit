@@ -63,8 +63,8 @@ Most converters handle the happy path. OpenDocKit is built for the files people 
   OpenAI, Claude or Gemini and each one is described, or only transcribed, right where it appeared in the document.
 - **A hard character budget.** `max_chars` *stops* work instead of truncating afterwards, so a file that will be
   rejected anyway costs neither parsing time nor vision-model calls.
-- **At home in Python.** One `pip install` and one function. There are loaders for LangChain, LlamaIndex and
-  LightRAG, an MCP server for agents, a document loader for Open WebUI, and plugins for Dify, Hermes Agent and Claude
+- **At home in Python.** One `pip install` and one function. There are loaders for LangChain, LlamaIndex,
+  LightRAG and Haystack, an MCP server for agents, a document loader for Open WebUI, and plugins for Dify, Hermes Agent and Claude
   Code.
 - **Permissive by default.** MIT licensed; everything a plain `pip install opendockit` brings in is MIT / BSD /
   Apache-style (no PyMuPDF, no pyhwp), with no ML models and no GPU. The only copyleft code is behind the opt-in
@@ -83,6 +83,7 @@ pip install "opendockit[heic]"        # + HEIC/HEIF images (pulls in GPL/LGPL-li
 pip install "opendockit[langchain]"   # + LangChain loader
 pip install "opendockit[llamaindex]"  # + LlamaIndex reader
 pip install "opendockit[lightrag]"    # + LightRAG parser engine
+pip install "opendockit[haystack]"    # + Haystack converter component
 pip install "opendockit[mcp]"         # + MCP server for agents
 pip install "opendockit[open-webui]"  # + document loader for Open WebUI
 ```

@@ -86,7 +86,7 @@ src/opendockit/
 ├── cli.py           the `opendockit` command (`__main__.py`: `python -m opendockit`)
 ├── mcp_server.py    the `opendockit-mcp` command: an MCP server with two tools
 ├── open_webui.py    the `opendockit-open-webui` command: Open WebUI's external content extraction engine
-├── integrations/    the LangChain loader, the LlamaIndex reader and the LightRAG parser engine
+├── integrations/    the LangChain loader, the LlamaIndex reader, the LightRAG parser engine and the Haystack converter
 └── extractors/      one module per format: (bytes, ConvertOptions) -> Extraction; `_name.py` modules are stages and shared pieces
 tests/               one or more test modules per format; builder.py creates sample documents in memory
 docs/                user documentation
