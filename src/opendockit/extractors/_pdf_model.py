@@ -256,17 +256,32 @@ def _is_marked_line(chars: list[dict]) -> bool:
 
 def _first_word(chars: list[dict], text: str) -> tuple[str, float] | None:
     """`_Line.first_word` of a line of `text` drawn with the characters `chars`: the characters farthest left that spell
-    its first word."""
-    word = text.split(maxsplit=1)[0] if text.strip() else ""
-    drawn = heapq.nsmallest(len(word), (char for char in chars if char.get("text", "").strip()), key=lambda char: char["x0"])
-    taken, spelled = [], ""
-    for char in drawn:
+    its first word. They are the first of `chars` where the line was drawn from left to right, which is asked first: a
+    search through every character of every line is time a page of text does not have."""
+    word = text.split(maxsplit=1)[0] if text and not text.isspace() else ""
+    if not word:
+        return None
+    taken, spelled, reached = [], "", -math.inf
+    for char in chars:
+        drawn = char.get("text", "")
+        if drawn.isspace() or not drawn:
+            continue
+        if char["x0"] < reached:
+            break  # not drawn in order
+        taken.append(char)
+        spelled += drawn
+        reached = char["x0"]
         if len(spelled) >= len(word):
             break
-        taken.append(char)
-        spelled += char["text"].strip()
-    if not word or spelled != word:
-        return None
+    if spelled != word:
+        taken, spelled = [], ""
+        for char in heapq.nsmallest(len(word), (char for char in chars if char.get("text", "").strip()), key=lambda char: char["x0"]):
+            if len(spelled) >= len(word):
+                break
+            taken.append(char)
+            spelled += char["text"].strip()
+        if spelled != word:
+            return None
     return word, max(char["x1"] for char in taken) - min(char["x0"] for char in taken)
 
 

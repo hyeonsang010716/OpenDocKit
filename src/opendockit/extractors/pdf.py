@@ -1557,12 +1557,13 @@ def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -
             text, top, bottom = _drop_cap(inside, text) or (text, top, bottom)
         sizes = [char["size"] for char in inside if char["text"].strip()]
         size = _small_caps_size(inside) or (statistics.median(sizes) if sizes else 0.0)
-        lines.append(_Line(top=top, bottom=bottom, x0=line["x0"], x1=line["x1"], text=_drawn_text(text),
-                           size=size, parts=_gap_parts(inside, _drawn_text(text), size),
-                           fine_parts=_gap_parts(inside, _drawn_text(text), size, _UNSPACED_GAP_RATIO),
+        text = _drawn_text(text)
+        lines.append(_Line(top=top, bottom=bottom, x0=line["x0"], x1=line["x1"], text=text,
+                           size=size, parts=_gap_parts(inside, text, size),
+                           fine_parts=_gap_parts(inside, text, size, _UNSPACED_GAP_RATIO),
                            bold=_is_bold_line(inside), italic=_is_italic_line(inside), space_at_end=_space_at_end(inside),
                            marked=_is_marked_line(inside),
-                           first_word=None if leftwards else _first_word(inside, _drawn_text(text))))
+                           first_word=None if leftwards else _first_word(inside, text)))
         line_owners.append(owner)
     lines = _place_xobject_lines(lines, line_owners)
     _mark_checkboxes(page, lines, [bbox for bbox, _, _, _ in tables])
