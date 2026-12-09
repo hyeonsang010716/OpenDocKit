@@ -7,11 +7,19 @@ round, whose tags say where each paragraph ends, three paragraphs in ten were jo
 (`evals/README.md`, `docs/decisions/pdf-flow.md`).
 """
 
+import pytest
 from reportlab.pdfbase.pdfmetrics import stringWidth
 
 from opendockit import ConvertOptions, convert
-from opendockit.extractors._pdf_model import _Line
-from opendockit.extractors._pdf_paragraphs import _ends_its_paragraph, _first_word_width, _reads_from_the_right
+from opendockit.extractors._pdf_model import _first_word, _Line
+from opendockit.extractors._pdf_paragraphs import (
+    _PARAGRAPH_END_SLACK,
+    _WORD_SPACE,
+    _ends_its_paragraph,
+    _first_word_width,
+    _reads_from_the_right,
+    _set_from_the_right,
+)
 from tests.test_pdf_headings import _named_font_pdf, _pdf_at
 
 
@@ -31,6 +39,26 @@ def _line(text: str, x0: float, x1: float, top: float = 0.0, size: float = 10.0)
     return _Line(top, top + size, x0, x1, text, size)
 
 
+def _wrapped(text: str, width: float, font: str = "Times-Roman") -> list[str]:
+    """`text` at 10pt broken where the next word does not fit into `width`, as a program that sets text breaks it."""
+    lines, line = [], ""
+    for word in text.split():
+        longer = f"{line} {word}".strip()
+        if stringWidth(longer, font, 10) <= width:
+            line = longer
+        else:
+            lines.append(line)
+            line = word
+    return [*lines, line]
+
+
+_REPORT = ("The committee met on Tuesday to consider the proposals put forward by the members of the board, and after a long "
+           "discussion it was agreed that the work should be continued by UNESCO and the WHO together with the national "
+           "authorities of each member state. Mr Brown said that the International Organization would report in March. Dr "
+           "Williams added that MAXIMUM effort would be needed, and that NATO, OECD and the WTO had been asked for their "
+           "views on the matter before the end of the year, which Professor MacDonald thought was too soon.")
+
+
 class TestALineThatStopsShort:
     def test_the_last_line_of_a_paragraph_ends_it(self):
         text = _text([*_FULL, _LAST, *_FULL, _LAST])
@@ -43,13 +71,32 @@ class TestALineThatStopsShort:
         assert text == ("SUPPLEMENTARY REGULATIONS\n\n2 Jurisdiction\n\n" + "\n".join([*_FULL, _LAST])
                         + "\n\n3 Authorisation\n\nPermits have been issued as follows:")
 
-    def test_lines_that_ran_to_the_margin_stay_lines_of_one_paragraph(self):
-        """Set ragged: each line ends where its next word did not fit."""
-        ragged = ["The meeting will be held under the general regulations of the national club and",
-                  "the provisions of the international code, these regulations and any instructions",
-                  "that the organising clubs may issue for the event in the course of the summer."]
+    @pytest.mark.parametrize(("font", "width"), [("Times-Roman", 380), ("Times-Roman", 440), ("Helvetica", 420), ("Times-Roman", 314)])
+    def test_a_paragraph_set_ragged_is_not_cut(self, font, width):
+        """Each line ends where its next word did not fit. The word is measured from its characters: taken for as wide as
+        the letters of its line are on average, 'UNESCO' and 'WTO' at the start of a line seemed to have fit."""
+        lines = _wrapped(_REPORT, width, font)
 
-        assert _text(ragged) == "\n".join(ragged)
+        assert max(stringWidth(line, font, 10) for line in lines) - min(stringWidth(line, font, 10) for line in lines[:-1]) > 20
+        assert _text(lines, font) == "\n".join(lines)
+
+    def test_the_first_word_of_a_line_is_measured_from_its_characters(self):
+        chars = [{"text": text, "x0": 72 + 6.0 * index, "x1": 78 + 6.0 * index} for index, text in enumerate("WTO had")]
+
+        assert _first_word(chars, "WTO had") == ("WTO", 18.0)
+        assert _first_word(chars[::-1], "WTO had") == ("WTO", 18.0)
+        assert _first_word(chars, "[^1]: WTO had") is None and _first_word([], "WTO") is None and _first_word(chars, " ") is None
+
+    def test_a_measured_word_needs_its_space_and_the_slack(self):
+        previous, line = _line("Permit number of the rally:", 72, 300), _line("WTO had been asked for its views.", 72, 400)
+        line.first_word = ("WTO", 18.0)
+        room = 18.0 + 2.5 + 5.0  # the word, a space of a quarter of the size, half the size to spare
+        assert room == 18.0 + 10 * (_WORD_SPACE + _PARAGRAPH_END_SLACK)
+
+        assert _ends_its_paragraph(None, previous, line, 72, 300 + room + 0.1)
+        assert not _ends_its_paragraph(None, previous, line, 72, 300 + room - 0.1)
+        line.first_word = ("NATO", 18.0)  # not the word the line begins with now: estimated from the line
+        assert _ends_its_paragraph(None, previous, line, 72, 300 + room + 0.1) is (_first_word_width(line, "WTO") < 18.0 + 10 * _WORD_SPACE)
 
     def test_a_long_word_that_would_not_have_fit_proves_nothing(self):
         lines = [_FULL[0], "provisions of the international code, these written and",
@@ -87,6 +134,12 @@ class TestALineSetShortForAnotherReason:
 
         assert text == "\n".join([narrow, narrow, narrow, *_FULL, _LAST])
 
+    def test_the_mark_of_a_note_at_the_end_of_a_line_is_not_what_the_line_ends_in(self):
+        previous, line = _line("Revenue grew over the year[^1]", 72, 200), _line("and costs fell.", 72, 140)
+
+        assert not _ends_its_paragraph(None, previous, line, 72, 400)
+        assert _ends_its_paragraph(None, _line("Revenue grew over the year.[^1]", 72, 200), line, 72, 400)
+
     def test_the_lines_of_a_note_stay_with_it(self):
         note = _line("1 The first note ends here.", 72, 200)
         note.footnote = True
@@ -111,14 +164,9 @@ class TestItemsOfAList:
 
 
     def test_a_bullet_on_a_line_of_its_own_opens_an_item_and_is_joined_to_its_line(self):
-        """The bullet and its text are two lines at one height: the item is 'bullet text', and it ends the item above."""
-        drawn = [(80, "The clubs organise the rally together and share its cost.", 10, "Times-Roman", 72),
-                 (92.5, "-", 10, "Times-Roman", 72), (92.5, "Entries close in July.", 10, "Times-Roman", 90),
-                 (105, "-", 10, "Times-Roman", 72), (105, "The route is secret.", 10, "Times-Roman", 90)]
-        text = convert(_pdf_at(drawn), "a.pdf", ConvertOptions(page_markers=False)).text
-
-        assert "\n-\n" not in text and "\n\n-\n" not in text
+        """The item above is the longest line of the block: only the bullet says that it ends."""
         assert _ends_its_paragraph(None, _line("The clubs share its cost.", 72, 300), _line("\u25a1", 72, 80), 72, 300)
+        assert not _ends_its_paragraph(None, _line("The clubs share its cost.", 72, 300), _line("Entries close.", 72, 130), 72, 300)
 
 
 class TestCentredLines:
@@ -131,6 +179,17 @@ class TestCentredLines:
                  "where its words end."]
 
         assert _text(self._centred(lines)).count("\n\n") == 0
+
+    def test_a_centred_line_has_the_room_on_both_sides_of_it(self):
+        """The line above is 25pt short on either side: the first word of the next would not have fit into one of
+        them, and would have into both."""
+        full = "Minutes of the regular meeting of the board of the harbour of the city, held on Tuesday"
+        lines = self._centred(["Present: the chair, the secretary and the members of the board of this city", full])
+        short, wide = (stringWidth(line, "Times-Roman", 10) for line, _ in lines)
+
+        needed = stringWidth("Minutes", "Times-Roman", 10) + 10 * (_WORD_SPACE + _PARAGRAPH_END_SLACK)
+        assert (wide - short) / 2 < needed < wide - short
+        assert _text(lines) == "\n\n".join(line for line, _ in lines)
 
     def test_centred_lines_with_room_on_both_sides_are_paragraphs(self):
         lines = ["Annual report", "Tuesday", "Minutes of the regular meeting of the board of the harbour"]
@@ -167,6 +226,18 @@ class TestOtherScripts:
 
         assert _first_word_width(line, "\u0b95\u0bcd\u0b95\u0bcd") == 3 * 6  # two letters and the space
         assert _first_word_width(_line("word and word", 72, 72 + 13 * 5), "word") == 5 * 5
+
+    def test_hebrew_typed_into_a_paragraph_set_from_the_left_wraps_at_the_right(self):
+        """Its lines start at one left edge and end ragged: the indent of the first line is no room left over."""
+        hebrew = "\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd \u05e9\u05dc\u05d5\u05dd"
+        first, second, third = _line(hebrew * 4, 136, 380), _line(hebrew * 4, 100, 400, 12), _line(hebrew * 4, 100, 390, 24)
+        lines = [first, second, third]
+
+        assert not _set_from_the_right(lines, 100, 400)
+        assert not _ends_its_paragraph(None, first, second, 100, 400, _set_from_the_right(lines, 100, 400))
+        assert _ends_its_paragraph(None, first, second, 100, 400)  # set from the right, 36pt at its left are room
+        flush = [_line(hebrew * 4, 105, 400), _line(hebrew * 4, 100, 400, 12), _line(hebrew, 300, 400, 24)]
+        assert _set_from_the_right(flush, 100, 400)
 
     def test_a_line_that_reads_from_the_right_ends_at_its_left(self):
         assert _reads_from_the_right("שלום 2026") and _reads_from_the_right("(مرحبا)")

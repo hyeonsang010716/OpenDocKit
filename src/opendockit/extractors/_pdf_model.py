@@ -5,6 +5,7 @@ small helpers for boxes and fill colours.
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
+import heapq
 import math
 import re
 import threading
@@ -223,6 +224,10 @@ class _Line:
     # ends without one, None when it draws none or was built from other lines. A generator that writes the space a line was
     # broken at leaves none where it broke the line inside a word (`_pdf_paragraphs._breaks_inside_a_word`).
     space_at_end: bool | None = None
+    # The first word of the line and how wide its characters stand on the page (`_first_word`); None where the line reads
+    # from the right, was built from other lines, or does not begin with the characters its text begins with. Says whether
+    # the word would have fit on the line above (`_pdf_paragraphs._ends_its_paragraph`).
+    first_word: tuple[str, float] | None = None
     # A line of a table of contents: an entry with its page number or a line among the entries
     # (`_pdf_row_joins._mark_the_entries`). No heading.
     among_entries: bool = False
@@ -247,6 +252,22 @@ def _is_marked_line(chars: list[dict]) -> bool:
     """`_Line.marked` of a line drawn with the characters `chars`: all that can be seen of it is marked an artifact."""
     seen = [char for char in chars if char.get("text", "").strip()]
     return bool(seen) and all(char.get("tag") == _ARTIFACT for char in seen)
+
+
+def _first_word(chars: list[dict], text: str) -> tuple[str, float] | None:
+    """`_Line.first_word` of a line of `text` drawn with the characters `chars`: the characters farthest left that spell
+    its first word."""
+    word = text.split(maxsplit=1)[0] if text.strip() else ""
+    drawn = heapq.nsmallest(len(word), (char for char in chars if char.get("text", "").strip()), key=lambda char: char["x0"])
+    taken, spelled = [], ""
+    for char in drawn:
+        if len(spelled) >= len(word):
+            break
+        taken.append(char)
+        spelled += char["text"].strip()
+    if not word or spelled != word:
+        return None
+    return word, max(char["x1"] for char in taken) - min(char["x0"] for char in taken)
 
 
 def _space_at_end(chars: list[dict]) -> bool | None:

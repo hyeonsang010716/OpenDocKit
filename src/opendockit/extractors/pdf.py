@@ -118,6 +118,7 @@ from opendockit.extractors._pdf_model import (
     _REPEAT_RATIO,
     _SIDE_REPEAT_RATIO,
     _BoxIndex,
+    _first_word,
     _has_letter,
     _in_margin,
     _info_text,
@@ -1560,7 +1561,8 @@ def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -
                            size=size, parts=_gap_parts(inside, _drawn_text(text), size),
                            fine_parts=_gap_parts(inside, _drawn_text(text), size, _UNSPACED_GAP_RATIO),
                            bold=_is_bold_line(inside), italic=_is_italic_line(inside), space_at_end=_space_at_end(inside),
-                           marked=_is_marked_line(inside)))
+                           marked=_is_marked_line(inside),
+                           first_word=None if leftwards else _first_word(inside, _drawn_text(text))))
         line_owners.append(owner)
     lines = _place_xobject_lines(lines, line_owners)
     _mark_checkboxes(page, lines, [bbox for bbox, _, _, _ in tables])

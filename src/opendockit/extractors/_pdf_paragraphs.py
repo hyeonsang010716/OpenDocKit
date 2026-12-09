@@ -721,9 +721,11 @@ def _paragraph_text(paragraph: _Paragraph, joint: str = "\n") -> str:
     the joint, a blank line stands where a paragraph ends inside the block (`_ends_its_paragraph`)."""
     parts: list[str] = []
     ends: set[int] = set()  # the parts a paragraph ends before (`_ends_its_paragraph`)
-    left, right = min(line.x0 for line in paragraph.lines), max(line.x1 for line in paragraph.lines)
-    above = previous = None
-    for line in paragraph.lines:
+    lines = paragraph.lines
+    left, right = min(line.x0 for line in lines), max(line.x1 for line in lines)
+    from_the_right = joint == "\n" and len(lines) > 1 and _set_from_the_right(lines, left, right)
+    for index, line in enumerate(lines):
+        previous = lines[index - 1] if index else None
         if parts and _LONE_BULLET.match(parts[-1]):
             parts[-1] = f"{parts[-1]} {line.text}"
         elif previous is not None and _breaks_inside_a_word(previous, line, right):
@@ -731,15 +733,19 @@ def _paragraph_text(paragraph: _Paragraph, joint: str = "\n") -> str:
         elif previous is not None and (whole := _hyphenated_word(parts[-1], line.text)) is not None:
             parts[-1] = whole
         else:
-            if previous is not None and joint == "\n" and _ends_its_paragraph(above, previous, line, left, right):
+            if previous is not None and joint == "\n" and _ends_its_paragraph(
+                    lines[index - 2] if index > 1 else None, previous, line, left, right, from_the_right):
                 ends.add(len(parts))
             parts.append(line.text)
-        above, previous = previous, line
     return "".join(("" if not index else "\n\n" if index in ends else joint) + part for index, part in enumerate(parts))
 
 
 # How much room past the word that would have fit a line must leave to be the last of its paragraph, in text sizes
 _PARAGRAPH_END_SLACK = 0.5
+# The space before a word whose width was measured, as a share of the text size
+_WORD_SPACE = 0.25
+# The mark of a note at the end of a line ('[^3]'): the line ends in what stands before it
+_NOTE_MARK_AT_THE_END = re.compile(r"(?:\[\^[^\]\s]{1,8}\])+$")
 # Two lines are centred on each other when their middles lie no farther apart than this share of the text size while
 # their left ends lie farther apart than the text size
 _CENTRED_MIDDLES = 0.5
@@ -748,38 +754,54 @@ _CENTRED_MIDDLES = 0.5
 _SAME_EDGE = 0.5
 
 
-def _ends_its_paragraph(above: _Line | None, previous: _Line, line: _Line, left: float, right: float) -> bool:
+def _set_from_the_right(lines: list[_Line], left: float, right: float) -> bool:
+    """Whether the lines of a block are set from its right edge: as many of them end there as start at the left. Hebrew
+    typed into a paragraph set from the left wraps at the right like any other text, and the indent of its first line
+    is no room left over (`_ends_its_paragraph`)."""
+    near = max(max(line.size for line in lines), 1.0) * _SAME_EDGE
+    return sum(right - line.x1 <= near for line in lines) >= sum(line.x0 - left <= near for line in lines)
+
+
+def _ends_its_paragraph(above: _Line | None, previous: _Line, line: _Line, left: float, right: float,
+                        set_from_the_right: bool = True) -> bool:
     """Whether `previous` is the last line of a paragraph and `line` the first of the next, where nothing but the line
     break says so: a document set without space between its paragraphs. The line was broken where the first word of
     the next one would still have fit — between the end of `previous` and the edge the lines of the block run to
     (`left` and `right`, the ends of the lines `_continues` put together), with the space before it and
-    `_PARAGRAPH_END_SLACK` to spare — so the writer broke it and no margin did (`_first_word_width`). Lines centred
-    on each other have the room on both sides; a line that reads from the right ends at its left. A line that ends
-    where the line above it (`above`) or the one under it ends, short of that edge, ran to an edge of its own
-    (`_SAME_EDGE`: the text beside a picture) and is no last line by its length.
+    `_PARAGRAPH_END_SLACK` to spare — so the writer broke it and no margin did. The word is as wide as its characters
+    stand on the page (`_Line.first_word`), and estimated only where that is not known (`_first_word_width`). Lines
+    centred on each other have the room on both sides; a line that reads from the right ends at its left when the
+    block is set from the right (`set_from_the_right`). A line that ends where the line above it (`above`) or the one
+    under it ends, short of that edge, ran to an edge of its own (`_SAME_EDGE`: justified text beside a picture) and
+    is no last line by its length.
 
     Deliberate: only a blank line is written (`_paragraph_text`); the lines stay one `_Paragraph`, so what is a heading,
     a table or a label is decided as before. The longest line of a block is never found to be a last line, and a
     sentence that goes on in small letters is not cut: a paragraph left whole is what the reader had before, a
-    sentence cut in two is worse (docs/decisions/pdf-flow.md). Pinned by: test_pdf_paragraph_ends.py."""
+    sentence cut in two is worse. Known to cut a sentence: ragged lines in one block with wider ones (beside a
+    picture, under a line that overran), where the edge is not theirs (docs/decisions/pdf-flow.md). Pinned by:
+    test_pdf_paragraph_ends.py."""
     words = line.text.split()
     if not words or previous.footnote or line.footnote:
         return False  # the lines of a note stay with its definition (`_continues`)
     if _DIVIDED_AT_THE_END.search(previous.text):
         return False  # a word divided at the end of the line goes on
-    if (_ITEM_BULLET.match(line.text) or _LONE_BULLET.match(line.text)) and not _LONE_BULLET.match(previous.text):
+    if _ITEM_BULLET.match(line.text) or _LONE_BULLET.match(line.text):
         return True  # a bullet opens an item, whatever the length of the line above it
-    last = previous.text.rstrip()[-1:]
+    last = _NOTE_MARK_AT_THE_END.sub("", previous.text.rstrip())[-1:]
     if (last.islower() or last.isdigit()) and line.text.lstrip()[:1].islower():
         # A sentence that goes on in small letters after a line that ended in one or in a number, with no mark between:
         # the line was set short for another reason (beside a picture, by a break the writer put into a title)
         return False
     size = max(previous.size, line.size, 1.0)
-    needed = _first_word_width(line, words[0]) + size * _PARAGRAPH_END_SLACK
+    if line.first_word is not None and line.first_word[0] == words[0]:
+        needed = line.first_word[1] + size * (_WORD_SPACE + _PARAGRAPH_END_SLACK)
+    else:
+        needed = _first_word_width(line, words[0]) + size * _PARAGRAPH_END_SLACK
     if (abs((previous.x0 + previous.x1) - (line.x0 + line.x1)) / 2 <= size * _CENTRED_MIDDLES
             and abs(previous.x0 - line.x0) > size):
         return (right - left) - (previous.x1 - previous.x0) > needed
-    from_the_right = _reads_from_the_right(previous.text)
+    from_the_right = set_from_the_right and _reads_from_the_right(previous.text)
     end, edge = (previous.x0, left) if from_the_right else (previous.x1, right)
     if abs(end - edge) > size * _SAME_EDGE and any(
             abs((other.x0 if from_the_right else other.x1) - end) <= size * _SAME_EDGE for other in (above, line) if other is not None):
