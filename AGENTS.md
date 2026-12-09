@@ -45,6 +45,8 @@ document that justifies it.
   mean may fall on the benchmark, the Korean pairs, the Korean holdout or the PDF twins (tagged and untagged), and the baselines are updated in
   the same change. The holdout is run, not read: a rule is not written from its documents (`evals/README.md`); the same holds for the holdout half of the benchmark (`evals/pdf_benchmark_holdout.txt`), and a rule found on the other half is kept only when the holdout half does not fall. The comparison also names
   the documents whose text changed without a score moving: look at them before saying what a change did.
+  A change to where a paragraph of a PDF ends is judged by `paras` on the same cards and on the fresh round
+  (`evals/README.md`): no mean may fall, and its holdout half is run, not read.
   A change to how DOCX, ODT, RTF, HTML or EPUB write headings, lists or tables is run against their twins the same way.
   A change to what a reader of DOCX, PPTX, XLSX, HWPX or HWP keeps or drops is run against the recall baselines
   (`evals/recall.py`): no document may miss or join more words than it did, and none that was converted may be refused.

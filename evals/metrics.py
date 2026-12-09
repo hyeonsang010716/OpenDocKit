@@ -19,15 +19,24 @@ One more is OpenDocKit's own and stays out of `overall`, which is the benchmark'
   hardly sees a space: a word a line break cut in two ('산림 청과' for '산림청과') costs it one character in thousands,
   and costs this metric two wrong words and a missing one.
 
-A metric is `None` when the reference has nothing to measure it by (no text, no table, no heading), and TEDS also when
-the tables are too large to compare (`MAX_TABLE_ELEMENTS`).
+- Paragraphs (`paras`): of the paragraphs of the reference whose text the result holds, the share that begin where a
+  block of the result begins and end where one ends, with no boundary in between. A block is what a blank line, a
+  heading, a table or a list item sets apart. None of the three above sees a paragraph end: NID compares characters, and
+  two paragraphs written as one cost it a line break. The mean of a card is over its paragraphs, not its documents
+  (`paras_held` of each): a document of one paragraph would move a mean of documents by a hundredth.
+
+A metric is `None` when the reference has nothing to measure it by (no text, no table, no heading, no paragraph of
+`PARAGRAPH_LETTERS_MIN` letters that the result holds), and TEDS also when the tables are too large to compare
+(`MAX_TABLE_ELEMENTS`).
 """
 
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from html import escape, unescape
 import re
+import unicodedata
 
 from bs4 import BeautifulSoup
 from lxml import html as lxml_html
@@ -60,6 +69,10 @@ class Scores:
     mhs: float | None
     mhs_s: float | None
     words: float | None = None
+    paras: float | None = None
+    # how many paragraphs of the reference the result holds, of how many asked about: the weight of `paras` in a mean
+    paras_held: int = 0
+    paras_asked: int = 0
 
     @property
     def overall(self) -> float | None:
@@ -68,14 +81,15 @@ class Scores:
 
     def as_dict(self) -> dict[str, float | None]:
         return {"overall": self.overall, "nid": self.nid, "nid_s": self.nid_s, "teds": self.teds, "teds_s": self.teds_s,
-                "mhs": self.mhs, "mhs_s": self.mhs_s, "words": self.words}
+                "mhs": self.mhs, "mhs_s": self.mhs_s, "words": self.words, "paras": self.paras,
+                "paras_held": self.paras_held, "paras_asked": self.paras_asked}
 
 
 def score(reference: str, result: str) -> Scores:
     """Score a converted `result` against the `reference` Markdown of the same document."""
     reference, result = tables_as_html(reference), tables_as_html(result)
     return Scores(*reading_order(reference, result), *tables(reference, result), *headings(reference, result),
-                  words(reference, result))
+                  words(reference, result), *paragraphs(reference, result))
 
 
 # Sequences ----------------------------------------------------------------------------------------------------------
@@ -386,6 +400,163 @@ def words(reference: str, result: str) -> float | None:
         return None
     found = _words_of(result)
     return 2 * sum((wanted & found).values()) / (sum(wanted.values()) + sum(found.values()))
+
+
+# Paragraphs ---------------------------------------------------------------------------------------------------------
+
+# A paragraph of fewer letters is not asked about: a label, a page number or a date stands in a text more than once, and
+# where it was found would be chance.
+PARAGRAPH_LETTERS_MIN = 40
+# How many places a paragraph is looked for in before the first is taken: a sentence a form repeats on every page
+_PLACES_MAX = 20
+_TABLE_TAG = re.compile(r"<table\b[^>]*>|</table\s*>", re.IGNORECASE)
+# What opens a list item: the marks of Markdown and a number with '.' or ')' …
+_LIST_MARK = re.compile(r"^\s*(?:[-*+]|\d{1,3}[.)])\s+")
+# … and a bullet of the document's own before a space: a dash, a symbol ('□', '➢', a glyph of a symbol font) or one of
+# the points and marks writers set before an item. An arrow, a sign of money or of arithmetic, a quotation mark and the
+# marks of a sentence open no item: a wrapped line begins with one as readily ('→ 26.1~10월', '$ 5 million', '… and').
+_BULLET_CATEGORIES = frozenset({"Pd", "So", "Co"})
+_BULLET_POINTS = frozenset("•‣·∙※⁃・")
+_THEMATIC_BREAK = re.compile(r"^\s{0,3}([-*_])(?:\s*\1){2,}\s*$")
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_PICTURE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+# A tag of HTML, which begins with a letter: 'a < b and c > d' holds none
+_HTML_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
+_GONE = "\x00"  # stands where a comment or a picture was, so that a line holding nothing else is no blank line
+
+
+def _letters(text: str) -> str:
+    """The letters and digits of `text`, in the form two readers of one document agree on (NFKC, lower case)."""
+    return "".join(character for character in unicodedata.normalize("NFKC", text).lower() if character.isalnum())
+
+
+def _item_text(line: str) -> str | None:
+    """The text of `line` after the mark that opens a list item, or None when it opens none. The mark is no part of the
+    item: one converter numbers the items of a list and another writes '-'."""
+    mark = _LIST_MARK.match(line)
+    if mark:
+        return line[mark.end():]
+    stripped = line.lstrip()
+    if len(stripped) > 1 and stripped[1].isspace() and (
+            stripped[0] in _BULLET_POINTS or unicodedata.category(stripped[0]) in _BULLET_CATEGORIES):
+        return stripped[1:]
+    return None
+
+
+def _table_spans(markdown: str) -> list[tuple[int, int]]:
+    """Where the HTML tables of `markdown` begin and end, a table inside a cell being part of the one around it."""
+    spans, depth, start = [], 0, 0
+    for tag in _TABLE_TAG.finditer(markdown):
+        if tag.group(0)[1] != "/":
+            if depth == 0:
+                start = tag.start()
+            depth += 1
+        elif depth:
+            depth -= 1
+            if depth == 0:
+                spans.append((start, tag.end()))
+    return spans
+
+
+def blocks(markdown: str) -> list[tuple[str, str]]:
+    """The blocks of `markdown` (its tables already written as HTML) in order, each with its kind (`paragraph`, `item`,
+    `heading`, `table`) and its letters. A blank line or a rule ends a block, a heading is a block of its own, and
+    inside a block a line that opens a list item starts a new one, which holds the lines after it. The mark of an item
+    is no part of it, pictures and comments are no text and no blank line, a link is its text, and the tags and
+    character references of HTML are read as `words` reads them."""
+    markdown = _LINK.sub(r"\1", _PICTURE.sub(_GONE, _COMMENT.sub(_GONE, markdown)))
+    found: list[list[str]] = []
+    position = 0
+    for start, end in [*_table_spans(markdown), (len(markdown), len(markdown))]:
+        current: list[str] | None = None
+        for line in markdown[position:start].splitlines():
+            line = unescape(_HTML_TAG.sub(" ", line))
+            if not line.replace(_GONE, "").strip():
+                if _GONE not in line:
+                    current = None  # a blank line
+                continue
+            heading = _HEADING.match(line)
+            item = None if heading else _item_text(line)
+            if heading:
+                found.append(["heading", heading.group(2)])
+                current = None
+            elif _THEMATIC_BREAK.match(line):
+                current = None
+            elif item is not None:
+                current = ["item", item]
+                found.append(current)
+            elif current is None:
+                current = ["paragraph", line]
+                found.append(current)
+            else:
+                current[1] += " " + line
+        if start < end:
+            found.append(["table", unescape(_TAG.sub(" ", markdown[start:end]))])
+        position = end
+    return [(kind, letters) for kind, letters in ((kind, _letters(text)) for kind, text in found) if letters]
+
+
+def paragraph_fates(reference: str, result: str) -> list[tuple[str, str]]:
+    """Each paragraph and list item of `reference` of `PARAGRAPH_LETTERS_MIN` letters or more with what became of it in
+    `result`: `exact` (it begins and ends with a block of text and holds no boundary), `joined` (a neighbour is in its
+    block), `split` (a boundary falls inside it), `split and joined`, `heading` or `table` (it lies in one), `absent`
+    (the result does not hold its letters in a row). A paragraph is looked for after the one before it first, so a
+    sentence a document repeats is found where it stands, and among the text before the headings and the tables: a
+    title that is also the first sentence under it is the sentence."""
+    text, starts, ends, kinds = "", [], set(), []
+    for kind, letters in blocks(result):
+        starts.append(len(text))
+        text += letters
+        ends.add(len(text))
+        kinds.append(kind)
+    begins = set(starts)
+
+    def holder(place: int) -> str:
+        return kinds[bisect_right(starts, place) - 1]
+
+    def place_of(letters: str, after: int) -> int:
+        first = -1
+        for origin in (after, 0):
+            place = text.find(letters, origin)
+            for _ in range(_PLACES_MAX):
+                if place < 0:
+                    break
+                if first < 0:
+                    first = place
+                if holder(place) in ("paragraph", "item"):
+                    return place
+                place = text.find(letters, place + 1)
+        return first
+
+    fates, after = [], 0
+    for kind, letters in blocks(reference):
+        if kind not in ("paragraph", "item") or len(letters) < PARAGRAPH_LETTERS_MIN:
+            continue
+        start = place_of(letters, after)
+        if start < 0:
+            fates.append((letters, "absent"))
+            continue
+        end = after = start + len(letters)
+        inside = bisect_right(starts, start)
+        cut = inside < len(starts) and starts[inside] < end
+        whole = start in begins and end in ends
+        if holder(start) in ("heading", "table"):
+            fate = holder(start)
+        elif cut:
+            fate = "split" if whole else "split and joined"
+        else:
+            fate = "exact" if whole else "joined"
+        fates.append((letters, fate))
+    return fates
+
+
+def paragraphs(reference: str, result: str) -> tuple[float | None, int, int]:
+    """Of the paragraphs of the reference that the result holds, the share written as one block of their own; how many
+    it holds; and how many were asked about (both texts with their pipe tables already written as HTML)."""
+    fates = [fate for _, fate in paragraph_fates(reference, result)]
+    held = len(fates) - fates.count("absent")
+    return (fates.count("exact") / held if held else None), held, len(fates)
 
 
 # Headings -----------------------------------------------------------------------------------------------------------
