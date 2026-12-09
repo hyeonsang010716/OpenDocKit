@@ -40,6 +40,7 @@ from opendockit.extractors._pdf_model import (
     _HEADING_MIN_RATIO,
     _HEADING_SIZE_RATIO,
     _LONE_BULLET,
+    _SYMBOL_BULLETS,
     _TABLE_ROW_TOLERANCE,
     _TITLE_SIZE_RATIO,
     _has_letter,
@@ -758,9 +759,12 @@ def _ends_its_paragraph(above: _Line | None, previous: _Line, line: _Line, left:
         return False  # the lines of a note stay with its definition (`_continues`)
     if _DIVIDED_AT_THE_END.search(previous.text):
         return False  # a word divided at the end of the line goes on
-    if previous.text.rstrip()[-1:].islower() and line.text.lstrip()[:1].islower():
-        # A sentence that goes on in small letters after a line that ended in one, with no mark between: the line was
-        # set short for another reason (beside a picture, by a break the writer put into the sentence)
+    if _ITEM_BULLET.match(line.text) and not _LONE_BULLET.match(previous.text):
+        return True  # a bullet opens an item, whatever the length of the line above it
+    last = previous.text.rstrip()[-1:]
+    if (last.islower() or last.isdigit()) and line.text.lstrip()[:1].islower():
+        # A sentence that goes on in small letters after a line that ended in one or in a number, with no mark between:
+        # the line was set short for another reason (beside a picture, by a break the writer put into a title)
         return False
     size = max(previous.size, line.size, 1.0)
     needed = _first_word_width(line, words[0]) + size * _PARAGRAPH_END_SLACK
@@ -774,6 +778,10 @@ def _ends_its_paragraph(above: _Line | None, previous: _Line, line: _Line, left:
     if above is not None and abs(above.x1 - previous.x1) <= size * _SAME_EDGE and previous.x1 < right - size * _SAME_EDGE:
         return False
     return right - previous.x1 > needed
+
+
+# A bullet no sentence begins with, before a space: the line it opens is an item of a list
+_ITEM_BULLET = re.compile(rf"^[•●○◦▪▫■□◆◇►▶➢✓✔{_SYMBOL_BULLETS}]\s")
 
 
 def _first_word_width(line: _Line, word: str) -> float:

@@ -399,7 +399,7 @@ class TestBulletsDrawnAsCircles:
 
         result = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False))
 
-        assert ("• CI 파이프라인이 모두 통과했는지 확인한다.\n◦ 단위 테스트 커버리지 80% 이상\n◦ 보안 스캔 경고 0건\n"
+        assert ("• CI 파이프라인이 모두 통과했는지 확인한다.\n\n◦ 단위 테스트 커버리지 80% 이상\n\n◦ 보안 스캔 경고 0건\n\n"
                 "• 배포 공지를 채널에 올린다.") in result.text
 
     def test_third_level_square_bullets_are_kept(self):
@@ -419,7 +419,7 @@ class TestBulletsDrawnAsCircles:
 
         result = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False))
 
-        assert "◦ 이해관계자 인터뷰\n▪ 내부 부서 12곳\n▪ 외부 협력사 5곳" in result.text
+        assert "◦ 이해관계자 인터뷰\n\n▪ 내부 부서 12곳\n\n▪ 외부 협력사 5곳" in result.text
 
     def test_large_circle_next_to_a_label_is_not_a_bullet(self):
         """A circle as large as the line height (a radio button, for example) is not a bullet."""

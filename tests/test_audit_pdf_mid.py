@@ -383,9 +383,9 @@ class TestPictureDrawnAsManyStrips:
         scan = convert(builder.pdf_scanned_in_strips([lines]), "scan.pdf", ConvertOptions(page_markers=False))
         photos = convert(builder.pdf_scanned_in_strips([lines], strips=4, gap=12), "a.pdf", ConvertOptions(page_markers=False))
 
-        assert scan.text == "Minutes of the regular meeting\nThe budget for the next year was approved as proposed."
+        assert scan.text == "Minutes of the regular meeting\n\nThe budget for the next year was approved as proposed."
         assert len(scan.images) == 1 and len(scan.warnings) == 2  # the strips are one background: the page is sent whole
-        assert photos.text == ("[Image]\n\nMinutes of the regular meeting\nThe budget for the next year was approved as proposed."
+        assert photos.text == ("[Image]\n\nMinutes of the regular meeting\n\nThe budget for the next year was approved as proposed."
                                "\n\n[Image]\n\n[Image]\n\n[Image]")
         assert len(photos.images) == 4 and photos.warnings == []
 

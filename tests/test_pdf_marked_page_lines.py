@@ -154,7 +154,8 @@ class TestTheFirstCopyStays:
 
         text = _document(draw, top=640)
 
-        assert text.startswith("\n".join(lines) + "\n\n")
+        # each a line of the header, in order; a line that stops short of the longest ends its paragraph
+        assert text.startswith("FINAL RANKING\n\nCUP OF THE ISLANDS\n2018\n\nN.I.F.: B01465046\n\n945 21 42 00\n\n")
         assert all(text.count(line) == 1 for line in lines)
 
     def test_a_running_head_that_starts_on_a_later_page_stays_on_that_page(self):

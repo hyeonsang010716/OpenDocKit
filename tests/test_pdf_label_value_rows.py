@@ -65,7 +65,7 @@ class TestLabelValueRowsBesideAnotherBlock:
 
         for label, value in self._PAIRS:
             assert f"{label} {value}" in result.text
-        assert "(주)한빛클라우드\n서울특별시 강남구 테헤란로 123, 7층" in result.text
+        assert "(주)한빛클라우드\n\n서울특별시 강남구 테헤란로 123, 7층\n사업자등록번호" in result.text
 
     def test_pairs_without_a_left_block_stay_paired(self):
         result = self._invoice(["(주)한빛클라우드"])

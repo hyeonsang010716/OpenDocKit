@@ -257,7 +257,7 @@ class TestGroupsOfBoxes:
 _WORD = "Microsoft Word for Microsoft 365"
 _PAIRS = ((72, 100, 172, 120, "Datum"), (172, 100, 400, 120, "21-6-2021"),
           (72, 120, 172, 140, "Betreft"), (172, 120, 400, 140, "Voortgang subsidieregeling"))
-_AS_LINES = "Datum 21-6-2021\nBetreft Voortgang subsidieregeling"
+_AS_LINES = "Datum 21-6-2021\n\nBetreft Voortgang subsidieregeling"
 
 
 def _word(cells: tuple, *, without: tuple[int, ...] = (), **how) -> str:

@@ -254,4 +254,4 @@ class TestALineWithTheSquareIsNoSecondLineOfATitle:
         text = _named_font_pdf([(72, 60, "다른 제목", 12, "Batang"), *_named_body(80),
                                 *_lines(150, ["체크카드 안내", "□ 연회비 : 없음", "□ 주요서비스"], 12), *_named_body(220)])
 
-        assert _headings(text) == ["# 다른 제목"] and "체크카드 안내\n□ 연회비 : 없음" in text
+        assert _headings(text) == ["# 다른 제목"] and "체크카드 안내\n\n□ 연회비 : 없음" in text

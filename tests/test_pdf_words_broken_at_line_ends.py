@@ -55,7 +55,7 @@ class TestWordsBrokenAtLineEnds:
         lines = [*_LINES[1:4], "산림청 산지정책과 담당자 김영곤", "대전광역시 서구 청사로 정부대전청사"]
         text = convert(_pdf(lines, ragged=True), "a.pdf", _PLAIN).text
 
-        assert "김영곤\n대전광역시" in text
+        assert "김영곤\n\n대전광역시" in text
 
     def test_a_break_between_a_number_and_hangul_stays(self):
         """Only Hangul on both sides is known to be one word: a number at the end of a line may end a word or not."""

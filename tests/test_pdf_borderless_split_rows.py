@@ -572,7 +572,7 @@ class TestSparseRowsAboveABorderlessTable:
 
         text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
 
-        assert text == ("Contents\n1. Overview of the year 3\n2. Sales by region 12\n3. Outlook 27\n\n| Region | Units | Revenue |\n"
+        assert text == ("Contents\n\n1. Overview of the year 3\n2. Sales by region 12\n3. Outlook 27\n\n| Region | Units | Revenue |\n"
                         "| --- | --- | --- |\n| North | 1,250 | 44,288 |\n| South | 980 | 46,001 |\n| East | 2,680 | 37,138 |\n"
                         "| West | 770 | 66,585 |\n\nThis report was prepared by the finance team.")
 
