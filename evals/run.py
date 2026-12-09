@@ -69,7 +69,13 @@ def _means(documents: dict[str, dict[str, float | None]]) -> dict[str, dict[str,
     for metric in METRICS:
         # a baseline written before a metric was added has no number for it
         values = [scores[metric] for scores in documents.values() if scores.get(metric) is not None]
-        means[metric] = {"mean": round(sum(values) / len(values), 4) if values else None, "documents": len(values)}
+        mean = sum(values) / len(values) if values else None
+        if metric == "paras" and values:
+            # over the paragraphs, not the documents: one paragraph of a document that has no other would move a mean of
+            # documents by a hundredth
+            held = [scores.get("paras_held", 1) for scores in documents.values() if scores.get(metric) is not None]
+            mean = sum(value * weight for value, weight in zip(values, held, strict=True)) / sum(held)
+        means[metric] = {"mean": None if mean is None else round(mean, 4), "documents": len(values)}
     return means
 
 
@@ -149,6 +155,14 @@ def compare(card: dict, baseline: dict, tolerance: float, gate: tuple[str, ...] 
         if changes:
             moved.append((min(change for change, _ in changes), name, changes))
     moved.sort()
+    # `paras` is a share of the paragraphs the result holds: a document that holds more or fewer of them than it did is
+    # named, since its share then speaks of other paragraphs (and of none when it holds none)
+    held = sorted(name for name, scores in card["documents"].items()
+                  if "paras_held" in baseline["documents"].get(name, {}) and scores["paras_held"] != baseline["documents"][name]["paras_held"])
+    if held:
+        lines.append(f"documents that hold more or fewer of the reference's paragraphs: {len(held)} ("
+                     + ", ".join(f"{name} {baseline['documents'][name]['paras_held']} to {card['documents'][name]['paras_held']}"
+                                 for name in held[:CHANGED_SHOWN]) + (" …" if len(held) > CHANGED_SHOWN else "") + ")")
     worse = [entry for entry in moved if entry[0] < 0]
     lines.append(f"documents that moved by more than {MOVED}: {len(moved)} ({len(worse)} with a metric that fell)")
     for _, name, changes in moved:
