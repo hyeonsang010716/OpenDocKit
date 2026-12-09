@@ -308,17 +308,16 @@ def _spelling(chars: list[dict], words: list[str]) -> list[dict] | None:
         if char["x0"] < reached:
             return None  # not drawn in order
         reached = char["x0"]
-        if len(spelled) >= len(words[word]):  # a word is spelled: does a blank tie the next one to it?
+        if len(spelled) >= len(words[word]):  # a word is spelled: is the next one tied to it?
             if spelled != words[word] or word + 1 == len(words) or not (
                     drawn in _NO_BREAK_BLANKS or _tied_by_habit(words, word)):
                 break
             word, spelled = word + 1, ""
-        elif drawn.isspace():
-            if spelled:
-                return None  # a blank inside the word
-        else:
+        if not drawn.isspace():  # a page may draw no blank at all between its words
             taken.append(char)
             spelled += drawn
+        elif spelled:
+            return None  # a blank inside the word
     return taken if spelled == words[word] else None
 
 

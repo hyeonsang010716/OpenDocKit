@@ -747,6 +747,9 @@ _PARAGRAPH_END_SLACK = 0.5
 _WORD_SPACE = 0.25
 # The mark of a note at the end of a line ('[^3]'): the line ends in what stands before it
 _NOTE_MARK_AT_THE_END = re.compile(r"(?:\[\^[^\]\s]{1,8}\]|\^\{[^}\s]{1,8}\})+$")
+# The label of an item of a list in small letters ('b) ', '(c) ', 'iv) ', 'iv. '): no sentence going on. A letter and
+# a full stop is left out: 'p. 45' and 'v. Smith' begin lines of running text
+_LETTERED_ITEM = re.compile(r"\s*(?:\(?(?:[a-z]|[ivx]{1,4})\)|[ivx]{2,4}\.)\s")
 # The widest indent of a first line, in text sizes: a line set in farther than this on both sides is centred, whatever
 # the lines around it do, and a line that stops this far short of its block is no first line stopped by its indent
 _INDENT_MAX = 4.0
@@ -777,8 +780,12 @@ class _Block(NamedTuple):
 def _block_of(lines: list[_Line]) -> _Block:
     left, right = min(line.x0 for line in lines), max(line.x1 for line in lines)
     starts, ends = Counter(round(line.x0) for line in lines), Counter(round(line.x1) for line in lines)
+    # Two lines alone cannot show a margin: each is taken to stand at one, so that the first two lines of a paragraph
+    # with an indent, alone at the foot of a page, are not centred on each other
+    shared = 1 if len(lines) > 2 else 0
     return _Block(left, right, _set_from_the_right(lines, left, right),
-                  frozenset(x for x, count in starts.items() if count > 1), frozenset(x for x, count in ends.items() if count > 1))
+                  frozenset(x for x, count in starts.items() if count > shared),
+                  frozenset(x for x, count in ends.items() if count > shared))
 
 
 def _set_from_the_right(lines: list[_Line], left: float, right: float) -> bool:
@@ -827,7 +834,7 @@ def _ends_its_paragraph(above: _Line | None, previous: _Line, line: _Line, block
         # the line above, is one of the boxes of a row of choices that went on to the next line.
         return True
     last = _NOTE_MARK_AT_THE_END.sub("", previous.text.rstrip())[-1:]
-    if (last.islower() or last.isdigit()) and line.text.lstrip()[:1].islower():
+    if (last.islower() or last.isdigit()) and line.text.lstrip()[:1].islower() and not _LETTERED_ITEM.match(line.text):
         # A sentence that goes on in small letters after a line that ended in one or in a number, with no mark between:
         # the line was set short for another reason (beside a picture, by a break the writer put into a title)
         return False

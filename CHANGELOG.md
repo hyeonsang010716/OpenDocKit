@@ -28,8 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **PDF: a paragraph ends where its last line stops short.** In a document set without space between its
   paragraphs, which is most office documents, a title, the number of a section, the text under them and each item of
   a list came out as lines of one block. A blank line is now written where a line was broken although the first word
-  of the next one, measured from its characters, would still have fit after it, and before each bullet at the start
-  of a line; centred lines and lines set from the right are measured their own way. A sentence that goes on in a
+  of the next one, measured from its characters, would still have fit after it, and before each symbol bullet ('•', '○', '□',
+  '➢') at the start of a line; centred lines and lines set from the right are measured their own way. A sentence that goes on in a
   small letter after a line that ends in one, a word divided at the end of its line, the lines of a linked note,
   the indented first line of a paragraph, a row of boxes that went on to the next line and justified lines set to an
   edge of their own (the text beside a picture) are not cut. Only blank lines are added: what is a heading or a table is

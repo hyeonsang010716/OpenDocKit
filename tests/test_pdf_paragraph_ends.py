@@ -106,6 +106,16 @@ class TestALineThatStopsShort:
         assert measured("Dr.\u00a0Brown said") == ("Dr.", 9 * 6.0) and measured("Dr. Brown said") == ("Dr.", 18.0)
         assert measured("1. The first") == ("1.", 12.0) and measured("A man") == ("A", 6.0) and measured("In March") == ("In", 12.0)
         assert measured("a b c d e f") == ("a", 7 * 6.0)  # three words after the first at most
+        assert measured("in march") == ("in", 12.0) and measured("10 12 pages") == ("10", 12.0) and measured("10 000. Then") == ("10", 7 * 6.0)
+
+    def test_tied_words_are_measured_on_a_page_that_draws_no_blank(self):
+        """Each word placed by itself: the character after a word is the first letter of the next."""
+        def measured(text: str) -> tuple[str, float] | None:
+            return _first_word([{"text": character, "x0": 72 + 6.0 * index, "x1": 78 + 6.0 * index}
+                                for index, character in enumerate(text) if character != " "], text)
+
+        assert measured("v Praze dnes") == ("v", 7 * 6.0) and measured("10 000 euros") == ("10", 6 * 6.0)
+        assert measured("trop ? oui") == ("trop", 6 * 6.0) and measured("WTO had") == ("WTO", 18.0)
 
     def test_a_measured_word_needs_its_space_and_the_slack(self):
         previous, line = _line("Permit number of the rally:", 72, 300), _line("WTO had been asked for its views.", 72, 400)
@@ -144,6 +154,14 @@ class TestALineSetShortForAnotherReason:
                      ).count("\n\n") == 0
         assert _text(["Opinion of the standing committee on the bill", "to amend article 103", "of the harbour workers act"]).count("\n\n") == 0
 
+    def test_the_label_of_an_item_in_small_letters_is_no_sentence_going_on(self):
+        above = _line("a) Keep the quay clear of gear", 72, 220)
+
+        assert _ends(None, above, _line("b) Store the nets in the shed", 72, 260), 72, 400)
+        assert _ends(None, above, _line("(c) store the nets", 72, 160), 72, 400) and _ends(None, above, _line("iv. store the nets", 72, 160), 72, 400)
+        assert not _ends(None, above, _line("because the nets are stored there.", 72, 260), 72, 400)
+        assert not _ends(None, above, _line("p. 45 of the report", 72, 160), 72, 400) and not _ends(None, above, _line("etc. as said", 72, 160), 72, 400)
+
     def test_a_new_sentence_in_small_letters_after_a_full_stop_is_a_paragraph(self):
         assert "follows.\n\nthe permits" in _text([_FULL[0], "Permits have been issued as follows.", "the permits of the clubs are shown on the board."])
 
@@ -159,6 +177,7 @@ class TestALineSetShortForAnotherReason:
 
         assert not _ends(None, previous, line, 72, 400)
         assert _ends(None, _line("Revenue grew over the year.[^1]", 72, 200), line, 72, 400)
+        assert not _ends(None, _line("Revenue grew over the year[^1][^2]", 72, 200), line, 72, 400)
 
     def test_a_raised_mark_of_several_characters_is_set_aside_too(self):
         assert not _ends(None, _line("Revenue grew to 482^{12}", 72, 200), _line("million in the year.", 72, 160), 72, 400)
@@ -172,6 +191,7 @@ class TestALineSetShortForAnotherReason:
         block = _block_of([above, first, second, third])
 
         assert block.is_margin_of(second) and not block.is_margin_of(first)
+        assert _block_of([_line("a", 80, 400), _line("b", 90, 400), _line("c", 100, 300)]).is_margin_of(_line("d", 70, 400.8))
         assert not _ends_its_paragraph(above, first, second, block)
         assert _ends_its_paragraph(above, first, second, _Block(72, 400))  # no line shares an edge: centred, room on both sides
 
@@ -237,12 +257,21 @@ class TestCentredLines:
         """The line above is 25pt short on either side: the first word of the next would not have fit into one of
         them, and would have into both."""
         full = "Minutes of the regular meeting of the board of the harbour of the city, held on Tuesday"
-        lines = self._centred(["Present: the chair, the secretary and the members of the board of this city", full])
-        short, wide = (stringWidth(line, "Times-Roman", 10) for line, _ in lines)
+        lines = self._centred(["Present: the chair, the secretary and the members of the board of this city", full, "Tuesday"])
+        short, wide = (stringWidth(line, "Times-Roman", 10) for line, _ in lines[:2])
 
         needed = stringWidth("Minutes", "Times-Roman", 10) + 10 * (_WORD_SPACE + _PARAGRAPH_END_SLACK)
         assert (wide - short) / 2 < needed < wide - short
-        assert _text(lines) == "\n\n".join(line for line, _ in lines)
+        assert _text(lines) == f"{lines[0][0]}\n\n{full}\nTuesday"
+
+    def test_two_lines_alone_are_not_centred_by_an_indent(self):
+        """The first two lines of a paragraph at the foot of a page: no third line shows where the margin is."""
+        first, second = _line("The budget for the coming year,", 92, 380), _line("which the Board had examined", 72, 400, 12)
+        second.first_word = ("which", 22.0)
+        block = _block_of([first, second])
+
+        assert block.is_margin_of(second) and not _ends_its_paragraph(None, first, second, block)
+        assert not _ends_its_paragraph(None, _line("Chair thanked Mr. Brown. The", 92, 380), _line("Board", 72, 400, 12), block)
 
     def test_centred_lines_with_room_on_both_sides_are_paragraphs(self):
         lines = ["Annual report", "Tuesday", "Minutes of the regular meeting of the board of the harbour"]
