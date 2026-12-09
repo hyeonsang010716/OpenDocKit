@@ -187,7 +187,8 @@ seven) and is no measure of how well headings are found; TEDS is of plain grids.
 Poppler 26.04, which accepts one document fewer than the round's own run did.
 
 On 2026-12-09 `paras` stood at 0.618 on all 320 (0.767 for kordoc and 0.680 for Docling, scored from what they wrote in
-the round): three paragraphs in ten came out in one block with a neighbour.
+the round): three paragraphs in ten came out in one block with a neighbour. With the blank line where a line stops short
+(`docs/decisions/pdf-flow.md`) it is 0.792: 0.578 to 0.780 on the half the rule was written on, 0.661 to 0.804 on the other.
 
 ## Korean pairs: one document in two formats
 
