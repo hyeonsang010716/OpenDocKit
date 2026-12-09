@@ -794,13 +794,23 @@ _ITEM_BULLET = re.compile(rf"^[•●○◦▪▫■□◆◇►▶➢✓✔{_SY
 def _first_word_width(line: _Line, word: str) -> float:
     """About how wide the first word of `line` is with the space before it: a wide character (Hangul, kana, an
     ideograph, a full-width form) is as wide as the text is high, and the others share what the wide ones leave of the
-    line evenly — between a fifth of the size and the whole of it, half where the line says nothing."""
+    line evenly — between a fifth of the size and the whole of it, half where the line says nothing. A mark set on
+    another character (a vowel point, a virama, a tone mark) and a character of no width take no room: a line full of
+    them would make a word without one look narrow."""
     size = max(line.size, 1.0)
-    wide = sum(1 for character in line.text if unicodedata.east_asian_width(character) in "WF")
-    narrow = len(line.text) - wide
+    wide, narrow = _widths(line.text)
     each = min(max((line.x1 - line.x0 - wide * size) / narrow, size * 0.2), size) if narrow else size * 0.5
-    wide_in_word = sum(1 for character in word if unicodedata.east_asian_width(character) in "WF")
-    return wide_in_word * size + (len(word) - wide_in_word + 1) * each
+    wide, narrow = _widths(word)
+    return wide * size + (narrow + 1) * each
+
+
+def _widths(text: str) -> tuple[int, int]:
+    """The number of wide characters in `text` and of the other characters that take room (`_first_word_width`)."""
+    if text.isascii():
+        return 0, len(text)
+    wide = sum(1 for character in text if unicodedata.east_asian_width(character) in "WF")
+    without = sum(1 for character in text if unicodedata.category(character) in ("Mn", "Me", "Cf"))
+    return wide, len(text) - wide - without
 
 
 def _reads_from_the_right(text: str) -> bool:

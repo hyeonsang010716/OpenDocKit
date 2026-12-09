@@ -160,6 +160,14 @@ class TestOtherScripts:
 
         assert _first_word_width(line, "원으로") == 3 * 10 + 5
 
+    def test_a_mark_set_on_another_character_takes_no_room(self):
+        """A Tamil line full of viramas made the word after it, which has none, look narrow enough to have fit."""
+        marked = "\u0b95\u0bcd\u0b95\u0bcd\u0b95\u0bcd\u0b95\u0bcd \u0b87\u0b9f\u0bc8\u0baf\u0bb1\u0bbe\u0ba4\u0bc1"  # four letters with a virama each, a word
+        line = _line(marked, 72, 72 + 13 * 6)
+
+        assert _first_word_width(line, "\u0b95\u0bcd\u0b95\u0bcd") == 3 * 6  # two letters and the space
+        assert _first_word_width(_line("word and word", 72, 72 + 13 * 5), "word") == 5 * 5
+
     def test_a_line_that_reads_from_the_right_ends_at_its_left(self):
         assert _reads_from_the_right("שלום 2026") and _reads_from_the_right("(مرحبا)")
         assert not _reads_from_the_right("Shalom שלום") and not _reads_from_the_right("2026")
