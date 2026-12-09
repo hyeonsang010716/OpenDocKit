@@ -15,11 +15,14 @@ from opendockit.extractors._pdf_model import _first_word, _Line
 from opendockit.extractors._pdf_paragraphs import (
     _PARAGRAPH_END_SLACK,
     _WORD_SPACE,
+    _Block,
+    _block_of,
     _ends_its_paragraph,
     _first_word_width,
     _reads_from_the_right,
     _set_from_the_right,
 )
+from tests.builder import pdf_of_glyphs
 from tests.test_pdf_headings import _named_font_pdf, _pdf_at
 
 
@@ -37,6 +40,10 @@ def _text(lines: list[tuple[str, float]] | list[str], font: str = "Times-Roman")
 
 def _line(text: str, x0: float, x1: float, top: float = 0.0, size: float = 10.0) -> _Line:
     return _Line(top, top + size, x0, x1, text, size)
+
+
+def _ends(above: _Line | None, previous: _Line, line: _Line, left: float, right: float, from_the_right: bool = True) -> bool:
+    return _ends_its_paragraph(above, previous, line, _Block(left, right, from_the_right))
 
 
 def _wrapped(text: str, width: float, font: str = "Times-Roman") -> list[str]:
@@ -87,16 +94,29 @@ class TestALineThatStopsShort:
         assert _first_word(chars[::-1], "WTO had") == ("WTO", 18.0)
         assert _first_word(chars, "[^1]: WTO had") is None and _first_word([], "WTO") is None and _first_word(chars, " ") is None
 
+    def test_words_a_writer_keeps_together_are_measured_together(self):
+        """The blank that ties them arrives as a plain space, or as itself: the line above was broken before all of them."""
+        def measured(text: str) -> tuple[str, float] | None:
+            return _first_word([{"text": character, "x0": 72 + 6.0 * index, "x1": 78 + 6.0 * index}
+                                for index, character in enumerate(text)], text.replace("\u00a0", " "))
+
+        assert measured("v Praze dnes") == ("v", 7 * 6.0) and measured("a pak") == ("a", 5 * 6.0)
+        assert measured("10 000 000 euros") == ("10", 10 * 6.0) and measured("10 pages") == ("10", 12.0)
+        assert measured("trop ? oui") == ("trop", 6 * 6.0) and measured("25 % de plus") == ("25", 4 * 6.0)
+        assert measured("Dr.\u00a0Brown said") == ("Dr.", 9 * 6.0) and measured("Dr. Brown said") == ("Dr.", 18.0)
+        assert measured("1. The first") == ("1.", 12.0) and measured("A man") == ("A", 6.0) and measured("In March") == ("In", 12.0)
+        assert measured("a b c d e f") == ("a", 7 * 6.0)  # three words after the first at most
+
     def test_a_measured_word_needs_its_space_and_the_slack(self):
         previous, line = _line("Permit number of the rally:", 72, 300), _line("WTO had been asked for its views.", 72, 400)
         line.first_word = ("WTO", 18.0)
         room = 18.0 + 2.5 + 5.0  # the word, a space of a quarter of the size, half the size to spare
         assert room == 18.0 + 10 * (_WORD_SPACE + _PARAGRAPH_END_SLACK)
 
-        assert _ends_its_paragraph(None, previous, line, 72, 300 + room + 0.1)
-        assert not _ends_its_paragraph(None, previous, line, 72, 300 + room - 0.1)
+        assert _ends(None, previous, line, 72, 300 + room + 0.1)
+        assert not _ends(None, previous, line, 72, 300 + room - 0.1)
         line.first_word = ("NATO", 18.0)  # not the word the line begins with now: estimated from the line
-        assert _ends_its_paragraph(None, previous, line, 72, 300 + room + 0.1) is (_first_word_width(line, "WTO") < 18.0 + 10 * _WORD_SPACE)
+        assert _ends(None, previous, line, 72, 300 + room + 0.1) is (_first_word_width(line, "WTO") < 18.0 + 10 * _WORD_SPACE)
 
     def test_a_long_word_that_would_not_have_fit_proves_nothing(self):
         lines = [_FULL[0], "provisions of the international code, these written and",
@@ -137,8 +157,31 @@ class TestALineSetShortForAnotherReason:
     def test_the_mark_of_a_note_at_the_end_of_a_line_is_not_what_the_line_ends_in(self):
         previous, line = _line("Revenue grew over the year[^1]", 72, 200), _line("and costs fell.", 72, 140)
 
-        assert not _ends_its_paragraph(None, previous, line, 72, 400)
-        assert _ends_its_paragraph(None, _line("Revenue grew over the year.[^1]", 72, 200), line, 72, 400)
+        assert not _ends(None, previous, line, 72, 400)
+        assert _ends(None, _line("Revenue grew over the year.[^1]", 72, 200), line, 72, 400)
+
+    def test_a_raised_mark_of_several_characters_is_set_aside_too(self):
+        assert not _ends(None, _line("Revenue grew to 482^{12}", 72, 200), _line("million in the year.", 72, 160), 72, 400)
+
+    def test_an_indented_first_line_is_not_centred_over_the_next(self):
+        """Its indent and the room its last word left are about as wide, so its middle is the middle of the line
+        under it: with the room counted on both sides the first line of one Korean paragraph in five was cut off."""
+        above, first, second, third = (_line("끝난다.", 72, 180), _line("인사 발령은", 92, 380, 12), _line("인사 시스템에", 72, 400, 24),
+                                       _line("등록하여야 한다.", 72, 395, 36))
+        second.first_word = ("인사", 20.0)
+        block = _block_of([above, first, second, third])
+
+        assert block.is_margin_of(second) and not block.is_margin_of(first)
+        assert not _ends_its_paragraph(above, first, second, block)
+        assert _ends_its_paragraph(above, first, second, _Block(72, 400))  # no line shares an edge: centred, room on both sides
+
+    def test_a_line_set_far_in_on_both_sides_is_centred_whatever_stands_under_it(self):
+        title, first, second = _line("Minutes of the board", 132, 340), _line("Extraordinarily long", 72, 400, 12), _line("words go on.", 72, 400, 24)
+        first.first_word = ("Extraordinarily", 70.0)
+        block = _block_of([title, first, second])
+
+        assert _ends_its_paragraph(None, title, first, block)  # 60pt at its right alone would not have held the word
+        assert not _ends_its_paragraph(None, _line("Minutes of the board of the city", 102, 370), first, block)  # 30pt: an indent
 
     def test_the_lines_of_a_note_stay_with_it(self):
         note = _line("1 The first note ends here.", 72, 200)
@@ -146,7 +189,7 @@ class TestALineSetShortForAnotherReason:
         following = _line("It goes on in a second sentence.", 72, 230)
         following.footnote = True
 
-        assert not _ends_its_paragraph(None, note, following, 72, 400)
+        assert not _ends(None, note, following, 72, 400)
 
 
 class TestItemsOfAList:
@@ -165,8 +208,18 @@ class TestItemsOfAList:
 
     def test_a_bullet_on_a_line_of_its_own_opens_an_item_and_is_joined_to_its_line(self):
         """The item above is the longest line of the block: only the bullet says that it ends."""
-        assert _ends_its_paragraph(None, _line("The clubs share its cost.", 72, 300), _line("\u25a1", 72, 80), 72, 300)
-        assert not _ends_its_paragraph(None, _line("The clubs share its cost.", 72, 300), _line("Entries close.", 72, 130), 72, 300)
+        assert _ends(None, _line("The clubs share its cost.", 72, 300), _line("\u25a1", 72, 80), 72, 300)
+        assert not _ends(None, _line("The clubs share its cost.", 72, 300), _line("Entries close.", 72, 130), 72, 300)
+
+
+    def test_a_row_of_boxes_that_went_on_to_the_next_line_is_no_item(self):
+        """'□ Widowed' under a line that holds the mark inside is the rest of the choices of one question."""
+        question = _line("Marital status: \u25a1 Single \u25a1 Married \u25a1 Divorced", 72, 400)
+
+        assert not _ends(None, question, _line("\u25a1 Widowed \u25a1 Prefer not to say", 72, 250), 72, 400)
+        assert not _ends(None, question, _line("\u25a1 Widowed", 72, 130), 72, 400)
+        assert not _ends(None, _line("The clubs share its cost.", 72, 400), _line("\u25a1 New \u25a1 Change", 72, 160), 72, 400)
+        assert _ends(None, _line("The clubs share its cost.", 72, 400), _line("\u25a1 New entries close in July.", 72, 200), 72, 400)
 
 
 class TestCentredLines:
@@ -198,7 +251,7 @@ class TestCentredLines:
 
 
 class TestOtherScripts:
-    def test_a_korean_line_that_stops_short_ends_its_paragraph(self):
+    def test_a_korean_line_that_stops_short_ends(self):
         full = "본 계약은 갑과 을 사이의 용역 제공에 관한 기본적인 사항을 정하는 것을 목적으로"
         text = _named_font_pdf([(72, 80, full, 10, "Batang"), (72, 92.5, "하며 성실하게 이행한다.", 10, "Batang"),
                                 (72, 105, full, 10, "Batang"), (72, 117.5, "하며 성실하게 이행한다.", 10, "Batang")])
@@ -234,10 +287,27 @@ class TestOtherScripts:
         lines = [first, second, third]
 
         assert not _set_from_the_right(lines, 100, 400)
-        assert not _ends_its_paragraph(None, first, second, 100, 400, _set_from_the_right(lines, 100, 400))
-        assert _ends_its_paragraph(None, first, second, 100, 400)  # set from the right, 36pt at its left are room
+        assert not _ends(None, first, second, 100, 400, _set_from_the_right(lines, 100, 400))
+        assert _ends(None, first, second, 100, 400)  # set from the right, 36pt at its left are room
         flush = [_line(hebrew * 4, 105, 400), _line(hebrew * 4, 100, 400, 12), _line(hebrew, 300, 400, 24)]
         assert _set_from_the_right(flush, 100, 400)
+
+    def test_the_short_last_lines_say_which_edge_a_justified_block_is_set_from(self):
+        """Every other line touches both edges, and a first line set in at the right ends short of it."""
+        hebrew = "\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd \u05e9\u05dc\u05d5\u05dd"
+        paragraph = [_line(hebrew * 4, 100, 364), _line(hebrew * 4, 100, 400, 12), _line(hebrew, 300, 400, 24)]
+        nearly_full = [_line(hebrew * 4, 100, 364, 36), _line(hebrew * 4, 103, 400, 48)]
+
+        assert _set_from_the_right([*paragraph, *nearly_full], 100, 400)
+        assert _set_from_the_right(paragraph[1:2] * 3, 100, 400)  # nothing says: as the letters read
+        assert not _set_from_the_right([_line(hebrew, 100, 200), *paragraph[1:2] * 2], 100, 400)
+
+    def test_a_hebrew_paragraph_set_from_the_right_ends_at_its_short_line(self):
+        full, short = "\u05dd\u05d5\u05dc\u05e9 " * 9 + "\u05dd\u05d5\u05dc\u05e9", "\u05dd\u05d5\u05dc\u05e9 \u05dd\u05dc\u05d5\u05e2"
+        runs = [(500 - 5.8 * len(line), 760 - 12.5 * row, 10, line, False) for row, line in enumerate([full, short, full, full])]
+        text = convert(pdf_of_glyphs(runs), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert [block.count("\n") for block in text.split("\n\n")] == [1, 1]
 
     def test_a_line_that_reads_from_the_right_ends_at_its_left(self):
         assert _reads_from_the_right("שלום 2026") and _reads_from_the_right("(مرحبا)")
@@ -245,5 +315,5 @@ class TestOtherScripts:
         hebrew = "שלום עולם שלום"
         full, short, following = _line(hebrew * 4, 100, 400), _line(hebrew, 300, 400), _line(hebrew * 4, 100, 400, 12)
 
-        assert _ends_its_paragraph(full, short, following, 100, 400)
-        assert not _ends_its_paragraph(None, full, short, 100, 400)
+        assert _ends(full, short, following, 100, 400)
+        assert not _ends(None, full, short, 100, 400)
