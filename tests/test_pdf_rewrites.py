@@ -42,7 +42,7 @@ class TestInstalledOnlyWhereCompared:
         assert PSBaseParser._parse_main is _pdf_rewrites._library_parse_main
         assert "_parse_main" not in psparser.PSStackParser.__dict__
 
-    @pytest.mark.parametrize("helper", ["_parse_number", "_parse_float", "_parse_keyword", "_add_token"])
+    @pytest.mark.parametrize("helper", _pdf_rewrites._HELPERS)
     def test_tokenizer_whose_helpers_are_replaced_keeps_the_librarys(self, helper, monkeypatch):
         """The copy does the work of these itself: a hook put on one would stop running."""
         _with_the_library_functions(monkeypatch)
@@ -54,6 +54,32 @@ class TestInstalledOnlyWhereCompared:
             assert "_parse_main" not in installed and "_parse_main" not in PDFContentParser.__dict__
         finally:
             PDFContentParser.__dict__.get("_parse_main") and delattr(PDFContentParser, "_parse_main")
+
+    def test_bounded_strings_stand_beside_the_copy(self, monkeypatch):
+        """The copy reads a string only up to `_LONGEST_STRING` bytes, far below the bound on the length of a string
+        (`_MAX_STRING_BYTES`); a longer one is read by the bounded helper."""
+        assert PDFContentParser._parse_string is _pdf_pdfminer._parse_bounded_string
+        assert PDFContentParser._parse_hexstring is _pdf_pdfminer._parse_bounded_hex_string
+        assert _pdf_rewrites._LONGEST_STRING * 1000 < _pdf_pdfminer._MAX_STRING_BYTES
+        monkeypatch.delattr(PDFContentParser, "_parse_main")
+        try:
+            assert "_parse_main" in _pdf_rewrites.install()
+        finally:
+            monkeypatch.undo()
+
+    def test_string_longer_than_the_copy_reads_goes_to_the_helper(self):
+        longest = _pdf_rewrites._LONGEST_STRING
+        for data, to_the_helper in ((b"(" + b"a" * longest + b")", False), (b"(" + b"a" * (longest + 1) + b")", True),
+                                    (b"<" + b"41" * longest + b">", False), (b"<" + b"41" * longest + b"4>", True)):
+            seen = []
+            parser_class = type("Parser", (PDFContentParser,), {
+                "_parse_main": _pdf_rewrites._parse_main,
+                "_parse_string": lambda self, s, i: seen.append(i) or PDFContentParser._parse_string(self, s, i),
+                "_parse_hexstring": lambda self, s, i: seen.append(i) or PDFContentParser._parse_hexstring(self, s, i)})
+            parser = parser_class([PDFStream({}, b"1 " + data + b" Tj")])
+            assert parser.nextobject() == (0, 1)
+            assert parser.nextobject()[1] == _objects([b"1 " + data + b" Tj"], _pdf_rewrites._library_parse_main, 4096)[1][1][1]
+            assert bool(seen) == to_the_helper
 
     @pytest.mark.parametrize(("file", "left_out"), [("page", {"process_object"}), ("pdfinternals", {"process_object"}),
                                                     ("psparser", {"_parse_main", "execute"}),
@@ -87,11 +113,24 @@ class TestInstalledOnlyWhereCompared:
         assert "process_object" not in _pdf_rewrites.install()
         assert plumber_page.Page.process_object is theirs
 
-    def test_tokenizer_pattern_that_changed_keeps_the_librarys_function(self, monkeypatch):
+    @pytest.mark.parametrize("name", ["END_KEYWORD", "END_LITERAL", "END_STRING", "END_HEX_STRING", "HEX_PAIR", "SPC"])
+    def test_tokenizer_pattern_that_changed_keeps_the_librarys_function(self, name, monkeypatch):
         import re
 
         monkeypatch.delattr(PDFContentParser, "_parse_main")
-        monkeypatch.setattr(psparser, "END_KEYWORD", re.compile(rb"[#/%\[\]()<>{}\s!]"))
+        monkeypatch.setattr(psparser, name, re.compile(getattr(psparser, name).pattern + rb"|!"))
+        try:
+            assert "_parse_main" not in _pdf_rewrites.install()
+            assert "_parse_main" not in PDFContentParser.__dict__
+        finally:
+            monkeypatch.undo()
+
+
+    @pytest.mark.parametrize("name", ["KWD", "LIT", "KEYWORD_ARRAY_BEGIN", "KEYWORD_DICT_END"])
+    def test_tokenizer_whose_tokens_are_made_otherwise_keeps_the_librarys_function(self, name, monkeypatch):
+        """A name or a mark the copy made with the objects it imported would not be the one the library compares with."""
+        monkeypatch.delattr(PDFContentParser, "_parse_main")
+        monkeypatch.setattr(psparser, name, object())
         try:
             assert "_parse_main" not in _pdf_rewrites.install()
             assert "_parse_main" not in PDFContentParser.__dict__
@@ -109,7 +148,11 @@ _PIECES = [b"0", b"1", b"-1", b"+2", b"12", b"00012", b"3.25", b"-3.25", b"+.5",
            b"<<", b">>", b"<</K 1>>", b"[", b"]", b"[1 2]", b"[(a)-20(b)]", b"{", b"}", b"%comment\n", b"%c\r", b"\x00",
            b"\x80", b"\xfe", b"!", b"@", b"&", b"*", b"=", b"\\", b"|", b"~", b"^", b"_", b"`", b",", b";", b":", b"?",
            b"BI /W 1 /H 1 /BPC 8 /CS /G ID \x00\xff12 ab EI", b"BI /W 2 /H 1 ID zq1 9.5 zq2 -3\nEI",
-           b"BI /F /A85 ID 87cURD]i,\"Ebo80~>", b"BI /W 1 ID", b"ID", b"EI", b"BI", b"BMC", b"EMC", b"/Span <</MCID 3>> BDC"]
+           b"BI /F /A85 ID 87cURD]i,\"Ebo80~>", b"BI /W 1 ID", b"ID", b"EI", b"BI", b"BMC", b"EMC", b"/Span <</MCID 3>> BDC",
+           b"/A/B", b"/A[", b"[/A]", b"/A#", b"/A#4", b"/#41", b"/A\xffB", b"/\xc3\xa9t\xc3\xa9", b"/A%c\n", b"/A(s)", b"/A<41>",
+           b"(a)(b)", b"(a\r\nb)", b"(\x00\xff)", b"(a", b"a)", b")", b"(a\\", b"(%)", b"(/A)", b"(<41>)",
+           b"<0012003A>", b"<41 4 2\n43>", b"<abc>", b"<ABCDEF>", b"<12 zz>", b"<0012>>", b"<00>>>", b"<>>", b"<<>>", b"<<<",
+           b">>>", b">", b"<", b"<4", b"< >", b"<\x00>", b"<</A<41>>>", b"<</A[1(x)]>>", b"[<41>(b)/C]", b"[[]]", b"]["]
 _SEPARATORS = [b" ", b" ", b" ", b"\n", b"\r\n", b"\r", b"\t", b"\f", b"\x0b", b"  ", b" \n ", b""]
 
 
@@ -201,6 +244,30 @@ class TestTokensOfAContentStream:
 
         assert len(got) == 281 and got[-1] == "end"
         assert len(calls) < 30
+
+    def test_names_strings_and_marks_are_read_several_a_call(self):
+        calls = []
+
+        def counting(self, s, i):
+            calls.append(i)
+            return _pdf_rewrites._parse_main(self, s, i)
+
+        got = _objects([b"/F1 12 Tf [(Te) -20 <0012003A> (xt)] TJ /Span <</MCID 3>> BDC EMC " * 20], counting, 4096)
+
+        assert got == _objects([b"/F1 12 Tf [(Te) -20 <0012003A> (xt)] TJ /Span <</MCID 3>> BDC EMC " * 20],
+                               _pdf_rewrites._library_parse_main, 4096)
+        assert len(got) == 181 and got[-1] == "end"
+        assert len(calls) < 30
+
+    def test_kinds_of_token_and_where_they_start(self):
+        got = _objects([b" /F1 (ab) <4142> [ ] << /K 1 >> <41 4> /A#42 (a\\)b) Tf"], _pdf_rewrites._parse_main, 4096)
+
+        assert got == [(1, ("PSLiteral", psparser.LIT("F1"))), (5, ("bytes", b"ab")), (10, ("bytes", b"AB")),
+                       (17, ("list", [])), (21, ("dict", [("K", ("int", 1))])), (32, ("bytes", b"A\x04")),
+                       (39, ("PSLiteral", psparser.LIT("AB"))), (45, ("bytes", b"a)b")),
+                       (52, ("PSKeyword", psparser.KWD(b"Tf"))), "end"]
+        assert got == _objects([b" /F1 (ab) <4142> [ ] << /K 1 >> <41 4> /A#42 (a\\)b) Tf"],
+                               _pdf_rewrites._library_parse_main, 4096)
 
     def test_bytes_of_an_inline_image_are_not_kept_as_keywords(self):
         """Read ahead as words they stayed in pdfminer's table of keywords for the life of the process."""
