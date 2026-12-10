@@ -375,6 +375,68 @@ class TestPagesOutOfReach:
         assert texts == ["NEW TEXT of page 1 here.", "This is page 2 of the report.", "This is page 3 of the report."]
         assert "OLD TEXT" not in convert(data, "a.pdf").text
 
+    @pytest.mark.parametrize("word", [b"/stream", b"(live stream)", b"(endobj)", b"(>> stream)"])
+    def test_word_stream_or_endobj_in_a_name_or_text_does_not_lead_the_walk_astray(self, word, monkeypatch):
+        """Only `stream` with its end of line after the `>>` of a dictionary opens a stream: taken anywhere, the word
+        in '/Note (live stream)' stepped over the head of the next page; '(endobj)' let a head inside a stream count."""
+        objects = self._objects()
+        objects[6] = objects[6].replace(b"/Type /Page ", b"/Type /Page /Note " + word + b" ")
+        # the page after it, moved before the next stream so that a wrong step would pass over its head
+        page, content = objects.pop(8), objects.pop(9)
+        objects[8], objects[9] = page.replace(b"/Contents 9 0 R", b"/Contents 7 0 R"), objects.pop(7)
+        objects[7] = content
+        objects[6] = objects[6].replace(b"/Contents 7 0 R", b"/Contents 9 0 R")
+        objects[2] = objects[2].replace(b"8 0 R]", b"8 0 R]")
+        monkeypatch.setattr(self, "_objects", lambda: objects)
+
+        result = convert(self._linearized(), "a.pdf", ConvertOptions(page_markers=False))
+
+        assert [f"page {number} of" in result.text for number in (1, 2, 3)] == [True, True, True]
+        assert result.warning_codes == ["damaged_part"]
+
+    def test_information_dictionary_reached_only_by_the_rebuilt_cross_reference_is_read(self, monkeypatch):
+        objects = self._objects()
+        objects[10] = b"<< /Title (Annual report) /Producer (Hancom PDF 1.3.0.538) >>"
+        monkeypatch.setattr(self, "_objects", lambda: objects)
+        data = self._linearized().replace(b"/Root 1 0 R /Prev", b"/Root 1 0 R /Info 10 0 R /Prev")
+
+        result = convert(data, "a.pdf", ConvertOptions(page_markers=False))
+
+        assert result.metadata["title"] == "Annual report"
+        assert "page 3 of" in result.text
+
+    @pytest.mark.parametrize("producer", [None, b"Microsoft Word 2016"])
+    def test_tables_the_tree_states_past_the_damage_are_read(self, producer, monkeypatch):
+        """Whether a Word document is read from its tags or its clips was settled before the rebuild, on a tree it could
+        not reach: the table it states was lost."""
+        from tests import test_pdf_tagged_tables as tagged
+
+        def layout(objects, info=None):
+            objects, first = dict(objects), [1, 2, 3, 4, 7]
+            size = max(objects) + 2
+            if producer:
+                objects[size - 1] = b"<< /Producer (%s) >>" % producer
+                first.append(size - 1)
+            data, offsets = b"%PDF-1.4\r", {}
+            for number in first:
+                offsets[number] = len(data)
+                data += b"%d 0 obj\r%s\rendobj\r" % (number, objects[number])
+            head = len(data)
+            data += b"xref\r" + b"".join(b"%d 1\r%010d 00000 n\r\n" % (number, offsets[number]) for number in first)
+            link = b" /Info %d 0 R" % (size - 1) if producer else b""
+            data += b"trailer\r<< /Size %d /Root 1 0 R%s /Prev 999999 >>\rstartxref\r0\r%%%%EOF\r" % (size, link)
+            for number in sorted(set(objects) - set(first)):
+                data += b"%d 0 obj\r%s\rendobj\r" % (number, objects[number])
+            return data + b"xref\r0 1\r0000000000 65535 f\r\ntrailer\r<< /Size %d >>\rstartxref\r%d\r%%%%EOF\r" % (size, head)
+
+        monkeypatch.setattr(tagged, "_raw_pdf", layout)
+        data = tagged._tagged_pdf(tagged._PIECES, tagged._TREE, pages=2, page_of={10: 1})
+
+        result = convert(data, "a.pdf", ConvertOptions(page_markers=False))
+
+        assert "| Office | Opened |" in result.text and tagged._AFTER in result.text
+        assert result.warning_codes == ["damaged_part"]
+
     def test_document_is_put_back_where_the_rebuilt_reaches_no_more(self, monkeypatch):
         from io import BytesIO
 

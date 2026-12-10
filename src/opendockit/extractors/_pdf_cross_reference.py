@@ -19,11 +19,12 @@ from pdfminer.pdftypes import PDFObjRef
 
 
 # The head of an object, `12 0 obj`, where no letter, digit or sign stands just before it: objects follow each other on
-# one line in some files ('endobj 1 0 obj'); then the words that open a stream and end an object. The file is walked
-# forward once over these: the body of a stream that opens inside an object is stepped over to its `endstream`, so that
-# a picture or a font cannot hold an object head by chance, and nothing is looked for twice.
+# one line in some files ('endobj 1 0 obj'); or the opening of a stream, `stream` and its end of line just after the
+# `>>` of its dictionary (the word alone is in names and text: '/stream', '(live stream)'). The file is walked forward
+# once over these, the body of each stream stepped over to its `endstream`, so that the bytes of a picture or a font
+# are not read for heads and nothing is looked for twice.
 _STEP = re.compile(rb"(?<![0-9A-Za-z.+-])(\d{1,10})[ \t\r\n\f\x00]+(\d{1,5})[ \t\r\n\f\x00]+obj(?![0-9A-Za-z])"
-                   rb"|(?<![A-Za-z])(stream|endobj)(?![A-Za-z])")
+                   rb"|>>[ \t\r\n\f\x00]*(stream)(?:\r\n|\n|\r)")
 _TRAILER = re.compile(rb"trailer[ \t\r\n\f\x00]*<<")
 # How many trailers are read, the last ones of the file: the one of the last revision is what counts, and a file can
 # hold any number of the word
@@ -43,19 +44,15 @@ def rebuilt(data: bytes) -> PDFXRef | None:
     the last object that says it is the catalog. None when there is no such root."""
     xref = PDFXRef()
     offsets = xref.offsets
-    position, inside = 0, False
+    position = 0
     while True:
         step = _STEP.search(data, position)
         if step is None:
             break
         position = step.end()
-        word = step.group(3)
-        if word is None:
+        if step.group(3) is None:
             offsets[int(step.group(1))] = (None, step.start(1), int(step.group(2)))
-            inside = True
-        elif word == b"endobj":
-            inside = False
-        elif inside:
+        else:
             after = data.find(b"endstream", position)
             position = len(data) if after == -1 else after + 9
     if not offsets:

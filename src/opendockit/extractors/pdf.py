@@ -48,11 +48,13 @@ import time
 from pdfminer.pdfdocument import PDFDocument
 from pdfminer.pdfparser import PDFParser
 from pdfminer.pdftypes import (
+    PDFObjRef,
     resolve1,
 )
 from pdfminer.utils import INF as _LAYOUT_INF
 import pdfplumber
 from pdfplumber.utils.exceptions import PdfminerException
+from pdfplumber.utils.pdfinternals import resolve_and_decode
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 
@@ -846,9 +848,7 @@ def _open_pdfplumber(data: bytes) -> tuple[object, bool, int | None]:
     that can fail again.
     """
     pdf = pdfplumber.open(BytesIO(data), laparams=_LAPARAMS)
-    _CELL_CLIPS.set(_clips_its_cells(pdf))
-    if _CELL_CLIPS.get() == "word" and _states_tables(pdf):
-        _CELL_CLIPS.set(False)
+    _set_cell_clips(pdf)
     try:
         pages = pdf.pages
     except PdfminerException:
@@ -874,6 +874,18 @@ def _open_pdfplumber(data: bytes) -> tuple[object, bool, int | None]:
     return pdf, False, 0
 
 
+def _set_cell_clips(pdf: object) -> None:
+    """Whether the cells of the document's tables are read from their clips (`_clips_its_cells`): not for a Word
+    document whose structure tree states its tables, which is read from its tags. Worked out again for a document whose
+    cross-reference was rebuilt, which can reach an information dictionary and a tree it could not before."""
+    holder = _TAGGED_TABLES.get()
+    if holder is not None:
+        holder.pop("tables", None)
+    _CELL_CLIPS.set(_clips_its_cells(pdf))
+    if _CELL_CLIPS.get() == "word" and _states_tables(pdf):
+        _CELL_CLIPS.set(False)
+
+
 def _with_rebuilt_cross_reference(pdf: object, data: bytes, found: int, openable: int) -> bool:
     """Whether the document reads more pages with a cross-reference rebuilt from the objects in the file
     (`_pdf_cross_reference.rebuilt`) after its own sections: more than the `found` and no more than the `openable`
@@ -892,6 +904,8 @@ def _with_rebuilt_cross_reference(pdf: object, data: bytes, found: int, openable
             document.catalog = document.getobj(xref.trailer["Root"].objid)   # the trailer was read apart from the document
         pdf.__dict__.pop("_pages", None)
         if isinstance(document.catalog, dict) and found < len({page.page_obj.pageid for page in pdf.pages}) <= openable:
+            _take_rebuilt_information(pdf, xref)
+            _set_cell_clips(pdf)
             return True
     except MemoryError:
         raise
@@ -905,6 +919,27 @@ def _with_rebuilt_cross_reference(pdf: object, data: bytes, found: int, openable
     if pages is not None:
         pdf._pages = pages
     return False
+
+
+def _take_rebuilt_information(pdf: object, xref: object) -> None:
+    """The information dictionary the rebuilt trailer names, where the document read none: its title and the program
+    that wrote it, as pdfplumber reads them when it opens a document."""
+    document = pdf.doc
+    # (pdfminer keeps an empty dictionary for an information dictionary it could not reach)
+    if any(document.info) or not isinstance(xref.trailer.get("Info"), PDFObjRef):
+        return
+    try:
+        information = document.getobj(xref.trailer["Info"].objid)
+    except Exception:  # noqa: BLE001 - an information dictionary that does not read says nothing, as on opening
+        return
+    if not isinstance(information, dict):
+        return
+    document.info.append(information)
+    for key, value in information.items():
+        try:
+            pdf.metadata[key] = resolve_and_decode(value)
+        except Exception:  # noqa: BLE001 - a value that does not read is left out, as pdfplumber leaves it
+            continue
 
 
 def _pages_out_of_reach(data: bytes, root: object, found: int) -> int:
