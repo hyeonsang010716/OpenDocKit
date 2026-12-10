@@ -41,7 +41,7 @@ from pdfminer.utils import MATRIX_IDENTITY, Plane, choplist, decode_text, mult_m
 from pdfplumber.page import PDFPageAggregatorWithMarkedContent
 
 from opendockit.exceptions import DocumentTooLargeError
-from opendockit.extractors import _pdf_rewrites  # noqa: F401 - installs the faster equals of three library functions
+from opendockit.extractors import _pdf_rewrites  # installs the faster equals of three library functions
 from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT, _is_mark
 from opendockit.extractors._pdf_model import _ARTIFACT, _SYMBOL_BULLETS
 from opendockit.extractors._symbols import symbol_glyph
@@ -784,6 +784,12 @@ def _parse_bounded_hex_string(self: PDFContentParser, s: bytes, i: int) -> int:
 
 PDFContentParser._parse_string = _parse_bounded_string
 PDFContentParser._parse_hexstring = _parse_bounded_hex_string
+# The faster tokenizer (`_pdf_rewrites`, installed when it was imported above, before these were set) reads a string of
+# no more than `_LONGEST_STRING` bytes (256; hex 512 digits) and leaves a longer one to these: far below the bound, which
+# so asks nothing of what it reads. Said here so that `_pdf_rewrites.install()` run again keeps the copy beside them
+# (Pinned by: test_pdf_rewrites.py::TestInstalledOnlyWhereCompared::test_bounded_strings_stand_beside_the_copy)
+_pdf_rewrites.agree_with_helper("_parse_string", _parse_bounded_string)
+_pdf_rewrites.agree_with_helper("_parse_hexstring", _parse_bounded_hex_string)
 
 
 # Upper bound on expanding font ranges. pdfminer expands the ranges of a CID font's /W and /W2 (`c1 c2 w`) and the bfrange/cidrange

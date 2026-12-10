@@ -25,6 +25,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- PDF: about 4 % less time again, with the same text. The copy of pdfminer's tokenizer that reads the numbers and
+  operators of a page several at a time now reads its names, strings, hex strings and the marks of arrays and
+  dictionaries the same way (the 40 PDFs of the speed sample: 0.955 of the time; the tokens of 126,169 content streams
+  equal to the library's; 5,104 real PDFs give the same text). A string longer than 256 bytes is still read by the
+  bounded helper.
 - **PDF: a paragraph ends where its last line stops short.** In a document set without space between its
   paragraphs, which is most office documents, a title, the number of a section, the text under them and each item of
   a list came out as lines of one block. A blank line is now written where a line was broken although the first word

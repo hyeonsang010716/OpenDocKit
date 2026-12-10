@@ -3,7 +3,7 @@
 A fifth of the time a PDF takes was spent in three places that do the same small thing for every character and every
 operator of a page: pdfplumber turns each object of the layout into a dict through a function that resolves every value
 (7.2 million calls on 205 pages, nearly all of them for a number or a string that needs none), pdfminer's tokenizer
-reads a number or an operator in two calls with a regular expression each, and its interpreter builds the name of the
+reads a number, an operator or a name in two calls with a regular expression each, and its interpreter builds the name of the
 method of an operator and looks it up for every operator. The three here give what the library's give, value for value
 and in the same order (the 320 PDFs of round 1: 128.7 s to 111.6 s; see docs/decisions/pdf-limits.md).
 
@@ -22,7 +22,7 @@ from pdfminer import pdfinterp, psparser, settings
 from pdfminer.layout import LTChar, LTCurve, LTTextContainer
 from pdfminer.pdfinterp import PDFContentParser, PDFInterpreterError, PDFPageInterpreter
 from pdfminer.pdftypes import stream_value
-from pdfminer.psparser import KWD, PSEOF, PSBaseParser, PSKeyword, keyword_name
+from pdfminer.psparser import KWD, LIT, PSEOF, PSBaseParser, PSKeyword, keyword_name
 from pdfplumber import page as plumber_page
 from pdfplumber.utils import pdfinternals
 
@@ -127,29 +127,81 @@ def _process_object(self, obj):
     return attr
 
 
-# --- pdfminer: the numbers and operators of a content stream -------------------------------------------------------------
+# --- pdfminer: the tokens of a content stream ------------------------------------------------------------------------
 
 _library_parse_main = PSBaseParser._parse_main
-# What `_parse_main`, `_parse_number`, `_parse_float` and `_parse_keyword` take, in the order they test it:
-#   a number: `-`, `+` or a digit, then digits, then perhaps `.` and digits (`int()` or `float()` of it; no token
-#             where that fails: a sign alone)
-#   a float : `.` and digits
-#   a word  : an ASCII letter, then everything up to a delimiter or white space
+# What `_parse_main` and the functions it hands a token to take, in the order they test it:
+#   a number : `-`, `+` or a digit, then digits, then perhaps `.` and digits (`int()` or `float()` of it; no token
+#              where that fails: a sign alone)
+#   a float  : `.` and digits
+#   a word   : an ASCII letter, then everything up to a delimiter or white space
+#   a name   : `/` and everything up to a delimiter or white space; here only where that is not `#` (a character
+#              written in hex)
+#   a string : `(` to `)` with neither a parenthesis nor a backslash between (an escape, or parentheses inside it), and
+#              no more than `_LONGEST_STRING` bytes: a longer one goes to the library's helper, which may bound it
+#   hex      : `<`, hex digits and white space, `>`, where no second `>` follows (that would end a dictionary); no more
+#              than twice `_LONGEST_STRING` digits
+#   [ ] << >>: the marks of arrays and dictionaries
 # after white space as `\S` ends it (NUL is not white space: the library steps over it by itself).
-_SIMPLE = re.compile(rb"\s*(?:([-+0-9][0-9]*)(\.[0-9]*)?|(\.[0-9]*)|([A-Za-z][^#/%\[\]()<>{}\s]*))")
-_PATTERNS = {"NONSPC": rb"\S", "END_NUMBER": rb"[^0-9]", "END_KEYWORD": rb"[#/%\[\]()<>{}\s]"}
+_SIMPLE = re.compile(rb"\s*(?:([-+0-9][0-9]*)(\.[0-9]*)?|(\.[0-9]*)|([A-Za-z][^#/%\[\]()<>{}\s]*)"
+                     rb"|/([^#/%\[\]()<>{}\s]*)(?=[/%\[\]()<>{}\s])|\(([^()\\]{0,256})\)|<([0-9a-fA-F\s]{0,512})>(?!>)"
+                     rb"|(\[)|(\])|(<<)|(>>))")
+_LONGEST_STRING = 256
+_NUMBER, _FRACTION, _DOTTED, _WORD, _NAME, _STRING, _HEX = range(1, 8)
+_MARKS = {8: psparser.KEYWORD_ARRAY_BEGIN, 9: psparser.KEYWORD_ARRAY_END, 10: psparser.KEYWORD_DICT_BEGIN,
+          11: psparser.KEYWORD_DICT_END}
+_PATTERNS = {"NONSPC": rb"\S", "END_NUMBER": rb"[^0-9]", "END_KEYWORD": rb"[#/%\[\]()<>{}\s]",
+             "END_LITERAL": rb"[#/%\[\]()<>{}\s]", "END_STRING": rb"[()\134]", "END_HEX_STRING": rb"[^\s0-9a-fA-F]",
+             "HEX_PAIR": rb"[0-9a-fA-F]{2}|.", "SPC": rb"\s"}
 _ID = b"ID"
 # The library's `_parse_main` hands what it reads to these; the copy does their work itself, so a replacement of one of
 # them (a hook added to count or bound what they see) would no longer run. Where one is not the library's own, the
 # library's `_parse_main` stays.
-_HELPERS = ("_parse_number", "_parse_float", "_parse_keyword", "_add_token")
+_HELPERS = ("_parse_number", "_parse_float", "_parse_keyword", "_add_token", "_parse_literal", "_parse_literal_hex",
+            "_parse_string", "_parse_string_1", "_parse_wopen", "_parse_wclose", "_parse_hexstring")
 _LIBRARY_HELPERS = {name: PSBaseParser.__dict__.get(name) for name in _HELPERS}
+# Helpers of our own the copy may stand beside when `install` is run again (`agree_with_helper`): they wrap the
+# library's and add nothing the copy would have to do for a token it reads. The helpers are looked at when `install`
+# runs, which is when this module is imported: a hook put on one later is not seen
+_AGREED_HELPERS: dict[str, object] = {}
+
+
+def agree_with_helper(name: str, helper: object) -> None:
+    """Says that `helper`, put in the place of the library's `name` on the parser of content streams by OpenDocKit
+    itself, asks nothing of a token the copy reads, so the copy may still be installed beside it."""
+    _AGREED_HELPERS[name] = helper
+
+
+def _helpers_are_known() -> bool:
+    for name in _HELPERS:
+        helper = getattr(PDFContentParser, name, None)
+        if helper is None or (helper is not _LIBRARY_HELPERS[name] and helper is not _AGREED_HELPERS.get(name)):
+            return False
+    return True
+
+
+# The objects the library makes the tokens with: the marks are compared by identity, names and words are one object a name
+_MAKERS = {"KWD": KWD, "LIT": LIT, **{f"KEYWORD_{name}": mark for name, mark in zip(
+    ("ARRAY_BEGIN", "ARRAY_END", "DICT_BEGIN", "DICT_END"), _MARKS.values(), strict=True)}}
+
+
+_SPACES = psparser.SPC
+_HEX_PAIR = psparser.HEX_PAIR
+
+
+def _hex_string(digits: bytes) -> bytes:
+    """What `_parse_hexstring` makes of the digits: white space dropped, each pair a byte, a last digit alone a byte."""
+    digits = _SPACES.sub(b"", digits)
+    if len(digits) % 2:
+        return _HEX_PAIR.sub(lambda pair: bytes((int(pair.group(0), 16),)), digits)
+    return bytes.fromhex(digits.decode("ascii"))
 
 
 def _parse_main(self, s, i):
-    """pdfminer's `PSBaseParser._parse_main` for the parser of a content stream: the numbers and words that lie whole
-    in the buffer, with the character that ends them, are read here, as many as follow each other; everything else (a
-    name, a string, an array, a token the buffer ends in) is left to the library's function from where it starts.
+    """pdfminer's `PSBaseParser._parse_main` for the parser of a content stream: the tokens that lie whole in the
+    buffer, with the character that ends them, are read here, as many as follow each other; everything else (a comment,
+    a name with a `#`, a string with an escape, a token the buffer ends in) is left to the library's function from where
+    it starts.
 
     Not for the parser of the file itself, which reads lines and stream bodies from where the tokenizer stands and so
     must not have read ahead. In a content stream only the data of an inline image is read from a position, after `ID`:
@@ -167,36 +219,60 @@ def _parse_main(self, s, i):
         end = found.end()
         if end >= size:   # it may go on in the next buffer
             break
-        whole, fraction, dotted, word = found.groups()
-        if word is not None:
-            start = found.start(4)
-            self._curtoken = word
+        i = end
+        kind = found.lastindex
+        if kind == _WORD:
+            start = found.start(_WORD)
+            word = self._curtoken = found.group(_WORD)
             tokens.append((base + start, True if word == b"true" else False if word == b"false" else KWD(word)))
-            i = end
             if word == _ID:
                 break
-            continue
-        if dotted is not None:
-            start = found.start(3)
-            self._curtoken = dotted
-            convert = float
-        elif fraction is not None:
-            start = found.start(1)
-            self._curtoken = whole + fraction
-            convert = float
+        elif kind <= _DOTTED:
+            start = _number(self, found, base, tokens)
+        elif kind == _NAME:
+            start = found.start(_NAME) - 1
+            name = self._curtoken = found.group(_NAME)
+            try:
+                tokens.append((base + start, LIT(str(name, "utf-8"))))
+            except UnicodeDecodeError:
+                tokens.append((base + start, LIT(name)))
+        elif kind == _STRING:
+            start = found.start(_STRING) - 1
+            self._curtoken = found.group(_STRING)
+            tokens.append((base + start, self._curtoken))
+        elif kind == _HEX:
+            start = found.start(_HEX) - 1
+            self._curtoken = found.group(_HEX)
+            tokens.append((base + start, _hex_string(self._curtoken)))
         else:
-            start = found.start(1)
-            self._curtoken = whole
-            convert = int
-        try:
-            tokens.append((base + start, convert(self._curtoken)))
-        except ValueError:
-            pass
-        i = end
+            start = found.start(kind)
+            tokens.append((base + start, _MARKS[kind]))
     if start < 0:
         return _library_parse_main(self, s, i)
     self._curtokenpos = base + start
     return i
+
+
+def _number(self, found, base: int, tokens: list) -> int:
+    """A number of `_parse_main`, added as `_parse_number` or `_parse_float` adds it; gives where it starts."""
+    whole, fraction, dotted = found.group(_NUMBER, _FRACTION, _DOTTED)
+    if dotted is not None:
+        start = found.start(_DOTTED)
+        self._curtoken = dotted
+        convert = float
+    elif fraction is not None:
+        start = found.start(_NUMBER)
+        self._curtoken = whole + fraction
+        convert = float
+    else:
+        start = found.start(_NUMBER)
+        self._curtoken = whole
+        convert = int
+    try:
+        tokens.append((base + start, convert(self._curtoken)))
+    except ValueError:
+        pass
+    return start
 
 
 # --- pdfminer: the operators of a content stream carried out --------------------------------------------------------------
@@ -273,8 +349,9 @@ def install() -> tuple[str, ...]:
         installed.append("process_object")
     if _is_known(psparser, "psparser") and _is_known(pdfinterp, "pdfinterp"):
         if ("_parse_main" not in PDFContentParser.__dict__ and PSBaseParser.__dict__.get("_parse_main") is _library_parse_main
-                and all(getattr(PDFContentParser, name) is _LIBRARY_HELPERS[name] is not None for name in _HELPERS)
-                and all(getattr(psparser, name).pattern == pattern for name, pattern in _PATTERNS.items())):
+                and _helpers_are_known()
+                and all(getattr(psparser, name).pattern == pattern for name, pattern in _PATTERNS.items())
+                and all(getattr(psparser, name) is maker for name, maker in _MAKERS.items())):
             PDFContentParser._parse_main = _parse_main
             installed.append("_parse_main")
         if PDFPageInterpreter.__dict__.get("execute") is _library_execute:
