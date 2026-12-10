@@ -82,6 +82,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: a document whose cross-reference table is damaged is read whole. Where its offsets lead nowhere, pdfminer read
+  only the pages it could reach: a twelve-page course guide came out as its first page, and a document of which it
+  reached no page went to pdfium's simple extraction, without tables or headings. The cross-reference is now rebuilt
+  from the objects in the file, as pdfium and poppler do, and the pages read as any other, with a warning
+  (`damaged_part`). Of 5,104 real PDFs, the twelve such documents now give every page pdfium gives (12 pages and
+  3,144 words where 108 were read); nothing else changes, and no scorecard moves.
 - **PDF: a bold or slanted face with a tag after its name is read as one.** A font named 'Noto-Sans-Bold+0' or
   'TimesNewRoman-Bold+RVWMRH' was read by what stands after the last '+', so its bold section titles ('REFERENCES')
   were body text. The name is now read without the tag as well.
