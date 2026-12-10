@@ -330,6 +330,116 @@ class TestPagesOutOfReach:
         assert _pdf_cross_reference.rebuilt(data) is None
         assert sum(searched) <= len(data)
 
+    def _rewritten_in_an_object_stream(self) -> bytes:
+        """Revision 1 is plain objects whose section leads pages 2 and 3 nowhere; revision 2 writes page 1 anew in an
+        object stream, with new content, through a cross-reference stream."""
+        import struct
+
+        objects = self._objects()
+        objects[5] = objects[5].replace(b"This is page 1 of the report.", b"OLD TEXT of page 1 here.....")
+        data, offsets = b"%PDF-1.5\n", {}
+        for number in sorted(objects):
+            offsets[number] = len(data)
+            data += b"%d 0 obj\n%s\nendobj\n" % (number, objects[number])
+        first = len(data)
+        data += b"xref\n0 10\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % (offsets[n] if n < 6 else 3) for n in range(1, 10))
+        data += b"trailer\n<< /Size 10 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % first
+        text = b"BT /F1 12 Tf 72 720 Td (NEW TEXT of page 1 here.) Tj ET"
+        offsets[10] = len(data)
+        data += b"10 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj\n" % (len(text), text)
+        body = b"4 0 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 10 0 R /Resources << /Font << /F1 3 0 R >> >> >>"
+        offsets[11] = len(data)
+        data += b"11 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Length %d >>\nstream\n%s\nendstream\nendobj\n" % (len(body), body)
+        offsets[12] = len(data)
+        raw = b"".join(struct.pack(">BIH", *row) for row in [(2, 11, 0), (1, offsets[10], 0), (1, offsets[11], 0), (1, offsets[12], 0)])
+        data += (b"12 0 obj\n<< /Type /XRef /Size 13 /W [1 4 2] /Index [4 1 10 3] /Root 1 0 R /Prev %d /Length %d >>\n"
+                 b"stream\n" % (first, len(raw))) + raw + b"\nendstream\nendobj\n"
+        return data + b"startxref\n%d\n%%%%EOF\n" % offsets[12]
+
+    def test_newer_object_the_document_still_leads_to_is_the_one_read(self):
+        """The rebuilt entries stand in only where the document's own lead nowhere: page 1 written anew in an object
+        stream, which the scan cannot see, is not traded for the older one whose head is in the file."""
+        from io import BytesIO
+
+        import pdfplumber
+
+        from opendockit.extractors import pdf as pdf_module
+
+        data = self._rewritten_in_an_object_stream()
+        document = pdfplumber.open(BytesIO(data))
+        assert len(document.pages) == 1
+
+        assert pdf_module._with_rebuilt_cross_reference(document, data, 1, 3)
+
+        texts = [page.extract_text() for page in document.pages]
+        assert texts == ["NEW TEXT of page 1 here.", "This is page 2 of the report.", "This is page 3 of the report."]
+        assert "OLD TEXT" not in convert(data, "a.pdf").text
+
+    def test_document_is_put_back_where_the_rebuilt_reaches_no_more(self, monkeypatch):
+        from io import BytesIO
+
+        import pdfplumber
+
+        from opendockit.extractors import pdf as pdf_module
+
+        data = self._linearized()
+        document = pdfplumber.open(BytesIO(data))
+        pages, xrefs, catalog = document.pages, list(document.doc.xrefs), document.doc.catalog
+
+        assert not pdf_module._with_rebuilt_cross_reference(document, data, len(pages), len(pages))
+        assert document.pages is pages and document.doc.xrefs == xrefs and document.doc.catalog is catalog
+
+        monkeypatch.setattr(_pdf_cross_reference, "rebuilt", lambda data: 1 / 0)
+        assert not pdf_module._with_rebuilt_cross_reference(document, data, len(pages), 3)
+        assert document.pages is pages and document.doc.xrefs == xrefs
+
+    @pytest.mark.timing
+    def test_file_of_many_small_objects_is_walked_once(self):
+        """Each object looked for the opening of a stream to the end of the file: 80,000 small objects after the last
+        stream took 31 s."""
+        import time
+
+        data = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n" + b"".join(
+            b"%d 0 obj 1 endobj\n" % number for number in range(2, 80_000))
+
+        started = time.perf_counter()
+        xref = _pdf_cross_reference.rebuilt(data)
+
+        assert time.perf_counter() - started < 2.0
+        assert len(xref.offsets) == 79_999
+
+    def test_trailer_that_does_not_close_is_read_no_further_than_a_trailer_is_long(self, monkeypatch):
+        """Read whole, a `trailer <<` followed by an open array took the rest of the file onto pdfminer's stack."""
+        monkeypatch.setattr(_pdf_cross_reference, "_TRAILER_BYTES", 1000)
+        data = b"trailer\n<< /Root 1 0 R /Size 3 >>\n" + b"trailer << /A [" + b"1 " * 5000 + b"\ntrailer << /Size 9 >>\n"
+        read = []
+        parser = _pdf_cross_reference.PDFParser
+        monkeypatch.setattr(_pdf_cross_reference, "PDFParser", lambda stream: read.append(len(stream.getvalue())) or parser(stream))
+
+        trailer = _pdf_cross_reference._last_trailer(data)
+
+        assert trailer["Root"].objid == 1 and trailer["Size"] == 9
+        assert max(read) <= 1000 + len(b"\nstartxref\n")
+
+    def test_trailers_kept_are_the_last_ones(self, monkeypatch):
+        monkeypatch.setattr(_pdf_cross_reference, "_TRAILERS_READ", 2)
+        data = b"".join(b"trailer << /Size %d >>\n" % number for number in range(10))
+
+        assert _pdf_cross_reference._last_trailer(data) == {"Size": 9}
+
+    def test_page_list_that_counts_more_pages_than_it_holds_is_not_rebuilt(self, monkeypatch):
+        """pdfium pads to a `/Count` that says too much; such a document is whole, and the scan of the file and the page
+        list built again cost 94 s in a file of 80,000 objects."""
+        monkeypatch.setattr(_pdf_cross_reference, "rebuilt", lambda data: pytest.fail("the cross-reference was rebuilt"))
+        objects = self._objects()
+        objects[2] = objects[2].replace(b"/Count 3", b"/Count 5")
+        data = _raw_pdf(objects)
+
+        result = convert(data, "a.pdf", ConvertOptions(page_markers=False))
+
+        assert [f"page {number} of" in result.text for number in (1, 2, 3)] == [True, True, True]
+        assert result.warnings == []
+
     def test_file_without_a_catalog_is_not_rebuilt(self):
         assert _pdf_cross_reference.rebuilt(b"%PDF-1.4\n1 0 obj\n<< /Type /Font >>\nendobj\n") is None
         assert _pdf_cross_reference.rebuilt(b"%PDF-1.4\nnothing here\n") is None

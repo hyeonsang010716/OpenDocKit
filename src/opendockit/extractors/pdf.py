@@ -376,7 +376,7 @@ def _extract_pdf_pages(data: bytes, options: ConvertOptions, budget: _InflateBud
     outline: dict[int, list[tuple[int, str, float | None, int]]] = {}
     simple_form_values = _SimpleFormValues(_FORM_POSITIONS.get())
     try:
-        pdf, rebuilt = _open_pdfplumber(data)
+        pdf, rebuilt, unreached = _open_pdfplumber(data)
     except PdfminerException as exc:
         _check_budget(budget)
         cause = exc.args[0] if exc.args else exc
@@ -394,7 +394,8 @@ def _extract_pdf_pages(data: bytes, options: ConvertOptions, budget: _InflateBud
             outline = _outline_titles(pdf.doc, pdf.pages)
             # (counted by their objects: looking through the objects, pdfminer lists a page once for each cross-reference
             # section that names it)
-            unreached = _pages_out_of_reach(data, pdf.doc.catalog.get("Pages"), len({page.page_obj.pageid for page in pdf.pages}))
+            if unreached is None:
+                unreached = _pages_out_of_reach(data, pdf.doc.catalog.get("Pages"), len({page.page_obj.pageid for page in pdf.pages}))
             if unreached:
                 extraction.warnings.append(
                     f"{unreached} page(s) of the PDF could not be reached through its page list and were not read.")
@@ -830,9 +831,10 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
         extraction.warnings.append("Some characters have no Unicode mapping table in their font, so some characters may be missing.")
 
 
-def _open_pdfplumber(data: bytes) -> tuple[object, bool]:
+def _open_pdfplumber(data: bytes) -> tuple[object, bool, int | None]:
     """Opens the document with pdfplumber and also builds the page list; says whether its cross-reference had to be rebuilt
-    (`_with_rebuilt_cross_reference`). If the page list cannot be built, PdfminerException (same as failing to open the
+    (`_with_rebuilt_cross_reference`), and how many pages are out of reach where that is known already
+    (`_pages_out_of_reach`; None when the document was opened again). If the page list cannot be built, PdfminerException (same as failing to open the
     document).
 
     Deliberate: when one page has a malformed page attribute (`/CropBox /Foo`, `/Rotate /Foo`, a box of 3 numbers), pdfplumber
@@ -858,44 +860,51 @@ def _open_pdfplumber(data: bytes) -> tuple[object, bool]:
     # document that could not be opened
     # (Pinned by: test_pdf.py::TestPdfiumFallback::
     # test_document_whose_cross_reference_offsets_are_all_wrong_is_read_with_its_cross_reference_rebuilt).
-    repaired = _with_rebuilt_cross_reference(pdf, data, pages)
-    if repaired is not None:
-        return repaired, True
-    if not pages and _pdfium_page_count(data):
-        raise PdfminerException(ValueError("pdfminer found no pages"))
-    return pdf, False
-
-
-def _with_rebuilt_cross_reference(pdf: object, data: bytes, pages: list) -> object | None:
-    """The document opened again with its cross-reference rebuilt from the objects in the file
-    (`_pdf_cross_reference.rebuilt`), where pdfium numbers more pages than pdfminer found and the rebuilt one reaches
-    more of them, and no more than pdfium numbers; None where nothing is to be gained. A document whose page list says
-    no more pages than were found costs nothing: pdfium is not opened (Pinned by: test_pdf.py::TestPagesOutOfReach)."""
     found = len({page.page_obj.pageid for page in pages})
-    root = _resolved(pdf.doc.catalog.get("Pages"))
-    count = _resolved(root.get("Count")) if isinstance(root, dict) else None
-    if isinstance(count, int) and not isinstance(count, bool) and 0 < count <= found:
-        return None
+    if found:
+        unreached = _pages_out_of_reach(data, pdf.doc.catalog.get("Pages"), found)
+        if unreached and _with_rebuilt_cross_reference(pdf, data, found, found + unreached):
+            return pdf, True, None
+        return pdf, False, unreached
     stated = _pdfium_page_count(data)
-    if stated <= found:
-        return None
-    xref = _pdf_cross_reference.rebuilt(data)
-    if xref is None:
-        return None
+    if stated:
+        if not _with_rebuilt_cross_reference(pdf, data, 0, stated):
+            raise PdfminerException(ValueError("pdfminer found no pages"))
+        return pdf, True, None
+    return pdf, False, 0
+
+
+def _with_rebuilt_cross_reference(pdf: object, data: bytes, found: int, openable: int) -> bool:
+    """Whether the document reads more pages with a cross-reference rebuilt from the objects in the file
+    (`_pdf_cross_reference.rebuilt`) after its own sections: more than the `found` and no more than the `openable`
+    pages pdfium can open. The document is changed in place, not opened again (opening can be the costly part of a
+    damaged file), and put back as it was where nothing is gained. Its own entries come first, so an object they lead
+    to is the one read (a newer one in an object stream the scan cannot see), and the rebuilt ones stand in where they
+    lead nowhere (Pinned by: test_pdf.py::TestPagesOutOfReach)."""
+    document = pdf.doc
+    catalog, pages, xref = document.catalog, pdf.__dict__.get("_pages"), None
     try:
-        repaired = pdfplumber.open(BytesIO(data), laparams=_LAPARAMS)
-        document = repaired.doc
-        document.xrefs.insert(0, xref)
-        document._cached_objs.clear()
-        document._parsed_objs.clear()
-        catalog = document.getobj(xref.trailer["Root"].objid)   # the trailer was read apart from the document
-        if not isinstance(catalog, dict):
-            return None
-        document.catalog = catalog
-        reached = len({page.page_obj.pageid for page in repaired.pages})
+        xref = _pdf_cross_reference.rebuilt(data)
+        if xref is None:
+            return False
+        document.xrefs.append(xref)
+        if not _resolved(catalog.get("Pages")):
+            document.catalog = document.getobj(xref.trailer["Root"].objid)   # the trailer was read apart from the document
+        pdf.__dict__.pop("_pages", None)
+        if isinstance(document.catalog, dict) and found < len({page.page_obj.pageid for page in pdf.pages}) <= openable:
+            return True
+    except MemoryError:
+        raise
     except Exception:  # noqa: BLE001 - a rebuilt cross-reference that does not read leaves the document as it was opened
-        return None
-    return repaired if found < reached <= stated else None
+        pass
+    if xref is not None and document.xrefs and document.xrefs[-1] is xref:
+        document.xrefs.pop()
+    document.catalog = catalog
+    document._cached_objs.clear()
+    pdf.__dict__.pop("_pages", None)
+    if pages is not None:
+        pdf._pages = pages
+    return False
 
 
 def _pages_out_of_reach(data: bytes, root: object, found: int) -> int:
