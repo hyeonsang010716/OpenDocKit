@@ -94,7 +94,7 @@ Defaults: upload 50 MB · worker memory 2 GB · conversion 2 minutes.
 
 `IsolatedConverter` applies these limits as follows (defaults `memory_limit=2 GB`, `timeout=120`).
 
-1. **The memory limit is applied to the worker process only.** On Linux it is `RLIMIT_AS`, on Windows the `ProcessMemoryLimit` of a job object the workers join; macOS accepts neither, leaving the time limit and process isolation.
+1. **The memory limit is applied to the worker process only.** On Linux it is `RLIMIT_AS`, on Windows the `ProcessMemoryLimit` of a job object the workers join; macOS accepts neither, so there a thread of the worker looks at the most memory the worker has held (`ru_maxrss`) every 50 ms and ends it once that passes the limit: resident memory, never more than the address space Linux limits, so a file read under a limit on Linux is read under the same limit on macOS.
 2. **When the time is exceeded the worker is actually terminated.** `asyncio.wait_for` alone only stops waiting; the worker keeps running. The public API of Python 3.12 cannot stop a running worker, so the process is killed directly (deliberate; uses the private `_processes`). A process that dies on its own (`BrokenProcessPool`) is handled the same way.
 3. **Each worker has its own pool.** With several files in one pool, terminating a worker would fail the other files too.
 4. **The time limit applies to the conversion step only.** Image description is sent separately from the server's event loop.

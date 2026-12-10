@@ -51,6 +51,8 @@ _DEFAULT_OPTIONS = ConvertOptions()
 
 # How often a worker looks whether its server is still there (`_leave_with`).
 _SERVER_WATCH_SECONDS = 1.0
+# How often a worker on macOS looks at the most memory it has held (`_watch_memory`).
+_MEMORY_WATCH_SECONDS = 0.05
 
 class IsolatedConverter:
     """Run `convert` in a worker process so one file's runaway memory or time does not spread to the server.
@@ -58,7 +60,8 @@ class IsolatedConverter:
     - `workers`: number of files converted at the same time. Each worker has its own pool — so killing a worker that ran over
       time does not cut off other files. Plan for up to `workers × memory_limit` of memory.
     - `memory_limit`: memory limit of one worker (bytes). On Linux it is the address-space limit (`RLIMIT_AS`), on Windows the
-      job object's `ProcessMemoryLimit`; macOS accepts neither, so there only the time limit and process isolation remain.
+      job object's `ProcessMemoryLimit`; macOS accepts neither, so there the most memory the worker has held is watched and
+      the worker ends once it passes the limit (`_watch_memory`).
       None means no limit.
     - `timeout`: time limit of one conversion (seconds). When it is exceeded the worker is actually terminated. Image description
       (`describer`) is network waiting, so it is not counted in this time.
@@ -436,7 +439,25 @@ def _limit_memory(limit: int | None) -> None:
     try:
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
     except (ValueError, OSError):
-        return  # Deliberate: macOS does not accept RLIMIT_AS. Only the time limit and worker isolation remain
+        if sys.platform == "darwin":   # macOS does not accept RLIMIT_AS
+            threading.Thread(target=_watch_memory, args=(limit,), daemon=True, name="opendockit-memory-watch").start()
+
+
+def _watch_memory(limit: int) -> None:
+    """Ends this worker once the most memory it has held passes `limit` (macOS, which accepts no RLIMIT_AS).
+
+    The worker converts one file and leaves (`max_tasks_per_child=1`), so the most it has held (`ru_maxrss`, bytes on macOS)
+    is the most that file has taken. A worker that ends is a dead worker to the server, and the file is "too large or too
+    complex", as on Linux and Windows. Without it a memory bomb ran on macOS until the time limit, taking what the machine
+    had. The memory looked at is the resident memory, never more than the address space Linux limits, so no file read
+    under a limit on Linux is refused under the same limit on macOS; memory taken faster than it is looked at goes past the
+    limit for that long (Pinned by: test_isolated.py::TestIsolatedConverter::test_memory_limit_ends_that_file_only,
+    test_worker_on_macos_ends_once_it_has_held_more_than_the_limit).
+    """
+    while True:
+        if resource.getrusage(resource.RUSAGE_SELF).ru_maxrss > limit:
+            os._exit(1)
+        time.sleep(_MEMORY_WATCH_SECONDS)
 
 
 def _run(data: bytes, filename: str | None, options: ConvertOptions | None) -> ConversionResult:

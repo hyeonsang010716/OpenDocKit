@@ -30,7 +30,8 @@ This page lists what OpenDocKit does not restore, restores only approximately, o
   second concatenated document, the content of raw-text elements and further parts of a mail can go missing, and the
   result carries a warning saying so. EPUB chapters, and HTML chunks imported into a DOCX, are read by the same code.
 - **`IsolatedConverter` runs on all three platforms.** Its memory limit applies on Linux (`RLIMIT_AS`) and on Windows (a job
-  object's `ProcessMemoryLimit`); macOS accepts neither, so there the time limit and process isolation remain. A worker
+  object's `ProcessMemoryLimit`); macOS accepts neither, so there the worker watches the most memory it has held and ends
+  once that passes the limit (looked at every 50 ms: memory taken faster than that goes past the limit for that long). A worker
   leaves with a server that was killed outright everywhere: on POSIX by watching the server's pid, on Windows by waiting on
   a handle to it.
 - **A worker costs more on Windows.** There is no fork server to preload this package into, so every file pays a full
