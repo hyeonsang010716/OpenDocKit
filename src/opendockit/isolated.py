@@ -13,6 +13,7 @@ rationale and measurements are in docs/server.md.
 import asyncio
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+import ctypes
 from functools import lru_cache
 import multiprocessing
 from multiprocessing.context import BaseContext
@@ -51,6 +52,8 @@ _DEFAULT_OPTIONS = ConvertOptions()
 
 # How often a worker looks whether its server is still there (`_leave_with`).
 _SERVER_WATCH_SECONDS = 1.0
+# How often a worker on macOS looks at the most memory it has held (`_watch_memory`).
+_MEMORY_WATCH_SECONDS = 0.05
 
 class IsolatedConverter:
     """Run `convert` in a worker process so one file's runaway memory or time does not spread to the server.
@@ -58,7 +61,8 @@ class IsolatedConverter:
     - `workers`: number of files converted at the same time. Each worker has its own pool — so killing a worker that ran over
       time does not cut off other files. Plan for up to `workers × memory_limit` of memory.
     - `memory_limit`: memory limit of one worker (bytes). On Linux it is the address-space limit (`RLIMIT_AS`), on Windows the
-      job object's `ProcessMemoryLimit`; macOS accepts neither, so there only the time limit and process isolation remain.
+      job object's `ProcessMemoryLimit`; macOS accepts neither, so there the most memory the worker has held is watched and
+      the worker ends once it passes the limit (`_watch_memory`).
       None means no limit.
     - `timeout`: time limit of one conversion (seconds). When it is exceeded the worker is actually terminated. Image description
       (`describer`) is network waiting, so it is not counted in this time.
@@ -436,7 +440,51 @@ def _limit_memory(limit: int | None) -> None:
     try:
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
     except (ValueError, OSError):
-        return  # Deliberate: macOS does not accept RLIMIT_AS. Only the time limit and worker isolation remain
+        if sys.platform == "darwin":   # macOS does not accept RLIMIT_AS
+            threading.Thread(target=_watch_memory, args=(limit,), daemon=True, name="opendockit-memory-watch").start()
+
+
+def _watch_memory(limit: int) -> None:
+    """Ends this worker once the most memory it has held passes `limit` (macOS, which accepts no RLIMIT_AS).
+
+    The worker converts one file and leaves (`max_tasks_per_child=1`), so the most it has held is the most that file has
+    taken. That is the largest physical footprint of the process (`_most_memory_held`), which counts the memory the system
+    has compressed: under memory pressure the resident size alone (`ru_maxrss`) let a worker hold 1.5 times the limit. A
+    worker that ends is a dead worker to the server, and the file is "too large or too complex", as on Linux and Windows.
+    Without it a memory bomb ran on macOS until the time limit, taking what the machine had.
+
+    Known accepted gap: the limit is laxer than on Linux, where the allocation past it fails. The thread looks every 50 ms
+    and needs the interpreter's lock, so memory taken faster than that, and the whole of one call into native code (a
+    gigabyte at once), goes past the limit before the worker ends; an independent review measured a worker of 256 MB end at
+    about 1 GB, and documents under 128 MB end at 1.3 to 2.1 times it (Pinned by: test_isolated.py::TestIsolatedConverter::
+    test_memory_limit_ends_that_file_only, test_isolated.py::TestMemoryWatchOnMacos).
+    """
+    while True:
+        if _most_memory_held() > limit:
+            os._exit(1)
+        time.sleep(_MEMORY_WATCH_SECONDS)
+
+
+def _most_memory_held() -> int:
+    """The most memory this process has held, in bytes: its largest physical footprint (`ri_lifetime_max_phys_footprint`
+    of `proc_pid_rusage`, RUSAGE_INFO_V4: the eighth field from the end of the 296 bytes, at 240), or its largest resident
+    size (`ru_maxrss`, bytes on macOS) where that cannot be asked for, whichever is more."""
+    resident = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    libproc = _libproc()
+    if libproc is None:
+        return resident
+    information = ctypes.create_string_buffer(296)
+    if libproc.proc_pid_rusage(os.getpid(), 4, information) != 0:
+        return resident
+    return max(resident, int.from_bytes(information.raw[240:248], "little"))
+
+
+@lru_cache(maxsize=1)
+def _libproc() -> object | None:
+    try:
+        return ctypes.CDLL("/usr/lib/libproc.dylib")
+    except OSError:
+        return None
 
 
 def _run(data: bytes, filename: str | None, options: ConvertOptions | None) -> ConversionResult:

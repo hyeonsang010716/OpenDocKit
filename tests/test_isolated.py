@@ -7,6 +7,7 @@ import os
 import signal
 import sys
 import time
+import types
 
 import pytest
 
@@ -17,6 +18,7 @@ from opendockit import (
     DocumentTooLargeError,
     IsolatedConverter,
     convert,
+    isolated,
 )
 from tests import CONSOLE_PROBE, process_is_alive, run_without_a_console
 from tests.timing import Fastest
@@ -488,8 +490,8 @@ class TestIsolatedConverter:
         with pytest.raises(ValueError, match=field):
             IsolatedConverter(**{field: value})
 
-    @pytest.mark.skipif(sys.platform not in ("linux", "win32"),
-                        reason="a memory limit is enforced by RLIMIT_AS on Linux and by the job object on Windows; macOS accepts neither")
+    @pytest.mark.skipif(sys.platform not in ("linux", "win32", "darwin"),
+                        reason="a memory limit is enforced by RLIMIT_AS on Linux, a job object on Windows and a watch on macOS")
     def test_memory_limit_ends_that_file_only(self):
         """When a worker uses more memory than the limit, only that file ends as "too large or too complex"."""
         async def scenario():
@@ -502,6 +504,62 @@ class TestIsolatedConverter:
         result = asyncio.run(scenario())
 
         assert "둘째 문단" in result.text
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the resource module is POSIX")
+class TestMemoryWatchOnMacos:
+    """macOS accepts no RLIMIT_AS: the worker watches the most memory it has held (`isolated._watch_memory`)."""
+
+    def test_worker_on_macos_ends_once_it_has_held_more_than_the_limit(self, monkeypatch):
+        held = iter([10, 20, 101])
+        monkeypatch.setattr(isolated, "_most_memory_held", lambda: next(held))
+        monkeypatch.setattr(isolated, "_MEMORY_WATCH_SECONDS", 0)
+        monkeypatch.setattr(isolated.os, "_exit", lambda code: (_ for _ in ()).throw(SystemExit(code)))
+
+        with pytest.raises(SystemExit) as ended:
+            isolated._watch_memory(100)
+
+        assert ended.value.code == 1
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="proc_pid_rusage is macOS'")
+    def test_memory_the_system_compressed_counts(self):
+        """The largest physical footprint counts pages the system compressed, which the resident size leaves out."""
+        import resource
+
+        before = isolated._most_memory_held()
+        held = bytearray(200 * 1024**2)
+        held[::4096] = b"x" * len(held[::4096])
+
+        assert isolated._most_memory_held() >= before
+        assert isolated._most_memory_held() >= resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        assert isolated._most_memory_held() >= 200 * 1024**2
+        del held
+
+    def test_resident_size_is_the_measure_where_the_footprint_cannot_be_asked_for(self, monkeypatch):
+        monkeypatch.setattr(isolated, "_libproc", lambda: None)
+        monkeypatch.setattr(isolated.resource, "getrusage", lambda who: types.SimpleNamespace(ru_maxrss=1234))
+
+        assert isolated._most_memory_held() == 1234
+
+    def test_watch_starts_only_where_the_limit_is_refused_on_macos(self, monkeypatch):
+        started = []
+        monkeypatch.setattr(isolated.threading, "Thread", lambda **kwargs: types.SimpleNamespace(start=lambda: started.append(kwargs)))
+
+        def refuse(*args):
+            raise ValueError("not allowed")
+
+        monkeypatch.setattr(isolated.resource, "setrlimit", refuse)
+        for platform, expected in (("darwin", 1), ("linux", 0), ("freebsd14", 0)):
+            started.clear()
+            monkeypatch.setattr(isolated.sys, "platform", platform)
+            isolated._limit_memory(100)
+            assert len(started) == expected, platform
+        monkeypatch.setattr(isolated.resource, "setrlimit", lambda *args: None)
+        monkeypatch.setattr(isolated.sys, "platform", "darwin")
+        started.clear()
+        isolated._limit_memory(100)
+        isolated._limit_memory(None)
+        assert started == []
 
 
 # A forkserver asked for a worker by a client that has connected and not yet sent its request: what a busy server process
