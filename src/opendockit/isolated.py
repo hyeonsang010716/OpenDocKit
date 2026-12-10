@@ -13,6 +13,7 @@ rationale and measurements are in docs/server.md.
 import asyncio
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+import ctypes
 from functools import lru_cache
 import multiprocessing
 from multiprocessing.context import BaseContext
@@ -446,18 +447,44 @@ def _limit_memory(limit: int | None) -> None:
 def _watch_memory(limit: int) -> None:
     """Ends this worker once the most memory it has held passes `limit` (macOS, which accepts no RLIMIT_AS).
 
-    The worker converts one file and leaves (`max_tasks_per_child=1`), so the most it has held (`ru_maxrss`, bytes on macOS)
-    is the most that file has taken. A worker that ends is a dead worker to the server, and the file is "too large or too
-    complex", as on Linux and Windows. Without it a memory bomb ran on macOS until the time limit, taking what the machine
-    had. The memory looked at is the resident memory, never more than the address space Linux limits, so no file read
-    under a limit on Linux is refused under the same limit on macOS; memory taken faster than it is looked at goes past the
-    limit for that long (Pinned by: test_isolated.py::TestIsolatedConverter::test_memory_limit_ends_that_file_only,
-    test_worker_on_macos_ends_once_it_has_held_more_than_the_limit).
+    The worker converts one file and leaves (`max_tasks_per_child=1`), so the most it has held is the most that file has
+    taken. That is the largest physical footprint of the process (`_most_memory_held`), which counts the memory the system
+    has compressed: under memory pressure the resident size alone (`ru_maxrss`) let a worker hold 1.5 times the limit. A
+    worker that ends is a dead worker to the server, and the file is "too large or too complex", as on Linux and Windows.
+    Without it a memory bomb ran on macOS until the time limit, taking what the machine had.
+
+    Known accepted gap: the limit is laxer than on Linux, where the allocation past it fails. The thread looks every 50 ms
+    and needs the interpreter's lock, so memory taken faster than that, and the whole of one call into native code (a
+    gigabyte at once), goes past the limit before the worker ends; an independent review measured a worker of 256 MB end at
+    about 1 GB, and documents under 128 MB end at 1.3 to 2.1 times it (Pinned by: test_isolated.py::TestIsolatedConverter::
+    test_memory_limit_ends_that_file_only, test_isolated.py::TestMemoryWatchOnMacos).
     """
     while True:
-        if resource.getrusage(resource.RUSAGE_SELF).ru_maxrss > limit:
+        if _most_memory_held() > limit:
             os._exit(1)
         time.sleep(_MEMORY_WATCH_SECONDS)
+
+
+def _most_memory_held() -> int:
+    """The most memory this process has held, in bytes: its largest physical footprint (`ri_lifetime_max_phys_footprint`
+    of `proc_pid_rusage`, RUSAGE_INFO_V4: the eighth field from the end of the 296 bytes, at 240), or its largest resident
+    size (`ru_maxrss`, bytes on macOS) where that cannot be asked for, whichever is more."""
+    resident = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    libproc = _libproc()
+    if libproc is None:
+        return resident
+    information = ctypes.create_string_buffer(296)
+    if libproc.proc_pid_rusage(os.getpid(), 4, information) != 0:
+        return resident
+    return max(resident, int.from_bytes(information.raw[240:248], "little"))
+
+
+@lru_cache(maxsize=1)
+def _libproc() -> object | None:
+    try:
+        return ctypes.CDLL("/usr/lib/libproc.dylib")
+    except OSError:
+        return None
 
 
 def _run(data: bytes, filename: str | None, options: ConvertOptions | None) -> ConversionResult:

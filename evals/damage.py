@@ -25,7 +25,8 @@ The damage, the same on every run (the places depend on the name of the file and
   count, a size, an index), the stream cut; and the file without its body.
 
 `--rounds` repeats the damage at other places, for a deeper look than a pull request needs. What it does not see: memory
-taken on macOS faster than the worker looks at it (every 50 ms); and a damaged copy that is read wrongly but read.
+taken on macOS between two looks of the worker (every 50 ms) or in one call into native code; and a damaged copy that is read
+wrongly but read.
 """
 
 import argparse

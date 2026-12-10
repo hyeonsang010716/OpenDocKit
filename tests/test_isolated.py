@@ -512,7 +512,7 @@ class TestMemoryWatchOnMacos:
 
     def test_worker_on_macos_ends_once_it_has_held_more_than_the_limit(self, monkeypatch):
         held = iter([10, 20, 101])
-        monkeypatch.setattr(isolated.resource, "getrusage", lambda who: types.SimpleNamespace(ru_maxrss=next(held)))
+        monkeypatch.setattr(isolated, "_most_memory_held", lambda: next(held))
         monkeypatch.setattr(isolated, "_MEMORY_WATCH_SECONDS", 0)
         monkeypatch.setattr(isolated.os, "_exit", lambda code: (_ for _ in ()).throw(SystemExit(code)))
 
@@ -520,6 +520,26 @@ class TestMemoryWatchOnMacos:
             isolated._watch_memory(100)
 
         assert ended.value.code == 1
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="proc_pid_rusage is macOS'")
+    def test_memory_the_system_compressed_counts(self):
+        """The largest physical footprint counts pages the system compressed, which the resident size leaves out."""
+        import resource
+
+        before = isolated._most_memory_held()
+        held = bytearray(200 * 1024**2)
+        held[::4096] = b"x" * len(held[::4096])
+
+        assert isolated._most_memory_held() >= before
+        assert isolated._most_memory_held() >= resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        assert isolated._most_memory_held() >= 200 * 1024**2
+        del held
+
+    def test_resident_size_is_the_measure_where_the_footprint_cannot_be_asked_for(self, monkeypatch):
+        monkeypatch.setattr(isolated, "_libproc", lambda: None)
+        monkeypatch.setattr(isolated.resource, "getrusage", lambda who: types.SimpleNamespace(ru_maxrss=1234))
+
+        assert isolated._most_memory_held() == 1234
 
     def test_watch_starts_only_where_the_limit_is_refused_on_macos(self, monkeypatch):
         started = []

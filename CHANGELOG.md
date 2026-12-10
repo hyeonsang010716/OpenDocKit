@@ -85,8 +85,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **`IsolatedConverter` keeps its memory limit on macOS.** macOS accepts neither `RLIMIT_AS` nor a job object, so a
   worker there had only the time limit, and a memory bomb took what the machine had until then. The worker now watches
   the most memory it has held and ends once that passes `memory_limit`: the file is `DocumentTooLargeError`, as on Linux
-  and Windows, and no other file is touched. The memory looked at is resident memory, never more than the address space
-  Linux limits, so nothing read under a limit on Linux is refused under it on macOS; conversion takes the same time.
+  and Windows, and no other file is touched. It is laxer than on Linux (memory taken between two looks, every 50 ms, or in
+  one call into native code, goes past the limit first); conversion takes the same time.
 
 - PDF: a document whose cross-reference table is damaged is read whole. Where its offsets lead nowhere, pdfminer read
   only the pages it could reach: a twelve-page course guide came out as its first page, and a document of which it
