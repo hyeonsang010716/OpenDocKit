@@ -123,6 +123,8 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
     ("characters_missing", r"\d+ PDF page\(s\) \(.*\) draw some of their characters as shapes and not as text, so those "
                            r"characters \(often digits or Latin letters\) are missing\."),
     # Parts of the file that are damaged or missing
+    ("damaged_part", r"The cross-reference table of the PDF is damaged, so it was rebuilt from the objects in the file "
+                     r"\(some content may be read from an older version of the document\)\."),
     ("damaged_part", r"Slide \d+: skipped (?:because its part could not be read|because the slide could not be read|the "
                      r"speaker notes because they could not be read|\d+ unreadable shape\(s\))\."),
     ("damaged_part", r"Section \d+: (?:corrupted and could not be read|the compressed data is broken and could not be "

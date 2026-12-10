@@ -48,15 +48,18 @@ import time
 from pdfminer.pdfdocument import PDFDocument
 from pdfminer.pdfparser import PDFParser
 from pdfminer.pdftypes import (
+    PDFObjRef,
     resolve1,
 )
 from pdfminer.utils import INF as _LAYOUT_INF
 import pdfplumber
 from pdfplumber.utils.exceptions import PdfminerException
+from pdfplumber.utils.pdfinternals import resolve_and_decode
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 
 from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError, EncryptedDocumentError
+from opendockit.extractors import _pdf_cross_reference
 from opendockit.extractors._pdf_aligned_tables import _extract_aligned_tables
 from opendockit.extractors._pdf_artifacts import (
     _LETTER_SHAPES_MIN,
@@ -227,6 +230,8 @@ _FORM_POSITIONS: ContextVar[dict | None] = ContextVar("pdf_form_positions", defa
 _TAGGED_TABLES: ContextVar[dict | None] = ContextVar("pdf_tagged_tables", default=None)
 # The programs whose PDFs clip each table cell (`_clips_its_cells`), by the start of the Producer they state.
 _CELL_CLIPPING_PRODUCERS = ("Hancom PDF",)
+_CROSS_REFERENCE_REBUILT = ("The cross-reference table of the PDF is damaged, so it was rebuilt from the objects in the file "
+                            "(some content may be read from an older version of the document).")
 # A page whose content adds more pieces to paths than this (`m l c v y h re`, `_path_segments`, as often as drawn) is read with
 # pdfium's simple extraction too, with the same warning. pdfminer and pdfplumber keep every point of a path in their objects: one path
 # of 100,000 / 200,000 / 400,000 / 600,000 line segments peaked at 248 / 385 / 653 / 942MB (1.4KB a segment; 1, 2, 4 and 6.5
@@ -373,7 +378,7 @@ def _extract_pdf_pages(data: bytes, options: ConvertOptions, budget: _InflateBud
     outline: dict[int, list[tuple[int, str, float | None, int]]] = {}
     simple_form_values = _SimpleFormValues(_FORM_POSITIONS.get())
     try:
-        pdf = _open_pdfplumber(data)
+        pdf, rebuilt, unreached = _open_pdfplumber(data)
     except PdfminerException as exc:
         _check_budget(budget)
         cause = exc.args[0] if exc.args else exc
@@ -385,11 +390,14 @@ def _extract_pdf_pages(data: bytes, options: ConvertOptions, budget: _InflateBud
         crowded = []
     else:
         with pdf:
+            if rebuilt:
+                extraction.warnings.append(_CROSS_REFERENCE_REBUILT)
             total = len(pdf.pages)
             outline = _outline_titles(pdf.doc, pdf.pages)
             # (counted by their objects: looking through the objects, pdfminer lists a page once for each cross-reference
             # section that names it)
-            unreached = _pages_out_of_reach(data, pdf.doc.catalog.get("Pages"), len({page.page_obj.pageid for page in pdf.pages}))
+            if unreached is None:
+                unreached = _pages_out_of_reach(data, pdf.doc.catalog.get("Pages"), len({page.page_obj.pageid for page in pdf.pages}))
             if unreached:
                 extraction.warnings.append(
                     f"{unreached} page(s) of the PDF could not be reached through its page list and were not read.")
@@ -825,9 +833,11 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
         extraction.warnings.append("Some characters have no Unicode mapping table in their font, so some characters may be missing.")
 
 
-def _open_pdfplumber(data: bytes) -> object:
-    """Opens the document with pdfplumber and also builds the page list. If the page list cannot be built, PdfminerException (same
-    as failing to open the document).
+def _open_pdfplumber(data: bytes) -> tuple[object, bool, int | None]:
+    """Opens the document with pdfplumber and also builds the page list; says whether its cross-reference had to be rebuilt
+    (`_with_rebuilt_cross_reference`), and how many pages are out of reach where that is known already
+    (`_pages_out_of_reach`; None when the document was opened again). If the page list cannot be built, PdfminerException (same as failing to open the
+    document).
 
     Deliberate: when one page has a malformed page attribute (`/CropBox /Foo`, `/Rotate /Foo`, a box of 3 numbers), pdfplumber
     raises TypeError/IndexError while building the page list, so a whole document that pdfium can read was rejected as a 'corrupted
@@ -838,9 +848,7 @@ def _open_pdfplumber(data: bytes) -> object:
     that can fail again.
     """
     pdf = pdfplumber.open(BytesIO(data), laparams=_LAPARAMS)
-    _CELL_CLIPS.set(_clips_its_cells(pdf))
-    if _CELL_CLIPS.get() == "word" and _states_tables(pdf):
-        _CELL_CLIPS.set(False)
+    _set_cell_clips(pdf)
     try:
         pages = pdf.pages
     except PdfminerException:
@@ -848,19 +856,98 @@ def _open_pdfplumber(data: bytes) -> object:
     except Exception as exc:  # arbitrary exceptions pdfplumber/pdfminer raise on a malformed page attribute
         raise PdfminerException(exc) from exc
     # Deliberate: for a document whose cross-reference offsets are all wrong, pdfplumber returned 0 pages without an exception
-    # and the result was empty. If pdfium finds pages, it is handled like a document that could not be opened
+    # and the result was empty. Its cross-reference is rebuilt first; if pdfium still finds pages, it is handled like a
+    # document that could not be opened
     # (Pinned by: test_pdf.py::TestPdfiumFallback::
-    # test_document_whose_cross_reference_offsets_are_all_wrong_is_read_with_pdfium).
-    if not pages and _pdfium_page_count(data):
-        raise PdfminerException(ValueError("pdfminer found no pages"))
-    return pdf
+    # test_document_whose_cross_reference_offsets_are_all_wrong_is_read_with_its_cross_reference_rebuilt).
+    found = len({page.page_obj.pageid for page in pages})
+    if found:
+        unreached = _pages_out_of_reach(data, pdf.doc.catalog.get("Pages"), found)
+        if unreached and _with_rebuilt_cross_reference(pdf, data, found, found + unreached):
+            return pdf, True, None
+        return pdf, False, unreached
+    stated = _pdfium_page_count(data)
+    if stated:
+        if not _with_rebuilt_cross_reference(pdf, data, 0, stated):
+            raise PdfminerException(ValueError("pdfminer found no pages"))
+        return pdf, True, None
+    return pdf, False, 0
+
+
+def _set_cell_clips(pdf: object) -> None:
+    """Whether the cells of the document's tables are read from their clips (`_clips_its_cells`): not for a Word
+    document whose structure tree states its tables, which is read from its tags. Worked out again for a document whose
+    cross-reference was rebuilt, which can reach an information dictionary and a tree it could not before."""
+    holder = _TAGGED_TABLES.get()
+    if holder is not None:
+        holder.pop("tables", None)
+    _CELL_CLIPS.set(_clips_its_cells(pdf))
+    if _CELL_CLIPS.get() == "word" and _states_tables(pdf):
+        _CELL_CLIPS.set(False)
+
+
+def _with_rebuilt_cross_reference(pdf: object, data: bytes, found: int, openable: int) -> bool:
+    """Whether the document reads more pages with a cross-reference rebuilt from the objects in the file
+    (`_pdf_cross_reference.rebuilt`) after its own sections: more than the `found` and no more than the `openable`
+    pages pdfium can open. The document is changed in place, not opened again (opening can be the costly part of a
+    damaged file), and put back as it was where nothing is gained. Its own entries come first, so an object they lead
+    to is the one read (a newer one in an object stream the scan cannot see), and the rebuilt ones stand in where they
+    lead nowhere (Pinned by: test_pdf.py::TestPagesOutOfReach)."""
+    document = pdf.doc
+    catalog, pages, xref = document.catalog, pdf.__dict__.get("_pages"), None
+    try:
+        xref = _pdf_cross_reference.rebuilt(data)
+        if xref is None:
+            return False
+        document.xrefs.append(xref)
+        if not _resolved(catalog.get("Pages")):
+            document.catalog = document.getobj(xref.trailer["Root"].objid)   # the trailer was read apart from the document
+        pdf.__dict__.pop("_pages", None)
+        if isinstance(document.catalog, dict) and found < len({page.page_obj.pageid for page in pdf.pages}) <= openable:
+            _take_rebuilt_information(pdf, xref)
+            _set_cell_clips(pdf)
+            return True
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 - a rebuilt cross-reference that does not read leaves the document as it was opened
+        pass
+    if xref is not None and document.xrefs and document.xrefs[-1] is xref:
+        document.xrefs.pop()
+    document.catalog = catalog
+    document._cached_objs.clear()
+    pdf.__dict__.pop("_pages", None)
+    if pages is not None:
+        pdf._pages = pages
+    return False
+
+
+def _take_rebuilt_information(pdf: object, xref: object) -> None:
+    """The information dictionary the rebuilt trailer names, where the document read none: its title and the program
+    that wrote it, as pdfplumber reads them when it opens a document."""
+    document = pdf.doc
+    # (pdfminer keeps an empty dictionary for an information dictionary it could not reach)
+    if any(document.info) or not isinstance(xref.trailer.get("Info"), PDFObjRef):
+        return
+    try:
+        information = document.getobj(xref.trailer["Info"].objid)
+    except Exception:  # noqa: BLE001 - an information dictionary that does not read says nothing, as on opening
+        return
+    if not isinstance(information, dict):
+        return
+    document.info.append(information)
+    for key, value in information.items():
+        try:
+            pdf.metadata[key] = resolve_and_decode(value)
+        except Exception:  # noqa: BLE001 - a value that does not read is left out, as pdfplumber leaves it
+            continue
 
 
 def _pages_out_of_reach(data: bytes, root: object, found: int) -> int:
     """How many pages pdfium can open at a number where pdfminer reads no page dictionary, in a document of which
     pdfminer found `found` pages: pages that are in the file and not in what is read.
 
-    Deliberate: they are reported, not read. pdfminer can find some of the pages and say nothing of the rest: a
+    Deliberate: they are reported, not read, once the cross-reference rebuilt from the objects in the file
+    (`_with_rebuilt_cross_reference`) has reached what it can. pdfminer can find some of the pages and say nothing of the rest: a
     linearized document whose link from the section of its first page to the others points nowhere came out as that
     page, eleven more nowhere and no warning; in another a cross-reference section numbered off by one left the
     entries of the page list out of reach and one page of ten was read. Handing such a document to pdfium whole was
