@@ -160,8 +160,9 @@ _ID = b"ID"
 _HELPERS = ("_parse_number", "_parse_float", "_parse_keyword", "_add_token", "_parse_literal", "_parse_literal_hex",
             "_parse_string", "_parse_string_1", "_parse_wopen", "_parse_wclose", "_parse_hexstring")
 _LIBRARY_HELPERS = {name: PSBaseParser.__dict__.get(name) for name in _HELPERS}
-# Helpers of our own the copy may stand beside (`agree_with_helper`): they wrap the library's and add nothing the copy
-# would have to do for a token it reads
+# Helpers of our own the copy may stand beside when `install` is run again (`agree_with_helper`): they wrap the
+# library's and add nothing the copy would have to do for a token it reads. The helpers are looked at when `install`
+# runs, which is when this module is imported: a hook put on one later is not seen
 _AGREED_HELPERS: dict[str, object] = {}
 
 
@@ -177,6 +178,8 @@ def _helpers_are_known() -> bool:
         if helper is None or (helper is not _LIBRARY_HELPERS[name] and helper is not _AGREED_HELPERS.get(name)):
             return False
     return True
+
+
 # The objects the library makes the tokens with: the marks are compared by identity, names and words are one object a name
 _MAKERS = {"KWD": KWD, "LIT": LIT, **{f"KEYWORD_{name}": mark for name, mark in zip(
     ("ARRAY_BEGIN", "ARRAY_END", "DICT_BEGIN", "DICT_END"), _MARKS.values(), strict=True)}}

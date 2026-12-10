@@ -784,8 +784,10 @@ def _parse_bounded_hex_string(self: PDFContentParser, s: bytes, i: int) -> int:
 
 PDFContentParser._parse_string = _parse_bounded_string
 PDFContentParser._parse_hexstring = _parse_bounded_hex_string
-# The faster tokenizer reads a string only where it lies whole in one buffer of the parser (4 KB): far below the bound,
-# which so asks nothing of it (Pinned by: test_pdf_rewrites.py::TestInstalledOnlyWhereCompared)
+# The faster tokenizer (`_pdf_rewrites`, installed when it was imported above, before these were set) reads a string of
+# no more than `_LONGEST_STRING` bytes (256; hex 512 digits) and leaves a longer one to these: far below the bound, which
+# so asks nothing of what it reads. Said here so that `_pdf_rewrites.install()` run again keeps the copy beside them
+# (Pinned by: test_pdf_rewrites.py::TestInstalledOnlyWhereCompared::test_bounded_strings_stand_beside_the_copy)
 _pdf_rewrites.agree_with_helper("_parse_string", _parse_bounded_string)
 _pdf_rewrites.agree_with_helper("_parse_hexstring", _parse_bounded_hex_string)
 
