@@ -6,13 +6,13 @@
       "command": "uvx",
       "args": [
         "--python",
-        ">=3.12",
+        ">=3.11.5",
         "--exclude-newer",
-        "2026-12-04T14:09:00Z",
+        "2026-12-11T17:49:00Z",
         "--no-build-package",
         "cryptography",
         "--from",
-        "opendockit[mcp]==0.4.1",
+        "opendockit[mcp]==0.4.2",
         "opendockit-mcp"
       ],
       "env": {

@@ -24,7 +24,7 @@ openclaw skills install ./plugins/openclaw-plugin/opendockit
 ```
 
 `openclaw skills info opendockit` then lists one install option, `Install opendockit (uv)`, which runs
-`uv tool install opendockit==0.4.1`. Once `opendockit` is on the `PATH` the skill shows as ready. Ask the agent about a
+`uv tool install opendockit==0.4.2`. Once `opendockit` is on the `PATH` the skill shows as ready. Ask the agent about a
 file in a new session:
 
 ```text
@@ -42,7 +42,7 @@ the document to the vision API of the provider you choose, with your own key.
 
 ## Version pinning
 
-The skill installs one exact release (`opendockit==0.4.1`), and the `version` in its header is that release. Both move
+The skill installs one exact release (`opendockit==0.4.2`), and the `version` in its header is that release. Both move
 together with the Hermes and Claude Code plugins; `tests/test_openclaw_plugin.py` fails when they drift apart, when the
 skill names an option the command does not have, or when the header asks for anything but the `opendockit` command.
 

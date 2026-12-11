@@ -23,7 +23,7 @@ install() {  # name requirement
     uv pip install -q --python "$VENVS/$1" "$2"
 }
 # OPENDOCKIT_SPEC replaces the pinned release, e.g. with a wheel built from a checkout (the workflow's "checkout" choice).
-install opendockit   "${OPENDOCKIT_SPEC:-opendockit[heic]==0.4.1}"
+install opendockit   "${OPENDOCKIT_SPEC:-opendockit[heic]==0.4.2}"
 install markitdown   "markitdown[all]==0.1.9"
 install kreuzberg    "kreuzberg[all]==4.10.4"
 install unstructured "unstructured[all-docs]==0.27.38"
@@ -46,7 +46,7 @@ fi
 
 # The scorer of the PDF benchmark suite (evals/) runs in an environment of its own, so that what it needs is not counted
 # with what OpenDocKit installs.
-install scorer "${OPENDOCKIT_SPEC:-opendockit[heic]==0.4.1}"
+install scorer "${OPENDOCKIT_SPEC:-opendockit[heic]==0.4.2}"
 uv pip install -q --python "$VENVS/scorer" "rapidfuzz>=3.9"
 # pikepdf rewrites the PDFs of a round without their tags (fresh_strip.py); it is no part of any tool compared
 uv pip install -q --python "$VENVS/scorer" "pikepdf==10.18.3"

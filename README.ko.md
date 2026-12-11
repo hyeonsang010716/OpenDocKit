@@ -247,7 +247,7 @@ openclaw skills install @hyeonsang010716/opendockit
 ```
 
 스킬에는 `opendockit` 명령이 필요합니다. `openclaw skills info opendockit`가 설치 방법(`uv tool install
-opendockit==0.4.1`)을 보여 줍니다. 그다음 새 세션에서 내 컴퓨터의 파일에 대해 에이전트에게 물어보세요.
+opendockit==0.4.2`)을 보여 줍니다. 그다음 새 세션에서 내 컴퓨터의 파일에 대해 에이전트에게 물어보세요.
 에이전트가 이 명령을 실행하고, 긴 문서는 나눠서 읽으며, API 키가 필요 없습니다. 스킬이 실행하는 것은
 [plugins/openclaw-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/openclaw-plugin/README.md)에 있습니다.
 
