@@ -33,6 +33,11 @@ def test_a_heading_the_truth_does_not_have_is_wrong() -> None:
     assert scored["wrong"] == ["2021-03-03"]
 
 
+def test_a_short_open_entry_excuses_no_heading_that_merely_holds_it() -> None:
+    scored = score_headings(_truth(("Results", "heading"), ("1", "open")), "## Results\n\n## Table 1 of 2021\n\n## Figure 10\n")
+    assert scored["wrong"] == ["Table 1 of 2021", "Figure 10"]
+
+
 def test_a_piece_of_a_found_heading_is_not_a_second_mistake() -> None:
     scored = score_headings(_truth(("3 Methods of measuring", "heading")), "## 3 Methods of measuring\n\n## Methods\n")
     assert scored["right"] == 1
@@ -92,7 +97,7 @@ def test_the_card_is_the_mean_f1_of_its_half(tmp_path: Path) -> None:
     folder = _set(tmp_path)
     markdown = _write(tmp_path / "md", {"d1": "# Introduction\n\n# Results\n", "d2": "# Introduction\n\nResults\n"})
     card = heading_card(folder, markdown, "dev")
-    assert card["documents"] == {"d1": 1.0, "d2": pytest.approx(2 / 3)}
+    assert card["documents"] == {"d1": (1.0, 0), "d2": (pytest.approx(2 / 3), 0)}
     assert card["mean_f1"] == pytest.approx(5 / 6)
     assert table_card(folder, markdown, "dev")["teds"] == 0.0
 
@@ -107,3 +112,15 @@ def test_against_names_the_documents_of_the_dev_half_and_never_those_of_the_hold
     assert "better d1" in out and "worse  d2" in out
     assert "holdout: documents better 1, worse 0" in out
     assert "h1" not in out
+
+
+def test_wrong_headings_in_a_document_with_no_heading_in_the_truth_make_it_worse(tmp_path: Path, capsys) -> None:
+    folder = _set(tmp_path)
+    plain = {"id": "d2", "suitable": True, "headings": [], "unlisted": []}
+    (folder / "headings" / "d2.json").write_text(json.dumps(plain))
+    before = _write(tmp_path / "before", {"d1": "# Introduction\n\n# Results\n", "d2": "Text.\n"})
+    after = _write(tmp_path / "after", {"d1": "# Introduction\n\n# Results\n", "d2": "# Text.\n\n# 2021\n"})
+    main(["headings", str(folder), str(after), "--against", str(before), "--half", "dev"])
+    out = capsys.readouterr().out
+    assert "dev: documents better 0, worse 1" in out
+    assert "worse  d2" in out

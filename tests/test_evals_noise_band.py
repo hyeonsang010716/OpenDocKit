@@ -40,10 +40,11 @@ def test_a_fall_larger_than_the_band_is_outside_even_when_one_document_makes_it(
     assert "the mean fell by" in why
 
 
-def test_a_text_metric_has_no_band() -> None:
-    inside, why = noise_band(_card(_sixty(d07=0.6), "words"), _card(_sixty(), "words"), "words")
-    assert not inside
-    assert "text metric" in why
+def test_text_metrics_and_paragraphs_have_no_band() -> None:
+    for metric in ("words", "nid", "paras"):
+        inside, why = noise_band(_card(_sixty(d07=0.6), metric), _card(_sixty(), metric), metric)
+        assert not inside
+        assert "has no band" in why
 
 
 def test_the_interval_is_the_same_on_every_run() -> None:
@@ -69,12 +70,32 @@ def test_the_band_lets_no_fall_outside_it_pass() -> None:
     assert any("mhs outside the noise band" in line for line in lines)
 
 
-def test_paragraphs_are_weighed_as_their_mean_is() -> None:
-    before, now = _card(_sixty(), "paras"), _card(_sixty(d05=0.5), "paras")
-    for card in (before, now):
-        for name, scores in card["documents"].items():
-            scores["paras_held"] = 200 if name == "d05" else 1
-    inside, why = noise_band(now, before, "paras")
-    # d05 holds most of the paragraphs: its fall is most of the mean's, more than the band allows
+def test_a_value_that_is_gone_is_a_fall() -> None:
+    # tables past the size the metric reads, no paragraph of the reference left: the value of the run is None
+    now = _card(_sixty())
+    for name in ("d01", "d02", "d03"):
+        now["documents"][name]["mhs"] = None
+    inside, why = noise_band(now, _card(_sixty()), "mhs")
     assert not inside
-    assert "the mean fell by" in why
+    assert "3 documents fell" in why
+
+
+def test_a_wrecked_document_is_outside_however_many_documents_there_are() -> None:
+    values = {f"d{index:03}": 0.9 for index in range(300)}
+    inside, why = noise_band(_card({**values, "d005": 0.0}), _card(values), "mhs")
+    assert not inside
+    assert "a document fell by 0.9000" in why
+
+
+def test_a_document_that_fell_and_lost_text_is_outside() -> None:
+    now = _card(_sixty(d07=0.7))
+    now["documents"]["d07"]["words"] = 0.95
+    inside, why = noise_band(now, _card(_sixty()), "mhs")
+    assert not inside
+    assert "lost text" in why
+
+
+def test_the_fall_compare_measured_is_held_to_the_band_too() -> None:
+    inside, why = noise_band(_card(_sixty(d07=0.6)), _card(_sixty()), "mhs", fall=-0.02)
+    assert not inside
+    assert "the mean fell by 0.0200" in why

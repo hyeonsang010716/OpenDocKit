@@ -97,11 +97,19 @@ def score_headings(truth: dict, markdown: str) -> dict:
         own = squeeze(text)
         if any(len(own) >= 2 and own in squeeze(entries[j]["text"]) for j in of_theirs):
             continue
-        if any(e["label"] == "open" and own and (own in squeeze(e["text"]) or squeeze(e["text"]) in own) for e in entries):
+        if any(e["label"] == "open" and _holds(own, squeeze(e["text"])) for e in entries):
             continue
         wrong.append(text)
     missed = [e["text"] for j, e in enumerate(entries) if e["label"] == "heading" and j not in of_theirs]
     return {"right": len(right), "wrong": wrong, "missed": missed}
+
+
+def _holds(own: str, theirs: str) -> bool:
+    """Whether a written heading and an open entry of the truth are one: one holds the other, and the shorter is two
+    characters at least and half the longer (an open '1' does not excuse every heading with a 1 in it)."""
+    if len(own) < 2 or len(theirs) < 2 or not (own in theirs or theirs in own):
+        return False
+    return min(len(own), len(theirs)) >= 0.5 * max(len(own), len(theirs))
 
 
 def f1(right: int, wrong: int, missed: int) -> float:
@@ -167,17 +175,19 @@ def _markdown(folder: Path, ident: str) -> str:
 
 
 def heading_card(folder: Path, markdown: Path, half: str) -> dict:
-    """The mean F1 over the documents with a heading, the micro precision, recall and F1, and each document's F1."""
+    """The mean F1 over the documents with a heading, the micro precision, recall and F1, and each document's F1 (None
+    where the truth has no heading) with its wrong headings."""
     total = Counter()
     per_document = {}
     for ident, truth in _documents(folder, "headings", half):
         scored = score_headings(truth, _markdown(markdown, ident))
         right, wrong, missed = scored["right"], len(scored["wrong"]), len(scored["missed"])
         total.update(right=right, wrong=wrong, missed=missed)
-        if right + missed:
-            per_document[ident] = f1(right, wrong, missed)
+        # a document with no heading in the truth has no F1: the headings written there are only wrong ones
+        per_document[ident] = (f1(right, wrong, missed) if right + missed else None, wrong)
     right, wrong, missed = total["right"], total["wrong"], total["missed"]
-    return {"mean_f1": sum(per_document.values()) / max(len(per_document), 1), "documents": per_document,
+    scored = [value for value, _ in per_document.values() if value is not None]
+    return {"mean_f1": sum(scored) / max(len(scored), 1), "scored": len(scored), "documents": per_document,
             "precision": right / (right + wrong) if right + wrong else 1.0,
             "recall": right / (right + missed) if right + missed else 1.0, "f1": f1(right, wrong, missed)}
 
@@ -200,7 +210,7 @@ def table_card(folder: Path, markdown: Path, half: str) -> dict:
 
 def _line(kind: str, card: dict) -> str:
     if kind == "headings":
-        return (f"mean F1 {card['mean_f1']:.4f} over {len(card['documents'])} documents with a heading; "
+        return (f"mean F1 {card['mean_f1']:.4f} over {card['scored']} documents with a heading; "
                 f"P {card['precision']:.3f} R {card['recall']:.3f} F1 {card['f1']:.3f}")
     number = lambda value: "none" if value is None else f"{value:.4f}"  # noqa: E731
     return (f"TEDS {number(card['teds'])} TEDS-S {number(card['teds_s'])} over {card['tables']} clear tables; "
@@ -209,20 +219,15 @@ def _line(kind: str, card: dict) -> str:
 
 def _moved(kind: str, before: dict, now: dict) -> tuple[list[str], list[str]]:
     better, worse = [], []
-    for ident in sorted(before["documents"].keys() | now["documents"].keys()):
-        old, new = before["documents"].get(ident), now["documents"].get(ident)
-        if kind == "headings":
-            old, new = old or 0.0, new or 0.0
-        else:  # (mean TEDS, false tables): better is a higher TEDS or fewer false tables, and not the other worse
-            (old_teds, old_false), (new_teds, new_false) = old, new
-            old_teds, new_teds = old_teds or 0.0, new_teds or 0.0
-            up, down = new_teds > old_teds or new_false < old_false, new_teds < old_teds or new_false > old_false
-            (worse if down else better if up else []).append(ident)
-            continue
-        if new > old:
-            better.append(ident)
-        elif new < old:
-            worse.append(ident)
+    for ident in sorted(before["documents"].keys() & now["documents"].keys()):
+        # (F1 or TEDS, wrong headings or false tables): better is a higher score or fewer mistakes, and not the other worse
+        (old_score, old_wrong), (new_score, new_wrong) = before["documents"][ident], now["documents"][ident]
+        old_score, new_score = old_score or 0.0, new_score or 0.0
+        if kind == "headings":  # the F1 decides; where it does not move (or there is none), fewer wrong headings
+            up, down = (new_score, -new_wrong) > (old_score, -old_wrong), (new_score, -new_wrong) < (old_score, -old_wrong)
+        else:
+            up, down = new_score > old_score or new_wrong < old_wrong, new_score < old_score or new_wrong > old_wrong
+        (worse if down else better if up else []).append(ident)
     return better, worse
 
 
@@ -252,7 +257,10 @@ def main(argv: list[str] | None = None) -> int:
         jobs = [(ident, str(args.set / entry["path"]), str(args.markdown)) for ident, entry in sorted(manifest.items())]
         with ProcessPoolExecutor(4) as pool:
             notes = [note for note in pool.map(_convert, jobs, chunksize=4) if note]
-        print(f"{len(jobs) - len(notes)} of {len(jobs)} converted" + "".join(f"\nrefused: {note}" for note in notes))
+        dev = {ident for ident, entry in manifest.items() if entry["half"] == "dev"}
+        shown = [note for note in notes if note.split()[0] in dev]  # a refused holdout document is counted, not named
+        print(f"{len(jobs) - len(notes)} of {len(jobs)} converted" + "".join(f"\nrefused: {note}" for note in shown)
+              + (f"\nrefused on the holdout half: {len(notes) - len(shown)}" if len(notes) > len(shown) else ""))
         return 0
     card = heading_card if args.kind == "headings" else table_card
     for half in (("dev", "holdout") if args.half == "both" else (args.half,)):

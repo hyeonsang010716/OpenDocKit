@@ -25,16 +25,18 @@ merged when no mean fell, and its baseline is updated in the same change. A docu
 look, not a veto: a rule that fixes forty documents and breaks two is an improvement, and the two go into the
 description as what is left. A counter-example built by hand shows that a rule can be wrong, not how often it is.
 
-**The noise band.** A mean of a structure metric (`overall`, `teds`, `teds_s`, `mhs`, `mhs_s`, `paras`) that falls by
-more than the tolerance is checked against a band (`run.noise_band`): at most two documents fell (or 2 % of the card's,
-when that is more), the mean fell by at most 0.01, and the paired 95 % interval of the change of the mean, over 2,000
-seeded resamplings of the documents, reaches zero. A fall that many documents share is outside however small it is:
-its interval lies below zero. The comparison names the documents that fell and the interval either way. A fall inside
-the band still ends the run with status 1 unless `--noise-band` is given, and it is given only when the primary truth
-of that structure (the neutral truths below, `evals.truths`) fell on neither half and rose on one, and each falling
-document of a dev card was read and its cause written in the decision row (AGENTS.md); the documents of a holdout card
-are not read. The text metrics (`nid`, `nid_s`,
-`words`) have no band, nor do the recall, parity, damage and encodings cards: nothing there may fall.
+**The noise band.** A mean of a heading or table metric (`overall`, `teds`, `teds_s`, `mhs`, `mhs_s`) that falls by
+more than the tolerance is checked against a band (`run.noise_band`): at most two documents fell (or 2 % of the
+card's, when that is more), none by more than 0.5 and none losing its text (`nid` or `words` down by more than 0.01),
+a document whose value is gone counting as 0; the mean fell by at most 0.01; and the paired 95 % interval of the
+change of the mean, over 2,000 seeded resamplings of the documents, reaches zero. A fall that many documents share is
+outside however small it is: its interval lies below zero. The comparison names the documents that fell and the
+interval either way. A fall inside the band still ends the run with status 1 unless `--noise-band` is given, and it is
+given only when the neutral truth of that structure (below, `evals.truths`) fell on neither half of either set and
+rose on one, and each falling document of a dev card was read and its cause written in the decision row (AGENTS.md);
+the documents of a holdout card are not read. The fresh round (its tags were not audited), `paras` (paragraphs have
+no neutral truth), the text metrics (`nid`, `nid_s`, `words`) and the recall, parity, damage and encodings cards have
+no band: nothing there may fall.
 
 ## What is measured
 
@@ -329,7 +331,8 @@ headings and tables of a Korean PDF the neutral truth is the primary truth, and 
 readers of one document agree, which is what they were for. The tags of the fresh round were not audited (too few
 tagged documents in the truths): its gate stands as it is.
 
-`evals.truths` scores headings by precision, recall and the mean F1 over the documents with a heading, and tables by
+`evals.truths` scores headings by precision, recall and the mean F1 over the documents with a heading (headings
+written in a document the truth has none in are wrong ones, and make it worse), and tables by
 TEDS over the clear tables (0 for one not written) and the precision of the tables written (a table matching no table
 of either judgement is false). `--against` scores the tree before a change beside it and counts the documents that got
 better or worse; it names them for the dev half only. The sets and their PDFs are kept with the other corpora (the

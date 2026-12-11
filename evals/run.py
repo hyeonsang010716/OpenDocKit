@@ -13,8 +13,9 @@ the documents under it change.
 
 A fall of a structure metric (`BAND_METRICS`) that is small, made by few documents and not systematic is named as inside
 the noise band (`noise_band`); it fails the run all the same unless `--noise-band` is given, which says that the other
-conditions of AGENTS.md hold: the primary truth of that structure rose on both halves, and each falling document of a
-dev card was read and its cause written in the decision row. Text metrics (`nid`, `nid_s`, `words`) have no band.
+conditions of AGENTS.md hold: the neutral truths (`evals.truths`) fell on neither half of either set and rose on one,
+and each falling document of a dev card was read and its cause written in the decision row. Text metrics (`nid`,
+`nid_s`, `words`) and `paras` have no band, and the fresh round is not passed by it.
 """
 
 import argparse
@@ -43,8 +44,10 @@ MOVED = 0.02  # a document is listed when one of its metrics moved by more than 
 CHANGED_SHOWN = 40  # how many of the documents whose text changed without a score moving are named
 # The noise band (AGENTS.md, docs/decisions/core.md): a fall of a structure metric that does not fail the run when
 # --noise-band is given. Text metrics never have one.
-BAND_METRICS = ("overall", "teds", "teds_s", "mhs", "mhs_s", "paras")
+BAND_METRICS = ("overall", "teds", "teds_s", "mhs", "mhs_s")  # paragraphs have no primary truth: no band for `paras`
 BAND_FALL = 0.01  # the most a mean may fall inside the band
+BAND_DOCUMENT_FALL = 0.5  # the most one document may fall: past it a document is wrecked, not read otherwise
+BAND_TEXT = 0.01  # how far `nid` and `words` of a document that fell may fall: a document inside the band keeps its text
 BAND_DOCUMENTS = 2  # documents that may fall inside the band, or BAND_SHARE of the card's documents when that is more
 BAND_SHARE = 0.02
 BAND_RESAMPLES = 2000  # resamplings of the documents for the paired 95 % interval of the change of the mean
@@ -99,20 +102,38 @@ def _mean_of(documents: dict[str, dict[str, float | None]], names: list[str], me
     return sum(documents[name][metric] * weight for name, weight in zip(names, weights, strict=True)) / total if total else 0.0
 
 
-def noise_band(card: dict, baseline: dict, metric: str) -> tuple[bool, str]:
+def _band_values(card: dict, baseline: dict, metric: str) -> tuple[list[str], dict, dict]:
+    """The documents with the metric in the baseline and present in the run, and the values of both sides; a document
+    whose value is gone in the run (no table, no paragraph of the reference left) counts as 0, a fall like any other."""
+    before, now = baseline["documents"], card["documents"]
+    names = sorted(name for name in before.keys() & now.keys() if before[name].get(metric) is not None)
+    after = {name: {**now[name], metric: 0.0 if now[name].get(metric) is None else now[name][metric]} for name in names}
+    return names, before, after
+
+
+def _text_kept(before: dict, now: dict) -> bool:
+    """Whether a document kept its text: neither `nid` nor `words` fell by more than BAND_TEXT (or went missing)."""
+    for metric in ("nid", "words"):
+        old, new = before.get(metric), now.get(metric)
+        if old is not None and (new is None or new < old - BAND_TEXT):
+            return False
+    return True
+
+
+def noise_band(card: dict, baseline: dict, metric: str, fall: float | None = None) -> tuple[bool, str]:
     """Whether the fall of `metric` against `baseline` is inside the noise band, and a line that says why.
 
-    Inside means all of: at most BAND_DOCUMENTS documents (or BAND_SHARE of them) fell; the mean fell by at most
-    BAND_FALL; and the paired 95 % interval of the change of the mean, over BAND_RESAMPLES resamplings of the documents
-    (seeded: the same run gives the same interval), reaches zero. A fall that many documents share, however small, is
-    not noise: the interval then lies below zero."""
+    Inside means all of: at most BAND_DOCUMENTS documents (or BAND_SHARE of them) fell; no document fell by more than
+    BAND_DOCUMENT_FALL, and each that fell kept its text (`_text_kept`); the mean fell by at most BAND_FALL, both over
+    these documents and as `compare` measured it (`fall`, the change of the means it gated on); and the paired 95 %
+    interval of the change of the mean, over BAND_RESAMPLES resamplings of the documents (seeded: the same run gives
+    the same interval), reaches zero. A fall that many documents share, however small, is not noise: the interval
+    then lies below zero."""
     if metric not in BAND_METRICS:
-        return False, f"{metric} is a text metric: no fall is inside a band"
-    before, now = baseline["documents"], card["documents"]
-    names = sorted(name for name in before.keys() & now.keys()
-                   if before[name].get(metric) is not None and now[name].get(metric) is not None)
+        return False, f"{metric} has no band: no fall of it passes"
+    names, before, now = _band_values(card, baseline, metric)
     if not names:
-        return False, f"{metric}: no document has it on both sides"
+        return False, f"{metric}: no document has it in the baseline"
     fallen = [name for name in names if now[name][metric] < before[name][metric]]
     change = _mean_of(now, names, metric) - _mean_of(before, names, metric)
     draw = random.Random(f"noise-band/{metric}")
@@ -120,9 +141,13 @@ def noise_band(card: dict, baseline: dict, metric: str) -> tuple[bool, str]:
                      for sample in ([draw.choice(names) for _ in names] for _ in range(BAND_RESAMPLES)))
     low, high = changes[int(0.025 * BAND_RESAMPLES)], changes[int(0.975 * BAND_RESAMPLES) - 1]
     allowed = max(BAND_DOCUMENTS, int(BAND_SHARE * len(names)))
+    worst = max((before[name][metric] - now[name][metric] for name in fallen), default=0.0)
+    biggest = min(change, fall if fall is not None else change)
     reasons = [reason for reason, failed in (
         (f"{len(fallen)} documents fell, more than {allowed}", len(fallen) > allowed),
-        (f"the mean fell by {-change:.4f}, more than {BAND_FALL}", change < -BAND_FALL),
+        (f"a document fell by {worst:.4f}, more than {BAND_DOCUMENT_FALL}", worst > BAND_DOCUMENT_FALL),
+        ("a document that fell lost text", any(not _text_kept(before[name], now[name]) for name in fallen)),
+        (f"the mean fell by {-biggest:.4f}, more than {BAND_FALL}", biggest < -BAND_FALL),
         ("the interval lies below zero", high < 0)) if failed]
     shown = ", ".join(fallen[:CHANGED_SHOWN]) + (" …" if len(fallen) > CHANGED_SHOWN else "")
     figures = (f"{len(fallen)} of {len(names)} documents fell ({shown}), mean {change:+.4f}, "
@@ -201,7 +226,7 @@ def compare(card: dict, baseline: dict, tolerance: float, gate: tuple[str, ...] 
             if metric not in gate:
                 mark = "  fell (not gated)"
             else:
-                inside, why = noise_band(card, baseline, metric)
+                inside, why = noise_band(card, baseline, metric, now - before)
                 banded.append(why)
                 if inside and band:
                     mark = "  fell (inside the noise band)"
@@ -257,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gate", default=",".join(METRICS), help="the metrics whose fall fails the run, comma-separated (default: all)")
     parser.add_argument("--noise-band", action="store_true",
                         help="a fall of a structure metric inside the noise band does not fail the run: give it only when the "
-                             "primary truth rose on both halves and each falling dev document was read (AGENTS.md)")
+                             "neutral truths fell on neither half and rose on one, and each falling dev document was read (AGENTS.md)")
     parser.add_argument("--only", type=Path, help="score only the documents named in this list, one name a line")
     parser.add_argument("--without", type=Path, help="score no document named in this list")
     args = parser.parse_args(argv)
