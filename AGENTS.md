@@ -45,6 +45,14 @@ document that justifies it.
   mean may fall on the benchmark, the Korean pairs, the Korean holdout or the PDF twins (tagged and untagged), and the baselines are updated in
   the same change. The holdout is run, not read: a rule is not written from its documents (`evals/README.md`); the same holds for the holdout half of the benchmark (`evals/pdf_benchmark_holdout.txt`), and a rule found on the other half is kept only when the holdout half does not fall. The comparison also names
   the documents whose text changed without a score moving: look at them before saying what a change did.
+  When the cards disagree on a heading or a table, the primary truth decides: the neutral truths of headings and
+  tables (`evals/truths.py`, "The neutral truths" in `evals/README.md`; audited by the maintainer against the Korean
+  twins on 2026-12-11) for Korean PDFs, where the Korean twins then say whether two readers agree and are not a truth.
+  A fall of a structure mean (`overall`, `teds`, `teds_s`, `mhs`, `mhs_s`, `paras`) on any card passes only inside the
+  noise band (`evals.run --noise-band`: at most two documents or 2 % fell, the mean by at most 0.01, the paired
+  interval reaches zero), and only when the primary truth fell on neither half and rose on one, and each falling
+  document of a dev card was read and its cause written in the decision row. The text metrics (`nid`, `words`),
+  recall, parity, damage and encodings have no band: nothing there may fall.
   A change to where a paragraph of a PDF ends is judged by `paras` on the same cards and on the fresh round
   (`evals/README.md`): no mean may fall, and its holdout half is run, not read.
   A change to how DOCX, ODT, RTF, HTML or EPUB write headings, lists or tables is run against their twins the same way.
