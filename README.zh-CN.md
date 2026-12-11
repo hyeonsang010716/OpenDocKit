@@ -239,7 +239,8 @@ OpenDocKit 是 OpenClaw 技能仓库 [ClawHub](https://clawhub.ai/hyeonsang01071
 openclaw skills install @hyeonsang010716/opendockit
 ```
 
-随后 OpenClaw 会提示用 `uv` 安装 `opendockit` 命令。在新会话中向智能体询问你电脑上的文件即可：它运行该命令，分段读取长文档，无需 API 密钥。技能运行的内容见
+该技能需要 `opendockit` 命令：`openclaw skills info opendockit` 会显示其安装方式 `uv tool install
+opendockit==0.4.1`。然后在新会话中向智能体询问你电脑上的文件即可：它运行该命令，分段读取长文档，无需 API 密钥。技能运行的内容见
 [plugins/openclaw-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/openclaw-plugin/README.md)。
 
 ### Dify

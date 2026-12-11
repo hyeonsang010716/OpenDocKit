@@ -245,8 +245,8 @@ listed:
 openclaw skills install @hyeonsang010716/opendockit
 ```
 
-OpenClaw then offers to install the `opendockit` command with `uv`. Ask the agent about a file on your machine in a new
-session: it runs the command, reads a long document in parts and needs no API key. What the skill runs:
+The skill needs the `opendockit` command: `openclaw skills info opendockit` shows its install, `uv tool install
+opendockit==0.4.1`. Then ask the agent about a file on your machine in a new session: it runs the command, reads a long document in parts and needs no API key. What the skill runs:
 [plugins/openclaw-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/openclaw-plugin/README.md).
 
 ### Dify
