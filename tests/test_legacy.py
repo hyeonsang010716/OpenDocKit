@@ -23,8 +23,6 @@ import tracemalloc
 import zipfile
 
 from docx import Document
-from docx.oxml import parse_xml
-from docx.text.run import Run
 from lxml import etree
 from pptx import Presentation
 from pptx.util import Inches
@@ -43,6 +41,7 @@ from opendockit import (
 from opendockit.extractors import legacy
 from opendockit.isolated import _DEFAULT_TIMEOUT
 from tests import CONSOLE_PROBE, builder, interpreter_itself, process_is_alive, run_without_a_console, wait_until_gone
+from tests.test_office_comments import _comment, _docx_with_comments
 
 
 _FAKE_PROGRAM = "/nonexistent/soffice"
@@ -383,15 +382,10 @@ def _docx_with_date_fields(*, saved: bool = True) -> bytes:
 
 def _docx_with_a_date_field_commented() -> bytes:
     """A DOCX whose one comment is attached to a range that holds a DATE field: 'Draft of <date>'."""
-    document = Document()
-    paragraph = document.add_paragraph()
-    first = paragraph.add_run("Draft of ")
-    for element in parse_xml(f'<root xmlns:w="{_W}">{_word_field(" DATE ", "2026-12-11")}</root>'):
-        paragraph._p.append(element)  # python-docx's own element classes, which `add_comment` works on
-    document.add_comment([first, Run(paragraph._p[-1], paragraph)], text="Check the date", author="A")
-    buffer = BytesIO()
-    document.save(buffer)
-    return buffer.getvalue()
+    body = ('<w:p><w:commentRangeStart w:id="1"/><w:r><w:t xml:space="preserve">Draft of </w:t></w:r>'
+            + _word_field(" DATE ", "2026-12-11")
+            + '<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r></w:p>')
+    return _docx_with_comments(body, _comment("1", "A", "Check the date"))
 
 
 def _add_text_field(paragraph: object, kind: str, text: str) -> None:
