@@ -3,6 +3,7 @@
 import ast
 import builtins
 import math
+import os
 from pathlib import Path
 import random
 import sys
@@ -141,3 +142,66 @@ class TestTheOldestPython:
         workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         assert "uv sync --python 3.11.5 --resolution lowest-direct" in workflow
         assert sys.version_info >= (3, 11, 5)
+
+
+class TestWhich:
+    """`which` searches as `shutil.which` of 3.12: on Windows not in the current folder where the system says not to
+    (`NoDefaultCurrentDirectoryInExePath`). Windows under 3.11 is simulated by the module's flag, on every system."""
+
+    @staticmethod
+    def _program(folder, name="soffice.EXE"):
+        program = folder / name
+        program.write_bytes(b"")
+        program.chmod(0o755)
+        return str(program)
+
+    @pytest.fixture
+    def windows_3_11(self, monkeypatch, tmp_path):
+        folder = tmp_path / "bin"
+        folder.mkdir()
+        monkeypatch.setattr(_compat, "_CURRENT_FOLDER_ALWAYS", True)
+        monkeypatch.setenv("PATH", str(folder))
+        monkeypatch.setenv("PATHEXT", ".EXE")
+        monkeypatch.setattr(_compat.shutil, "which", lambda name: os.path.join(os.curdir, name + ".EXE"))
+        return folder
+
+    def test_a_program_in_the_current_folder_is_passed_over_where_windows_says_not_to_look_there(self, windows_3_11, monkeypatch):
+        monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "1")
+        on_path = self._program(windows_3_11)
+
+        assert _compat.which("soffice") == on_path
+
+    def test_nothing_is_found_where_the_program_is_only_in_the_current_folder(self, windows_3_11, monkeypatch):
+        monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "1")
+
+        assert _compat.which("soffice") is None
+
+    def test_the_current_folder_is_searched_where_windows_does_not_say_otherwise(self, windows_3_11, monkeypatch):
+        monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+        self._program(windows_3_11)
+
+        assert _compat.which("soffice") == os.path.join(os.curdir, "soffice.EXE")
+
+    def test_a_name_with_its_extension_is_tried_as_it_is(self, windows_3_11, monkeypatch):
+        monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "1")
+        self._program(windows_3_11, "soffice.EXE.EXE")
+        named = self._program(windows_3_11, "soffice.EXE")
+
+        assert _compat.which("soffice.EXE") == named
+
+    def test_a_folder_named_as_the_program_is_passed_over_for_the_next_folder_of_path(self, windows_3_11, monkeypatch, tmp_path):
+        monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "1")
+        (windows_3_11 / "soffice.EXE").mkdir()
+        later = tmp_path / "later"
+        later.mkdir()
+        monkeypatch.setenv("PATH", os.pathsep.join((str(windows_3_11), "", str(later))))
+        program = self._program(later)
+
+        assert _compat.which("soffice") == program
+
+    def test_elsewhere_it_is_shutil_which(self, monkeypatch):
+        monkeypatch.setattr(_compat, "_CURRENT_FOLDER_ALWAYS", False)
+        monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "1")
+        monkeypatch.setattr(_compat.shutil, "which", lambda name: os.path.join(os.curdir, name))
+
+        assert _compat.which("soffice") == os.path.join(os.curdir, "soffice")
