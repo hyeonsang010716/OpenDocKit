@@ -9,7 +9,7 @@ description = "Convert PDF, Office, HWP/HWPX, OpenDocument, RTF, EPUB, HTML, ema
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 authors = [{ name = "OpenDocKit contributors" }]
 keywords = ["markdown", "pdf", "docx", "pptx", "xlsx", "hwp", "hwpx", "odt", "ods", "odp", "opendocument", "rtf", "epub", "doc", "ppt", "html", "email", "llm", "rag", "langchain", "llama-index", "mcp", "open-webui", "document-conversion"]
 classifiers = [

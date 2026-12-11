@@ -118,3 +118,26 @@ class TestSum:
             if calls and not imported and path.name != "_compat.py":
                 missing.append(path.relative_to(SOURCE).as_posix())
         assert not missing, f"call sum without `from opendockit._compat import sum`: {missing}"
+
+
+class TestTheOldestPython:
+    """The oldest Python allowed is 3.11.5: up to 3.11.4 the `re` module read a possessive quantifier or an atomic group
+    otherwise than later releases (core.md)."""
+
+    def test_possessive_patterns_match_as_from_3_11_5(self):
+        from opendockit import detect
+        from opendockit.extractors import csv_text
+
+        # A number of JSON has digits after its point: up to 3.11.4 '-9.' was taken whole
+        assert detect._JSON_TOKENS.match("-9.").group(0) == "-9"
+        # The cells of a record stop at a quote that opens no cell: up to 3.11.4 the match ran past it to the line's end
+        quoting = csv_text._Quoting(",", '"', False)
+        assert quoting._fields.match('둘째 줄, 쉼표",10,"넘침, 내용\n').group(0) == '둘째 줄, 쉼표",10,'
+
+    def test_the_oldest_python_is_the_same_in_every_place_it_is_named(self):
+        root = Path(__file__).parent.parent
+        for project in ("pyproject.toml", "packages/opendockit-mcp/pyproject.toml", "packages/opendockit-xlsx-core/pyproject.toml"):
+            assert 'requires-python = ">=3.11.5"' in (root / project).read_text(encoding="utf-8"), project
+        workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        assert "uv sync --python 3.11.5 --resolution lowest-direct" in workflow
+        assert sys.version_info >= (3, 11, 5)
