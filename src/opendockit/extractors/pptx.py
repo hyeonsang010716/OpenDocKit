@@ -27,6 +27,7 @@ from pptx.table import _Row
 from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, UnsupportedFormatError
 from opendockit.extractors._charts import related_loader, render_chart, render_chartex, render_smartart
+from opendockit.extractors._converted import drops_clock_fields, is_clock_text_field
 from opendockit.extractors._inline import (
     LINK_OPEN,
     SUBSCRIPT,
@@ -342,6 +343,7 @@ def _branch_shapes(alternate: object, name: str) -> list[object]:
 def _render_slide(slide: object, index: int, options: ConvertOptions, extraction: Extraction,
                   unread_ole: list[object], authors: dict[str, str]) -> Section:
     unreadable = _drop_unreadable_shapes(slide.shapes._spTree)
+    _drop_clock_fields(slide.shapes._spTree)
     _unwrap_alternate_content(slide.shapes._spTree, slide.part)
 
     # Only the shape used as the title is left out of the body. Leaving out every title placeholder made the text of a second title
@@ -450,6 +452,7 @@ def _speaker_notes(notes_slide: object) -> str:
     removed before iteration, as on a slide (`_drop_unreadable_shapes`).
     """
     _drop_unreadable_shapes(notes_slide.shapes._spTree)
+    _drop_clock_fields(notes_slide.shapes._spTree)
     # A text box wrapped in `mc:AlternateContent` is unwrapped as on a slide: it is not a shape for python-pptx, so a wrapped
     # box on the notes page was dropped with its text
     # (Pinned by: test_office_cells_and_notes.py::TestPptxSpeakerNoteLevels::
@@ -495,6 +498,17 @@ def _drop_unreadable_shapes(tree: object) -> int:
         if "idx" in placeholder.attrib and not placeholder.get("idx").isdecimal():
             del placeholder.attrib["idx"]
     return len(ink)
+
+
+def _drop_clock_fields(tree: object) -> None:
+    """In a deck LibreOffice converted from a .ppt, take the date and time fields out of the in-memory copy: each shows the
+    time of the conversion, which the .ppt does not hold, and the same file gave another text on every run (`_converted`).
+    A box left with nothing is then left out, as the .ppt reader leaves out a box of fields alone (Pinned by:
+    test_legacy.py::TestClockFields::test_date_and_time_fields_of_a_converted_ppt_are_left_out)."""
+    if not drops_clock_fields():
+        return
+    for element in [element for element in tree.iter(f"{{{_DRAWING}}}fld") if is_clock_text_field(element.get("type"))]:
+        element.getparent().remove(element)
 
 
 def _title_shape(slide: object) -> object | None:

@@ -269,7 +269,9 @@ The rest of this section is about the route through LibreOffice.
 - **Not a sandbox.** Macros and linked content are switched off through LibreOffice settings in a private profile, and
   HTTP(S) is routed to a dead proxy. A service that takes legacy files from the public should run conversions in a
   container without network access and keep LibreOffice patched, or disable the bridge (`OPENDOCKIT_SOFFICE=`).
-- **Automatic date fields** show the time of conversion, so that text differs from run to run.
+- **Automatic date fields** (a date or time that updates itself) are left out: LibreOffice would write the time of the
+  conversion there, not the document's. A locked field keeps its text. A saved or printed date of a `.doc` is written in
+  the time zone of the machine.
 - **Limits.** A fixed 60-second limit per file (`DocumentTooLargeError` after that); the LibreOffice process itself has
   no memory limit of its own beyond what the surrounding process or container imposes.
 - **Password detection** reads the documented header fields and was not verified against files protected by Word or

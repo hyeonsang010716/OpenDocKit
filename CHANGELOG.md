@@ -107,6 +107,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- `.doc` and `.ppt` through LibreOffice: a date or time field that updates itself is left out, so a file gives the
+  same text on every run. LibreOffice wrote the moment of the conversion there: a `.ppt` stores no value for such a
+  field, and of a `.doc` LibreOffice does not keep the one Word stored (POI's `datetime.ppt` gave thirteen dates and
+  times of the minute it was converted, `Bug60942.doc` the day of the conversion for '12/12/97'). A locked field, every
+  other field and a DOCX or PPTX read as itself keep their text. Of the 307 `.doc` and `.ppt` of the corpora only
+  those two changed, and the header of a third.
 - Mail: the parameters of a header are split in linear time on every Python. Before the fix of gh-136063 (3.11.15,
   3.12.13, 3.13.10, 3.14.1) the standard library's split took the square of a header's length when many `;` stand in an
   open quote: 0.35 s for 39 KB on 3.11.11 and 3.12.9, in a header block of up to 256 KB. The split is now the later
