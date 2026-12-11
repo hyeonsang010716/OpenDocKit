@@ -35,8 +35,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: the numbered title of a section of a Korean document set at the spacing of its text, as a line of the
   paragraph under it ('1. 사업개요' over the lines of the section), is a heading, as the Hangul readers write it: the
   line ends short of the edge of the others although the next word had room there, and the paragraph is cut at it. A
-  numbered line that reaches the edge is an item that goes on, and stays text. In 10 of 99 real PDFs with such lines
-  49 headings come and none goes; two words a line break had cut from their endings are whole again.
+  numbered line that reaches the edge, or that ends the sentence of the line above, stays text, and so does an
+  entry of a list of contents. In 10 of 99 real PDFs with such lines 41 headings come, none goes, and no word changes.
 - PDF: about 4 % less time again, with the same text. The copy of pdfminer's tokenizer that reads the numbers and
   operators of a page several at a time now reads its names, strings, hex strings and the marks of arrays and
   dictionaries the same way (the 40 PDFs of the speed sample: 0.955 of the time; the tokens of 126,169 content streams

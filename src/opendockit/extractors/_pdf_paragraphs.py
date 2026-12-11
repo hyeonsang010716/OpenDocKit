@@ -129,7 +129,7 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
             for piece in _cut_at_titles(paragraph, page.section_heads):
                 head = page.section_heads.get(id(piece.lines[0]), 0)
                 items.append((piece.top, f"{'#' * head} {_linked(_paragraph_text(piece, ' '), piece)}" if head
-                              else _linked(_paragraph_text(piece), piece, escape=True), False))
+                              else _linked(_paragraph_text(piece, whole=paragraph.lines), piece, escape=True), False))
                 spans.append((min(line.x0 for line in piece.lines), max(line.x1 for line in piece.lines)))
                 sizes.append((piece.lines[-1].bottom, len(piece.lines)))
                 boxes.append((piece.top, piece.lines[-1].bottom, *spans[-1]))
@@ -746,15 +746,16 @@ def _linked(text: str, paragraph: _Paragraph, *, escape: bool = False) -> str:
     return resolve_inline(escape_block_marks(marked) if escape else marked, emphasis=False)
 
 
-def _paragraph_text(paragraph: _Paragraph, joint: str = "\n") -> str:
+def _paragraph_text(paragraph: _Paragraph, joint: str = "\n", whole: list[_Line] | None = None) -> str:
     """The lines of a paragraph joined with `joint`; a bullet on a line of its own is joined to the next line, and a line
     broken inside a word to the rest of the word (`_breaks_inside_a_word`, `_hyphenated_word`). With the line break as
     the joint, a blank line stands where a paragraph ends inside the block (`_ends_its_paragraph`)."""
     parts: list[str] = []
     ends: set[int] = set()  # the parts a paragraph ends before (`_ends_its_paragraph`)
     lines = paragraph.lines
-    right = max(line.x1 for line in lines)
-    block = _block_of(lines) if joint == "\n" and len(lines) > 1 else None
+    measured = whole or lines  # a piece of a paragraph cut at its titles is measured against the whole (`_cut_at_titles`)
+    right = max(line.x1 for line in measured)
+    block = _block_of(measured) if joint == "\n" and len(measured) > 1 else None
     for index, line in enumerate(lines):
         previous = lines[index - 1] if index else None
         if parts and _LONE_BULLET.match(parts[-1]):
@@ -2080,8 +2081,12 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
         keys.update(key for _, key in headings)
         numbered_titles += [(page, paragraphs[index].lines[0], key, number, _outline_level(paragraphs[index]))
                             for index, key in headings if (number := _section_number(paragraphs[index].lines[0].text))]
-    for place in titles_among([entry.number for entry in numbered_lines], [entry.typed for entry in numbered_lines],
-                              [" ".join(entry.line.text.split()) for entry in numbered_lines],
+    texts = [" ".join(entry.line.text.split()) for entry in numbered_lines]
+    # A line inside a paragraph whose words stand on another numbered line too is an entry of a list of contents
+    # without page numbers, not the title: it is no title, and does not make the title it names one met twice
+    seen = Counter(text for text, entry in zip(texts, numbered_lines, strict=True) if entry.number is not None)
+    numbers = [None if entry.inside and seen[text] > 1 else entry.number for text, entry in zip(texts, numbered_lines, strict=True)]
+    for place in titles_among(numbers, [entry.typed for entry in numbered_lines], texts,
                               [entry.joined for entry in numbered_lines]):
         entry = numbered_lines[place]
         if entry.heads:
@@ -2101,6 +2106,7 @@ class _NumberedLine(NamedTuple):
     number: SectionNumber | None  # as the numbered title of a section in Korean (`_hangul.numbered_title`), or None
     heads: bool  # it can head a section where it stands
     joined: bool  # it stands right under the numbered line before it: nothing but its own lines between the two
+    inside: bool = False  # a line of a paragraph of several, not a paragraph of its own
 
 
 def _numbered_lines(page: _Page, paragraphs: list[_Paragraph], body_size: float, over_the_break: bool,
@@ -2141,7 +2147,9 @@ def _numbered_lines(page: _Page, paragraphs: list[_Paragraph], body_size: float,
             if (typed := typed_number(line.text)) is None:
                 continue
             short = _ends_short(paragraph, place)
-            title = line.size >= body_size * _SECTION_MARK_SIZE and (len(paragraph.lines) == 1 or (index in plain and short))
+            inside = len(paragraph.lines) > 1
+            title = line.size >= body_size * _SECTION_MARK_SIZE and (not inside or (
+                index in plain and short and _opens_a_paragraph(paragraph, place)))
             number = numbered_title(line.text) if title else None
             after = (paragraph.lines[place + 1] if place + 1 < len(paragraph.lines)
                      else paragraphs[index + 1].lines[0] if index + 1 < len(paragraphs) else None)
@@ -2156,10 +2164,20 @@ def _numbered_lines(page: _Page, paragraphs: list[_Paragraph], body_size: float,
                           else last[1] == 0 and not apart(before, paragraph))
                 if place == 0 and last[1] > 0 and typed_number(before.lines[0].text) is None:
                     joined = False  # as it was: a paragraph that does not begin with a number is no item before this one
-            lines.append(_NumberedLine(page, line, typed, number, joined=joined,
+            lines.append(_NumberedLine(page, line, typed, number, joined=joined, inside=inside,
                                        heads=number is not None and _heads_what_is_under(page, line, after, ordered, tops)))
             last = (index, place)
     return lines
+
+
+def _opens_a_paragraph(paragraph: _Paragraph, place: int) -> bool:
+    """Whether the line at `place` begins a paragraph of its block: the first line, or one the line before ends its
+    paragraph above (`_ends_its_paragraph`). A numbered line that is the wrapped end of the sentence above it ('… 붙인
+    붙임' / '1. 사업 공고문 참조') opens nothing."""
+    if place == 0:
+        return True
+    lines = paragraph.lines
+    return _ends_its_paragraph(lines[place - 2] if place > 1 else None, lines[place - 1], lines[place], _block_of(lines))
 
 
 def _ends_short(paragraph: _Paragraph, place: int) -> bool:

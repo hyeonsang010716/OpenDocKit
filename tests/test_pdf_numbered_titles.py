@@ -178,6 +178,32 @@ class TestNumberedLinesThatAreNoTitles:
 
         assert not _headings(text)
 
+    def test_a_list_of_contents_without_page_numbers_leaves_the_titles_it_names(self):
+        # one long entry makes the others end short; the entries are lines of one paragraph, the titles not
+        contents = [(250, 60, "목 차", 14, "Batang")] + _block(100, ["1. 사업개요", "가. 추진 배경과 그동안의 경과 및 앞으로의 추진 일정",
+                                                                  "나. 추진 목표", "2. 공급개요", "가. 공급 규모", "3. 신청자격", "가. 일반 자격",
+                                                                  "4. 제출서류", "가. 공통 서류"])
+        body = [[_title(80, "1. 사업개요"), *_text(105, "첫째"), _title(160, "2. 공급개요"), *_text(185, "둘째")],
+                [_title(80, "3. 신청자격"), *_text(105, "셋째"), _title(160, "4. 제출서류"), *_text(185, "넷째")]]
+        pages = _named_font_pages([contents, *body])
+
+        assert [_headings(page) for page in pages] == [["# 목 차"], ["## 1. 사업개요", "## 2. 공급개요"], ["## 3. 신청자격", "## 4. 제출서류"]]
+
+    def test_a_numbered_line_that_ends_the_sentence_above_it_opens_nothing(self):
+        text = _named_font_pdf([*_named_body(60), *_block(130, [_LONG, "공고의 세부 내용과 신청 자격 등의 사항은 이 문서에 붙인 붙임",
+                                                               "1. 사업 공고문 참조", _LONG, "신청서의 양식과 작성 요령 등의 사항은 이 문서에 붙인 붙임",
+                                                               "2. 신청서 양식 참조", _LONG, _LONG]), *_named_body(250)])
+
+        assert not _headings(text)
+        assert "이 문서에 붙인 붙임\n1. 사업 공고문 참조" in text
+
+    def test_the_pieces_of_a_cut_paragraph_keep_the_ends_of_its_paragraphs(self):
+        text = _named_font_pdf([*_named_body(60), *_block(130, [_LONG, "앞 문단이 여기서 끝납니다.", "1. 추진 배경", "짧은 첫 문장으로 끝납니다.", "둘째 문장도 짧습니다.",
+                                                               "2. 추진 목표", _LONG, _LONG, "끝입니다."]), *_named_body(260)])
+
+        assert _headings(text) == ["## 1. 추진 배경", "## 2. 추진 목표"]
+        assert "짧은 첫 문장으로 끝납니다.\n\n둘째 문장도 짧습니다." in text
+
     def test_the_points_of_a_slide_set_large_are_text(self):
         points = [_title(150 + index * 80, entry, 18) for index, entry in enumerate(["1. 추진 배경", "추진 전략 요약", "2. 기대 효과",
                                                                                     "향후 일정 안내"])]
