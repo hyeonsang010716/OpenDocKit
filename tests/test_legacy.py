@@ -22,6 +22,10 @@ import time
 import tracemalloc
 import zipfile
 
+from docx import Document
+from lxml import etree
+from pptx import Presentation
+from pptx.util import Inches
 import pytest
 
 from opendockit import (
@@ -37,6 +41,7 @@ from opendockit import (
 from opendockit.extractors import legacy
 from opendockit.isolated import _DEFAULT_TIMEOUT
 from tests import CONSOLE_PROBE, builder, interpreter_itself, process_is_alive, run_without_a_console, wait_until_gone
+from tests.test_office_comments import _comment, _docx_with_comments
 
 
 _FAKE_PROGRAM = "/nonexistent/soffice"
@@ -333,6 +338,137 @@ class TestConversion:
             convert(_doc(), "a.doc", ConvertOptions(max_uncompressed_bytes=1024 * 1024))
 
         assert runner.calls[0][5] == 1024 * 1024
+
+
+_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+
+
+def _word_field(instruction: str, result: str, *, lock: str | None = None) -> str:
+    """A complex field of WordprocessingML: begin (with `w:fldLock` when given), instruction, separate, result, end."""
+    locked = f' w:fldLock="{lock}"' if lock is not None else ""
+    return (f'<w:r><w:fldChar w:fldCharType="begin"{locked}/></w:r>'
+            f'<w:r><w:instrText xml:space="preserve">{instruction}</w:instrText></w:r>'
+            f'<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>{result}</w:t></w:r>'
+            f'<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+
+
+def _docx_with_date_fields(*, saved: bool = True) -> bytes:
+    """A DOCX with the date and time fields LibreOffice writes for a .doc, each after a label of its own; without `saved`, no
+    SAVEDATE field (LibreOffice shows it in the time zone of the machine, a gap named in legacy-office.md)."""
+    def paragraph(label: str, field: str, after: str = "") -> str:
+        return (f'<w:p><w:r><w:t xml:space="preserve">{label} </w:t></w:r>{field}'
+                f'<w:r><w:t xml:space="preserve">{after}</w:t></w:r></w:p>')
+
+    body = "".join((
+        paragraph("작성일:", _word_field(' DATE \\@"yyyy\\-MM\\-dd" ', "2026-12-11")),
+        paragraph("시각:", _word_field(' TIME \\@"HH:mm" ', "23:15")),
+        paragraph("고정일:", _word_field(' DATE \\@"yyyy\\-MM\\-dd" ', "1999-03-04", lock="true")),
+        paragraph("풀린 고정:", _word_field(' DATE ', "2026-12-14", lock="false")),
+        paragraph("저장일:", _word_field(' SAVEDATE \\@"yyyy\\-MM\\-dd" ', "2010-11-19")) if saved else "",
+        paragraph("간단:", '<w:fldSimple w:instr=" date \\@ &quot;yyyy-MM-dd&quot; "><w:r><w:t>2026-12-12</w:t></w:r></w:fldSimple>'),
+        paragraph("고정 간단:", '<w:fldSimple w:instr=" DATE " w:fldLock="1"><w:r><w:t>1998-01-02</w:t></w:r></w:fldSimple>'),
+        paragraph("가운데:", _word_field("DATE\\@\"d\"", "2026-12-13"), " 뒤의 글"),
+        paragraph("날짜 아닌 필드:", _word_field(' DATEPICKER ', "2001-02-03")),
+    ))
+    document = Document()
+    section = document.element.body[-1]
+    for element in etree.fromstring(f'<root xmlns:w="{_W}">{body}</root>'):
+        section.addprevious(element)
+    buffer = BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+def _docx_with_a_date_field_commented() -> bytes:
+    """A DOCX whose one comment is attached to a range that holds a DATE field: 'Draft of <date>'."""
+    body = ('<w:p><w:commentRangeStart w:id="1"/><w:r><w:t xml:space="preserve">Draft of </w:t></w:r>'
+            + _word_field(" DATE ", "2026-12-11")
+            + '<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r></w:p>')
+    return _docx_with_comments(body, _comment("1", "A", "Check the date"))
+
+
+def _add_text_field(paragraph: object, kind: str, text: str) -> None:
+    field = etree.SubElement(paragraph._p, f"{{{_A}}}fld", id="{4575C745-4EC0-44FA-A84A-1ABB1DA898F4}", type=kind)
+    etree.SubElement(field, f"{{{_A}}}t").text = text
+
+
+def _pptx_with_date_fields() -> bytes:
+    """A deck as LibreOffice writes a .ppt with date fields: a box of a date field alone, a date after a label, a slide number
+    field and a date in the speaker notes."""
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+    slide.shapes.add_textbox(Inches(1), Inches(1), Inches(3), Inches(1)).text_frame.text = "본문 글"
+    alone = slide.shapes.add_textbox(Inches(1), Inches(2), Inches(3), Inches(1)).text_frame.paragraphs[0]
+    _add_text_field(alone, "datetime1", "2026-12-11")
+    _add_text_field(alone, "datetime", " 23:15")
+    labelled = slide.shapes.add_textbox(Inches(1), Inches(3), Inches(3), Inches(1)).text_frame.paragraphs[0]
+    labelled.add_run().text = "갱신일: "
+    _add_text_field(labelled, "datetime13", "2026-12-12")
+    number = slide.shapes.add_textbox(Inches(1), Inches(4), Inches(3), Inches(1)).text_frame.paragraphs[0]
+    number.add_run().text = "쪽 "
+    _add_text_field(number, "slidenum", "7")
+    notes = slide.notes_slide.notes_text_frame
+    notes.text = "발표 메모 "
+    _add_text_field(notes.paragraphs[0], "datetime2", "2026-12-13")
+    buffer = BytesIO()
+    presentation.save(buffer)
+    return buffer.getvalue()
+
+
+class TestClockFields:
+    """A date or time field that updates itself shows, in what LibreOffice writes from a .doc or .ppt, the time of the
+    conversion: a .ppt stores no value for it, and of a .doc LibreOffice does not keep the result Word stored. The same
+    file gave another text on every run (POI's datetime.ppt: thirteen dates and times of the minute it was converted). Those
+    fields are left out; a locked field, other fields and everything around them are kept, and a DOCX or PPTX read as itself
+    keeps them all (docs/decisions/legacy-office.md)."""
+
+    def test_date_and_time_fields_of_a_converted_doc_are_left_out(self, runner):
+        runner.result = _docx_with_date_fields()
+
+        text = convert(_doc(), "a.doc").text
+
+        for written_at_the_conversion in ("2026-12-11", "23:15", "2026-12-12", "2026-12-13", "2026-12-14"):
+            assert written_at_the_conversion not in text
+        assert "작성일:\n\n시각:\n\n고정일: 1999-03-04\n\n풀린 고정:\n\n저장일: 2010-11-19\n\n간단:\n\n고정 간단: 1998-01-02" in text
+        assert "가운데: 뒤의 글" in text
+        assert "날짜 아닌 필드: 2001-02-03" in text
+
+    def test_date_and_time_fields_of_a_converted_ppt_are_left_out(self, runner):
+        """The box of a date field alone is left out, as the .ppt reader leaves out a box of fields alone."""
+        runner.result = _pptx_with_date_fields()
+
+        text = convert(_ppt(), "a.ppt").text
+
+        assert text == "## Slide 1\n\n본문 글\n\n갱신일:\n\n쪽 7\n\n> Speaker notes: 발표 메모"
+
+    def test_a_commented_range_does_not_quote_a_date_field(self, runner):
+        """The range a comment is attached to is quoted beside the comment, collected apart from the paragraph: it quoted
+        the date the body leaves out."""
+        runner.result = _docx_with_a_date_field_commented()
+
+        text = convert(_doc(), "a.doc").text
+
+        assert text == 'Draft of\n\n> Comment(A, on "Draft of"): Check the date'
+        assert '> Comment(A, on "Draft of 2026-12-11"): Check the date' in convert(runner.result, "a.docx").text
+
+    def test_a_docx_or_pptx_read_as_itself_keeps_its_date_fields(self):
+        """There the text of a field is what the program that saved the file wrote, the same on every run."""
+        word = convert(_docx_with_date_fields(), "a.docx").text
+        deck = convert(_pptx_with_date_fields(), "a.pptx").text
+
+        assert "작성일: 2026-12-11" in word and "시각: 23:15" in word and "간단: 2026-12-12" in word
+        assert "2026-12-11 23:15" in deck and "갱신일: 2026-12-12" in deck and "발표 메모 2026-12-13" in deck
+
+    def test_the_reading_after_a_converted_file_keeps_its_date_fields(self, runner):
+        """What tells the readers that LibreOffice wrote the package is put back when the reading ends, also when it fails."""
+        runner.result = _docx_with_date_fields()
+        convert(_doc(), "a.doc")
+        runner.result = _zip_of(100)
+        with pytest.raises(CorruptedDocumentError):
+            convert(_doc(), "a.doc")
+
+        assert "작성일: 2026-12-11" in convert(_docx_with_date_fields(), "a.docx").text
 
 
 class TestEncryption:
@@ -1293,6 +1429,19 @@ class TestRealLibreOffice:
         assert "1. 첫째\n2. 둘째" in text
         assert "| 분류 | 항목 | 값 |\n| --- | --- | --- |\n| 과일 | 사과 | 10 |\n| 과일 | 배 | 20 |" in text
         assert "끝 | 파이프" in text
+
+    def test_date_fields_of_a_doc_give_the_same_text_on_every_run(self, monkeypatch):
+        """A .doc with date and time fields, converted under time zones more than a day apart: LibreOffice wrote the date
+        of the conversion for each, which gave another text under each zone, and on every run for a time. (LibreOffice
+        saves the date fields of a .ppt it writes as plain text, so the .ppt case is pinned with the run replaced, above.)"""
+        word = _to_legacy(_docx_with_date_fields(saved=False), "docx", "doc", "MS Word 97")
+        texts = []
+        for zone in ("Etc/GMT+12", "Pacific/Kiritimati"):
+            monkeypatch.setenv("TZ", zone)
+            texts.append(convert(word, "a.doc").text)
+
+        assert texts[0] == texts[1]
+        assert texts[0].startswith("작성일:\n\n시각:\n\n고정일: 1999-03-04\n\n풀린 고정:\n\n간단:\n\n고정 간단:")
 
     def test_presentation_keeps_slides_titles_levels_notes_and_table(self, real_ppt):
         result = convert(real_ppt, "사업 계획.ppt")

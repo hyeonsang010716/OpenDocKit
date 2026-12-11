@@ -33,6 +33,7 @@ from opendockit.exceptions import (
     EncryptedDocumentError,
     UnsupportedFormatError,
 )
+from opendockit.extractors._converted import read_as_converted
 from opendockit.extractors._doc_binary import (
     MERGED,
     MERGED_ABOVE,
@@ -233,7 +234,10 @@ def _extract_through_libreoffice(data: bytes, options: ConvertOptions, *, name: 
         raise CorruptedDocumentError(_NO_OUTPUT)
 
     _guard_converted_zip(converted, options)
-    extraction = extract(converted, options)
+    # Read as a package LibreOffice wrote: its date and time fields hold the moment of this conversion, and are left out, so
+    # that a file gives the same text on every run (`_converted`; Pinned by: test_legacy.py::TestClockFields)
+    with read_as_converted():
+        extraction = extract(converted, options)
     extraction.warnings.append(CONVERTED_WARNING)
     return extraction
 

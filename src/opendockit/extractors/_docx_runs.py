@@ -12,6 +12,7 @@ from docx.parts.document import DocumentPart
 from lxml import etree
 
 from opendockit.extractors._charts import drawing_paragraph_lines
+from opendockit.extractors._converted import drops_clock_fields, is_clock_field
 from opendockit.extractors._inline import (
     LINK_OPEN,
     SUBSCRIPT,
@@ -203,6 +204,11 @@ def _paragraph_text(paragraph: etree._Element, notes: "_NoteLabels | None",  # n
     # depth (32,000 levels took 49 seconds. Pinned by:
     # test_office_scaling_and_note_order.py::TestDocxLongRunsAndDeepFields::test_deeply_nested_fields_take_linear_time).
     instruction_fields = 0
+    # In a document LibreOffice converted from a .doc, the result of a DATE or TIME field that is not locked is the time of the
+    # conversion, not the document's: it is left out like an instruction (`_converted`; Pinned by: test_legacy.py::
+    # TestClockFields). `clock_results` counts the open fields whose result is being left out.
+    clocks = drops_clock_fields()
+    clock_results = 0
 
     # visible[i] = number of non-blank pieces in parts[:i]. It replaces joining all the pieces after a field every time one ended.
     # Where pieces were swapped (script runs, ruby), `forget_from` discards the counts from there on.
@@ -249,12 +255,12 @@ def _paragraph_text(paragraph: etree._Element, notes: "_NoteLabels | None",  # n
         """One w:fldChar (begin, separate, end). In a hidden run (`hidden`) it writes nothing of its own — no form field value
         (Pinned by: test_office_symbols_fields_notes.py::TestDocxFieldCharactersInHiddenRuns::
         test_form_field_in_a_hidden_run_writes_no_value) — and it conceals the field it belongs to (`_Field.concealed`)."""
-        nonlocal instruction_fields
+        nonlocal instruction_fields, clock_results
         kind = child.get(_w("fldCharType"))
         if not instruction_fields and not hidden:
             parts.append(_form_field_value(child))
         if kind == "begin":
-            fields.append(_Field(start=len(parts), concealed=hidden))
+            fields.append(_Field(start=len(parts), concealed=hidden, lock=child.get(_w("fldLock"))))
             instruction_fields += 1
             return
         if hidden and fields:
@@ -263,6 +269,9 @@ def _paragraph_text(paragraph: etree._Element, notes: "_NoteLabels | None",  # n
             if fields[-1].instruction_side:
                 instruction_fields -= 1
             fields[-1].instruction_side = False
+            clock = clocks and not fields[-1].clock and is_clock_field("".join(fields[-1].instruction), fields[-1].lock)
+            fields[-1].clock = fields[-1].clock or clock
+            clock_results += clock
             # The result of a HYPERLINK field is the link text. The link is closed where the field ends; a field that never ends
             # leaves an unclosed mark, which is not written
             # (Pinned by: test_inline_formatting.py::TestDocxLinks::test_hyperlink_field_code_is_a_link).
@@ -276,6 +285,7 @@ def _paragraph_text(paragraph: etree._Element, notes: "_NoteLabels | None",  # n
             ended = fields.pop()
             if ended.instruction_side:
                 instruction_fields -= 1
+            clock_results -= ended.clock
             # An EQ field without result text is drawn from its instruction. Hidden text is not printed: when any part of the
             # field is in a hidden run (a field character, instruction text, result text) nothing is written — the instruction
             # of a hidden field, gathered for the link of a HYPERLINK field, came out as '1/2' (Pinned by:
@@ -291,8 +301,8 @@ def _paragraph_text(paragraph: etree._Element, notes: "_NoteLabels | None",  # n
             tag = child.tag
             if tag in (_w("txbxContent"), f"{{{_MC}}}Fallback", _w("pPr"), _w("rPr"), _w("moveFrom"), _w("del")):
                 continue
-            if tag in _FIELD_CODE_TEXT and instruction_fields:
-                if tag == _w("t"):
+            if tag in _FIELD_CODE_TEXT and (instruction_fields or clock_results):
+                if tag == _w("t") and instruction_fields:
                     fields[-1].hidden.append((len(parts), child.text or ""))
                 continue
             if tag == _w("r") and _is_on(child.find(_VANISH)):
@@ -309,7 +319,8 @@ def _paragraph_text(paragraph: etree._Element, notes: "_NoteLabels | None",  # n
                         if code.tag == _w("instrText"):  # one after the separate is read by nothing: the field is concealed
                             fields[-1].instruction.append(code.text)
                 continue
-            if tag == _w("sdt") and _shows_placeholder(child):
+            if (tag == _w("sdt") and _shows_placeholder(child)) or (
+                    clocks and tag == _w("fldSimple") and is_clock_field(child.get(_w("instr"), ""), child.get(_w("fldLock")))):
                 continue
             if custom_marks and child in custom_marks:
                 continue
@@ -644,6 +655,8 @@ class _Field:
     link: str | None = None  # address of a HYPERLINK field whose result is being read ('' when it was looked at and is not a link)
     shown: bool = False  # result text seen in pieces that were swapped for one piece afterwards (`collapse_from` of `_paragraph_text`)
     concealed: bool = False  # a field character, instruction text or result text of the field is in a hidden run (w:vanish)
+    lock: str | None = None  # `w:fldLock` of its begin: a locked field is not updated, so its result is the document's
+    clock: bool = False  # its result is the time of a conversion by LibreOffice, and is left out (`_converted.is_clock_field`)
 
 
 def _equation_field_text(instruction: str) -> str:

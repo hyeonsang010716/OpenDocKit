@@ -87,6 +87,7 @@ src/opendockit/
     ├── hwpx.py
     ├── image.py
     ├── legacy.py    # .doc / .ppt: converted with an installed LibreOffice, then read by docx.py / pptx.py; without it a .doc is read by _doc_binary.py, a .ppt by _ppt_binary.py
+    ├── _converted.py # a DOCX or PPTX that LibreOffice wrote from a .doc or .ppt: its date and time fields left out
     ├── _doc_binary.py # Word 97-2003 and Word 6.0 / 95 binary: piece table, paragraphs, tables, heading styles, notes, text boxes
     ├── _ppt_binary.py # PowerPoint 97-2003 binary: edits and persist directories, list of slides, text boxes, notes pages
     ├── _mtef.py       # Equation Editor 3.0 / MathType equations (MTEF in "Equation Native") → LaTeX, for DOCX, PPTX and .ppt

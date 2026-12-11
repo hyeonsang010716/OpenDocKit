@@ -23,6 +23,7 @@ from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, UnsupportedFormatError
 from opendockit.extractors import load
 from opendockit.extractors._charts import embedded_table, related_loader, render_chart, render_chartex, render_smartart
+from opendockit.extractors._converted import drops_clock_fields, is_clock_field
 from opendockit.extractors._docx_parts import (
     _indent_values,
     _load_numbering,
@@ -1621,6 +1622,7 @@ def _comment_targets(body: etree._Element) -> dict[str, str]:
     test_office_revisions_and_numbering.py::TestDocxDeletedTableRow::test_text_of_a_deleted_row_is_not_quoted_as_a_commented_range)."""
     targets: dict[str, list[str]] = {}
     open_ranges: dict[str, int] = {}  # range being collected → number of characters collected
+    clock_texts = _clock_field_texts(body)  # left out as in `_paragraph_text`
     fallback = 0  # depth inside compatibility copies: nothing in there counts, range marks included
     hidden = 0  # depth inside deleted, moved-away and hidden content: its text does not count, its range marks do
 
@@ -1639,7 +1641,7 @@ def _comment_targets(body: etree._Element) -> dict[str, str]:
             open_ranges[comment_id] = 0
         elif tag == _w("commentRangeEnd"):
             open_ranges.pop(element.get(_w("id"), ""), None)
-        elif tag in (_w("t"), _w("tab"), _w("br"), _w("p")) and open_ranges and not hidden:
+        elif tag in (_w("t"), _w("tab"), _w("br"), _w("p")) and open_ranges and not hidden and element not in clock_texts:
             piece = element.text or "" if tag == _w("t") else " "
             if not piece:
                 continue
@@ -1649,6 +1651,34 @@ def _comment_targets(body: etree._Element) -> dict[str, str]:
                 if open_ranges[comment_id] > COMMENT_TARGET_MAX:
                     del open_ranges[comment_id]
     return {comment_id: "".join(pieces) for comment_id, pieces in targets.items()}
+
+
+def _clock_field_texts(body: etree._Element) -> set[etree._Element]:
+    """The text elements of the results of the DATE and TIME fields that `_paragraph_text` leaves out of a document LibreOffice
+    converted (`_converted`), so that the range of a comment does not quote them: it held the day of the conversion (Pinned by:
+    test_legacy.py::TestClockFields::test_a_commented_range_does_not_quote_a_date_field). Empty when the document is not one."""
+    if not drops_clock_fields():
+        return set()
+    texts: set[etree._Element] = set()
+    fields: list[tuple[str | None, list[str], list[bool]]] = []  # each open field: its lock, its instruction, [clock result]
+    clock_results = 0  # open fields whose result is a clock's: counted, as the stack can be deep
+    for element in body.iter(_w("fldChar"), _w("instrText"), _w("t"), _w("fldSimple")):
+        tag = element.tag
+        kind = element.get(_w("fldCharType")) if tag == _w("fldChar") else None
+        if kind == "begin":
+            fields.append((element.get(_w("fldLock")), [], []))
+        elif tag == _w("instrText") and fields and not fields[-1][2]:
+            fields[-1][1].append(element.text or "")
+        elif kind == "separate" and fields and not fields[-1][2]:
+            fields[-1][2].append(is_clock_field("".join(fields[-1][1]), fields[-1][0]))
+            clock_results += fields[-1][2][0]
+        elif kind == "end" and fields:
+            clock_results -= fields.pop()[2] == [True]
+        elif tag == _w("fldSimple") and is_clock_field(element.get(_w("instr"), ""), element.get(_w("fldLock"))):
+            texts.update(element.iter(_w("t")))
+        elif tag == _w("t") and clock_results:
+            texts.add(element)
+    return texts
 
 
 def _is_deleted_row(row: etree._Element) -> bool:
