@@ -198,6 +198,19 @@ On Claude Code older than 2.1.275, `/plugin marketplace add hyeonsang010716/Open
 `…__convert_document`. The server inherits Claude Code's environment, so `OPENDOCKIT_MCP_ROOTS` exported in the shell
 restricts it. Details: its [README](../plugins/claude-plugin/README.md).
 
+## OpenClaw skill
+
+[`plugins/openclaw-plugin/`](../plugins/openclaw-plugin) is a skill for [OpenClaw](https://github.com/openclaw/openclaw),
+published on [ClawHub](https://clawhub.ai/hyeonsang010716/opendockit). It needs no MCP server: the skill tells the agent to
+run the `opendockit` command (`--count` first, a long document written once with `-o` and read in parts), and its
+header has OpenClaw install that command with `uv tool install opendockit==X.Y.Z`:
+
+```bash
+openclaw skills install @hyeonsang010716/opendockit
+```
+
+Details: its [README](../plugins/openclaw-plugin/README.md).
+
 ## Dify plugin
 
 [`plugins/dify-plugin/`](../plugins/dify-plugin) is a tool plugin for [Dify](https://github.com/langgenius/dify) and its

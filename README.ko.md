@@ -18,6 +18,7 @@
   <a href="https://github.com/hyeonsang010716/OpenDocKit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/hyeonsang010716/OpenDocKit/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/hyeonsang010716/OpenDocKit/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <a href="https://github.com/NousResearch/hermes-agent/blob/main/plugin-catalog/opendockit.yaml"><img alt="Hermes Agent plugin catalog" src="https://img.shields.io/badge/Hermes%20Agent-plugin%20catalog-6e56cf"></a>
+  <a href="https://clawhub.ai/hyeonsang010716/opendockit"><img alt="ClawHub" src="https://img.shields.io/badge/ClawHub-skill-e8590c"></a>
   <a href="https://marketplace.dify.ai/plugin/hyeonsang010716/opendockit"><img alt="Dify Marketplace" src="https://img.shields.io/badge/Dify-Marketplace-155eef"></a>
 </p>
 
@@ -66,7 +67,7 @@ result.warnings    # 건너뛰었거나 근사 처리한 내용을 평이한 문
 - **엄격한 글자 수 예산.** `max_chars`는 변환을 끝낸 뒤 잘라 내는 것이 아니라 그 지점에서 작업을 *멈춥니다*.
   어차피 거절될 파일에 파싱 시간도 비전 모델 호출 비용도 쓰지 않습니다.
 - **Python 생태계에 바로 맞습니다.** `pip install` 한 번, 함수 하나면 됩니다. LangChain, LlamaIndex, LightRAG용 로더와
-  에이전트용 MCP 서버, Open WebUI용 문서 로더, 그리고 Dify, Hermes Agent, Claude Code 플러그인이 있습니다.
+  에이전트용 MCP 서버, Open WebUI용 문서 로더, 그리고 Dify, Hermes Agent, Claude Code 플러그인과 OpenClaw 스킬이 있습니다.
 - **기본 설치는 허용적 라이선스만.** MIT 라이선스이며, `pip install opendockit`으로 설치되는 것은 모두
   MIT / BSD / Apache 계열입니다(PyMuPDF, pyhwp 없음). ML 모델도 GPU도 필요 없습니다. 카피레프트 코드는 선택
   설치인 `heic` 추가 기능에만 있습니다.
@@ -236,6 +237,19 @@ hermes plugins enable opendockit
 긴 PDF는 페이지 단위로 읽습니다. 플러그인이 실행하는 것과 읽을 수 있는 폴더를 제한하는 방법은
 [plugins/claude-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/claude-plugin/README.md)에 있습니다.
 
+### OpenClaw
+
+OpenDocKit은 OpenClaw의 스킬 저장소인 [ClawHub](https://clawhub.ai/hyeonsang010716/opendockit)에 스킬로 올라가 있습니다. ClawHub은 모든 버전을 공개 전에
+검사합니다.
+
+```bash
+openclaw skills install @hyeonsang010716/opendockit
+```
+
+그러면 OpenClaw가 `uv`로 `opendockit` 명령을 설치할지 묻습니다. 새 세션에서 내 컴퓨터의 파일에 대해 에이전트에게 물어보세요.
+에이전트가 이 명령을 실행하고, 긴 문서는 나눠서 읽으며, API 키가 필요 없습니다. 스킬이 실행하는 것은
+[plugins/openclaw-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/openclaw-plugin/README.md)에 있습니다.
+
 ### Dify
 
 OpenDocKit은 [Dify Marketplace](https://marketplace.dify.ai/plugin/hyeonsang010716/opendockit)에 등록되어 있습니다. Dify 메인테이너의 검토를 거쳤습니다. 내 Dify에서 **Plugins**를
@@ -390,7 +404,7 @@ OpenDocKit이 그 문서에서 만들어 낸 Markdown이 비전 모델을 쓴 �
 | [옵션](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`, 예외, 오류 코드 |
 | [이미지](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md) | 추출, 필터링, 비전 모델, 직접 만드는 설명기 |
 | [서버에서 실행하기](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) | `IsolatedConverter`, 자원 제한, 글자 수 예산 |
-| [연동](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md) | LangChain, LlamaIndex, LightRAG, MCP 서버, Hermes Agent, Claude Code, Dify, Open WebUI |
+| [연동](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md) | LangChain, LlamaIndex, LightRAG, MCP 서버, Hermes Agent, Claude Code, OpenClaw, Dify, Open WebUI |
 | [연동 가이드](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integration-guide.md) | 업로드 화면에서 사용자에게 알려야 할 것 |
 | [설계](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/design.md) | 왜 이렇게 만들었고 어떻게 검증했는지 |
 | [한계](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/limitations.md) | 알려진 한계를 있는 그대로 |
