@@ -1,2 +1,0 @@
-dify_plugin==0.11.1
-opendockit==0.4.1
