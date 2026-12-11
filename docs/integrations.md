@@ -167,7 +167,7 @@ is listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io
 
 ### Hermes Agent plugin
 
-[`hermes-plugin/`](../hermes-plugin) packages the same server for [Hermes Agent](https://github.com/NousResearch/hermes-agent)
+[`plugins/hermes-plugin/`](../plugins/hermes-plugin) packages the same server for [Hermes Agent](https://github.com/NousResearch/hermes-agent)
 as a portable Agent Plugins v1 package: the server declaration (`mcp.json`, pinned to one OpenDocKit release) and a skill
 that teaches the agent to read the outline first and long documents by `sections`. It is listed in the
 [Hermes plugin catalog](https://github.com/NousResearch/hermes-agent/blob/main/plugin-catalog/opendockit.yaml), which installs the commit the entry pins:
@@ -177,14 +177,14 @@ hermes plugins install opendockit
 hermes plugins enable opendockit
 ```
 
-A commit newer than the catalog's installs from this repository: `hermes plugins install hyeonsang010716/OpenDocKit#hermes-plugin`.
+A commit newer than the catalog's installs from this repository: `hermes plugins install hyeonsang010716/OpenDocKit#plugins/hermes-plugin`.
 
 The server is started without `--root`; set `OPENDOCKIT_MCP_ROOTS` in the shell or in the Hermes profile's `.env` to
-restrict it. What the plugin does on the machine is listed in its [README](../hermes-plugin/README.md).
+restrict it. What the plugin does on the machine is listed in its [README](../plugins/hermes-plugin/README.md).
 
 ### Claude Code plugin
 
-[`claude-plugin/`](../claude-plugin) packages the same server for [Claude Code](https://code.claude.com): the server
+[`plugins/claude-plugin/`](../plugins/claude-plugin) packages the same server for [Claude Code](https://code.claude.com): the server
 declaration (`.mcp.json`, pinned to the release and date the Hermes plugin pins) and a skill that sends Claude to it for
 the formats its Read tool cannot open and for long PDFs, outline first. This repository is its marketplace
 ([`.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json)):
@@ -196,11 +196,11 @@ the formats its Read tool cannot open and for long PDFs, outline first. This rep
 On Claude Code older than 2.1.275, `/plugin marketplace add hyeonsang010716/OpenDocKit` first, then
 `/plugin install opendockit@opendockit`. The tools are `mcp__plugin_opendockit_opendockit__document_outline` and
 `…__convert_document`. The server inherits Claude Code's environment, so `OPENDOCKIT_MCP_ROOTS` exported in the shell
-restricts it. Details: its [README](../claude-plugin/README.md).
+restricts it. Details: its [README](../plugins/claude-plugin/README.md).
 
 ## Dify plugin
 
-[`dify-plugin/`](../dify-plugin) is a tool plugin for [Dify](https://github.com/langgenius/dify) and its
+[`plugins/dify-plugin/`](../plugins/dify-plugin) is a tool plugin for [Dify](https://github.com/langgenius/dify) and its
 Marketplace. Its one tool, **Convert to Markdown**, takes a file from a Workflow or Chatflow and returns the Markdown
 (`text`), one document per page, slide or sheet with the metadata above (`documents`), and the `warnings`. Dify reads
 no HWP or HWPX by itself; to accept them, a file input needs **Other file types** with `.hwp` and `.hwpx`.
@@ -208,7 +208,7 @@ no HWP or HWPX by itself; to accept them, a file input needs **Other file types*
 Each file is converted in a worker process of its own (`IsolatedConverter`), since every plugin of a Dify shares one
 runtime. Dify does not accept `.hwp` or `.hwpx` uploads into a knowledge base yet, so the plugin serves Workflows and
 Chatflows. It is on the [Dify Marketplace](https://marketplace.dify.ai/plugin/hyeonsang010716/opendockit): in Dify, open **Plugins** and install OpenDocKit from the Marketplace. Its
-[README](../dify-plugin/README.md) is the page shown there.
+[README](../plugins/dify-plugin/README.md) is the page shown there.
 
 ## Open WebUI document loader
 

@@ -1,4 +1,4 @@
-"""The Claude Code plugin (`claude-plugin/`) and the marketplace that lists it (`.claude-plugin/marketplace.json`) describe
+"""The Claude Code plugin (`plugins/claude-plugin/`) and the marketplace that lists it (`.claude-plugin/marketplace.json`) describe
 the server this package really ships.
 
 Like the Hermes plugin, it is data that Claude Code reads from this repository: a manifest, a server declaration and a
@@ -17,8 +17,8 @@ from opendockit import mcp_server
 
 
 ROOT = Path(__file__).parent.parent
-PLUGIN = ROOT / "claude-plugin"
-pytestmark = pytest.mark.skipif(not PLUGIN.is_dir(), reason="the claude-plugin folder is not in this copy of the project")
+PLUGIN = ROOT / "plugins" / "claude-plugin"
+pytestmark = pytest.mark.skipif(not PLUGIN.is_dir(), reason="the plugins/claude-plugin folder is not in this copy of the project")
 
 # The rules `claude plugin validate` applies (plugins/manifest-reference and plugins/marketplace-reference)
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -71,7 +71,7 @@ class TestMarketplace:
 
         assert _NAME.fullmatch(marketplace["name"]) and not marketplace["name"].startswith(_RESERVED_PREFIXES)
         assert marketplace["owner"]["name"] and marketplace["description"]
-        assert entry["source"] == "./claude-plugin" and ".." not in entry["source"]
+        assert entry["source"] == "./plugins/claude-plugin" and ".." not in entry["source"]
         assert entry["name"] == _json(PLUGIN / ".claude-plugin" / "plugin.json")["name"]
 
 
@@ -106,7 +106,7 @@ class TestServerDeclaration:
 
     def test_starts_the_same_release_as_the_hermes_plugin(self):
         """Both plugins pin one release, resolved as of one date, and move together."""
-        hermes = _json(ROOT / "hermes-plugin" / "mcp.json")["mcpServers"]["opendockit"]["args"]
+        hermes = _json(ROOT / "plugins" / "hermes-plugin" / "mcp.json")["mcpServers"]["opendockit"]["args"]
 
         assert _server()["args"] == hermes
 

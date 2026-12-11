@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **OpenClaw skill** (`plugins/openclaw-plugin/`): a skill for ClawHub that has an OpenClaw agent read documents with
+  the `opendockit` command; OpenClaw installs the command with `uv tool install`. No MCP server.
 - **A code for each warning.** `ConversionResult.warning_codes` gives, for each of `warnings` in the same order, one
   of 23 stable codes or `other` (`needs_ocr`, `text_limit`, `pages_simplified`, `damaged_part`,
   `attachments_not_read`, ...), so that a program can act on a warning without matching its English sentence: send the
@@ -24,6 +26,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and a ruled table from its rules, as before. On the 320 PDFs of round 1, TEDS 0.593 to 0.672; no document fell.
 
 ### Changed
+
+- The plugins for Claude Code, Hermes Agent and Dify are in `plugins/` (`plugins/claude-plugin/`,
+  `plugins/hermes-plugin/`, `plugins/dify-plugin/`); the Claude Code marketplace lists the new folder. The old folders
+  at the top stay, the same but for their path, until the Hermes catalog entry points at the new one.
 
 - PDF: about 4 % less time again, with the same text. The copy of pdfminer's tokenizer that reads the numbers and
   operators of a page several at a time now reads its names, strings, hex strings and the marks of arrays and

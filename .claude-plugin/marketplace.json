@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "opendockit",
-      "source": "./claude-plugin",
+      "source": "./plugins/claude-plugin",
       "description": "Read local documents as Markdown: PDF, Word, PowerPoint, Excel, HWP/HWPX, OpenDocument, RTF, EPUB, HTML and email, whole or by page, slide or sheet."
     }
   ]

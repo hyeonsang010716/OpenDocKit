@@ -93,7 +93,8 @@ docs/                user documentation
 docs/decisions/      decision records: every deliberate trade-off and the test that pins it
 examples/            sample documents and their conversions (`examples/run_examples.py`)
 benchmarks/          the comparison with other converters and its results
-claude-plugin/, hermes-plugin/, dify-plugin/   plugins that run the MCP server or the converter in those applications
+plugins/                                       plugins for Claude Code, Hermes Agent, Dify and OpenClaw: the MCP server, the
+                                               converter or the command line in those applications
 packages/opendockit-mcp/                       the `opendockit-mcp` launcher package
 packages/opendockit-xlsx-core/                 the optional native reader of large XLSX sheets
 ```
@@ -169,7 +170,7 @@ together; a test compares their code, links, figures and structure. Everything e
 ## Releasing (maintainers)
 
 1. Update `version` in `pyproject.toml`, in `packages/opendockit-mcp/` (`pyproject.toml` with its pin, `server.json`)
-   and in `dify-plugin/` (`manifest.yaml`, `requirements.txt`) — the tests compare them — and move the `Unreleased`
+   and in `plugins/dify-plugin/` (`manifest.yaml`, `requirements.txt`) — the tests compare them — and move the `Unreleased`
    entries in `CHANGELOG.md` under the new version.
 2. Tag the commit `vX.Y.Z` and push the tag. The release workflow builds and publishes to PyPI and the MCP Registry,
    then makes the GitHub release from the version's `CHANGELOG.md` section. A tag without one stops before publishing.
