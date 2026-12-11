@@ -11,7 +11,7 @@ name = "_core"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = { version = "0.30", features = ["abi3-py312", "extension-module"] }
+pyo3 = { version = "0.30", features = ["abi3-py311", "extension-module"] }
 quick-xml = "0.42"
 
 [profile.release]

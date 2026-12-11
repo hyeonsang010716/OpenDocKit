@@ -11,6 +11,7 @@ import unicodedata
 
 from charset_normalizer import CharsetMatch, CharsetMatches, from_bytes
 
+from opendockit._compat import sum
 from opendockit.extractors._codecs import portable_codec
 
 

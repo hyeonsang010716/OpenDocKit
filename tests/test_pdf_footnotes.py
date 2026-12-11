@@ -18,7 +18,7 @@ _BODY_TOP = 760.0
 _RULE_Y = 160.0
 _LATIN = "Helvetica"
 
-type Run = str | tuple[str, str]  # text, or ("^", text) for a raised run
+Run = str | tuple[str, str]  # text, or ("^", text) for a raised run
 
 
 def _draw_line(pdf, x: float, y: float, runs: list[Run], font: str, size: float) -> None:

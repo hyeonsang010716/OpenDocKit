@@ -18,6 +18,7 @@ import zlib
 import olefile
 import xlrd
 
+from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, EncryptedDocumentError
 from opendockit.extractors._codecs import lent_by_windows
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_script, resolve_scripts

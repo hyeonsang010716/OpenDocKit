@@ -6,6 +6,7 @@ from bisect import bisect_left, bisect_right
 import re
 import statistics
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT
 from opendockit.extractors._pdf_label_values import _label_value_rows, _near
 from opendockit.extractors._pdf_model import (

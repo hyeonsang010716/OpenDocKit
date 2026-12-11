@@ -9,6 +9,7 @@ from itertools import count
 import math
 import re
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_aligned_tables import _aligned_table_runs
 from opendockit.extractors._pdf_footnotes import _TYPED_RULE, _note_start
 from opendockit.extractors._pdf_label_values import _label_value_rows

@@ -5,7 +5,7 @@ does not bend on.
 
 ## Setup
 
-You need [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer.
+You need [uv](https://docs.astral.sh/uv/) and Python 3.11 or newer.
 
 ```bash
 git clone https://github.com/hyeonsang010716/OpenDocKit.git

@@ -7,6 +7,7 @@ from itertools import pairwise
 import re
 from statistics import median
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_aligned_tables import _is_formula, _table_columns
 from opendockit.extractors._pdf_banded_tables import _FILLED_MIN, _GUTTER_MIN, _columns, _pieces
 from opendockit.extractors._pdf_model import (

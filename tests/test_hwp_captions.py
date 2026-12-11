@@ -32,7 +32,8 @@ _TABLE = "| 항목 | 금액 |\n| --- | --- |\n| 인건비 | 100 |"
 
 def _hwpx_caption(text: str, side: str | None) -> str:
     paragraphs = "".join(f"<hp:p><hp:run><hp:t>{line}</hp:t></hp:run></hp:p>" for line in text.split("\n"))
-    return f"<hp:caption{'' if side is None else f' side=\"{side}\"'}><hp:subList>{paragraphs}</hp:subList></hp:caption>"
+    placed = '' if side is None else f' side="{side}"'
+    return f"<hp:caption{placed}><hp:subList>{paragraphs}</hp:subList></hp:caption>"
 
 
 def _hwpx_table(caption: str, side: str | None) -> bytes:

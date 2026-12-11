@@ -138,7 +138,8 @@ class TestSpansPastTheTable:
         """gridSpan=10000 on the top cell + 600 rows: the columns grew to 10,000, hit the grid cell limit and the lower rows vanished
         without a warning."""
         rows = "".join(f"<w:tr>{_cell(f'행{row}')}{_cell(str(row))}</w:tr>" for row in range(1, 601))
-        body = f"<w:tbl><w:tr>{_cell('제목', '<w:gridSpan w:val=\"10000\"/>')}</w:tr>{rows}</w:tbl>"
+        title = _cell('제목', '<w:gridSpan w:val="10000"/>')
+        body = f"<w:tbl><w:tr>{title}</w:tr>{rows}</w:tbl>"
 
         result = convert(_docx_with_body(body), "a.docx")
 
@@ -305,7 +306,8 @@ class TestHugeNumbersInOfficeDocuments:
     shape) was rejected. It is treated as the default value."""
 
     def test_docx_grid_span_with_too_many_digits_is_one_column(self):
-        body = "<w:p>" + _run("앞 문단") + f"</w:p><w:tbl><w:tr>{_cell('x', f'<w:gridSpan w:val=\"{_HUGE}\"/>')}</w:tr></w:tbl>"
+        span = _cell('x', f'<w:gridSpan w:val="{_HUGE}"/>')
+        body = "<w:p>" + _run("앞 문단") + f"</w:p><w:tbl><w:tr>{span}</w:tr></w:tbl>"
 
         result = convert(_docx_with_body(body), "a.docx")
 

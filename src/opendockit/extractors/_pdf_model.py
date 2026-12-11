@@ -13,6 +13,8 @@ from pdfminer.utils import decode_text
 from pdfplumber.page import CroppedPage
 from pdfplumber.utils import clip_obj, get_bbox_overlap, obj_to_bbox
 
+from opendockit._compat import sum
+
 
 # A page with more text pieces than this is read without text-box grouping (boxes_flow). Grouping takes time and memory with the
 # square of the number of text boxes, so a single page of 4,700 scattered characters used 54 seconds and 3.2GB (0.4 seconds without

@@ -6,6 +6,7 @@ import csv
 from io import StringIO
 import re
 
+from opendockit._compat import sum
 from opendockit.extractors._encoding import decode_text, decoding_warning
 from opendockit.extractors._notation import chars_left
 from opendockit.extractors._sheet_layout import _Budget, _collect_rows, _sheet_text

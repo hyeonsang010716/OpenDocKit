@@ -4,6 +4,8 @@ import re
 
 from lxml import etree
 
+from opendockit._compat import sum
+
 
 _M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"

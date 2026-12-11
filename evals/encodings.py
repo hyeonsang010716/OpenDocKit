@@ -19,7 +19,7 @@ with a Slavic name in it as Czech, and no text of one language showed it.
 
 The statistical part of the guess (charset-normalizer) gives some samples two code pages that are nearly as likely, and
 which comes first is not the same under every version of Python: 12 of 47,684 samples are read otherwise under 3.13 and
-3.14 than under 3.12. The baseline is written under Python 3.12, which is what the workflow runs
+3.14 than under 3.12 (under 3.11 none is). The baseline is written under Python 3.12, which is what the workflow runs
 (`uv run --python 3.12 python -m evals.encodings …`), and the card says the versions it was made with.
 
 A run is compared with a baseline, which keeps of every sample whether it was read right, and ends with status 1 when a

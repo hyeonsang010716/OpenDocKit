@@ -9,6 +9,7 @@ import re
 import statistics
 import unicodedata
 
+from opendockit._compat import sum
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_script, resolve_scripts
 from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT, _is_mark, _logical, _visual_units
 from opendockit.extractors._pdf_model import _SPACED_CHAR

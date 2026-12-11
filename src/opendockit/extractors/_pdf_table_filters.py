@@ -8,6 +8,8 @@ from collections.abc import Callable
 from itertools import accumulate, islice, pairwise
 import math
 
+from opendockit._compat import sum
+
 
 # Highlighter rectangle (`_without_highlights`): its height is at most this multiple of the size of the covered characters, its
 # left edge is within this distance of the first covered character (ratio of the character size, capped in pt), and its right edge

@@ -5,6 +5,7 @@ and with no vertical line (the tables of papers and textbooks). Run after the bo
 import re
 from statistics import median
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_model import _Line, _original_lines_of, _Page, _Table, _visual_rows
 from opendockit.markdown import render_table
 

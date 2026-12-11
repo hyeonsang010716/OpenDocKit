@@ -24,6 +24,7 @@ import zlib
 
 from lxml import etree
 
+from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, EncryptedDocumentError
 from opendockit.extractors._charts import _value_rows, embedded_table
 from opendockit.extractors._inline import (

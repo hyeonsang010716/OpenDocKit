@@ -8,11 +8,13 @@ from collections.abc import Callable, Iterator
 import html
 import posixpath
 import re
+from typing import TypeVar
 import zipfile
 
 from lxml import etree
 from openpyxl.utils.cell import coordinate_to_tuple
 
+from opendockit._compat import sum
 from opendockit.extractors._charts import package_loader, render_chart, render_chartex, render_smartart
 from opendockit.extractors._notation import chars_left
 from opendockit.extractors._openpyxl_reading import _READING, _CellPicture
@@ -26,6 +28,9 @@ from opendockit.extractors._sheet_layout import (
 from opendockit.extractors._xml import HEAD_BYTES, charge_markup, chart_fits, is_plain, looked_at_fits, thread_parser
 from opendockit.markdown import solid_length
 from opendockit.models import ConvertOptions, Extraction
+
+
+T = TypeVar("T")
 
 
 _RELATIONSHIPS = "{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"
@@ -388,7 +393,7 @@ def _items_of_drawing(archive: zipfile.ZipFile, names: set[str],
     return tuple((position, text, embed, media) for position, text, embed in _drawing_items(root, None))
 
 
-def _once_per_part[T](key: tuple[str, ...], read: Callable[[], T]) -> T:
+def _once_per_part(key: tuple[str, ...], read: Callable[[], T]) -> T:
     """What `read` works out from a part, worked out once per workbook (`key`: what is read, and the part path). A part was read
     and parsed again for every reference to it: 1,000 `<control>` elements pointing at one 2 MB control properties part (a 7 KB
     file) took 2.2 s, and so did a chart placed many times. The results live in the reading state of this conversion
@@ -559,7 +564,7 @@ def _rich_values(archive: zipfile.ZipFile, names: set[str]) -> dict[str, object]
     return found
 
 
-def _list_item[T](items: list[T], index: str | None) -> T | None:
+def _list_item(items: list[T], index: str | None) -> T | None:
     """`items[int(index)]`. None if the number is not decimal (including a very long number) or is out of range."""
     number = decimal_int(index.strip() if index is not None else None, None)
     return items[number] if number is not None and number < len(items) else None

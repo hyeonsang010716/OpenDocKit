@@ -11,6 +11,7 @@ import statistics
 
 import pypdfium2 as pdfium
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_jpx import stops_the_renderer
 from opendockit.extractors._pdf_model import _MIN_FIGURE_POINTS, _PDFIUM_LOCK, _box_area, _encloses, _Page
 from opendockit.extractors._pdf_pdfminer import image_clips

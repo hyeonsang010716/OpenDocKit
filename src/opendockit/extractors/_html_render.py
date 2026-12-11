@@ -8,6 +8,7 @@ import secrets
 
 from bs4 import NavigableString, PageElement, Tag
 
+from opendockit._compat import sum
 from opendockit.extractors._html_base import (
     _BLOCK_GAP,
     _BLOCK_TAGS,

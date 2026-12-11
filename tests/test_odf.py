@@ -835,7 +835,7 @@ class TestSpreadsheet:
         neighbours this way, so they are real cells and rows."""
         text = _convert("spreadsheet", _sheet(
             "S", _row(_cell("이름"), _cell("1월"), _cell("2월"), _cell("3월")),
-            f'<table:table-row table:number-rows-repeated="2">{_cell("미정")}{_cell("0", "table:number-columns-repeated=\'3\'")}'
+            '<table:table-row table:number-rows-repeated="2">' + _cell("미정") + _cell("0", "table:number-columns-repeated='3'") +
             '</table:table-row>')).sections[0].text
         assert text == "| 이름 | 1월 | 2월 | 3월 |\n| --- | --- | --- | --- |\n| 미정 | 0 | 0 | 0 |\n| 미정 | 0 | 0 | 0 |"
 

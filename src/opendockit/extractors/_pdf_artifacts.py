@@ -15,6 +15,7 @@ from pdfminer.pdftypes import (
     resolve1,
 )
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_bidi import _logical
 from opendockit.extractors._pdf_chars import _text_from_chars
 from opendockit.extractors._pdf_model import _fill_colour, _inside_any

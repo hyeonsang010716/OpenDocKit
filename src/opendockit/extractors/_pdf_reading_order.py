@@ -7,6 +7,7 @@ from itertools import accumulate
 import math
 import statistics
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_model import (
     _CAPTION_GAP_RATIO,
     _COLUMN_LINES_MIN,

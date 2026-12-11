@@ -16,6 +16,7 @@ import re
 
 from lxml import etree
 
+from opendockit._compat import sum
 from opendockit.extractors._lists import MAX_LEVEL, cell_level_mark
 from opendockit.extractors._notation import omitted_rows_warning
 from opendockit.extractors._package import _PACKAGE_RELATIONSHIPS, _relationships_of, _resolve_target, decimal_int, named_part, parse_part

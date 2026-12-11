@@ -14,6 +14,7 @@ import re
 from bs4 import BeautifulSoup, NavigableString, Tag
 from bs4.element import CData, PageElement, PreformattedString, RubyTextString
 
+from opendockit._compat import sum
 from opendockit.extractors._html_base import (
     _BLOCK_GAP,
     _BLOCK_TAGS,

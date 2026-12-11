@@ -9,7 +9,7 @@ description = "Convert PDF, Office, HWP/HWPX, OpenDocument, RTF, EPUB, HTML, ema
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 authors = [{ name = "OpenDocKit contributors" }]
 keywords = ["markdown", "pdf", "docx", "pptx", "xlsx", "hwp", "hwpx", "odt", "ods", "odp", "opendocument", "rtf", "epub", "doc", "ppt", "html", "email", "llm", "rag", "langchain", "llama-index", "mcp", "open-webui", "document-conversion"]
 classifiers = [
@@ -20,6 +20,7 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -137,7 +138,7 @@ markers = [
 
 [tool.ruff]
 line-length = 150
-target-version = "py312"
+target-version = "py311"
 src = ["src", "tests"]
 extend-exclude = ["benchmarks/cases", "benchmarks/results"]
 

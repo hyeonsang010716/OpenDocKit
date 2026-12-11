@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from pdfminer.pdftypes import PDFObjRef, resolve1
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_chars import _text_from_chars
 from opendockit.extractors._pdf_model import _TABLE_ROW_TOLERANCE, _original_lines_of, _Page, _runs_on, _Table
 from opendockit.markdown import render_table

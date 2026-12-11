@@ -9,12 +9,14 @@ import lzma
 import posixpath
 import re
 import shutil
+from typing import TypeVar
 from urllib.parse import unquote
 import zipfile
 import zlib
 
 from lxml import etree
 
+from opendockit._compat import sum
 from opendockit.extractors import zipfile_decompresses
 from opendockit.extractors._xml import (
     _BLANK,
@@ -27,6 +29,9 @@ from opendockit.extractors._xml import (
     spend_for_part,
     thread_parser,
 )
+
+
+T = TypeVar("T")
 
 
 _xml_parser = thread_parser(resolve_entities=False, no_network=True)
@@ -64,7 +69,7 @@ _CORE_PROPERTIES = "http://schemas.openxmlformats.org/package/2006/relationships
 _CORE_PROPERTIES_TYPE = "application/vnd.openxmlformats-package.core-properties+xml"
 
 
-def decimal_int[T](value: str | None, default: T, *, signed: bool = False) -> int | T:
+def decimal_int(value: str | None, default: T, *, signed: bool = False) -> int | T:
     """Integer attribute value written in a file. `default` if it is not decimal digits (with `signed`, one leading '-' is accepted).
 
     `isdigit()` is also true for '²', so `int()` raised ValueError; and a number past 4,300 digits passes `isdecimal()` but `int()`
@@ -301,7 +306,7 @@ _UNIVERSAL_MEASURE = re.compile(r"(-?\d{1,9}(?:\.\d{1,9})?)(mm|cm|in|pt|pc|pi)")
 _POINTS_PER_UNIT = {"mm": 72 / 25.4, "cm": 72 / 2.54, "in": 72.0, "pt": 1.0, "pc": 12.0, "pi": 12.0}
 
 
-def measure_int[T](value: str | None, per_point: int, default: T) -> int | T:
+def measure_int(value: str | None, per_point: int, default: T) -> int | T:
     """A length attribute in its own unit (`per_point` of them in a point: 20 for twips, 2 for half-points). Written as an integer
     it is that unit (`decimal_int`); written as a universal measure (`72pt`, `2.5cm`) it is converted, rounded. Word writes its
     twips that way in Strict Open XML (`w:ind w:left="36pt"`), so an indent read as a plain integer came out as none (Pinned by:
@@ -315,8 +320,8 @@ def measure_int[T](value: str | None, per_point: int, default: T) -> int | T:
     return round(float(match.group(1)) * _POINTS_PER_UNIT[match.group(2)] * per_point)
 
 
-def open_package[T](opener: Callable[[BytesIO], T], data: bytes, warnings: list[str],
-                    errors: tuple[type[Exception], ...] = ()) -> T:
+def open_package(opener: Callable[[BytesIO], T], data: bytes, warnings: list[str],
+                 errors: tuple[type[Exception], ...] = ()) -> T:
     """Open an OOXML package with `opener` (`Package.open` of python-docx / python-pptx). If opening fails because of one missing or
     non-XML part (KeyError, XMLSyntaxError) or one member that cannot be read out of the archive (`ZIP_MEMBER_ERRORS` — a picture
     with a broken compressed stream), open once more from a copy with that part and its relationship detached (`repair_package`)

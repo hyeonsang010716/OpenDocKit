@@ -58,6 +58,7 @@ from pdfplumber.utils.pdfinternals import resolve_and_decode
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 
+from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError, EncryptedDocumentError
 from opendockit.extractors import _pdf_cross_reference
 from opendockit.extractors._pdf_aligned_tables import _extract_aligned_tables

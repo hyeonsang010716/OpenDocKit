@@ -8,6 +8,8 @@ import re
 from typing import NamedTuple
 import unicodedata
 
+from opendockit._compat import sum
+
 
 # Hebrew, Arabic, Syriac, Thaana, N'Ko and the other scripts of that block, and their presentation forms. A line without
 # any of them is never touched. The right-to-left scripts beyond the first plane are left as they stand: what a PDF

@@ -11,6 +11,7 @@ import re
 
 from openpyxl.utils.cell import get_column_letter
 
+from opendockit._compat import sum
 from opendockit.extractors._lists import cell_level_mark
 from opendockit.extractors._notation import comment_line
 from opendockit.extractors._sheet_format import _format_value

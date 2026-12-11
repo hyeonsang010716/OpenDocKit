@@ -28,31 +28,31 @@ CHECKED = {
     "docx.opc.part:PartFactory.part_class_selector": {"6d1a86ffbfcb9dbe"},
     "openpyxl.packaging.manifest:fromstring": {"f9fde9d896ba502c"},
     "openpyxl.packaging.relationship:fromstring": {"96b8bd4e418bf5cc"},
-    "openpyxl.reader.drawings:fromstring": {"3060fde0101d888e"},
+    "openpyxl.reader.drawings:fromstring": {"b583326888f90238"},
     "openpyxl.reader.excel:ExcelReader.read_chartsheet": {"ae3bb58af47deada"},
     "openpyxl.reader.excel:ExcelReader.read_custom": {"984e1500f65e4407"},
     "openpyxl.reader.excel:ExcelReader.read_properties": {"55fd1c075c749de6"},
-    "openpyxl.reader.excel:apply_stylesheet": {"a8a28756ce43b5cf"},
+    "openpyxl.reader.excel:apply_stylesheet": {"de1788065de3e6d5"},
     "openpyxl.reader.excel:fromstring": {"72ab2a0041a23511"},
     "openpyxl.reader.excel:get_dependents": {"8793da39e3872b91"},
     "openpyxl.reader.excel:read_rich_text": {"65e9a6c5c7533a15"},
     "openpyxl.reader.excel:read_string_table": {"3300a644cd864994"},
-    "openpyxl.reader.workbook:WorkbookParser.find_sheets": {"1aa4e50f22337bff"},
+    "openpyxl.reader.workbook:WorkbookParser.find_sheets": {"171dfee35580ceda"},
     "openpyxl.reader.workbook:WorkbookParser.pivot_caches": {"676109855247bad9"},
     "openpyxl.reader.workbook:fromstring": {"c608c9f23318cf57"},
     "openpyxl.reader.workbook:get_dependents": {"97d435b8070b3f9e"},
-    "openpyxl.styles.cell_style:CellStyleList.__getitem__": {"76ced3a8b2948cdf"},
+    "openpyxl.styles.cell_style:CellStyleList.__getitem__": {"f281944eee2a1878"},
     "openpyxl.workbook.external_link.external:fromstring": {"9cfbe166a6447b6c"},
     "openpyxl.worksheet._read_only:ReadOnlyWorksheet._get_size": {"f05ea43c6358b529"},
     "openpyxl.worksheet._reader:WorkSheetParser.parse": {"57124edf5037fea0"},
-    "openpyxl.worksheet._reader:WorkSheetParser.parse_cell": {"c6dd1610d1a2fe0e"},
+    "openpyxl.worksheet._reader:WorkSheetParser.parse_cell": {"c5026156eea6d602"},
     "openpyxl.worksheet._reader:WorkSheetParser.parse_column_dimensions": {"26d453e22ef684d7"},
     "openpyxl.worksheet._reader:WorkSheetParser.parse_formula": {"28c78ebfba75f85b"},
-    "openpyxl.worksheet._reader:WorkSheetParser.parse_row": {"d2cd760d23c17b5a"},
+    "openpyxl.worksheet._reader:WorkSheetParser.parse_row": {"ed4742bfb68645e9"},
     "openpyxl.worksheet._reader:WorksheetReader.bind_col_dimensions": {"e76e8db2571971ca"},
     "openpyxl.worksheet._reader:WorksheetReader.bind_row_dimensions": {"746775391c551f4c"},
-    "openpyxl.worksheet._reader:from_excel": {"60619a8d8fa0a523"},
-    "openpyxl.worksheet._reader:parse_richtext_string": {"a475e8769f7183e2"},
+    "openpyxl.worksheet._reader:from_excel": {"a9340bc17bf0d338"},
+    "openpyxl.worksheet._reader:parse_richtext_string": {"d4ca2d44c3e0c9bf"},
     "pdfminer.cmapdb:CMapParser.do_keyword": {"53b8c285a34c3779"},
     "pdfminer.cmapdb:FileUnicodeMap.add_cid2unichr": {"be954e96b69dac77"},
     "pdfminer.layout:LTLayoutContainer.group_textboxes": {"610472926f032fa3"},
@@ -61,14 +61,14 @@ CHECKED = {
     "pdfminer.layout:id": {"9399ce1c956b3b0a"},
     "pdfminer.layout:uniq": {"97fc59fd6c169041"},
     "pdfminer.pdfdevice:PDFTextDevice.render_string": {"1b7930fa98477852"},
-    "pdfminer.pdffont:PDFCIDFont.__init__": {"0b1a1ff5adc64c3f"},
+    "pdfminer.pdffont:PDFCIDFont.__init__": {"342e13ed364f2c78"},
     "pdfminer.pdffont:PDFCIDFont.get_cmap_from_spec": {"4353b51ebc883559"},
     "pdfminer.pdffont:PDFSimpleFont.__init__": {"c5467801ff3e6880"},
     "pdfminer.pdffont:PDFType1Font.__init__": {"657c3f57495c1ba0"},
     "pdfminer.pdffont:PDFType3Font.__init__": {"3a3783d029310471"},
-    "pdfminer.pdffont:TrueTypeFont.create_unicode_map": {"27d74f3608312bbe", "2c73c056f5ecf0fc"},
-    "pdfminer.pdffont:get_widths": {"0fc03f05492b4d61", "44062e6020392ff0"},
-    "pdfminer.pdffont:get_widths2": {"7f57aed5d88e5f1f"},
+    "pdfminer.pdffont:TrueTypeFont.create_unicode_map": {"27d74f3608312bbe", "542e41de675668c0"},
+    "pdfminer.pdffont:get_widths": {"7633c3d0ae722131", "c0c8fdefc2ae7151"},
+    "pdfminer.pdffont:get_widths2": {"0e3e1f86bf226915"},
     "pdfminer.pdfinterp:PDFContentParser._parse_hexstring": {"85c1794c31417235"},
     "pdfminer.pdfinterp:PDFContentParser._parse_main": {"f4c77e610badf26f"},
     "pdfminer.pdfinterp:PDFContentParser._parse_string": {"89430ffda9137c12"},
@@ -76,7 +76,7 @@ CHECKED = {
     "pdfminer.pdfinterp:PDFGraphicState.copy": {"a2619cee7f00cf89"},
     "pdfminer.pdfinterp:PDFPageInterpreter.do_B": {"72193435abb583e8"},
     "pdfminer.pdfinterp:PDFPageInterpreter.do_B_a": {"e3b66fe1e1e3f9b1"},
-    "pdfminer.pdfinterp:PDFPageInterpreter.do_Do": {"1e7468255a0a1ab4"},
+    "pdfminer.pdfinterp:PDFPageInterpreter.do_Do": {"4a7c45a6ce79c9db"},
     "pdfminer.pdfinterp:PDFPageInterpreter.do_EI": {"28d051a944c23893"},
     "pdfminer.pdfinterp:PDFPageInterpreter.do_F": {"3b4e689f75817a36"},
     "pdfminer.pdfinterp:PDFPageInterpreter.do_S": {"8cf8eb2c382a1bab"},
@@ -86,11 +86,11 @@ CHECKED = {
     "pdfminer.pdfinterp:PDFPageInterpreter.do_f_a": {"db39983d260b7b0f"},
     "pdfminer.pdfinterp:PDFPageInterpreter.do_gs": {"3eaee37c5c1c08e3"},
     "pdfminer.pdfinterp:PDFPageInterpreter.do_n": {"fb4cc4dba197394e"},
-    "pdfminer.pdfinterp:PDFPageInterpreter.execute": {"75f878294ef4a450"},
+    "pdfminer.pdfinterp:PDFPageInterpreter.execute": {"8d7198351c86e247"},
     "pdfminer.pdfinterp:PDFPageInterpreter.init_state": {"ec0f4aa9b0d3b2f2"},
     "pdfminer.pdftypes:PDFObjRef.resolve": {"bf99a0b18d351f20"},
-    "pdfminer.pdftypes:PDFStream.decode": {"e869860161192066"},
-    "pdfminer.pdftypes:ascii85decode": {"87dec5c7bfda4ff6"},
+    "pdfminer.pdftypes:PDFStream.decode": {"68a30fe12060545b"},
+    "pdfminer.pdftypes:ascii85decode": {"3ce4ac4be4054f3e"},
     "pdfminer.utils:Plane.extend": {"d1608bf883ada3ee"},
     "pdfminer.utils:Plane.find": {"456c6d2832cf644e"},
     "pdfplumber.page:PDFPageAggregatorWithMarkedContent.begin_tag": {"2d71a1a810009564"},
@@ -98,6 +98,7 @@ CHECKED = {
     "pdfplumber.page:PDFPageAggregatorWithMarkedContent.render_char": {"d4162e21dbe710af"},
     "pdfplumber.page:PDFPageAggregatorWithMarkedContent.render_image": {"8037cd4f7f4e73ee"},
     "pdfplumber.page:Page.process_object": {"543c148b143bdd1a"},
+    "pdfplumber.utils.geometry:sum": {"743646e83475564a"},
     "xlrd.book:evaluate_name_formula": {"0cc3602739f41c12", "7dba179633f85dda"},
     "xlrd.sheet:Sheet.handle_note": {"0f789820b485a6e5"},
 }
@@ -112,12 +113,17 @@ def _run(*arguments: str) -> dict[str, str]:
     return json.loads(done.stdout)
 
 
+# Patches put in place only on the Pythons before the one named: what they make the same is the library's own from there on
+# (`_pdf_pdfminer`: pdfplumber's sum on 3.11).
+_BEFORE = {"pdfplumber.utils.geometry:sum": (3, 12)}
+
+
 def test_every_patch_of_a_library_is_listed():
     """A function of OpenDocKit's found in a library module is listed, and every listed one is in place. The three
     rewrites of `_pdf_rewrites` are put in place only where the library's files are ones they were compared with."""
     patched = _run("patched")
     unlisted = {name: place for name, place in patched.items() if name not in CHECKED}
-    missing = sorted(set(CHECKED) - set(patched))
+    missing = sorted(name for name in set(CHECKED) - set(patched) if sys.version_info < _BEFORE.get(name, (99,)))
     assert not unlisted, f"patches not in CHECKED (check them, then add their fingerprints): {unlisted}"
     assert not missing, f"listed in CHECKED but no longer patched (remove them): {missing}"
 
@@ -138,3 +144,16 @@ def test_a_fingerprint_ignores_comments_and_white_space_but_not_code():
     assert library_patches._tokens(base) == library_patches._tokens("def f(a):  # note\n\n    return a+1\n")
     assert library_patches._tokens(base) != library_patches._tokens("def f(a):\n    return a + 2\n")
     assert library_patches._tokens(base) != library_patches._tokens("def f(a):\n    if a:\n        return a + 1\n")
+
+
+def test_an_f_string_is_one_token_on_every_python():
+    """Python 3.12 splits an f-string into pieces and 3.11 does not: kept whole, a fingerprint is the same under both."""
+    from tests import library_patches
+
+    nested = "def f(a, b):\n    return f\"{a!r:>{b}} {f'{a}' + 'x'}\" + 'y'\n"
+    tokens = library_patches._tokens(nested).splitlines()
+    assert "STRING:f\"{a!r:>{b}} {f'{a}' + 'x'}\"" in tokens and "STRING:'y'" in tokens
+    assert not any(token.startswith("FSTRING") for token in tokens)
+    multiline = "def f(a):\n    return f'''{a}\n    x'''\n"
+    assert "\nSTRING:f'''{a}\n    x'''\n" in library_patches._tokens(multiline)
+    assert library_patches._tokens(nested) != library_patches._tokens(nested.replace("!r", "!s"))

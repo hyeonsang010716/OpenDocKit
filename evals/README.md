@@ -651,8 +651,8 @@ rows of ASCII), as text and as HTML, and compares what the reader gives with wha
   language had a lost sample under that rule.
 - **The baseline is written under Python 3.12.** The statistical part of the guess (charset-normalizer) gives some
   samples two code pages that are nearly as likely, and which of them comes first is not the same under every version
-  of Python: 12 of 47,684 samples are read otherwise under 3.13 and 3.14, and a run there ends with status 1 on code
-  that did not change. The card names the versions of Python and of charset-normalizer it was made with, the workflow
+  of Python: 12 of 47,684 samples are read otherwise under 3.13 and 3.14 (none under 3.11), and a run there ends with
+  status 1 on code that did not change. The card names the versions of Python and of charset-normalizer it was made with, the workflow
   runs 3.12, and a run with other versions says so before its comparison.
 - **And with the charset-normalizer of the lockfile, 3.5.3.** Which code page the library ranks first among those a
   short text reads as letters in is close to chance, and it moves with the version. 3.5.3 read 145 samples of the

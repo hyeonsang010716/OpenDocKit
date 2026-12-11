@@ -12,6 +12,7 @@ import stat
 from typing import TYPE_CHECKING, BinaryIO
 import zipfile
 
+from opendockit._compat import sum
 from opendockit.detect import code_or_data_text, detect_format, extension_mismatch, named_as_text, pdf_lookalike_text_format
 from opendockit.exceptions import (
     ConversionError,

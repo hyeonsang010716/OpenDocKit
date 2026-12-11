@@ -7,6 +7,7 @@ from itertools import islice
 import math
 import re
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_model import _FAR_VALUE, _HEADER_CELL_MAX_CHARS, _TABLE_CELL_MAX_RATIO, _TABLE_ROW_TOLERANCE, _Line
 
 

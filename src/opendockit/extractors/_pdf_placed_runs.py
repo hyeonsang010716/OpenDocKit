@@ -4,6 +4,7 @@ the advance of each character against the widths of its font.
 
 import statistics
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_chars import _is_hangul
 from opendockit.extractors._pdf_pieces import _FontStats
 

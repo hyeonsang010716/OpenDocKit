@@ -20,6 +20,7 @@ from typing import Any
 from bs4 import BeautifulSoup, Tag
 from bs4.element import CData, NavigableString
 
+from opendockit._compat import sum
 from opendockit.extractors._html_base import (
     _COMPUTED_VALUE,
     _DROP_TAGS,

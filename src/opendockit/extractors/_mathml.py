@@ -6,8 +6,12 @@ so an equation reads the same from HTML and from ODF.
 """
 
 from collections.abc import Callable
+from typing import TypeVar
 
 from opendockit.extractors._omml import _literal
+
+
+Node = TypeVar("Node")
 
 
 # Elements with a base and one or two scripts → the mark of the first script.
@@ -55,7 +59,7 @@ _MAX_WRAPPERS = 8
 Child = tuple[str, list[str]]
 
 
-def base_child[Node](node: Node, name_of: Callable[[Node], str], elements_of: Callable[[Node], list[Node]]) -> Child:
+def base_child(node: Node, name_of: Callable[[Node], str], elements_of: Callable[[Node], list[Node]]) -> Child:
     """The child element `node` as `mathml_structure` takes it: its name and the names of its child elements, looking through
     an element that only groups or styles one element (`_GROUPS`) and the annotations of a `semantics`, which stand for what
     they hold. A group in an `mstyle`, `mpadded` or `semantics` stood as the base of a script unbraced (`a+b^2`), and a group

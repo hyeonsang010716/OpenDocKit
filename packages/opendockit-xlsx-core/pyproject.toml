@@ -9,7 +9,7 @@ description = "Native sheet reader of OpenDocKit's XLSX converter. Installed wit
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 authors = [{ name = "OpenDocKit contributors" }]
 classifiers = [
     "Programming Language :: Python :: 3",

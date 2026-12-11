@@ -4,6 +4,7 @@ definitions with the number format, start and indent of each level.
 
 from dataclasses import dataclass
 import re
+from typing import TypeAlias
 
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.parts.styles import StylesPart
@@ -29,7 +30,7 @@ class _Style:
 
 # Number level definition w:lvl → (numFmt, lvlText, start number, legal-style numbering w:isLgl, restart w:lvlRestart — None means the
 # default). `_level_definition`
-type _LevelDefinition = tuple[str, str, int, bool, int | None]
+_LevelDefinition: TypeAlias = tuple[str, str, int, bool, int | None]
 
 
 @dataclass(slots=True)

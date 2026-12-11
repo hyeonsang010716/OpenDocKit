@@ -9,9 +9,14 @@ from contextvars import ContextVar
 from itertools import chain
 import re
 import sys
+from typing import TypeVar
 import unicodedata
 
+from opendockit._compat import sum
 from opendockit.models import IMAGE_MARKER
+
+
+T = TypeVar("T")
 
 
 # Zero-width characters, direction controls (embeddings, overrides, isolates, the Arabic letter mark U+061C), the Mongolian
@@ -806,7 +811,7 @@ def _within(parts: Iterable[str], room: _Room | None) -> list[str]:
 _LONG_CELL = 1_000
 
 
-def _once_per_text[T](clean: Callable[[str], T]) -> Callable[[str], T]:
+def _once_per_text(clean: Callable[[str], T]) -> Callable[[str], T]:
     """`clean` that works on each long text once and looks it up afterwards. Every copy of a 100,000-character cell merged over
     5,000 rows was cleaned again, twice per drawing."""
     done: dict[str, T] = {}

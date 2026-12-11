@@ -8,7 +8,9 @@ here once, so the two formats cannot drift apart.
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 import re
+from typing import TypeVar
 
+from opendockit._compat import sum
 from opendockit.extractors._hancom_symbols import hancom_symbols
 from opendockit.extractors._inline import (
     LINK_OPEN,
@@ -24,6 +26,9 @@ from opendockit.extractors._inline import (
 from opendockit.extractors._lists import _OBJECT_PLACEHOLDERS, BulletNesting, is_placeholder_only, paragraph_head
 from opendockit.extractors._notation import COMMENT_TARGET_MAX
 from opendockit.markdown import TableGrid, escape_block_marks, render_table
+
+
+Cell = TypeVar("Cell")
 
 
 # Hangul's "개요 1" to "개요 7" (Outline 1-7) paragraph styles are the chapter/section structure of the document. They become Markdown headings.
@@ -565,7 +570,7 @@ class _Box(str):
 FRAME_MAX_CELLS = 100
 
 
-def is_frame[Cell](cells: Iterable[tuple[int, int, bool, Cell] | None], boxed: Callable[[Cell], bool | None]) -> bool:
+def is_frame(cells: Iterable[tuple[int, int, bool, Cell] | None], boxed: Callable[[Cell], bool | None]) -> bool:
     """Whether a table of two rows and columns or more only sets text in a frame: no row of it holds content in more than
     one cell, and no cell of it is drawn as a box. Such a table is one column of text, and the extractor reads it as a table
     of one column.

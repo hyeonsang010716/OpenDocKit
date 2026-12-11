@@ -6,6 +6,7 @@ between the columns says where a cell ends. Slides saved as PDF set their tables
 from itertools import pairwise
 from statistics import median
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_aligned_tables import _is_formula
 from opendockit.extractors._pdf_banded_tables import _GUTTER_MIN, _pieces
 from opendockit.extractors._pdf_gutter_tables import _WORD
