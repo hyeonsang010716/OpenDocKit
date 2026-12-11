@@ -79,7 +79,8 @@ pdfminer_layout.id = _first_seen_order  # a module-global name, so only that mod
 # pdfplumber averages the places of the rules it snaps together with the built-in sum (`utils.geometry.snap_objects`), which
 # from Python 3.12 adds floats with a compensation: on 3.11 a rule could be put a hair apart and a table read otherwise, in 5
 # of 7,794 real documents, all PDFs. There that module's sum is the sum of 3.12 (`_compat`), a module-global name as `id`
-# above; from 3.12 nothing is put in place (Pinned by: test_compat.py::TestSum::test_pdfplumber_snaps_rules_to_the_average_of_3_12).
+# above, so any user of pdfplumber in the process gets it too; from 3.12 nothing is put in place
+# (Pinned by: test_compat.py::TestSum::test_pdfplumber_snaps_rules_to_the_average_of_3_12).
 if sys.version_info < (3, 12):
     pdfplumber_geometry.sum = sum_as_from_3_12
 _resolve_one_step = PDFObjRef.resolve

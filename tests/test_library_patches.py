@@ -157,3 +157,7 @@ def test_an_f_string_is_one_token_on_every_python():
     multiline = "def f(a):\n    return f'''{a}\n    x'''\n"
     assert "\nSTRING:f'''{a}\n    x'''\n" in library_patches._tokens(multiline)
     assert library_patches._tokens(nested) != library_patches._tokens(nested.replace("!r", "!s"))
+    # A form feed or a line separator ends no line of the tokenizer's: the f-string after one is still sliced whole
+    for separator in ("\x0c", "\u2028", "\x85"):
+        after = f"def f(a):\n    x = '{separator}'\n    return f'{{a}}'\n"
+        assert "\nSTRING:f'{a}'\n" in library_patches._tokens(after), repr(separator)

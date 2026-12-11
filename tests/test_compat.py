@@ -56,6 +56,36 @@ class TestSum:
             start = rng.choice([0, 0.0, -0.0, 5, 1.5] + ([2 ** 63] if mixed else []))
             assert _same(_compat.sum_as_from_3_12(numbers, start), builtins.sum(numbers, start)), (numbers, start)
 
+    @pytest.mark.skipif(sys.version_info >= (3, 14), reason="3.14 adds an int among floats with the compensation too")
+    @pytest.mark.skipif(sys.version_info < (3, 12), reason="the reference is the built-in sum of Python 3.12 and later")
+    def test_long_runs_of_ints_handed_to_the_built_in_end_where_3_12_leaves_them(self):
+        """Ints are added by the built-in in runs; a run stops where a float comes or a step could leave the bounds 3.12
+        keeps ints in, so what follows is added as 3.12 adds it. Lists that change kind at every place across the runs."""
+        rng = random.Random(3_12)
+        edges = [2 ** 31 - 1, 2 ** 31, -2 ** 31 - 1, 2 ** 62, 2 ** 63 - 1, -2 ** 63, 2 ** 63, sys.maxsize, 10 ** 30]
+        kinds = {
+            "int": lambda: rng.choice([rng.randint(-1000, 1000), rng.randint(-10 ** 12, 10 ** 12), rng.choice(edges), True]),
+            "float": lambda: rng.choice([rng.uniform(-1e3, 1e3) * 10 ** rng.randint(-8, 8), 0.1, -0.0, 1e16, math.inf]),
+        }
+        for _ in range(1_000):
+            length = rng.choice([255, 256, 257, 767, 768, 769, 2_000])
+            change = rng.randint(0, length)
+            first, then = rng.choice([("int", "int"), ("int", "float"), ("float", "int")])
+            numbers = [kinds[first if index < change else then]() for index in range(length)]
+            start = rng.choice([0, 5, 2 ** 62, sys.maxsize, 0.0, True])
+            assert _same(_compat.sum_as_from_3_12(numbers, start), builtins.sum(numbers, start)), (first, then, change, start)
+
+    def test_an_int_of_another_class_counts_by_its_value(self):
+        """As 3.12 reads an int among floats in C: by its value, whatever its class makes of `float()` or comparisons."""
+        class Loud(int):
+            def __float__(self) -> float:
+                return 100.0
+
+            def __le__(self, other: object) -> bool:
+                return False
+
+        assert _same(_compat.sum_as_from_3_12([0.5, Loud(1)]), 1.5)
+
     @pytest.mark.skipif(sys.version_info < (3, 12), reason="on 3.11 it is the port")
     def test_from_3_12_it_is_the_built_in_itself(self):
         assert _compat.sum is builtins.sum

@@ -45,7 +45,7 @@ _STRING_ENDS = frozenset(getattr(tokenize, name) for name in ("FSTRING_END", "TS
 def _tokens(source: str) -> str:
     """The source as its tokens, comments and blank lines left out, white space inside a line ignored."""
     source = textwrap.dedent(source)
-    lines = source.splitlines(keepends=True)
+    lines = io.StringIO(source).readlines()   # the lines the tokenizer reads: split at '\n' only, not at '\x0c' or U+2028
     kept = []
     depth, start = 0, (0, 0)
     for token in tokenize.generate_tokens(io.StringIO(source).readline):

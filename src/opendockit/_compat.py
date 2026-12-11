@@ -5,12 +5,15 @@ summation), so the same floats can add up to a different last bit than on 3.11, 
 page that comes out a hair apart can fall on the other side of a tolerance, and a table is then read otherwise. Every
 module of this package that adds numbers takes `sum` from here: on 3.12 and later it is the built-in itself, and on 3.11
 it is `sum_as_from_3_12`, the code of 3.12 and 3.13 (`builtin_sum_impl` of `Python/bltinmodule.c`) step by step, so a
-document gives the same text on every supported Python (core.md). Measured on 7,794 real documents: 5 PDFs (6 files)
+document gives the same text on 3.11 as on 3.12 and 3.13 (core.md). Measured on 7,794 real documents: 5 PDFs (6 files)
 came out different on 3.11, all from pdfplumber, which snaps rules with the built-in sum and is given this one there
 (`_pdf_pdfminer`); the sums of this package's own modules changed none of them, and take this one so that none can
-(Pinned by: test_compat.py).
+(Pinned by: test_compat.py). Not made the same: 3.14 adds an int among floats with the compensation too, and each version
+has its own Unicode database (14.0 in 3.11, 15.0 in 3.12), as 3.12, 3.13 and 3.14 differ among themselves already.
 """
 
+import builtins
+from itertools import chain, islice
 import math
 import struct
 import sys
@@ -22,6 +25,13 @@ _LONG_MIN = -_LONG_MAX - 1
 # The `Py_ssize_t` that 3.12 keeps a sum of ints in until it would overflow.
 _SSIZE_MAX = sys.maxsize
 _SSIZE_MIN = -sys.maxsize - 1
+# The kinds of item 3.12 adds in its loop of ints (`PyLong_CheckExact`, `PyBool_Check`)
+_INTS = frozenset((int, bool))
+# How many items are looked at together before ints are handed to the built-in, which adds them as 3.12 does: the first
+# look is short, and each next one twice as long up to the last size, so a short sum costs little and a long one few looks
+_CHUNK_FIRST = 256
+_CHUNK_LAST = 65_536
+_builtin_sum = builtins.sum
 
 
 def sum_as_from_3_12(iterable, /, start=0):
@@ -37,6 +47,19 @@ def sum_as_from_3_12(iterable, /, start=0):
     # A start that fits a C long, and then ints (and bools) that do, are added exactly while the total stays a Py_ssize_t; the
     # first other item, or one that would make it overflow, is added as `+` adds it, and what follows goes on from there.
     if type(result) is int and _LONG_MIN <= result <= _LONG_MAX:
+        # Ints add up exactly on every version: a run of them that cannot leave those bounds at any step is handed to the
+        # built-in, which counts a million in a millisecond where this loop takes tens of them
+        size = _CHUNK_FIRST
+        while chunk := list(islice(items, size)):
+            if set(map(type, chunk)) <= _INTS and _LONG_MIN <= (low := min(chunk)) and (high := max(chunk)) <= _LONG_MAX \
+                    and abs(result) + len(chunk) * max(-low, high) <= _SSIZE_MAX:   # no step of the run can overflow
+                result = _builtin_sum(chunk, result)
+                size = min(size * 2, _CHUNK_LAST)
+                continue
+            items = chain(chunk, items)
+            break
+        else:
+            return result
         for item in items:
             if (type(item) is int or type(item) is bool) and _LONG_MIN <= item <= _LONG_MAX \
                     and _SSIZE_MIN <= result + item <= _SSIZE_MAX:
@@ -59,9 +82,11 @@ def sum_as_from_3_12(iterable, /, start=0):
                     compensation += (item - added) + total
                 total = added
                 continue
-            if isinstance(item, int) and _LONG_MIN <= item <= _LONG_MAX:
-                total += float(item)
-                continue
+            if isinstance(item, int):
+                value = int.__int__(item)   # the value itself, as C reads it, not what a subclass makes of it
+                if _LONG_MIN <= value <= _LONG_MAX:
+                    total += float(value)
+                    continue
             if compensation and math.isfinite(compensation):
                 total += compensation
             result = total + item
