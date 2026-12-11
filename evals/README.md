@@ -32,8 +32,8 @@ a document whose value is gone counting as 0; the mean fell by at most 0.01; and
 change of the mean, over 2,000 seeded resamplings of the documents, reaches zero. A fall that many documents share is
 outside however small it is: its interval lies below zero. The comparison names the documents that fell and the
 interval either way. A fall inside the band still ends the run with status 1 unless `--noise-band` is given, and it is
-given only when the neutral truth of that structure (below, `evals.truths`) fell on neither half of either set and
-rose on one, and each falling document of a dev card was read and its cause written in the decision row (AGENTS.md);
+given only when the neutral truth of that structure (below, `evals.truths`: mean F1 or TEDS, and precision) fell on
+neither half of either set and rose on one, and each falling document of a dev card was read and its cause written in the decision row (AGENTS.md);
 the documents of a holdout card are not read. The fresh round (its tags were not audited), `paras` (paragraphs have
 no neutral truth), the text metrics (`nid`, `nid_s`, `words`) and the recall, parity, damage and encodings cards have
 no band: nothing there may fall.

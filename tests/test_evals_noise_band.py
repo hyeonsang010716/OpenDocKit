@@ -99,3 +99,13 @@ def test_the_fall_compare_measured_is_held_to_the_band_too() -> None:
     inside, why = noise_band(_card(_sixty(d07=0.6)), _card(_sixty()), "mhs", fall=-0.02)
     assert not inside
     assert "the mean fell by 0.0200" in why
+
+
+def test_a_document_whose_value_is_gone_is_named_even_when_the_mean_does_not_fall() -> None:
+    values = {f"d{index:03}": 0.9 for index in range(200)}
+    before = _card({**values, "d007": 0.4}, "teds")
+    now = _card(values, "teds")
+    now["documents"]["d007"]["teds"] = None  # the mean of the others is higher than with it: it rises
+    lines, fell = compare(now, before, 0.002)
+    assert not fell
+    assert "documents with a value in the baseline and none now: 1 (d007 teds)" in lines

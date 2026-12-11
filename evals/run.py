@@ -13,7 +13,7 @@ the documents under it change.
 
 A fall of a structure metric (`BAND_METRICS`) that is small, made by few documents and not systematic is named as inside
 the noise band (`noise_band`); it fails the run all the same unless `--noise-band` is given, which says that the other
-conditions of AGENTS.md hold: the neutral truths (`evals.truths`) fell on neither half of either set and rose on one,
+conditions of AGENTS.md hold: the neutral truths (`evals.truths`: mean F1 or TEDS, and precision) fell on neither half of either set and rose on one,
 and each falling document of a dev card was read and its cause written in the decision row. Text metrics (`nid`,
 `nid_s`, `words`) and `paras` have no band, and the fresh round is not passed by it.
 """
@@ -252,6 +252,12 @@ def compare(card: dict, baseline: dict, tolerance: float, gate: tuple[str, ...] 
         lines.append(f"documents that hold more or fewer of the reference's paragraphs: {len(held)} ("
                      + ", ".join(f"{name} {baseline['documents'][name]['paras_held']} to {card['documents'][name]['paras_held']}"
                                  for name in held[:CHANGED_SHOWN]) + (" …" if len(held) > CHANGED_SHOWN else "") + ")")
+    # a document whose value is gone in this run (a table past the size the metric reads, no paragraph left) has no
+    # number to move by and can leave a mean flat: it is named whatever the means did
+    gone = sorted(f"{name} {metric}" for name, scores in card["documents"].items() for metric in ("teds", "mhs", "paras")
+                  if scores.get(metric) is None and (baseline["documents"].get(name) or {}).get(metric) is not None)
+    if gone:
+        lines.append(f"documents with a value in the baseline and none now: {len(gone)} (" + ", ".join(gone[:CHANGED_SHOWN]) + ")")
     worse = [entry for entry in moved if entry[0] < 0]
     lines.append(f"documents that moved by more than {MOVED}: {len(moved)} ({len(worse)} with a metric that fell)")
     for _, name, changes in moved:

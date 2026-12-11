@@ -48,7 +48,7 @@ document that justifies it.
   When the cards disagree on a heading or a table, the primary truth decides: the neutral truths of headings and
   tables (`evals/truths.py`, "The neutral truths" in `evals/README.md`; audited by the maintainer against the Korean
   twins on 2026-12-11), over the Korean twins, which then say whether two readers agree. A fall of a heading or table
-  mean (`overall`, `teds`, `teds_s`, `mhs`, `mhs_s`) on the benchmark, the twins or the Korean cards passes only inside
+  mean (`overall`, `teds`, `teds_s`, `mhs`, `mhs_s`) on the benchmark, the PDF twins or the Korean cards passes only inside
   the noise band (`evals.run --noise-band`: at most two documents or 2 % fell, none by more than 0.5 and none losing
   text, the mean by at most 0.01, the paired interval reaches zero), and only when the neutral truth of that
   structure fell on neither half of either set and rose on one (mean F1 or TEDS, and precision), and each falling
