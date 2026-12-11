@@ -12,7 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   with the lowest dependencies (on 3.11.5 itself) and from the built wheel. Up to 3.11.4 the `re` module read a
   possessive quantifier or an atomic group otherwise than later releases, and 13 of the package's 607 patterns gave other
   matches there (CSV quoting, the guess of JSON, CSS): a CSV read under 3.11.4 had a quoted cell cut at the column limit
-  come out as an extra row. A document gives the same text under 3.11 as under 3.12: from
+  come out as an extra row. A project that declares `requires-python = ">=3.11"` locks OpenDocKit (uv, Poetry, PDM)
+  once it declares `>=3.11.5`, or depends on it under `python_full_version >= '3.11.5'`. A document gives the same text under 3.11 as under 3.12: from
   3.12 the built-in `sum` adds floats with a compensation, and on 3.11 the package's own sums and pdfplumber's snapping
   of rules use that sum too (`opendockit._compat`). Of 7,794 real documents converted under both, the only ones that
   still differ are a crafted ZIP whose Unicode path field renames a member, a field `zipfile` reads only from 3.12, five
