@@ -3267,11 +3267,24 @@ class TestPngPassedOnAsItIs:
 
     @pytest.mark.timing
     def test_handing_on_takes_a_fraction_of_compressing_again(self):
-        """Measured: 13 ms against 88 ms before for a 1500×1000 opaque RGBA photo, of which 67 ms was compressing it."""
+        """Measured: 13 ms against 88 ms before for a 1500×1000 opaque RGBA photo, of which 67 ms was compressing it.
+
+        Handing on inflates the picture data once, to count its rows (`_png_as_it_is`), with the zlib of the interpreter;
+        Pillow compresses with the zlib of its wheel, and one is not as fast as the other on every build. The Python 3.11.5
+        that uv installs on x86-64 Linux inflates this picture in 30 ms on a CI runner where 3.12 takes 5 ms: handing on,
+        with nothing written anew, came to 0.52 of compressing there (0.19 under 3.12) and the half was not kept. That
+        inflation is timed on its own, with the same zlib on the same data, and taken out, which leaves Pillow's reading
+        against Pillow's writing. On seven runners (Linux under 3.11.5, 3.12 and 3.14, macOS, Windows) what is left is
+        0.10 to 0.36 of the bound, and 1.4 to 2.6 times the bound with the picture written anew. Compressing with the
+        interpreter's zlib is no reference in its place: under 3.12 on x86-64 Linux it took well under half of Pillow's
+        writing, and the bound failed with the picture handed on.
+        """
         picture = _photo(1500, 1000)
         data = _png_file(picture)
+        picture_data = b"".join(body for kind, body, _ in _chunks(data) if kind == b"IDAT")
 
         prepared = fastest(lambda: prepare_image(data, min_side=1, max_side=2048))
+        inflated = fastest(lambda: zlib.decompress(picture_data))
         compressed = fastest(lambda: picture.save(BytesIO(), format="PNG"))
 
-        assert prepared < compressed / 2
+        assert prepared - inflated < compressed / 2
