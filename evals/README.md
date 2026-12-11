@@ -25,6 +25,19 @@ merged when no mean fell, and its baseline is updated in the same change. A docu
 look, not a veto: a rule that fixes forty documents and breaks two is an improvement, and the two go into the
 description as what is left. A counter-example built by hand shows that a rule can be wrong, not how often it is.
 
+**The noise band.** A mean of a heading or table metric (`overall`, `teds`, `teds_s`, `mhs`, `mhs_s`) that falls by
+more than the tolerance is checked against a band (`run.noise_band`): at most two documents fell (or 2 % of the
+card's, when that is more), none by more than 0.5 and none losing its text (`nid` or `words` down by more than 0.01),
+a document whose value is gone counting as 0; the mean fell by at most 0.01; and the paired 95 % interval of the
+change of the mean, over 2,000 seeded resamplings of the documents, reaches zero. A fall that many documents share is
+outside however small it is: its interval lies below zero. The comparison names the documents that fell and the
+interval either way. A fall inside the band still ends the run with status 1 unless `--noise-band` is given, and it is
+given only when the neutral truth of that structure (below, `evals.truths`: mean F1 or TEDS, and precision) fell on
+neither half of either set and rose on one, and each falling document of a dev card was read and its cause written in the decision row (AGENTS.md);
+the documents of a holdout card are not read. The fresh round (its tags were not audited), `paras` (paragraphs have
+no neutral truth), the text metrics (`nid`, `nid_s`, `words`) and the recall, parity, damage and encodings cards have
+no band: nothing there may fall.
+
 ## What is measured
 
 The corpus is [opendataloader-bench](https://github.com/opendataloader-project/opendataloader-bench) (Apache-2.0) at
@@ -283,6 +296,47 @@ figure, the title), which the HWPX reader wrote as a line and the PDF reader as 
 **Keep it a holdout.** Run it to judge a change; do not open its documents to write a rule. A rule comes from the
 first sixty, or from a document of your own, and this list says whether it carries. When it has been looked at too
 often to say so, find a new one (`--find 60 --from <id> --stride 3000`) and say so here.
+
+## The neutral truths: what a reader sees on the page
+
+```bash
+T=../corpus/truths
+uv run python -m evals.truths convert $T/korean /tmp/after                     # the set's PDFs, as the scorecard converts
+uv run python -m evals.truths headings $T/korean /tmp/after --against /tmp/before
+uv run python -m evals.truths tables $T/web /tmp/after --against /tmp/before
+```
+
+Every card above takes its answer from something an author or a tool wrote: the hand references of the benchmark
+(fitted to by others), the tags of an office PDF, or our own reading of the HWPX twin of a release. Where they
+disagree on a heading or a table, none of them can say which is right. The neutral truths were made to say it from the
+page alone. Two sets of real PDFs: `web`, 335 documents of 28 producer families from the web (Common Crawl,
+CC-MAIN-2021-31; 1-24 pages, 150 words or more, 12 a family), and `korean`, 229 documents whose text is mostly Hangul
+(the Korean pairs, development list and holdout, and Hangul documents of the web). Each is cut in two halves, dev and
+holdout, in the order of a hash; the holdout half is scored, never read, as the other holdouts are.
+
+Each document was judged by a model (Claude Opus 5.5, high effort) from the picture of every page and the lines a PDF
+text extractor reads there, with a written rubric of what a heading and a table are, and no converter's output. Twice,
+independently: a heading or a table is in the truth only where both judgements give it as clear and agree on it
+(tables: TEDS 0.9 between them); whatever either calls borderline is open, and a converter is neither rewarded nor
+charged for it. The two judgements agree: 3,903 lines clear in both against 9 clear in one and unmarked in the other
+(web headings). Scored as if it were a converter, the hand references of the benchmark's dev half reach F1 0.972 on
+the same judge's truth of those documents. The masthead of a Korean release ('보도자료') is open (the audit below).
+
+**Audited by a person (2026-12-11).** On the dev documents where the neutral truth and the HWPX twin disagree, the
+maintainer judged 63 places blind to which answer came from where: every one of 22 lines the neutral truth calls a
+heading and the HWPX writes as text was called a heading; 14 of 15 tables the HWPX writes and the neutral truth does
+not (the release-time row '보도시점 …', charts, boxes) were called no table; 16 of 16 places both agree on were
+answered as they agree. The masthead was the one place read the HWPX's way (3 of 4), and is open since. So for the
+headings and tables of a Korean PDF the neutral truth is the primary truth, and the Korean twins say whether two
+readers of one document agree, which is what they were for. The tags of the fresh round were not audited (too few
+tagged documents in the truths): its gate stands as it is.
+
+`evals.truths` scores headings by precision, recall and the mean F1 over the documents with a heading (headings
+written in a document the truth has none in are wrong ones, and make it worse), and tables by
+TEDS over the clear tables (0 for one not written) and the precision of the tables written (a table matching no table
+of either judgement is false). `--against` scores the tree before a change beside it and counts the documents that got
+better or worse; it names them for the dev half only. The sets and their PDFs are kept with the other corpora (the
+manifest holds each file's SHA-256); the judging cost about $180 and is not run again for a change.
 
 ## Korean releases to look at
 
