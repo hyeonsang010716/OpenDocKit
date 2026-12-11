@@ -109,8 +109,10 @@ class TestInstall:
 
 # The long options of `opendockit --help` in the release the skill installs, which can be older than this checkout: an
 # option added since is not there for the user yet. Copy them from `uvx opendockit==<version> --help` when the pin moves.
-_RELEASE_OPTIONS = ("0.4.1", {"--help", "--json", "--count", "--describe", "--transcribe", "--provider", "--model",
-                              "--output", "--version"})
+_RELEASE_OPTIONS = ("0.4.2", {"--help", "--json", "--count", "--describe", "--transcribe", "--provider", "--model",
+                              "--output", "--version", "--max-chars", "--max-pages", "--pdf-time-budget", "--no-images",
+                              "--no-page-markers", "--no-links", "--no-emphasis", "--headers-footers", "--hidden-sheets",
+                              "--no-speaker-notes", "--no-footnotes", "--keep-repeated-page-lines"})
 
 
 class TestCommands:

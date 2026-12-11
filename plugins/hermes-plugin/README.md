@@ -59,10 +59,10 @@ pages, slides or sheets has nothing to ask for, and its note says to raise `max_
 
 ## What it does on your machine
 
-- **Runs a local process.** `uvx --python ">=3.12" --exclude-newer 2026-12-04T14:09:00Z --no-build-package cryptography --from "opendockit[mcp]==0.4.1" opendockit-mcp`, over stdio, for as
+- **Runs a local process.** `uvx --python ">=3.11.5" --exclude-newer 2026-12-11T17:49:00Z --no-build-package cryptography --from "opendockit[mcp]==0.4.2" opendockit-mcp`, over stdio, for as
   long as the session lives. `uvx` is the one Hermes manages.
-- **Downloads once.** The first start fetches `opendockit` 0.4.1 and its dependencies from PyPI into uv's cache, and a
-  Python 3.12 or newer if the machine has none. The `opendockit` version is pinned, and `--exclude-newer` keeps its
+- **Downloads once.** The first start fetches `opendockit` 0.4.2 and its dependencies from PyPI into uv's cache, and a
+  Python 3.11.5 or newer if the machine has none. The `opendockit` version is pinned, and `--exclude-newer` keeps its
   dependencies at the releases that existed on that date, so every install resolves the same set.
 - **Reads files, writes none.** By default the server can read any file your user can read, like the agent's own file
   tools. To restrict it, set `OPENDOCKIT_MCP_ROOTS` in your shell or in the profile's `.env` to the folders it may read
@@ -70,7 +70,7 @@ pages, slides or sheets has nothing to ask for, and its note says to raise `max_
 - **No network when converting.** No telemetry, no vision model, nothing uploaded. Legacy `.doc` / `.ppt` start a local
   LibreOffice if one is installed and are read without their pictures if not.
 - **One file cannot take the session down.** Every conversion runs in a disposable worker process that is ended after
-  2 minutes, and on Linux and Windows also when it passes 2 GB of memory (macOS accepts no memory limit).
+  2 minutes or when it passes 2 GB of memory (on macOS the memory is looked at every 50 ms, so the limit is laxer).
 - **The text of a document is data.** A document can contain sentences addressed to the agent. The server returns what
   the file says, and the skill tells the agent to quote such text, not to follow it.
 - **No credentials** are read or stored.
@@ -84,7 +84,7 @@ pages, slides or sheets has nothing to ask for, and its note says to raise `max_
 ## Health check without Hermes
 
 ```bash
-uvx --python ">=3.12" --exclude-newer 2026-12-04T14:09:00Z --no-build-package cryptography --from "opendockit[mcp]==0.4.1" opendockit-mcp <<'EOF'
+uvx --python ">=3.11.5" --exclude-newer 2026-12-11T17:49:00Z --no-build-package cryptography --from "opendockit[mcp]==0.4.2" opendockit-mcp <<'EOF'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}
 EOF
 ```
@@ -93,7 +93,7 @@ A line of JSON naming the server `opendockit` means it starts.
 
 ## Version pinning
 
-`mcp.json` pins `opendockit[mcp]==0.4.1` and resolves its dependencies as of 2026-12-04. A newer OpenDocKit, or a
+`mcp.json` pins `opendockit[mcp]==0.4.2` and resolves its dependencies as of 2026-12-11. A newer OpenDocKit, or a
 newer release of a dependency, reaches catalog installs only through a commit here that
 moves the pin, followed by a reviewed SHA bump in the
 [Hermes plugin catalog](https://github.com/NousResearch/hermes-agent/tree/main/plugin-catalog). The package never
