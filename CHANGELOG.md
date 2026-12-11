@@ -31,7 +31,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The plugins for Claude Code, Hermes Agent and Dify are in `plugins/` (`plugins/claude-plugin/`,
   `plugins/hermes-plugin/`, `plugins/dify-plugin/`); the Claude Code marketplace lists the new folder. The old folders
   at the top stay, the same but for their path, until the Hermes catalog entry points at the new one.
-
 - PDF: the numbered title of a section of a Korean document set at the spacing of its text, as a line of the
   paragraph under it ('1. 사업개요' over the lines of the section), is a heading, as the Hangul readers write it: the
   line ends short of the edge of the others although the next word had room there, and the paragraph is cut at it. A

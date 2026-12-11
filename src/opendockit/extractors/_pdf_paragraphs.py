@@ -2119,9 +2119,11 @@ def _numbered_lines(page: _Page, paragraphs: list[_Paragraph], body_size: float,
 
     A title is a line of its own, not set under 0.9 times the size of the text, that reads as one
     (`_hangul.numbered_title`) and has something to head (`_heads_what_is_under`): a paragraph of one line, or a
-    line of a paragraph of text (`plain`: the paragraphs that are no heading and no label) that ends short of the
-    right edge of the others although the word after it had room there (`_ends_short`) — a title set at the spacing
-    of its text, which the Hangul document has as a paragraph of its own (`_render_page` cuts the paragraph there).
+    line of a paragraph of text (`plain`: the paragraphs that are no heading and no label) that opens a paragraph
+    (`_opens_a_paragraph`: no wrapped end of the sentence above) and ends short of the right edge of the others
+    although the word after it had room there (`_ends_short`) — a title set at the spacing of its text, which the
+    Hangul document has as a paragraph of its own (`_render_page` cuts the paragraph there). Such a line whose words
+    stand on another numbered line too is an entry of a list of contents and no title (`_heading_levels`).
     A line that is a heading by its size or weight keeps that level, and a label of a run of them (`_label_runs`:
     the points of a slide set large) stays text. No larger size and no weight is asked: such a title has neither,
     and it takes no rank among the heading sizes of the document.
