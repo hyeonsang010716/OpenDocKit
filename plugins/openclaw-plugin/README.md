@@ -14,7 +14,7 @@ scanned page or a warning means. The skill runs the command line, so it needs no
 From a copy of this repository:
 
 ```bash
-openclaw skills install ./openclaw-skill/opendockit
+openclaw skills install ./plugins/openclaw-plugin/opendockit
 ```
 
 `openclaw skills info opendockit` then lists one install option, `Install opendockit (uv)`, which runs
@@ -37,7 +37,7 @@ the document to the vision API of the provider you choose, with your own key.
 ## Version pinning
 
 The skill installs one exact release (`opendockit==0.4.1`), and the `version` in its header is that release. Both move
-together with the Hermes and Claude Code plugins; `tests/test_openclaw_skill.py` fails when they drift apart, when the
+together with the Hermes and Claude Code plugins; `tests/test_openclaw_plugin.py` fails when they drift apart, when the
 skill names an option the command does not have, or when the header asks for anything but the `opendockit` command.
 
 ## License

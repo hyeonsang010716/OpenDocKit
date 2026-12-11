@@ -1,4 +1,4 @@
-"""The OpenClaw skill (`openclaw-skill/`) describes the command line this package really ships.
+"""The OpenClaw skill (`plugins/openclaw-plugin/`) describes the command line this package really ships.
 
 The skill is published to ClawHub from this folder: a `SKILL.md` that tells the agent which `opendockit` commands to run
 and how OpenClaw installs them. Nothing here runs when the library is used, so nothing fails when it goes stale: an
@@ -18,8 +18,8 @@ from opendockit import cli
 
 
 ROOT = Path(__file__).parent.parent
-FOLDER = ROOT / "openclaw-skill"
-pytestmark = pytest.mark.skipif(not FOLDER.is_dir(), reason="the openclaw-skill folder is not in this copy of the project")
+FOLDER = ROOT / "plugins" / "openclaw-plugin"
+pytestmark = pytest.mark.skipif(not FOLDER.is_dir(), reason="the plugins/openclaw-plugin folder is not in this copy of the project")
 
 _SKILL_NAME = re.compile(r"(?!.*--)[a-z0-9]+(?:-[a-z0-9]+)*")
 # OpenClaw's own check of a `uv` install spec before it runs `uv tool install <package>` (src/skills/lifecycle/install.ts)
