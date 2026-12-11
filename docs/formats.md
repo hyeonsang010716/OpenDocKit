@@ -23,7 +23,12 @@ Text flow:
 - Headings named by the document's outline (bookmarks): a line whose text is the title of an entry pointing at its page is a
   heading at the entry's depth.
 - Paragraphs, and headings inferred from font size and weight (a short bold line at about the body size, such as
-  `5. The dynamics`, is a heading too).
+  `5. The dynamics`, is a heading too). A paragraph ends where its last line stops short of the edge although the next
+  word would have fit there.
+- A heading with a decimal section number has the level its number says (`2.1` under `2`, down to `######`), where
+  three or more numbered headings count upwards.
+- In a Korean document, the numbered title of a section ('1. 사업개요', '2) 신청 방법') and the head of a section
+  ('□ 추진 배경') are headings, as in HWP and HWPX.
 - A Korean word that a PDF made by Hangul broke across two lines is written as one word again.
 - A word divided with a hyphen at the end of a line is written whole where the document writes it a second time.
 - Repeated page headers and page numbers are removed. A header or footer that holds a word found nowhere else in the document (the title of a long list, the name of a journal) is written once, with the first page that has it.
@@ -50,6 +55,8 @@ Tables:
   drawn with horizontal rules only (a rule above, under the header and below, as papers set them).
 - In a tagged PDF (an export of Word or LibreOffice), a table the tags state is read from them where the page agrees, as HTML with the spans the tags state when a cell spans columns.
 - In a PDF saved by Hangul (Producer `Hancom PDF`), tables are read from the clip the program sets around each cell: columns, rows, merged cells and tables inside cells, with or without rules.
+- A table Microsoft Word wrote without borders is read from the clip Word sets around each cell it draws in.
+- A document whose cross-reference table is damaged is read whole, the cross-reference rebuilt from the objects in the file.
 - Striped (row-shaded) tables, including vertically merged cells and an unshaded header and first row.
 - A table continued on the next page gets the header row of the previous page.
 - A table inside a table is flattened into one table by repeating the outer table's label on every row.
@@ -151,6 +158,10 @@ Section unit: the whole document. Design notes: [decisions/hwp.md](decisions/hwp
   outline headings; dates, table-of-contents lines,
   signature lines, quoted lines, typed bullet items, captions of figures and tables, contact lines and sentences written
   large stay text.
+- A line of its own that is the numbered title of a section ('1. 사업개요' at level 2, '2) 신청 방법' and '2.1 실험 방법'
+  at level 3, where the numbers count up through the document) or the head of a section ('□ 추진 배경', '부칙', level 3)
+  is a heading, though it is set at the size of the text; items of a list, items with a value and the lines of a form
+  stay text.
 - Paragraph numbering and bullets; lower levels become indented lists.
 - Letter-spaced labels of three to six syllables are joined (`담   당   자` → `담당자`); syllables one space apart, two
   syllables spaced wide (`성   명`, which choices such as `남    여` look like), the choices of a scale (`상   중   하`)
@@ -357,7 +368,8 @@ Section unit: document (`.doc`), slide (`.ppt`). These binary formats are read *
 (`soffice` or `libreoffice` on `PATH`, the standard macOS, Linux and Windows install locations, or the path in the
 `OPENDOCKIT_SOFFICE` environment variable — when that is set, nothing else is searched).
 
-- The file is converted to DOCX / PPTX in a private temporary directory and then read exactly like those formats.
+- The file is converted to DOCX / PPTX in a private temporary directory and then read like those formats, except
+  that a date or time field that updates itself is left out: LibreOffice would write the time of the conversion there.
   The result carries one warning that it went through LibreOffice, and `format` is `doc` / `ppt`.
 - Each conversion starts LibreOffice, which takes from half a second to a few seconds, with a fixed 60-second limit.
 - Without LibreOffice a `.doc` (Word 97-2003, and the text of Word 6.0 / 95) is read in Python: its text, paragraphs,

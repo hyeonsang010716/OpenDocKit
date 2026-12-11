@@ -157,7 +157,7 @@ is listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io
   its host with your Windows credentials, so a path an agent was talked into must not reach it. A mapped drive letter
   is an ordinary folder.
 - **One file cannot take the server down.** Every conversion runs in a disposable worker process that is ended after
-  2 minutes, and on Linux and Windows also when it passes 2 GB of memory (macOS accepts no memory limit).
+  2 minutes or when it passes 2 GB of memory (on macOS the memory is looked at every 50 ms, so the limit is laxer).
 - **Read-only.** Both tools are marked read-only for the client, and neither writes anything.
 - **The text of a document is data.** A document can contain sentences addressed to the agent. The server returns what
   the file says; whether the agent acts on it is the agent's and the client's business, so let it read only the folders
@@ -266,8 +266,7 @@ Next to Open WebUI in Docker Compose, with nothing to build:
 
 The first release with the loader is 0.3.12; pin the version you have tested (`==`) in production.
 
-- Each file is converted offline in a worker process of its own, ended after 2 minutes or (on Linux and Windows) at
-  2 GB; `--workers` files at once (2), `--queue` more waiting (16), and a file past that is refused with 503 at once.
+- Each file is converted offline in a worker process of its own, ended after 2 minutes or at 2 GB; `--workers` files at once (2), `--queue` more waiting (16), and a file past that is refused with 503 at once.
 - Pictures keep their placeholders, alt text included; nothing is sent to a vision model, so a scanned PDF fails with
   "No text could be extracted from this file." Legacy `.doc` and `.ppt` are read without LibreOffice (text, tables, headings, notes; no pictures); with LibreOffice in the loader's image they go through it, pictures included.
 - Every failure is a fixed sentence Open WebUI shows to the user (`The file is too large (maximum 50MB).`, `The Office
