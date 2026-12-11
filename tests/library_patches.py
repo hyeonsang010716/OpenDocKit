@@ -35,14 +35,41 @@ _LEFT_OUT = ("opendockit.integrations", "opendockit.mcp_server", "opendockit.ope
 _SKIPPED_TOKENS = frozenset({tokenize.COMMENT, tokenize.NL, tokenize.ENCODING, tokenize.ENDMARKER})
 
 
+# From Python 3.12 the tokenizer splits an f-string into pieces (FSTRING_START, its fields, FSTRING_END); up to 3.11 it is
+# one STRING token. An f-string is kept as one STRING of its text on every version, so that a fingerprint is the same
+# under each Python the suite runs on.
+_STRING_STARTS = frozenset(getattr(tokenize, name) for name in ("FSTRING_START", "TSTRING_START") if hasattr(tokenize, name))
+_STRING_ENDS = frozenset(getattr(tokenize, name) for name in ("FSTRING_END", "TSTRING_END") if hasattr(tokenize, name))
+
+
 def _tokens(source: str) -> str:
     """The source as its tokens, comments and blank lines left out, white space inside a line ignored."""
+    source = textwrap.dedent(source)
+    lines = io.StringIO(source).readlines()   # the lines the tokenizer reads: split at '\n' only, not at '\x0c' or U+2028
     kept = []
-    for token in tokenize.generate_tokens(io.StringIO(textwrap.dedent(source)).readline):
+    depth, start = 0, (0, 0)
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type in _STRING_STARTS:
+            depth, start = depth + 1, start if depth else token.start
+            continue
+        if depth:
+            if token.type in _STRING_ENDS:
+                depth -= 1
+                if not depth:
+                    kept.append(f"STRING:{_text(lines, start, token.end)}")
+            continue
         if token.type in _SKIPPED_TOKENS:
             continue
         kept.append(f"{tokenize.tok_name[token.type]}:{token.string if token.type != tokenize.INDENT else ''}")
     return "\n".join(kept)
+
+
+def _text(lines: list[str], start: tuple[int, int], end: tuple[int, int]) -> str:
+    """The source from `start` to `end`, as the tokenizer counts them (rows from 1, columns from 0)."""
+    (first_row, first_column), (last_row, last_column) = start, end
+    if first_row == last_row:
+        return lines[first_row - 1][first_column:last_column]
+    return lines[first_row - 1][first_column:] + "".join(lines[first_row:last_row - 1]) + lines[last_row - 1][:last_column]
 
 
 def _code_of(value: object) -> object:

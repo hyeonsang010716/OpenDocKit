@@ -14,6 +14,7 @@ import re
 from bs4 import BeautifulSoup
 from bs4.element import PreformattedString
 
+from opendockit._compat import sum
 from opendockit.extractors._encoding import decode_text, decoding_warning, decoding_warnings
 from opendockit.extractors._html_base import (
     _DROP_TAGS,

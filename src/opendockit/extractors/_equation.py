@@ -18,6 +18,8 @@ as None. A single equation must not get the whole document rejected as 'corrupte
 import re
 from typing import Final
 
+from opendockit._compat import sum
+
 
 # Keeps `{{{{…` in a crafted file from blowing up the recursion or burning time. Real equations are far below both limits.
 _MAX_SCRIPT_CHARS: Final = 10_000

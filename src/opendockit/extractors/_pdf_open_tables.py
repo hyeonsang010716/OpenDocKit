@@ -5,6 +5,7 @@ rules merged back.
 from bisect import bisect_left, bisect_right, insort
 from collections.abc import Callable
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_model import (
     _MIN_FIGURE_POINTS,
     _TABLE_SETTINGS,

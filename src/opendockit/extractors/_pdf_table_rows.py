@@ -10,6 +10,7 @@ import re
 import statistics
 import threading
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_model import (
     _NUMBER_CELL,
     _SPACED_CHAR,

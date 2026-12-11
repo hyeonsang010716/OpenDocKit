@@ -13,6 +13,7 @@ import re
 import struct
 import zlib
 
+from opendockit._compat import sum
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_emphasis, mark_script
 from opendockit.extractors._mtef import is_equation, ole_equation_latex
 from opendockit.extractors._symbols import symbol_font_text

@@ -7,6 +7,7 @@ import secrets
 
 from bs4 import Tag
 
+from opendockit._compat import sum
 from opendockit.extractors._html_base import _HEADINGS
 from opendockit.extractors._package import decimal_int
 

@@ -15,6 +15,7 @@ from bs4.builder import builder_registry
 from bs4.element import NavigableString, PageElement, Script, Stylesheet
 from lxml import etree
 
+from opendockit._compat import sum
 from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors._xml import TOO_MUCH_MARKUP, charge_markup, markup_allowed
 from opendockit.models import quiet_warnings

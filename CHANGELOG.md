@@ -8,6 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Python 3.11.** OpenDocKit runs on Python 3.11.5 to 3.14, and CI runs the suite under 3.11 on Linux, macOS and
+  Windows, with the lowest dependencies (on 3.11.5 itself) and from the built wheel. Up to 3.11.4 the `re` module read a
+  possessive quantifier or an atomic group otherwise than later releases, and 13 of the package's 607 patterns gave
+  other matches there (CSV quoting, the guess of JSON, CSS): a CSV read under 3.11.4 had a quoted cell cut at the column
+  limit come out as an extra row. A project that declares `requires-python = ">=3.11"` locks OpenDocKit (uv, Poetry,
+  PDM) once it declares `>=3.11.5`, or depends on it under `python_full_version >= '3.11.5'`. A document gives the same
+  text under 3.11 as under 3.12: from 3.12 the built-in `sum` adds floats with a compensation, and on 3.11 the package's
+  own sums and pdfplumber's snapping of rules use that sum too (`opendockit._compat`). On Windows LibreOffice is not
+  looked for in the current folder where `NoDefaultCurrentDirectoryInExePath` says not to, which `shutil.which` of 3.11
+  ignored. Of 7,794 real documents converted under both, the only ones that still differ are a crafted ZIP whose Unicode
+  path field renames a member, a field `zipfile` reads only from 3.12, five PDFs that reach the 60 s budget under load
+  (the same without it), and a .ppt whose date fields LibreOffice fills with the time of the conversion, which differs
+  between any two runs (docs/decisions/core.md).
 - **OpenClaw skill** (`plugins/openclaw-plugin/`), on [ClawHub](https://clawhub.ai/hyeonsang010716/opendockit): an
   OpenClaw agent reads documents with the `opendockit` command, which OpenClaw installs with `uv tool install`. No MCP
   server. `openclaw skills install @hyeonsang010716/opendockit`.
@@ -93,6 +106,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Mail: the parameters of a header are split in linear time on every Python. Before the fix of gh-136063 (3.11.15,
+  3.12.13, 3.13.10, 3.14.1) the standard library's split took the square of a header's length when many `;` stand in an
+  open quote: 0.35 s for 39 KB on 3.11.11 and 3.12.9, in a header block of up to 256 KB. The split is now the later
+  versions' code (`_mail._parseparam`), which gives the same parameters.
 - **`IsolatedConverter` keeps its memory limit on macOS.** macOS accepts neither `RLIMIT_AS` nor a job object, so a
   worker there had only the time limit, and a memory bomb took what the machine had until then. The worker now watches
   the most memory it has held and ends once that passes `memory_limit`: the file is `DocumentTooLargeError`, as on Linux

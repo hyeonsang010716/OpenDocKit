@@ -767,10 +767,12 @@ class TestDocxObjects:
         They are rendered with the same renderer as PPTX."""
         chart = _chart_xml(f"<c:barChart>{_chart_series(0, '매출', ['10', '20'], ['1분기', '2분기'])}</c:barChart>",
                            title="분기 매출")
-        objects = (f'<w:p><w:r><w:t>매출 추이:</w:t></w:r><w:r>{_docx_inline(f'<c:chart xmlns:c="{_CHART_NS}" '
-                   f'xmlns:r="{_RELATIONSHIPS_NS}" r:id="rIdChart"/>', _CHART_NS)}</w:r></w:p>'
-                   f'<w:p><w:r>{_docx_inline(f'<dgm:relIds xmlns:dgm="{_DIAGRAM_NS}" xmlns:r="{_RELATIONSHIPS_NS}" '
-                   'r:dm="rIdDgm" r:lo="rIdLo" r:qs="rIdQs" r:cs="rIdCs"/>', _DIAGRAM_NS)}</w:r></w:p>')
+        chart_inline = _docx_inline(f'<c:chart xmlns:c="{_CHART_NS}" xmlns:r="{_RELATIONSHIPS_NS}" r:id="rIdChart"/>',
+                                    _CHART_NS)
+        diagram_inline = _docx_inline(f'<dgm:relIds xmlns:dgm="{_DIAGRAM_NS}" xmlns:r="{_RELATIONSHIPS_NS}" '
+                                      'r:dm="rIdDgm" r:lo="rIdLo" r:qs="rIdQs" r:cs="rIdCs"/>', _DIAGRAM_NS)
+        objects = (f'<w:p><w:r><w:t>매출 추이:</w:t></w:r><w:r>{chart_inline}</w:r></w:p>'
+                   f'<w:p><w:r>{diagram_inline}</w:r></w:p>')
         relationships = (f'<Relationship Id="rIdChart" Type="{_RELATIONSHIPS_NS}/chart" Target="charts/chart1.xml"/>'
                          f'<Relationship Id="rIdDgm" Type="{_RELATIONSHIPS_NS}/diagramData" Target="diagrams/data1.xml"/>'
                          "</Relationships>")
@@ -2344,8 +2346,9 @@ class TestDocxFieldsAndRuns:
         document.add_paragraph().add_run().add_picture(BytesIO(builder.png_bytes(seed=5)), width=Inches(2))
         buffer = BytesIO()
         document.save(buffer)
-        choice = (f'<mc:Choice Requires="cx1">{_docx_inline(f'<cx:chart xmlns:cx="{_CHARTEX_NS}" '
-                  f'xmlns:r="{_RELATIONSHIPS_NS}" r:id="rId99"/>', _CHARTEX_NS)}</mc:Choice>')
+        chartex_inline = _docx_inline(f'<cx:chart xmlns:cx="{_CHARTEX_NS}" xmlns:r="{_RELATIONSHIPS_NS}" r:id="rId99"/>',
+                                      _CHARTEX_NS)
+        choice = f'<mc:Choice Requires="cx1">{chartex_inline}</mc:Choice>'
 
         def wrap(fallback: bool) -> Callable[[str], str]:
             def edit(xml: str) -> str:

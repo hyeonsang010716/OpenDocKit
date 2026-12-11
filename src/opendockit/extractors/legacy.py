@@ -25,6 +25,7 @@ import tempfile
 import time
 import zipfile
 
+from opendockit._compat import which
 from opendockit.exceptions import (
     ConversionError,
     CorruptedDocumentError,
@@ -259,7 +260,7 @@ def reset_soffice_cache() -> None:
 @lru_cache(maxsize=1)
 def _installed_soffice() -> str | None:
     for name in _PROGRAM_NAMES:
-        found = shutil.which(name)
+        found = which(name)   # not in the current folder where Windows says not to, on 3.11 too (`_compat`)
         if found:
             return found
     candidates = [_MACOS_PROGRAM, *_LINUX_PROGRAMS]
@@ -358,7 +359,7 @@ def _scratch_folder() -> Iterator[str]:
     document (Pinned by: test_legacy.py::TestRealLibreOffice::test_no_folder_is_left_under_a_long_temporary_path).
 
     It holds the uploaded document, so only this user may open it. POSIX has that from the mode `mkdtemp` gives, and Windows
-    from Python 3.12.4 on. Before 3.12.4 the folder took the permissions of the temporary folder above it, which a TEMP
+    from Python 3.12.4 on. Before 3.12.4 (and on 3.11) the folder took the permissions of the temporary folder above it, which a TEMP
     shared with others lets them read (CVE-2024-4030): there it is made as 3.12.4 makes it (`private_temporary_folder`)
     (Pinned by: test_legacy.py::TestScratchFolderAccess::test_only_this_user_may_open_the_folder_windows).
     """

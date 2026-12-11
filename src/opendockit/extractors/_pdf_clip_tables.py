@@ -17,6 +17,7 @@ from bisect import bisect_left, bisect_right
 
 from pdfplumber.table import Table
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_pdfminer import _CELL_CLIPS, _CLIPS
 
 

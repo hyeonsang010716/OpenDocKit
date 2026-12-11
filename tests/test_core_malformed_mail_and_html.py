@@ -938,3 +938,37 @@ class TestDeeplyNestedMultipart:
         result = convert(data, "a.eml")
 
         assert "설명 299" in result.text
+
+
+class TestParametersAreSplitInLinearTime:
+    """The parameters of a header are split at the `;` outside quotes (`_mail._parseparam`). The standard library's own
+    split before the fix of gh-136063 (3.11.15, 3.12.13, 3.13.10, 3.14.1) gives the same list but took the square of the
+    header's length when many `;` stand inside an open quote: 0.35 s for 39 KB on 3.11.11 and 3.12.9, where the header
+    block of a mail may be 256 KB."""
+
+    @pytest.mark.parametrize("value", [
+        "", "text/plain", "text/plain; charset=utf-8", 'text/plain ; Charset = "utf-8" ; format=flowed',
+        'multipart/mixed; boundary="a;b"; x=1', 'a; b="c\\";d"; e=f', 'a; b="c;d', 'a;;;b=;=c; d = "e" ',
+        "a; name*0*=utf-8''%ED%95%9C; name*1=.txt", 'a; x="\\\\"; y=z', "a;\r\n b=c",
+    ])
+    def test_the_split_is_the_standard_librarys(self, value):
+        """The split of every Python: before the fix and after it, the standard library gives this same list."""
+        assert _mail._parseparam(value) == email.message._parseparam(value)
+
+    def test_random_headers_are_split_as_the_standard_library_splits_them(self):
+        import random
+
+        rng = random.Random(136063)
+        alphabet = ["a", "=", ";", '"', "\\", " ", "*", "'", "\r\n "]
+        for _ in range(20_000):
+            value = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 20)))
+            assert _mail._parseparam(value) == email.message._parseparam(value), value
+
+    @pytest.mark.timing
+    def test_many_semicolons_in_an_open_quote_take_linear_time(self):
+        def build(count: int) -> bytes:
+            return (_HEAD + 'Content-Type: text/plain; charset=utf-8; x="' + ";" * count + "\r\n\r\nbody\r\n").encode()
+
+        small, large = build(10_000), build(40_000)
+
+        assert fastest(lambda: convert(large, "a.eml")) < 8 * fastest(lambda: convert(small, "a.eml")) + 0.05

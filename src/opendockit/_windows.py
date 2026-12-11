@@ -117,7 +117,8 @@ def held_by_another_program(path: str, *, for_writing: bool = False) -> bool:
 # administrators and the folder's owner in, and that everything made inside inherits. Before 3.12.4 the mode was ignored on
 # Windows and the folder took the permissions of the one above. Measured on Windows 11 under a folder that lets Everyone
 # read: 3.12.0 to 3.12.3 gave the folder `(A;OICIID;FR;;;WD)`, Everyone reading it; 3.12.4, 3.12.13, 3.13.14 and 3.14.6
-# gave exactly this (Pinned by: test_legacy.py::TestScratchFolderAccess).
+# gave exactly this (Pinned by: test_legacy.py::TestScratchFolderAccess). On 3.11 the folder is always made here: 3.11.10
+# took the same fix, but the folder it gives was not measured, and this way is the one tested on every Python.
 _PRIVATE_FOLDER = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)"
 _MKDIR_IS_PRIVATE = sys.version_info >= (3, 12, 4)
 _SDDL_REVISION_1 = 1

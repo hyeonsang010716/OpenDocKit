@@ -18,6 +18,7 @@ import re
 import struct
 import unicodedata
 
+from opendockit._compat import sum
 from opendockit.extractors._encoding import decode_text
 from opendockit.extractors._inline import (
     LINK_OPEN,

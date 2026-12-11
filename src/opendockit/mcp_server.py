@@ -27,6 +27,7 @@ import re
 import stat
 
 from opendockit import __version__
+from opendockit._compat import sum
 from opendockit.converter import _size_text, read_limited, section_heading
 from opendockit.exceptions import ConversionError, DocumentTooLargeError
 from opendockit.extractors import IMPORT_FAILED_MESSAGE

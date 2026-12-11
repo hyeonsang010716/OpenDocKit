@@ -24,6 +24,7 @@ from pptx.shapes.group import GroupShape
 from pptx.shapes.placeholder import LayoutPlaceholder, PlaceholderPicture, _BaseSlidePlaceholder, _InheritsDimensions
 from pptx.table import _Row
 
+from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, UnsupportedFormatError
 from opendockit.extractors._charts import related_loader, render_chart, render_chartex, render_smartart
 from opendockit.extractors._inline import (

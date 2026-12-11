@@ -10,6 +10,7 @@ import statistics
 
 from pdfplumber.table import TableFinder, TableSettings
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_cell_text import _cell_rows, _text_outside
 from opendockit.extractors._pdf_chars import _drawn_text
 from opendockit.extractors._pdf_clip_tables import _clip_tables

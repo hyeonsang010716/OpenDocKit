@@ -11,6 +11,7 @@ from dataclasses import replace
 import re
 from statistics import median
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_model import _Line, _original_lines_of, _Page, _Table
 from opendockit.markdown import render_table
 

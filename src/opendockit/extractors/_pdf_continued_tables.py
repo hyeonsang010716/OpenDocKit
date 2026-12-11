@@ -8,6 +8,7 @@ import math
 import re
 import statistics
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_model import (
     _HEADER_CELL_MAX_CHARS,
     _NUMBER_CELL,

@@ -671,7 +671,8 @@ class TestStrikethroughAroundBlocks:
                 return rng.choice(leaves)
             tag = rng.choice(blocks)
             inner = "".join(node(rng, depth + 1) for _ in range(rng.randint(0, 3)))
-            return f'<{tag}{" href=\"https://e.example/x\"" if tag == "a" else ""}>{inner}</{tag}>'
+            link = ' href="https://e.example/x"' if tag == "a" else ""
+            return f'<{tag}{link}>{inner}</{tag}>'
 
         for seed in range(300):
             rng = random.Random(seed)

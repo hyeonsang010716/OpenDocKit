@@ -12,6 +12,7 @@ import re
 from typing import NamedTuple
 import unicodedata
 
+from opendockit._compat import sum
 from opendockit.extractors._hangul import (
     _ATTACHMENT_LABEL,
     _CONTACT,

@@ -16,6 +16,7 @@ import zipfile
 
 from lxml import etree
 
+from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, EncryptedDocumentError
 from opendockit.extractors._charts import embedded_table, package_loader, render_chart
 from opendockit.extractors._equation import render_equation

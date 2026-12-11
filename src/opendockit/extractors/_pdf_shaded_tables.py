@@ -8,6 +8,7 @@ from itertools import accumulate, pairwise
 import math
 import statistics
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_model import (
     _FILL_WHITE_MIN,
     _NUMBER_CELL,

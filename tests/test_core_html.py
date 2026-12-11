@@ -241,9 +241,11 @@ class TestMathMl:
         """A formula as a saved Wikipedia article holds it (MediaWiki's Math extension): the MathML in a `display: none` copy
         for screen readers, then the SVG picture, aria-hidden, with the TeX in its alt."""
         mode, tag = ("display", "div") if display else ("inline", "span")
-        return (f'<{tag} class="mwe-math-element mwe-math-element-{"block" if display else "inline"}">'
+        kind = "block" if display else "inline"
+        block = ' display="block"' if display else ""
+        return (f'<{tag} class="mwe-math-element mwe-math-element-{kind}">'
                 f'<{tag} class="mwe-math-mathml-{mode} mwe-math-mathml-a11y" style="display: none;">'
-                f'<math xmlns="http://www.w3.org/1998/Math/MathML"{" display=\"block\"" if display else ""} '
+                f'<math xmlns="http://www.w3.org/1998/Math/MathML"{block} '
                 'alttext="{\\displaystyle E=mc^{2}}"><semantics><mrow class="MJX-TeXAtom-ORD"><mstyle displaystyle="true" '
                 'scriptlevel="0"><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mrow class="MJX-TeXAtom-ORD"><mn>2</mn></mrow>'
                 '</msup></mstyle></mrow><annotation encoding="application/x-tex">{\\displaystyle E=mc^{2}}</annotation>'

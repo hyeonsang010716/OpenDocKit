@@ -9,6 +9,7 @@ import unicodedata
 
 from pdfplumber.utils import cluster_objects, extract_text
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_artifacts import _is_sideways, _sideways_paragraphs
 from opendockit.extractors._pdf_chars import _SPACING_TOLERANCE, _glyph_gaps, _letter_spaced_text, _letter_spacings, _text_from_chars
 from opendockit.extractors._pdf_model import (

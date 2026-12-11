@@ -12,6 +12,7 @@ depth, and scoping the properties to groups lost the list level or the row defin
 import codecs
 from functools import lru_cache
 import re
+from typing import TypeAlias
 
 from opendockit.exceptions import CorruptedDocumentError
 from opendockit.extractors._codecs import portable_codec
@@ -369,7 +370,7 @@ class _Table:
 
 
 # A piece of a paragraph: text, bold, italic, the vetted address (`_inline.link_target`) of the link it is part of.
-type _Run = tuple[str, bool, bool, str | None]
+_Run: TypeAlias = tuple[str, bool, bool, str | None]
 
 
 def _inline_tokens(runs: list[_Run], *, emphasis: bool, links: bool) -> list[str | InlineMark]:

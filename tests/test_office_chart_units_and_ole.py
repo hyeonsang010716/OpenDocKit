@@ -73,8 +73,9 @@ class TestChartUserShapes:
                         "| 서울 | 120 |\n| 부산 | 80 |")
 
     def test_docx_chart_text_box_is_kept(self):
-        objects = (f'<w:p><w:r>{_docx_inline(f'<c:chart xmlns:c="{_CHART_NS}" xmlns:r="{_RELATIONSHIPS_NS}" r:id="rIdChart"/>',
-                                             _CHART_NS)}</w:r></w:p>')
+        chart_inline = _docx_inline(f'<c:chart xmlns:c="{_CHART_NS}" xmlns:r="{_RELATIONSHIPS_NS}" r:id="rIdChart"/>',
+                                    _CHART_NS)
+        objects = f'<w:p><w:r>{chart_inline}</w:r></w:p>'
         relationship = f'<Relationship Id="rIdChart" Type="{_RELATIONSHIPS_NS}/chart" Target="charts/chart1.xml"/></Relationships>'
         data = builder.zip_with(
             _docx_with_table(),

@@ -11,6 +11,7 @@ from urllib.parse import unquote, urljoin
 
 from bs4.element import PreformattedString
 
+from opendockit._compat import sum
 from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors._encoding import decode_text
 from opendockit.extractors._html_base import _DROP_TAGS, _WHITESPACE, parse_html

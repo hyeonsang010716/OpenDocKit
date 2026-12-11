@@ -7,13 +7,13 @@ way and name things the same.
 from collections.abc import Iterator
 import logging
 import re
-from typing import Literal
+from typing import Literal, TypeAlias
 
 from opendockit.converter import section_heading
 from opendockit.models import ConversionResult, SectionKind
 
 
-type Mode = Literal["single", "sections"]
+Mode: TypeAlias = Literal["single", "sections"]
 MODES: tuple[str, ...] = ("single", "sections")
 _LOG = logging.getLogger("opendockit.integrations")
 # What says nothing on its own (`_says_something`): a placeholder for content that was not read — a picture with no alt text or

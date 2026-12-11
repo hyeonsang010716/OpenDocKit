@@ -3200,7 +3200,8 @@ def _xml_spreadsheet_of(rows: list[list[object]]) -> bytes:
             continue
         cells = "".join(f'<Cell><Data ss:Type="{"Number" if isinstance(value, (int, float)) else "String"}">{value}</Data></Cell>'
                         for value in row)
-        body += f'<Row{f" ss:Index=\"{number}\"" if skipped else ""}>{cells}</Row>'
+        index = f' ss:Index="{number}"' if skipped else ""
+        body += f'<Row{index}>{cells}</Row>'
         skipped = False
     return ('<?xml version="1.0" encoding="UTF-8"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" '
             'xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="보고"><Table>'

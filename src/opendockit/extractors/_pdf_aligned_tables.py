@@ -10,6 +10,7 @@ import math
 import re
 import statistics
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_continued_tables import _YEAR_OR_DATE, _is_value_piece
 from opendockit.extractors._pdf_model import (
     _COLUMN_LINES_MIN,

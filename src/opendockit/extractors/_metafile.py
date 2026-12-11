@@ -22,6 +22,7 @@ import codecs
 import heapq
 import struct
 
+from opendockit._compat import sum
 from opendockit.extractors._encoding import decode_text
 from opendockit.extractors._symbol_font import SYMBOL
 
