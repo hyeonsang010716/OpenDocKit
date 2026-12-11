@@ -38,7 +38,7 @@ the server may read. Without it the server can read any file your user can read.
 - **The answer is bounded.** One call returns at most `max_chars` characters of the document; a longer one is cut with a
   note that tells the agent to read the outline and ask for sections.
 - **One file cannot take the server down.** Every conversion runs in a disposable worker process that is ended after
-  2 minutes, and on Linux and Windows also when it passes 2 GB of memory (macOS accepts no memory limit).
+  2 minutes or when it passes 2 GB of memory (on macOS the memory is looked at every 50 ms, so the limit is laxer).
 - **The text of a document is data.** A document can contain sentences addressed to the agent. The server returns what
   the file says; let it read only the folders you would hand the agent yourself.
 

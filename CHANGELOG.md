@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-12
+
+This release runs on Python 3.11 (3.11.5 and later) as well as 3.12 to 3.14, and a document gives the same text under
+each. In PDF, a paragraph ends where its last line stops short, so a document set without space between its
+paragraphs comes out in paragraphs (0.62 to 0.80 of the paragraphs its tags mark); a decimal section number sets the
+level of its heading; the numbered titles and the '□' heads of the sections of a Korean document are headings in PDF,
+HWP and HWPX; a table Word wrote without borders is read from its cell clips (TEDS 0.593 to 0.672 on round 1); a
+document with a damaged cross-reference table is read whole; and a PDF takes about 17 % less time, with the same text.
+A program can act on a warning by its code (`ConversionResult.warning_codes`), and the command line takes the options
+of the conversion as flags. A file built to take memory with markup or with a ZIP directory that lies about its sizes
+is refused, `IsolatedConverter` keeps its memory limit on macOS too, and a `.doc` or `.ppt` converted by LibreOffice
+gives the same text on every run. There is an OpenClaw skill on ClawHub, and the plugins are in `plugins/`.
+Converting the same documents gives different text in the places named above: most visibly, a PDF has more blank lines
+between its paragraphs and other heading levels, and a file past the markup budget is refused where it was read. No
+option or default changed, and no dependency of a plain install was added.
+
 ### Added
 
 - **Python 3.11.** OpenDocKit runs on Python 3.11.5 to 3.14, and CI runs the suite under 3.11 on Linux, macOS and
@@ -18,22 +34,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   own sums and pdfplumber's snapping of rules use that sum too (`opendockit._compat`). On Windows LibreOffice is not
   looked for in the current folder where `NoDefaultCurrentDirectoryInExePath` says not to, which `shutil.which` of 3.11
   ignored. Of 7,794 real documents converted under both, the only ones that still differ are a crafted ZIP whose Unicode
-  path field renames a member, a field `zipfile` reads only from 3.12, five PDFs that reach the 60 s budget under load
-  (the same without it), and a .ppt whose date fields LibreOffice fills with the time of the conversion, which differs
-  between any two runs (docs/decisions/core.md).
+  path field renames a member, a field `zipfile` reads only from 3.12, and five PDFs that reach the 60 s budget under
+  load (the same without it); a .ppt whose date fields LibreOffice filled with the time of the conversion now gives the
+  same text on every run (Fixed, below; docs/decisions/core.md). The `opendockit-mcp` launcher runs on 3.11.5 too.
+
 - **OpenClaw skill** (`plugins/openclaw-plugin/`), on [ClawHub](https://clawhub.ai/hyeonsang010716/opendockit): an
   OpenClaw agent reads documents with the `opendockit` command, which OpenClaw installs with `uv tool install`. No MCP
   server. `openclaw skills install @hyeonsang010716/opendockit`.
+
 - **A code for each warning.** `ConversionResult.warning_codes` gives, for each of `warnings` in the same order, one
   of 23 stable codes or `other` (`needs_ocr`, `text_limit`, `pages_simplified`, `damaged_part`,
   `attachments_not_read`, ...), so that a program can act on a warning without matching its English sentence: send the
   pages of a scan to OCR, mark a result that was cut short. The codes are listed in
   [docs/options.md](docs/options.md#warning-codes), and the CLI's `--json` output carries them. Every sentence the
   readers can write has its code; the sentences themselves do not change.
-- Command line: the options of the conversion as flags — `--max-chars`, `--max-pages`, `--pdf-time-budget` (a number
-  or `none`) and the switches `--no-images`, `--no-page-markers`, `--no-links`, `--no-emphasis`, `--headers-footers`,
-  `--hidden-sheets`, `--no-speaker-notes`, `--no-footnotes`, `--keep-repeated-page-lines` (docs/options.md). Without
-  them a conversion is as before.
+
+- Command line: the options of the conversion as flags — `--max-chars`, `--max-pages`, `--pdf-time-budget` (each a
+  number, or `none` for no limit) and the switches `--no-images`, `--no-page-markers`, `--no-links`, `--no-emphasis`,
+  `--headers-footers`, `--hidden-sheets`, `--no-speaker-notes`, `--no-footnotes`, `--keep-repeated-page-lines`
+  (docs/options.md). Without them a conversion is as before.
+
 - PDF: a table that Microsoft Word wrote without borders is read as a table, from the clipping path Word sets around
   each cell it draws in (by its own export or Acrobat's add-in), where those boxes cover a whole grid with no other
   box over its columns just above or below, outside the header and the footer. A tagged Word PDF is read from its tags
@@ -45,16 +65,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `plugins/hermes-plugin/`, `plugins/dify-plugin/`); the Claude Code marketplace lists the new folder, and the Hermes
   catalog entry installs from `plugins/hermes-plugin/`. The folders at the top of the repository are gone: a Hermes
   install from the repository names `#plugins/hermes-plugin`.
+
 - PDF: the numbered title of a section of a Korean document set at the spacing of its text, as a line of the
   paragraph under it ('1. 사업개요' over the lines of the section), is a heading, as the Hangul readers write it: the
   line ends short of the edge of the others although the next word had room there, and the paragraph is cut at it. A
   numbered line that reaches the edge, or that ends the sentence of the line above, stays text, and so does an
   entry of a list of contents. In 10 of 99 real PDFs with such lines 41 headings come, none goes, and no word changes.
+
 - PDF: about 4 % less time again, with the same text. The copy of pdfminer's tokenizer that reads the numbers and
   operators of a page several at a time now reads its names, strings, hex strings and the marks of arrays and
   dictionaries the same way (the 40 PDFs of the speed sample: 0.955 of the time; the tokens of 126,169 content streams
   equal to the library's; 5,104 real PDFs give the same text). A string longer than 256 bytes is still read by the
   bounded helper.
+
 - **PDF: a paragraph ends where its last line stops short.** In a document set without space between its
   paragraphs, which is most office documents, a title, the number of a section, the text under them and each item of
   a list came out as lines of one block. A blank line is now written where a line was broken although the first word
@@ -69,6 +92,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   pairs 0.90 to 0.91. A program that cuts the text of a PDF at blank lines gets more and smaller pieces than before.
   What the rule cannot know is in [docs/limitations.md](docs/limitations.md): the longest line of a block is never
   a last line, and ragged lines that share a block with wider ones can be cut in a sentence.
+
 - **HWP, HWPX, PDF: the numbered title of a section of a Korean document is a heading.** A line of its own that is a
   number and a short Korean title ('1. 사업개요', '2) 신청 방법', '2.1 실험 방법') is written as a heading in all
   three formats when the numbers count up through the document: '1.' at level 2, '1)' and '2.1' at level 3. Such a
@@ -78,6 +102,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   PDFs with headings marked from their pages the mean score a document rose from 0.741 to 0.754 on the half the rule
   was written on and from 0.668 to 0.676 on the other, with no document worse; of 878 real HWP and HWPX files 31
   gain headings and none loses one.
+
 - **HWP, HWPX, PDF: the head of a section of a Korean report is a heading.** A line of its own that is '□' and a short
   title ('□ 추진 배경', '□ 행사 개요'), or '부칙' alone, is written as a heading of level 3 in all three formats. Such a
   line is set at the size of the text under it, so a release of a Korean ministry came out with the bar of its
@@ -86,9 +111,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   their pages by a vision model, the headings found rose from 49 % to 60 % on the half the rule was written on and
   from 38 % to 47 % on the other, with as many of the written ones right as before; of 878 real HWP and HWPX files
   132 gain headings and none loses one. With `extract_images` off, two such lines with only a picture under each
-  stay text. In a PDF a line that is found to be no such head stays in the paragraph it was a line of, the
-  last line of a page is judged by the first of the next, and the lines of a form (a value beside its label, a
-  telephone number, a blank to fill in) stay text.
+  stay text, and so do the lines of a form (a value beside its label, a telephone number, a blank to fill in). In a
+  PDF a line that is found to be no such head stays in the paragraph it was a line of, and the last line of a page is
+  judged by the first of the next.
+
 - PDF: a heading with a decimal section number has the level its number says. `2.1` is one level under `2` and
   `2.1.1` one under that, down to `######`, where a document has three or more numbered headings that count upwards
   with each subsection under its section (the times of a programme and amounts are not read as sections); a heading
@@ -96,14 +122,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   level was the rank of the size alone, and never deeper than `###`, so sections and their subsections often stood
   at one level. On 310 real web PDFs with headings marked by a vision model, the pairs of headings written in the
   right relation rose from 0.69 to 0.74; only the number of `#` changes, in documents with such numbers.
+
 - PDF: about 13 % less time for a PDF (the 320 PDFs of round 1: 128.7 s to 111.6 s), with the same text. Three
   functions of pdfminer and pdfplumber that run for every character and operator are replaced by faster copies, only
   where the installed library is a version they were compared with.
-- Limits: a DOCX, PPTX, HWPX, OpenDocument or EPUB file may hold about a million tags (one for every 512 bytes of
-  `max_uncompressed_bytes` above the default), and four attributes or entity references for each. A file past that is refused as too large. Markup without text was bounded
-  only by its decompressed size: a 300 KB DOCX of nine million empty paragraphs took more than 2 GB of memory. The
-  largest of 2,956 real documents has 658,000 tags. A document past the budget that was cut at `max_chars` before, such
-  as a DOCX table of more than about 100,000 cells, is now refused; raise `max_uncompressed_bytes` to read it.
+
+- Limits: a DOCX, PPTX, HWPX, OpenDocument or EPUB file may hold about a million tags (1,024,000 by default; one for
+  every 512 bytes of `max_uncompressed_bytes` where that is more), and four attributes or entity references for each. A
+  file past that is refused as too large. Markup without text was bounded only by its decompressed size: a 300 KB DOCX
+  of nine million empty paragraphs took more than 2 GB of memory. The largest of 2,956 real documents has 658,000 tags.
+  A document past the budget that was cut at `max_chars` before, such as a DOCX table of more than about 100,000 cells,
+  is now refused; raise `max_uncompressed_bytes` to read it.
 
 ### Fixed
 
@@ -113,15 +142,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   times of the minute it was converted, `Bug60942.doc` the day of the conversion for '12/12/97'). A locked field, every
   other field and a DOCX or PPTX read as itself keep their text. Of the 307 `.doc` and `.ppt` of the corpora only
   those two changed, and the header of a third.
+
 - Mail: the parameters of a header are split in linear time on every Python. Before the fix of gh-136063 (3.11.15,
   3.12.13, 3.13.10, 3.14.1) the standard library's split took the square of a header's length when many `;` stand in an
   open quote: 0.35 s for 39 KB on 3.11.11 and 3.12.9, in a header block of up to 256 KB. The split is now the later
   versions' code (`_mail._parseparam`), which gives the same parameters.
+
 - **`IsolatedConverter` keeps its memory limit on macOS.** macOS accepts neither `RLIMIT_AS` nor a job object, so a
   worker there had only the time limit, and a memory bomb took what the machine had until then. The worker now watches
   the most memory it has held and ends once that passes `memory_limit`: the file is `DocumentTooLargeError`, as on Linux
-  and Windows, and no other file is touched. It is laxer than on Linux (memory taken between two looks, every 50 ms, or in
-  one call into native code, goes past the limit first); conversion takes the same time.
+  and Windows, and no other file is touched. It is laxer than on Linux (memory taken between two looks, every 50 ms, or
+  in one call into native code, goes past the limit first); conversion takes the same time.
 
 - PDF: a document whose cross-reference table is damaged is read whole. Where its offsets lead nowhere, pdfminer read
   only the pages it could reach: a twelve-page course guide came out as its first page, and a document of which it
@@ -129,6 +160,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   from the objects in the file, as pdfium and poppler do, and the pages read as any other, with a warning
   (`damaged_part`). Of 5,104 real PDFs, the twelve such documents now give every page pdfium gives (12 pages and
   3,144 words where 108 were read); nothing else changes, and no scorecard moves.
+
 - **PDF: a bold or slanted face with a tag after its name is read as one.** A font named 'Noto-Sans-Bold+0' or
   'TimesNewRoman-Bold+RVWMRH' was read by what stands after the last '+', so its bold section titles ('REFERENCES')
   were body text. The name is now read without the tag as well.
@@ -152,42 +184,53 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   part, relationships, comments, a drawing) holds more than about a million tags, or one row of a sheet does, or what
   stands between two rows, or one shared string; a chart, the cell comments of a sheet or the drawing of its form
   controls that large is left out with a warning. A workbook had no such bound: a 106 KB file took more than 3 GB.
+
 - Limits: a sheet or a table of shared strings of an XLSX file that declares an entity is not read (the file is
   reported as corrupted), whether or not defusedxml is installed. Without it, which is the default installation, the
   entities were expanded: a 2.4 KB workbook took more than 3 GB.
+
 - Limits: an HTML page, also as the body of a mail, the chapter of an EPUB or content imported into a DOCX, is refused
   as too large when its tree would hold more than about a million elements, texts and comments or four million
-  attributes. A page of its
-  own had no such bound (45 MB of `<b>` took more than 3 GB), and inside a package the bytes that were counted did not
-  show attributes without a value or the words of a `class`: a 166 KB EPUB took 2 GB. None of 3,130 real pages, chapters and
-  mails comes near the bound; they are read as before, at the same speed. Markup of more than about half a
-  million elements written one to a line (a table of 60,000 rows of 8 cells, an inline SVG plot of 520,000 marks), or
-  a million elements however written, is refused where it was cut at `max_chars` or read whole. So is a page of
-  millions of NUL characters or character references, which took 83 MB for each MB (a 66 KB DOCX: 2.4 GB).
+  attributes. A page of its own had no such bound (45 MB of `<b>` took more than 3 GB), and inside a package the bytes
+  that were counted did not show attributes without a value or the words of a `class`: a 166 KB EPUB took 2 GB. None of
+  3,130 real pages, chapters and mails comes near the bound; they are read as before, at the same speed. Markup of more
+  than about half a million elements written one to a line (a table of 60,000 rows of 8 cells, an inline SVG plot of
+  520,000 marks), or a million elements however written, is refused where it was cut at `max_chars` or read whole. So is
+  a page of millions of NUL characters or character references, which took 83 MB for each MB (a 66 KB DOCX: 2.4 GB).
+
 - HWP and HWPX: a list numbered 가, 나, 다 goes on after 하 with 거, 너, 더 (then 고, 구, 그, 기), as Hangul writes it. The
   fifteenth item was 가 again, the label of the first.
+
 - All formats: a raised number in a circle, in parentheses or with a full stop (❶, ➊, ①, ⑴) is written as it is. It
   numbers an item or marks a note and was marked as an exponent: `^❶GMO`, `일반^➊`.
+
 - PowerPoint 97-2003 (`.ppt`) read without LibreOffice: the paragraphs of a slide's body are nested as deep as their
   level, as in PPTX. Every paragraph was an item of one flat list.
+
 - HWP and HWPX: a photograph set as the background of an empty table cell is kept as a picture where the cell is. It
   was lost without a trace.
+
 - Limits: `max_uncompressed_bytes` now holds for a DOCX, PPTX, XLSX, HWPX, OpenDocument or EPUB file whose ZIP directory
   states a smaller size for a part than the part decompresses to. Such a file of 2 MB took more than 3 GB of memory in
   under a second; it is now refused as too large before any part is read. A ZIP document with a bzip2, LZMA or Zstandard
   part, which no document format uses and which could not be read within a limit, is refused as corrupted.
+
 - HWP and HWPX: the caption of a picture, or a text box, that floats beside the text with its anchor in the middle of a
   sentence no longer cuts the sentence in two. The sentence is written whole and the picture with its caption after it.
+
 - PDF: a running head or foot set as a small table (a title beside the page number, as Word and Publisher set it) is no
   longer written as a table of one row on every page. It goes like a repeated line, and its first copy stays as a line
   when nothing else in the text says it.
+
 - PDF: the number of a section in two parts or more set in bold a little smaller than its bold title, a gap before
   it, is joined to the title (`### 4.2.1 Location of crossing`) where it stayed a paragraph of its own before the
   heading.
+
 - PDF: the labels of a chart or a diagram, the fields of a form, the entries of a contents list and body text set
   large are no longer written as headings when four or more of them stand in a row with no text of their own. A
   title set in several centred lines, headings with their text under or beside them and three headings in a row
   stay as they were.
+
 - PDF: a page whose text box lies over a coloured band is no longer written as a table of two columns with every line
   cut in two. A column border that letters lie across on most lines is the hidden edge of a frame, not a border.
 
@@ -1987,7 +2030,8 @@ First public release.
 - `examples/`: sample documents for every format with their converted output.
 - Optional `heic` extra for HEIC/HEIF images (kept out of the default install because its wheels bundle GPL/LGPL codecs).
 
-[Unreleased]: https://github.com/hyeonsang010716/OpenDocKit/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/hyeonsang010716/OpenDocKit/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.2
 [0.4.1]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.1
 [0.4.0]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.0
 [0.3.16]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.3.16
