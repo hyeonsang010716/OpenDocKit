@@ -222,7 +222,7 @@ hermes plugins enable opendockit
 
 새 세션에서 내 컴퓨터에 있는 파일에 대해 물어보면 됩니다. 긴 문서는 페이지·슬라이드·시트 단위로 읽고, 문서를 어디에도
 보내지 않으며 API 키도 필요 없습니다. 플러그인이 실행하는 것과 읽을 수 있는 폴더를 제한하는 방법은
-[hermes-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/hermes-plugin/README.md)에 있습니다.
+[plugins/hermes-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/hermes-plugin/README.md)에 있습니다.
 
 ### Claude Code
 
@@ -234,7 +234,7 @@ hermes plugins enable opendockit
 
 그다음 내 컴퓨터의 문서에 대해 Claude에게 물어보세요. Read 도구가 열지 못하는 Word, PowerPoint, Excel, HWP/HWPX 파일을 읽고,
 긴 PDF는 페이지 단위로 읽습니다. 플러그인이 실행하는 것과 읽을 수 있는 폴더를 제한하는 방법은
-[claude-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/claude-plugin/README.md)에 있습니다.
+[plugins/claude-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/claude-plugin/README.md)에 있습니다.
 
 ### Dify
 
@@ -248,7 +248,7 @@ OpenDocKit은 [Dify Marketplace](https://marketplace.dify.ai/plugin/hyeonsang010
 
 Dify는 HWP와 HWPX를 직접 읽지 못합니다. 파일은 내 Dify 안에서, 메모리와 시간 제한이 걸린 작업 프로세스에서 변환되며 API
 키가 필요 없고 다른 곳으로 아무것도 보내지 않습니다. 출력과 한계는
-[dify-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/dify-plugin/README.md)에 있습니다.
+[plugins/dify-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/dify-plugin/README.md)에 있습니다.
 
 ### Open WebUI
 

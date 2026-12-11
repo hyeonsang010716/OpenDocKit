@@ -217,7 +217,7 @@ hermes plugins enable opendockit
 ```
 
 之后在新会话中向 Hermes 询问本机上的文件即可。长文档按页、幻灯片或工作表分段读取，文档不会发送到任何地方，也不需要 API
-密钥。插件在本机运行什么、如何限制它可读取的文件夹，见 [hermes-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/hermes-plugin/README.md)。
+密钥。插件在本机运行什么、如何限制它可读取的文件夹，见 [plugins/hermes-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/hermes-plugin/README.md)。
 
 ### Claude Code
 
@@ -228,7 +228,7 @@ hermes plugins enable opendockit
 ```
 
 然后向 Claude 询问你电脑上的文档。它能读取 Read 工具打不开的 Word、PowerPoint、Excel 和 HWP/HWPX 文件，并按页读取较长的 PDF。插件运行的内容以及如何限制可读取的文件夹见
-[claude-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/claude-plugin/README.md)。
+[plugins/claude-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/claude-plugin/README.md)。
 
 ### Dify
 
@@ -240,7 +240,7 @@ OpenDocKit 并安装。然后在 Workflow 或 Chatflow 中：
 3. 在 LLM 节点中使用 `text`，或使用每页、每张幻灯片或每个工作表一项的 `documents`。
 
 Dify 本身无法读取 HWP 或 HWPX。文件在你自己的 Dify 中、在有内存和时间限制的工作进程里转换，不需要 API 密钥，也不会发送到任何其他地方。输出和限制见
-[dify-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/dify-plugin/README.md)。
+[plugins/dify-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/dify-plugin/README.md)。
 
 ### Open WebUI
 

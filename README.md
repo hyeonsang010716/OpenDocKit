@@ -221,7 +221,7 @@ hermes plugins enable opendockit
 
 Then ask Hermes about a file on your machine in a new session. It reads a long document by page, slide or sheet, sends
 nothing anywhere and needs no API key. What the plugin runs, and how to limit the folders it may read:
-[hermes-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/hermes-plugin/README.md).
+[plugins/hermes-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/hermes-plugin/README.md).
 
 ### Claude Code
 
@@ -233,7 +233,7 @@ Install the plugin from this repository, which is its marketplace:
 
 Then ask Claude about a document on your machine. It reads Word, PowerPoint, Excel and HWP/HWPX files, which its Read
 tool cannot open, and long PDFs by page. What the plugin runs, and how to limit the folders it may read:
-[claude-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/claude-plugin/README.md).
+[plugins/claude-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/claude-plugin/README.md).
 
 ### Dify
 
@@ -247,7 +247,7 @@ OpenDocKit in the Marketplace and install it. Then, in a Workflow or Chatflow:
 
 Dify reads no HWP or HWPX by itself. The file is converted inside your Dify, in a worker process with memory and time
 limits, with no API key and nothing sent anywhere else. Outputs and limits:
-[dify-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/dify-plugin/README.md).
+[plugins/dify-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/dify-plugin/README.md).
 
 ### Open WebUI
 

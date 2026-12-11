@@ -1,4 +1,4 @@
-"""The Dify plugin (`dify-plugin/`) is a package the Dify Marketplace accepts and that converts what this package converts.
+"""The Dify plugin (`plugins/dify-plugin/`) is a package the Dify Marketplace accepts and that converts what this package converts.
 
 The plugin runs only inside Dify, with the Dify SDK, so nothing in this repository runs it and nothing fails when it goes
 stale: the pin moves in one file and not the other, a tool is declared that no file implements, a tag leaves the
@@ -24,8 +24,8 @@ from tests import builder
 
 yaml = pytest.importorskip("yaml")
 
-PLUGIN = Path(__file__).parent.parent / "dify-plugin"
-pytestmark = pytest.mark.skipif(not PLUGIN.is_dir(), reason="the dify-plugin folder is not in this copy of the project")
+PLUGIN = Path(__file__).parent.parent / "plugins" / "dify-plugin"
+pytestmark = pytest.mark.skipif(not PLUGIN.is_dir(), reason="the plugins/dify-plugin folder is not in this copy of the project")
 
 # From the Marketplace curation policy (langgenius/dify-plugins, docs/marketplace-curation-policy.md): CI refuses any other tag.
 _TAGS = {"agent", "business", "design", "education", "entertainment", "finance", "image", "news", "other", "productivity", "rag",
@@ -54,7 +54,7 @@ def _requirements() -> dict[str, str]:
 def _conversion():
     spec = importlib.util.spec_from_file_location("dify_plugin_conversion", PLUGIN / "tools" / "conversion.py")
     module = importlib.util.module_from_spec(spec)
-    # No __pycache__ in dify-plugin/: the Marketplace's content check refuses one in a plugin folder.
+    # No __pycache__ in plugins/dify-plugin/: the Marketplace's content check refuses one in a plugin folder.
     written, sys.dont_write_bytecode = sys.dont_write_bytecode, True
     try:
         spec.loader.exec_module(module)

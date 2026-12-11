@@ -1,4 +1,4 @@
-"""The Hermes Agent plugin (`hermes-plugin/`) describes the server this package really ships.
+"""The Hermes Agent plugin (`plugins/hermes-plugin/`) describes the server this package really ships.
 
 The plugin is data: a manifest, a server declaration and a skill, read by Hermes at the commit its catalog pins. Nothing
 here runs when the library is used, so nothing fails when it goes stale: the skill names a tool that was renamed, or the
@@ -16,8 +16,8 @@ import opendockit
 from opendockit import mcp_server
 
 
-PLUGIN = Path(__file__).parent.parent / "hermes-plugin"
-pytestmark = pytest.mark.skipif(not PLUGIN.is_dir(), reason="the hermes-plugin folder is not in this copy of the project")
+PLUGIN = Path(__file__).parent.parent / "plugins" / "hermes-plugin"
+pytestmark = pytest.mark.skipif(not PLUGIN.is_dir(), reason="the plugins/hermes-plugin folder is not in this copy of the project")
 
 # Agent Plugins v1.0.0, as Hermes checks it when a package is loaded.
 _PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"

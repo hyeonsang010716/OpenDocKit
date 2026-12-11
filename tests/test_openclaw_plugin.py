@@ -82,10 +82,10 @@ class TestHeader:
 
         assert numbers(_pinned_version()) <= numbers(opendockit.__version__)
 
-    @pytest.mark.skipif(not (ROOT / "hermes-plugin").is_dir(), reason="the hermes-plugin folder is not in this copy")
+    @pytest.mark.skipif(not (ROOT / "plugins" / "hermes-plugin").is_dir(), reason="the plugins/hermes-plugin folder is not in this copy")
     def test_release_moves_with_the_hermes_plugin(self):
         """The release notes move the agent plugins in one commit; a pin left behind would teach an older command."""
-        manifest = json.loads((ROOT / "hermes-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        manifest = json.loads((ROOT / "plugins" / "hermes-plugin" / "plugin.json").read_text(encoding="utf-8"))
 
         assert _pinned_version() == manifest["version"]
 
