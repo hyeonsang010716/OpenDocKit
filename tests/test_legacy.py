@@ -23,6 +23,8 @@ import tracemalloc
 import zipfile
 
 from docx import Document
+from docx.oxml import parse_xml
+from docx.text.run import Run
 from lxml import etree
 from pptx import Presentation
 from pptx.util import Inches
@@ -379,6 +381,19 @@ def _docx_with_date_fields(*, saved: bool = True) -> bytes:
     return buffer.getvalue()
 
 
+def _docx_with_a_date_field_commented() -> bytes:
+    """A DOCX whose one comment is attached to a range that holds a DATE field: 'Draft of <date>'."""
+    document = Document()
+    paragraph = document.add_paragraph()
+    first = paragraph.add_run("Draft of ")
+    for element in parse_xml(f'<root xmlns:w="{_W}">{_word_field(" DATE ", "2026-12-11")}</root>'):
+        paragraph._p.append(element)  # python-docx's own element classes, which `add_comment` works on
+    document.add_comment([first, Run(paragraph._p[-1], paragraph)], text="Check the date", author="A")
+    buffer = BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
 def _add_text_field(paragraph: object, kind: str, text: str) -> None:
     field = etree.SubElement(paragraph._p, f"{{{_A}}}fld", id="{4575C745-4EC0-44FA-A84A-1ABB1DA898F4}", type=kind)
     etree.SubElement(field, f"{{{_A}}}t").text = text
@@ -432,6 +447,16 @@ class TestClockFields:
         text = convert(_ppt(), "a.ppt").text
 
         assert text == "## Slide 1\n\n본문 글\n\n갱신일:\n\n쪽 7\n\n> Speaker notes: 발표 메모"
+
+    def test_a_commented_range_does_not_quote_a_date_field(self, runner):
+        """The range a comment is attached to is quoted beside the comment, collected apart from the paragraph: it quoted
+        the date the body leaves out."""
+        runner.result = _docx_with_a_date_field_commented()
+
+        text = convert(_doc(), "a.doc").text
+
+        assert text == 'Draft of\n\n> Comment(A, on "Draft of"): Check the date'
+        assert '> Comment(A, on "Draft of 2026-12-11"): Check the date' in convert(runner.result, "a.docx").text
 
     def test_a_docx_or_pptx_read_as_itself_keeps_its_date_fields(self):
         """There the text of a field is what the program that saved the file wrote, the same on every run."""
