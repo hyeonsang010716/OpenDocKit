@@ -11,7 +11,13 @@ scanned page or a warning means. The skill runs the command line, so it needs no
 
 ## Install
 
-From a copy of this repository:
+From [ClawHub](https://clawhub.ai/hyeonsang010716/opendockit):
+
+```bash
+openclaw skills install @hyeonsang010716/opendockit
+```
+
+or from a copy of this repository:
 
 ```bash
 openclaw skills install ./plugins/openclaw-plugin/opendockit

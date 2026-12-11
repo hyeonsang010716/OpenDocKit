@@ -18,6 +18,7 @@
   <a href="https://github.com/hyeonsang010716/OpenDocKit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/hyeonsang010716/OpenDocKit/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/hyeonsang010716/OpenDocKit/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <a href="https://github.com/NousResearch/hermes-agent/blob/main/plugin-catalog/opendockit.yaml"><img alt="Hermes Agent plugin catalog" src="https://img.shields.io/badge/Hermes%20Agent-plugin%20catalog-6e56cf"></a>
+  <a href="https://clawhub.ai/hyeonsang010716/opendockit"><img alt="ClawHub" src="https://img.shields.io/badge/ClawHub-skill-e8590c"></a>
   <a href="https://marketplace.dify.ai/plugin/hyeonsang010716/opendockit"><img alt="Dify Marketplace" src="https://img.shields.io/badge/Dify-Marketplace-155eef"></a>
 </p>
 
@@ -64,8 +65,8 @@ Most converters handle the happy path. OpenDocKit is built for the files people 
 - **A hard character budget.** `max_chars` *stops* work instead of truncating afterwards, so a file that will be
   rejected anyway costs neither parsing time nor vision-model calls.
 - **At home in Python.** One `pip install` and one function. There are loaders for LangChain, LlamaIndex and
-  LightRAG, an MCP server for agents, a document loader for Open WebUI, and plugins for Dify, Hermes Agent and Claude
-  Code.
+  LightRAG, an MCP server for agents, a document loader for Open WebUI, plugins for Dify, Hermes Agent and Claude
+  Code, and a skill for OpenClaw.
 - **Permissive by default.** MIT licensed; everything a plain `pip install opendockit` brings in is MIT / BSD /
   Apache-style (no PyMuPDF, no pyhwp), with no ML models and no GPU. The only copyleft code is behind the opt-in
   `heic` extra.
@@ -235,6 +236,19 @@ Then ask Claude about a document on your machine. It reads Word, PowerPoint, Exc
 tool cannot open, and long PDFs by page. What the plugin runs, and how to limit the folders it may read:
 [plugins/claude-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/claude-plugin/README.md).
 
+### OpenClaw
+
+OpenDocKit is a skill on [ClawHub](https://clawhub.ai/hyeonsang010716/opendockit), OpenClaw's skill registry, where every release is scanned before it is
+listed:
+
+```bash
+openclaw skills install @hyeonsang010716/opendockit
+```
+
+The skill needs the `opendockit` command: `openclaw skills info opendockit` shows its install, `uv tool install
+opendockit==0.4.1`. Then ask the agent about a file on your machine in a new session: it runs the command, reads a long document in parts and needs no API key. What the skill runs:
+[plugins/openclaw-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/openclaw-plugin/README.md).
+
 ### Dify
 
 OpenDocKit is on the [Dify Marketplace](https://marketplace.dify.ai/plugin/hyeonsang010716/opendockit), reviewed by the Dify maintainers. In your Dify, open **Plugins**, find
@@ -387,7 +401,7 @@ without a vision model, so you can judge the output before installing anything.
 | [Options](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`, exceptions and error codes |
 | [Images](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md) | Extraction, filtering, vision models, custom describers |
 | [Running on a server](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) | `IsolatedConverter`, resource limits, the character budget |
-| [Integrations](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md) | LangChain, LlamaIndex, LightRAG, the MCP server, Hermes Agent, Claude Code, Dify and Open WebUI |
+| [Integrations](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md) | LangChain, LlamaIndex, LightRAG, the MCP server, Hermes Agent, Claude Code, OpenClaw, Dify and Open WebUI |
 | [Integration guide](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integration-guide.md) | What an upload UI should tell its users |
 | [Design](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/design.md) | Why it is built this way, and how it was verified |
 | [Limitations](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/limitations.md) | Known gaps, stated plainly |

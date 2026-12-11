@@ -8,8 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- **OpenClaw skill** (`plugins/openclaw-plugin/`): a skill for ClawHub that has an OpenClaw agent read documents with
-  the `opendockit` command; OpenClaw installs the command with `uv tool install`. No MCP server.
+- **OpenClaw skill** (`plugins/openclaw-plugin/`), on [ClawHub](https://clawhub.ai/hyeonsang010716/opendockit): an
+  OpenClaw agent reads documents with the `opendockit` command, which OpenClaw installs with `uv tool install`. No MCP
+  server. `openclaw skills install @hyeonsang010716/opendockit`.
 - **A code for each warning.** `ConversionResult.warning_codes` gives, for each of `warnings` in the same order, one
   of 23 stable codes or `other` (`needs_ocr`, `text_limit`, `pages_simplified`, `damaged_part`,
   `attachments_not_read`, ...), so that a program can act on a warning without matching its English sentence: send the
