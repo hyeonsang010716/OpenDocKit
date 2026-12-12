@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   # A tag can be pushed on any commit, whatever CI said about it, so the release runs a test pass of its own before publishing:
-  # lint and the parallel suite on Linux with Python 3.12. It does not repeat the rest of CI (macOS, Python 3.13 / 3.14,
+  # the HWP/HWPX caption check, lint and the parallel suite on Linux with Python 3.12. It does not repeat the rest of CI (macOS, Python 3.13 / 3.14,
   # Windows, the timing tests, the minimum-dependency run, the registry-entry check): tag a commit whose CI run is green.
   test:
     timeout-minutes: 20
@@ -26,6 +26,8 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked --python 3.12
+      - name: Floating picture caption follows the complete sentence in HWP and HWPX
+        run: uv run --locked sh evals/check_floating_caption.sh
       - run: uv run ruff check
       - run: uv run pytest -n auto -m "not timing"
 
