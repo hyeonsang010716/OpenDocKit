@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- PDF: a two-column table without borders whose rows are out of step (a label centred beside a value of two lines, a
+  label of two lines beside a value of one, a label over two rows beside two values) comes out row by row, each label
+  with its values on one line, and its header row is a row, not two headings. Every label came before every value
+  (txtai's `document.pdf`, written by Word). Over 4,710 PDFs of the corpora only that document and one other changed,
+  and no scorecard moved.
+
 ## [0.4.2] - 2026-12-12
 
 This release runs on Python 3.11 (3.11.5 and later) as well as 3.12 to 3.14, and a document gives the same text under

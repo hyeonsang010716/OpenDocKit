@@ -2,6 +2,7 @@
 right-aligned numbers, and the visual rows of a line.
 """
 
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Container
 from itertools import islice
 import math
@@ -37,6 +38,11 @@ _NUMBER_ROWS_MIN = 3
 _TOC_INDENT_RATIO = 4.0
 _WORD = re.compile(r"[^\W\d_]{2}|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]")  # as `_pdf_gutter_tables._WORD`
 _LINE_NUMBER_LABEL = re.compile(r"^\s*\d+\s*$")  # label taken as a line number (`_sectioned_values`)
+# A line of a group of 'label value' bands (`_banded_label_rows`) starts a new cell of its column when its gap to the
+# line above it is wider than the narrowest gap between two lines of the group (the line spacing inside a cell) by
+# more than this share of the type size. LibreOffice leaves 2.1pt between the lines of a 12pt cell and 4.8pt between
+# two rows.
+_BAND_CELL_GAP_RATIO = 0.1
 
 
 def _label_value_rows(rows: list[list[_Line]], page_width: float, prose: Container[int] = frozenset()) -> list[list[_Line]]:
@@ -57,6 +63,10 @@ def _label_value_rows(rows: list[list[_Line]], page_width: float, prose: Contain
     found: list[list[_Line]] = []
     index = 0
     reach: dict = {}  # what `_centered_label_rows` worked out about the rows below each place (`_may_hold_labels`)
+    # The row where the last walk of `_banded_label_rows` ended. The rows before it hold lines of the two columns of that
+    # walk only, and are not walked again: a walk from each of them took time with the square of the rows. Rows of a
+    # walk that gave no group are read by the rules below, as before the bands were looked for.
+    walked = 0
     # The row of each line, when no line is in two rows (as `_visual_rows` gives them): `_without_left_block` then reads
     # only the rows around its group
     places = {id(line): position for position, row in enumerate(rows) for line in row}
@@ -73,6 +83,12 @@ def _label_value_rows(rows: list[list[_Line]], page_width: float, prose: Contain
             index += taken
             continue
         paired = _pairs_with([], rows[index], max_label)
+        if paired and index >= walked:
+            banded, taken, walked = _banded_label_rows(rows, index, max_label, page_width, found[-1] if found else [])
+            if banded:
+                found.extend(banded)
+                index += taken
+                continue
         run = _label_value_run(rows, index, max_label) if paired else []
         if len(run) < 2 and (paired or len(rows[index]) > 2):
             beside = _without_left_block(rows, index, max_label, page_width, distinct=places is not None)
@@ -181,6 +197,173 @@ def _centered_label_rows(rows: list[list[_Line]], index: int, max_label: float,
     if all(abs(label.top - block[0].top) <= _TABLE_ROW_TOLERANCE for label, block in zip(labels, blocks, strict=True)):
         return [], 0  # Every label sits on the first line of its value — the ordinary 'label value' group handles it
     return [[label, *block] for label, block in zip(labels, blocks, strict=True)], end - index
+
+
+def _banded_label_rows(rows: list[list[_Line]], index: int, max_label: float, page_width: float,
+                       before: list[_Line]) -> tuple[list[list[_Line]], int, int]:
+    """If a 'label value' pair at `rows[index]` starts a borderless two-column table whose rows are out of step: (the
+    rows of the table, each its label cell and the value cells beside it, number of rows consumed, row where the walk
+    ended). Otherwise ([], 0, row where the walk ended).
+
+    Word and LibreOffice set a cell vertically centred beside a taller cell, and a label cell over two rows beside two
+    values ('Embeddings' beside 'all-MiniLM-L6-v2' and 'E5-base-v2'). Its label then sits between two value lines, or a
+    value line has no label beside it, and the group of pairs broke into pieces of one to three rows, each turned down
+    because the value column went on above or below it; pdfminer had read the whole label column before the value
+    column, so every label came before every value (txtai's document.pdf). The lines of each column are taken into cells
+    at the line spacing inside a cell (`_BAND_CELL_GAP_RATIO`), and a label cell takes the value cells beside it, top to
+    bottom; a value cell with no label beside it belongs to the row above, as the cell of a label over two rows
+    (Pinned by: test_pdf_label_value_rows.py::TestRowsOutOfStep).
+
+    Taken only where the ordinary pairs cannot read it: two or more pairs at one height and at least one row out of
+    step, so that a group of pairs at one height is read as before. The first label holds a word (a column of numbers
+    beside text numbers its lines). Every line of the walk is in one of the two columns at one size; the two lines of
+    each pair at one height start their cells (evenly spaced lines, or rows set without space between them, do not); a
+    value cell is beside one label cell at most, and a label takes one value cell with no label beside it at most (a
+    label over two rows; a list of points beside paragraphs gave each point the paragraphs under it); value cells under
+    the last label are not of the table; most value lines are at most half the page wide and the columns are close (as
+    `_label_value_rows`, `_stands_apart`); and the value column does not go on right above or below the group (two
+    columns of text, or a note under a form). A row right above whose two lines sit over the two columns is the header
+    of the table (`_band_header`)."""
+    label, value = rows[index]
+    # The label ends before the value column, apart from it: lines of no width at one place (text drawn hidden, where a
+    # pair's two lines both start at the value column) are not two columns
+    if not _has_word(label.text) or label.x1 >= value.x0 or value.x0 - label.x0 <= _TABLE_ROW_TOLERANCE:
+        return [], 0, index + 1
+    end = _band_walk(rows, index, label, value, max_label)
+    lines = [line for row in islice(rows, index, end) for line in row]
+    cells = _band_cells(rows, index, end, lines, value.x0)
+    if cells is None:
+        return [], 0, end
+    group = [[*left, *(line for cell in beside for line in cell)] for left, beside in cells]
+    values = [line for line in lines if abs(line.x0 - value.x0) <= _TABLE_ROW_TOLERANCE]
+    narrow = sum(1 for line in values if line.x1 - line.x0 <= max_label * _VALUE_MAX_RATIO)
+    labels = [line for line in lines if abs(line.x0 - value.x0) > _TABLE_ROW_TOLERANCE]
+    if narrow < 2 or narrow <= len(values) - narrow or value.x0 - max(line.x1 for line in labels) > page_width * _LABEL_GAP_RATIO:
+        return [], 0, end
+    header = _band_header(rows, index, label, value, before)
+    whole = [header, *group] if header else group
+    taken = {id(line) for row in group for line in row}
+    last = max(position for position in range(index, end) if any(id(line) in taken for line in rows[position]))
+    top, bottom = min(line.top for line in whole[0]), max(line.top for line in whole[-1]) + label.size
+    if _column_goes_on(rows, (top, bottom, label.size), index - (2 if header else 1), last + 1, value.x0):
+        return [], 0, end
+    return whole, last + 1 - index, end
+
+
+def _column_goes_on(rows: list[list[_Line]], span: tuple[float, float, float], above: int, below: int, column: float) -> bool:
+    """Whether a row near the group (`span`: its top, its bottom and the size of its lines; a row is near when it is at
+    most 2.5 lines away, as `_near`), going up from `rows[above]` or down from `rows[below]`, has a line at the value
+    column `column`: the value column goes on above or below the group, a column of text beside a column of short lines.
+    The rows passed on the way may hold only labels: a list of points on the left of a flyer, whose next point stood
+    between the group and the heading over the text on the right (Pinned by:
+    test_pdf_label_value_rows.py::TestRowsOutOfStep::test_a_column_of_text_beside_a_list_of_points_is_not_a_table).
+
+    Rows are measured by their tops, which rise down the page, and the bottom of the group by the top of its last line:
+    a bottom far below its line (a glyph box of no sense) made every row under the group near, and each group scanned
+    the page to its end."""
+    top, bottom, size = span
+    for position, step in ((above, -1), (below, 1)):
+        # the space between the row and the group, a row's bottom taken one line under its top
+        while 0 <= position < len(rows) and (top - rows[position][0].top - size if step < 0 else rows[position][0].top - bottom) <= size * 2.5:
+            if any(abs(line.x0 - column) <= _TABLE_ROW_TOLERANCE for line in rows[position]):
+                return True
+            position += step
+    return False
+
+
+def _band_walk(rows: list[list[_Line]], index: int, label: _Line, value: _Line, max_label: float) -> int:
+    """The row where the walk of `_banded_label_rows` down from the pair `label value` ends: the first row more than 2.5
+    lines below the one above it, or with a line that is not of the two columns at the size of the pair (a label line
+    starts at the label's left edge, ends before the value column and is no wider than a table cell; a value line
+    starts at the value column; a line whose bottom is above its top, a glyph box of no sense, is of neither)."""
+    def of_the_columns(line: _Line) -> bool:
+        return abs(line.size - label.size) <= 0.5 and line.bottom >= line.top and (
+            abs(line.x0 - value.x0) <= _TABLE_ROW_TOLERANCE
+            or (abs(line.x0 - label.x0) <= _TABLE_ROW_TOLERANCE and line.x1 < value.x0 and line.x1 - line.x0 <= max_label))
+
+    end = index
+    while end < len(rows):
+        row = rows[end]
+        if end > index and row[0].top - max(line.bottom for line in rows[end - 1]) > row[0].height * 2.5:
+            break
+        if not all(of_the_columns(line) for line in row):
+            break
+        end += 1
+    return end
+
+
+def _band_cells(rows: list[list[_Line]], index: int, end: int, lines: list[_Line],
+                column: float) -> list[tuple[list[_Line], list[list[_Line]]]] | None:
+    """The rows of `_banded_label_rows` from the lines of its walk (`rows[index:end]`, value column at `column`): each
+    label cell with the value cells beside it, or None when the lines are not such a table. Label cells after the last
+    value are left out of it."""
+    labels = sorted((line for line in lines if abs(line.x0 - column) > _TABLE_ROW_TOLERANCE), key=lambda line: line.top)
+    values = sorted((line for line in lines if abs(line.x0 - column) <= _TABLE_ROW_TOLERANCE), key=lambda line: line.top)
+    gaps = [lower.top - upper.bottom for side in (labels, values) for upper, lower in zip(side, side[1:], strict=False)]
+    if not labels or not values or not gaps:
+        return None
+    split = max(min(gaps), 0.0) + labels[0].size * _BAND_CELL_GAP_RATIO
+    label_cells, value_cells = _cells_at(labels, split), _cells_at(values, split)
+    # A label and a value at one height start their row: a line of such a pair inside a cell means the cells are not
+    # those of the table — evenly spaced lines, where one cell would hold two pairs, or rows set without space between
+    # them, where the last line of a value went into the cell of the next row's value (a safety data sheet: 'The
+    # Hazardous Waste Regulations 2005' under 'Approved Codes of Practice')
+    starts = {id(cell[0]) for cell in [*label_cells, *value_cells]}
+    if any(len(row) == 2 and abs(row[0].top - row[1].top) <= _TABLE_ROW_TOLERANCE and not all(id(line) in starts for line in row)
+           for row in islice(rows, index, end)):
+        return None
+    beside: list[list[list[_Line]]] = [[] for _ in label_cells]
+    # The cells of a column follow one another down the page, their tops and bottoms rising: the label cells beside a
+    # value cell are found by halving, not by trying each (a table of thousands of rows). Each label cell starts under
+    # the last line of the one above (`_cells_at`), and no line of the walk has its bottom above its top (`_band_walk`),
+    # so the bottom of each cell's last line is under that of the cell above
+    tops, bottoms = [left[0].top for left in label_cells], [left[-1].bottom for left in label_cells]
+    spanned = set()  # the label cells that took a value with no label beside it
+    for cell in value_cells:
+        if cell[0].top > bottoms[-1]:
+            break  # under the last label: not of the table, and `_column_goes_on` sees the column going on
+        first = bisect_right(bottoms, cell[0].top)  # the first label cell reaching below the value cell's top
+        over = [place for place in range(first, min(first + 2, len(label_cells))) if tops[place] < cell[-1].bottom]
+        if not over:  # the second value of a label over two rows: the row above, only once (a label over two rows)
+            over = [place for place in [bisect_left(tops, cell[0].top) - 1] if place >= 0 and place not in spanned]
+            spanned.update(over)
+        if len(over) != 1:
+            return None  # beside two labels, above every label, or a third value beside a label over two rows
+        beside[over[0]].append(cell)
+    while label_cells and not beside[len(label_cells) - 1]:
+        label_cells.pop()
+    in_step = [abs(left[0].top - cells[0][0].top) <= _TABLE_ROW_TOLERANCE for left, cells in zip(label_cells, beside, strict=False) if cells]
+    if sum(in_step) < 2 or all(in_step):
+        return None  # not two pairs at one height, or nothing out of step: the ordinary pairs read it
+    return list(zip(label_cells, beside, strict=False))
+
+
+def _cells_at(lines: list[_Line], split: float) -> list[list[_Line]]:
+    """The lines of one column (top to bottom) taken into cells: a line more than `split` below the one above starts a cell."""
+    cells: list[list[_Line]] = []
+    for line in lines:
+        if cells and line.top - cells[-1][-1].bottom <= split:
+            cells[-1].append(line)
+        else:
+            cells.append([line])
+    return cells
+
+
+def _band_header(rows: list[list[_Line]], index: int, label: _Line, value: _Line, before: list[_Line]) -> list[_Line]:
+    """The header row right above a group of `_banded_label_rows` whose first pair is `label value`, or []: two lines at
+    one height and the size of the pair, the first over the label column (between its left edge and the value column),
+    the second at or right of the value column's left edge, and neither taken already (`before`, the last row found). The heads
+    'Component' and 'Model(s)' are centred over their columns, and stood alone as two headings."""
+    if index == 0:
+        return []
+    row = rows[index - 1]
+    if len(row) != 2 or any(line is found for line in row for found in before) or not _near([[label, value]], row):
+        return []
+    first, second = row
+    return row if (abs(first.top - second.top) <= _TABLE_ROW_TOLERANCE
+                   and all(abs(line.size - label.size) <= 0.5 for line in row)
+                   and first.x0 >= label.x0 - _TABLE_ROW_TOLERANCE and first.x1 < value.x0
+                   and value.x0 - _TABLE_ROW_TOLERANCE <= second.x0) else []
 
 
 def _row_split(row: list[_Line], column: float, size: float, max_label: float) -> tuple[list[_Line], list[_Line]]:
