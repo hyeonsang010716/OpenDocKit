@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   with its values on one line, and its header row is a row, not two headings. Every label came before every value
   (txtai's `document.pdf`, written by Word). Over 4,710 PDFs of the corpora only that document and one other changed,
   and no scorecard moved.
+- PDF: in such a table, a label centred over three rows or more no longer gives its first value to the label above it
+  (a row the document does not have); the table is read as in 0.4.2, every word kept. Its lines are the same as those
+  of a label over fewer rows with empty label cells around it, so a few tables of that other kind that were read row
+  by row are read as in 0.4.2 too. No text changed over 4,710 PDFs of the corpora.
 
 ## [0.4.2] - 2026-12-12
 

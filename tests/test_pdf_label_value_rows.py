@@ -862,8 +862,13 @@ class TestRowsOutOfStep:
         """A flyer: points of one or two lines on the left, and on the right a heading over text at an even spacing of
         its own, some of whose lines stand level with a point. The first line level with a point is the second line of
         the first point, so the row above the group holds only that point's first line, and the heading over the right
-        column stood above it, out of reach of a look at the one row above."""
-        points = [(636.7, ["Instant report after", "completed measurement"]), (683.1, ["System scalable for all", "ranges of monopiles"]),
+        column stood above it, out of reach of a look at the one row above. With the second point 2pt higher, no point is
+        in the middle of the text lines from one of its own (`_centred_from`), and only that look keeps them apart."""
+        for second in (683.1, 681.1):
+            self._assert_list_beside_text_is_not_a_table(monkeypatch, second)
+
+    def _assert_list_beside_text_is_not_a_table(self, monkeypatch, second):
+        points = [(636.7, ["Instant report after", "completed measurement"]), (second, ["System scalable for all", "ranges of monopiles"]),
                   (729.4, ["GPS Location registration"]), (760.3, ["Reliable in all weather", "conditions"])]
         text = ["A camera system on top of the Flange", "Measurement Tool assists the operator during",
                 "positioning of the Flange Measurement Tool on", "top of the monopile. It will also allow the user",
@@ -1144,4 +1149,152 @@ class TestRowsOutOfStep:
         _label_value_rows(rows, 14400.0)
         elapsed = time.perf_counter() - started
 
+        assert elapsed < 1.5
+
+
+class TestCentredLabelsOverManyRows:
+    """A borderless two-column table whose label cell is merged over three rows or more and centred vertically. The
+    label stands level with its middle value, or between two, and its first value was read as the second row of the
+    label above ('Summarization DistilBART / Flan T5 XL'), a row that is not in the document. The same lines are those
+    of a label over fewer rows under a row whose label cell is empty, so such a table is left as it is."""
+
+    _TOP = [(["Embeddings"], ["all-MiniLM-L6-v2"], 0), (["Labels - Fixed"], ["Fine-tune with training\npipeline"], "centre"),
+            (["Image Captions"], ["BLIP"], 0), (["Summarization"], ["DistilBART"], 0)]
+    _TAIL = [(["Transcription"], ["Whisper"], 0), (["Translation"], ["OPUS Model Series"], 0)]
+    _LLM = ["Large Language Model"]
+
+    @staticmethod
+    def _lines(spec, size=12.0, pitch=14.1, padding=2.7):
+        """The lines of a table from `spec`: (label lines, value cells (a cell of several lines joined by newlines), where
+        the label stands: 0 for level with the first value, "centre" for the middle of the values, or a number of rows
+        down from the first value), as (left, top, text) from the top of the page."""
+        lines, top = [], 100.0
+        for labels, cells, place in spec:
+            value_top = top
+            for cell in cells:
+                for number, text in enumerate(cell.split("\n")):
+                    lines.append((213.0, value_top + number * pitch, text))
+                value_top += (cell.count("\n") + 1) * pitch + padding
+            span = value_top - padding - (pitch - size) - top  # from the first value line's top to the last one's bottom
+            height = (len(labels) - 1) * pitch + size
+            label_top = top + ((span - height) / 2 if place == "centre" else place * (pitch + padding))
+            lines += [(58.0, label_top + number * pitch, text) for number, text in enumerate(labels)]
+            top = value_top
+        return lines
+
+    @classmethod
+    def _pdf(cls, spec, **geometry):
+        size = geometry.get("size", 12.0)
+
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", size)
+            pdf.drawString(57, 755, "The following shows a list of suggested models.")
+            last = 0.0
+            for left, top, text in cls._lines(spec, **geometry):
+                pdf.drawString(left, 842 - top - size, text)
+                last = max(last, top)
+            pdf.drawString(57, 842 - last - 80, "See the documentation for more models.")
+
+        return _korean_pdf(draw)
+
+    @classmethod
+    def _rows(cls, spec, **geometry):
+        from opendockit.extractors._pdf_model import _Line, _visual_rows
+
+        size = geometry.get("size", 12.0)
+        return _visual_rows([_Line(top=top, bottom=top + size, x0=left, x1=left + 6 * len(text), text=text, size=size)
+                             for left, top, text in cls._lines(spec, **geometry)])
+
+    _text = staticmethod(TestRowsOutOfStep._text)
+    _without_bands = TestRowsOutOfStep._without_bands  # bound to TestRowsOutOfStep
+    _banded = staticmethod(TestRowsOutOfStep._banded)
+
+    def test_a_centred_label_over_three_rows_gives_no_value_to_the_label_above(self, monkeypatch):
+        spec = [*self._TOP, (self._LLM, ["Flan T5 XL", "Mistral 7B", "Llama 3 8B"], "centre"), *self._TAIL]
+        data = self._pdf(spec)
+        text = self._text(data)
+
+        assert "Summarization DistilBART" not in text
+        assert text == self._without_bands(monkeypatch, data)
+
+    def test_a_centred_label_over_four_rows_gives_no_value_to_the_label_above(self):
+        """The label stands between its second and third values, beside both."""
+        spec = [*self._TOP, (self._LLM, ["Flan T5 XL", "Mistral 7B", "Llama 3 8B", "Qwen 7B"], "centre"), *self._TAIL]
+
+        assert self._banded(self._rows(spec)) == []
+
+    def test_a_label_beside_none_of_its_values_gives_none_to_the_label_above(self):
+        """LibreOffice's geometry (11pt, lines 14.8pt apart in a cell, rows 24.75pt apart): a label over four rows stands
+        between the second and third values, level with neither."""
+        spec = [*self._TOP, (["Speech"], ["ESPnet", "Tacotron", "VITS", "Bark"], "centre"), *self._TAIL]
+
+        assert self._banded(self._rows(spec, size=11.0, pitch=14.8, padding=9.95)) == []
+
+    def test_rows_under_empty_label_cells_beside_a_centred_label_are_left_as_they_are(self):
+        """An empty label cell above and below a centred label over two rows: the lines are those of a centred label over
+        four rows, and either may be the document's."""
+        spec = [*self._TOP, ([], ["E5 base"], 0), (self._LLM, ["Flan T5 XL", "Mistral 7B"], "centre"), ([], ["Llama 3 8B"], 0),
+                *self._TAIL]
+
+        assert self._banded(self._rows(spec)) == []
+
+    def test_a_label_over_two_rows_set_at_the_top_keeps_its_second_value(self):
+        """The next label is in the middle of the second value and the two under it, but the last of those is beside the
+        label after it: no centred label reaches beside another."""
+        spec = [*self._TOP, (self._LLM, ["Flan T5 XL", "Mistral 7B"], 0), *self._TAIL]
+
+        assert self._banded(self._rows(spec))[4:] == ["Large Language Model / Flan T5 XL / Mistral 7B", "Transcription / Whisper",
+                                                      "Translation / OPUS Model Series"]
+
+    def test_a_centred_label_over_two_rows_at_the_end_keeps_its_second_value(self):
+        spec = [*self._TOP, *self._TAIL, (self._LLM, ["Flan T5 XL", "Mistral 7B"], "centre")]
+
+        assert self._banded(self._rows(spec))[-1] == "Large Language Model / Flan T5 XL / Mistral 7B"
+
+    @staticmethod
+    def _cells(*spans):
+        from opendockit.extractors._pdf_model import _Line
+
+        return [[_Line(top=top, bottom=bottom, x0=0.0, x1=10.0, text="x", size=12.0)] for top, bottom in spans]
+
+    def test_a_label_a_little_off_the_middle_of_a_run_is_in_its_middle(self):
+        """Labels set in a bolder face than their values have glyph boxes of another height: up to 2.5pt off."""
+        from opendockit.extractors._pdf_label_values import _centred_from
+
+        ends = [12.0, 28.8]
+        assert _centred_from(self._cells((10.4, 22.4)), 0, ends, 0, 0.0)
+        assert _centred_from(self._cells((6.4, 18.4)), 0, ends, 0, 0.0)
+        assert not _centred_from(self._cells((11.4, 23.4)), 0, ends, 0, 0.0)
+        assert not _centred_from(self._cells((5.4, 17.4)), 0, ends, 0, 0.0)
+
+    def test_a_run_may_end_a_little_inside_the_glyph_box_of_the_label_after(self):
+        from opendockit.extractors._pdf_label_values import _centred_from
+
+        ends = [12.0, 28.8]
+        assert _centred_from(self._cells((8.4, 20.4), (26.8, 38.8)), 0, ends, 0, 0.0)
+        assert not _centred_from(self._cells((8.4, 20.4), (25.8, 37.8)), 0, ends, 0, 0.0)
+
+    def test_a_run_starts_at_the_value_given(self):
+        from opendockit.extractors._pdf_label_values import _centred_from
+
+        assert not _centred_from(self._cells((0, 20)), 0, [20.0, 60.0], 1, 0.0)
+        assert not _centred_from(self._cells((0, 20)), 1, [20.0], 0, 0.0)  # no label under the one above
+
+    @pytest.mark.timing
+    def test_a_table_of_thousands_of_labels_over_two_rows_takes_linear_time(self):
+        """Each value with no label beside it looks for a run of centred values by halving, not by trying each."""
+        import time
+
+        from opendockit.extractors._pdf_label_values import _label_value_rows
+
+        spec = [*self._TOP]
+        for number in range(3000):
+            spec += [([f"Label {number}"], [f"Value {number}"], 0), ([f"Merged {number}"], [f"First {number}", f"Second {number}"], 0)]
+        rows = self._rows([*spec, *self._TAIL])
+
+        started = time.perf_counter()
+        found = _label_value_rows(rows, 612.0)
+        elapsed = time.perf_counter() - started
+
+        assert len(found) == 4 + 6000 + 2
         assert elapsed < 1.5

@@ -211,8 +211,10 @@ def _banded_label_rows(rows: list[list[_Line]], index: int, max_label: float, pa
     because the value column went on above or below it; pdfminer had read the whole label column before the value
     column, so every label came before every value (txtai's document.pdf). The lines of each column are taken into cells
     at the line spacing inside a cell (`_BAND_CELL_GAP_RATIO`), and a label cell takes the value cells beside it, top to
-    bottom; a value cell with no label beside it belongs to the row above, as the cell of a label over two rows
-    (Pinned by: test_pdf_label_value_rows.py::TestRowsOutOfStep).
+    bottom; a value cell with no label beside it belongs to the row above, as the cell of a label over two rows, unless
+    the label under it is in the middle of a run of values starting at it (a centred label over several rows,
+    `_centred_from`), when the group is not taken and the lines are read as before it (Pinned by:
+    test_pdf_label_value_rows.py::TestRowsOutOfStep).
 
     Taken only where the ordinary pairs cannot read it: two or more pairs at one height and at least one row out of
     step, so that a group of pairs at one height is read as before. The first label holds a word (a column of numbers
@@ -319,13 +321,16 @@ def _band_cells(rows: list[list[_Line]], index: int, end: int, lines: list[_Line
     # so the bottom of each cell's last line is under that of the cell above
     tops, bottoms = [left[0].top for left in label_cells], [left[-1].bottom for left in label_cells]
     spanned = set()  # the label cells that took a value with no label beside it
-    for cell in value_cells:
+    ends = [cell[-1].bottom for cell in value_cells]
+    for number, cell in enumerate(value_cells):
         if cell[0].top > bottoms[-1]:
             break  # under the last label: not of the table, and `_column_goes_on` sees the column going on
         first = bisect_right(bottoms, cell[0].top)  # the first label cell reaching below the value cell's top
         over = [place for place in range(first, min(first + 2, len(label_cells))) if tops[place] < cell[-1].bottom]
         if not over:  # the second value of a label over two rows: the row above, only once (a label over two rows)
             over = [place for place in [bisect_left(tops, cell[0].top) - 1] if place >= 0 and place not in spanned]
+            if over and _centred_from(label_cells, over[0] + 1, ends, number, cell[0].top):
+                return None
             spanned.update(over)
         if len(over) != 1:
             return None  # beside two labels, above every label, or a third value beside a label over two rows
@@ -336,6 +341,27 @@ def _band_cells(rows: list[list[_Line]], index: int, end: int, lines: list[_Line
     if sum(in_step) < 2 or all(in_step):
         return None  # not two pairs at one height, or nothing out of step: the ordinary pairs read it
     return list(zip(label_cells, beside, strict=False))
+
+
+def _centred_from(label_cells: list[list[_Line]], place: int, ends: list[float], number: int, top: float) -> bool:
+    """Whether the label cell `label_cells[place]` is in the middle of a run of value cells that starts at the value cell
+    `number` (its top `top`; `ends`, the bottoms of the value cells, rising) and reaches beside no label under it: the
+    value is then as well the first of a label cell over several rows set vertically centred as the second row of
+    the label above, and `_band_cells` takes no group.
+
+    A label over three rows, centred, stands level with its middle value, and its first value went to the label above
+    ('Summarization DistilBART / Flan T5 XL'), a row that is not in the document. The lines are those of a label level
+    with that value under a row whose label cell is empty (txtai's document.pdf has such rows): no rule on the lines
+    tells the two apart, so the lines are read as they were before `_banded_label_rows` (Pinned by:
+    test_pdf_label_value_rows.py::TestCentredLabelsOverManyRows)."""
+    if place >= len(label_cells):
+        return False
+    label = label_cells[place]
+    need = label[0].top + label[-1].bottom - top  # the bottom of a run from `top` whose middle is the label's
+    end = bisect_left(ends, need - 2 * _TABLE_ROW_TOLERANCE, number)
+    if end == len(ends) or ends[end] > need + 2 * _TABLE_ROW_TOLERANCE:
+        return False
+    return place + 1 == len(label_cells) or ends[end] <= label_cells[place + 1][0].top + _TABLE_ROW_TOLERANCE
 
 
 def _cells_at(lines: list[_Line], split: float) -> list[list[_Line]]:
