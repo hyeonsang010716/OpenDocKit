@@ -682,3 +682,466 @@ class TestIndentedItemsOfAStatement:
         text = self._page(rows)
 
         assert "Total Income see note" not in text
+
+
+class TestRowsOutOfStep:
+    """A borderless two-column table from Word or LibreOffice whose rows are out of step: a label vertically centred beside
+    a value of two lines, a label of two lines beside a value of one, and a label cell over two rows beside two values
+    (txtai's document.pdf). The pairs at one height broke into pieces between those rows, each piece was turned down
+    because the value column went on above or below it, and every label was read before every value; the two heads
+    of the table became headings."""
+
+    # (label lines, value lines, where the shorter side sits: "top" or "middle", space under the row); no label is the
+    # second row of a label cell over two rows
+    _MODELS = [(["Embeddings"], ["all-MiniLM-L6-v2"], "top"), ([], ["E5-base-v2"], "top"),
+               (["Image Captions"], ["BLIP"], "top"), (["Labels - Zero Shot"], ["BART-Large-MNLI"], "top"),
+               (["Labels - Fixed"], ["Fine-tune with training", "pipeline"], "middle"),
+               (["Large Language Model", "(LLM)"], ["Flan T5 XL"], "middle"), ([], ["Mistral 7B OpenOrca"], "top"),
+               (["Summarization"], ["DistilBART"], "top"), (["Text-to-Speech"], ["ESPnet JETS"], "top"),
+               (["Transcription"], ["Whisper"], "top"), (["Translation"], ["OPUS Model Series"], "top")]
+    _NOTEBOOKS = [(["Notebook"], ["Description"], "top"),
+                  (["Introducing txtai"], ["Overview of the functionality provided by txtai"], "top"),
+                  (["Similarity search with", "images"], ["Embed images and text into the same space for search"], "middle"),
+                  (["Build a QA database"], ["Question matching with semantic search"], "top"),
+                  (["Semantic Graphs"], ["Explore topics, data connectivity and run network analysis"], "top")]
+    _PITCH = 14.1  # 12pt lines inside a cell; rows are 2.7pt further apart (`_PADDING`)
+    _PADDING = 2.7
+
+    @classmethod
+    def _draw(cls, rows, heads=None, under=None):
+        """A page with a heading, a line, the table (12pt, label column at 58pt, value column at 213pt) and a line under
+        it; `under(pdf, y)` draws more right under the table."""
+        def draw(pdf, index):
+            pdf.setFont("Helvetica-Bold", 16)
+            pdf.drawString(57, 780, "Model guide")
+            pdf.setFont("Helvetica", 12)
+            pdf.drawString(57, 755, "The following shows a list of suggested models.")
+            y = 725.0
+            if heads:
+                pdf.setFont("Helvetica-Bold", 12)
+                pdf.drawCentredString(110, y, heads[0])
+                pdf.drawCentredString(290, y, heads[1])
+                pdf.setFont("Helvetica", 12)
+                y -= cls._PITCH + cls._PADDING
+            for labels, values, place, *space in rows:
+                height = max(len(labels), len(values))
+                for left, lines in ((58, labels), (213, values)):
+                    shift = (height - len(lines)) * cls._PITCH / 2 if place == "middle" else 0
+                    for number, line in enumerate(lines):
+                        pdf.drawString(left, y - shift - number * cls._PITCH, line)
+                y -= height * cls._PITCH + (space[0] if space else cls._PADDING)
+            if under:
+                under(pdf, y)
+            pdf.drawString(57, y - 60, "See the documentation for more models.")
+
+        return _korean_pdf(draw)
+
+    @staticmethod
+    def _text(data):
+        return convert(data, "a.pdf", ConvertOptions(page_markers=False)).text
+
+    @classmethod
+    def _without_bands(cls, monkeypatch, data):
+        """The text of `data` as it is read with no bands looked for."""
+        import opendockit.extractors._pdf_label_values as module
+
+        with monkeypatch.context() as patch:
+            patch.setattr(module, "_banded_label_rows", lambda rows, index, *rest: ([], 0, index + 1))
+            return cls._text(data)
+
+    @staticmethod
+    def _assert_in_order(text, rows):
+        """Each label before its first value, and every value before the next label."""
+        place = 0
+        for labels, values, *_ in rows:
+            for line in [*labels, *values]:
+                place = text.index(line, place)
+
+    def test_each_label_comes_before_its_values(self):
+        text = self._text(self._draw(self._MODELS, heads=("Component", "Model(s)")))
+
+        self._assert_in_order(text, self._MODELS)
+        assert "Embeddings all-MiniLM-L6-v2" in text and "Labels - Fixed Fine-tune with training" in text
+
+    def test_the_heads_of_the_table_are_a_row_and_not_headings(self):
+        text = self._text(self._draw(self._MODELS, heads=("Component", "Model(s)")))
+
+        assert "Component Model(s)" in text
+        assert "# Component" not in text and "# Model(s)" not in text
+
+    def test_a_label_of_two_lines_beside_a_value_of_one(self):
+        text = self._text(self._draw(self._NOTEBOOKS))
+
+        self._assert_in_order(text, self._NOTEBOOKS)
+        assert "Build a QA database Question matching" in text
+
+    def test_rows_all_at_one_height_are_left_to_the_ordinary_pairs(self, monkeypatch):
+        """Labels of three words do not take a wrapped value (`_short_label`, a recorded decision against two columns of
+        short lines): with no row out of step the bands do not join them either."""
+        rows = [(["Primary contact name"], ["Jane Doe, head of the research office", "and the data team"], "top"),
+                (["Secondary contact name"], ["John Roe"], "top"),
+                (["Office street address"], ["12 Harbour Road, Northfield", "Building C, second floor"], "top"),
+                (["Main telephone number"], ["+1 555 0100"], "top")]
+        data = self._draw(rows)
+
+        assert self._text(data) == self._without_bands(monkeypatch, data)
+
+    def test_lines_without_space_between_rows_are_not_cells(self, monkeypatch):
+        """Two rows with no space between them look like one cell holding two pairs: the lines are left as they are."""
+        rows = [(["Alpha"], ["one"], "top", 0.0), (["Bravo"], ["two"], "top"), (["Charlie"], ["three", "and a half"], "middle"),
+                (["Delta"], ["four"], "top"), (["Echo"], ["five"], "top")]
+        data = self._draw(rows)
+
+        assert self._text(data) == self._without_bands(monkeypatch, data)
+
+    def test_a_value_line_set_a_little_apart_is_not_the_next_rows_value(self, monkeypatch):
+        """Labels at the top of their rows, an empty line between rows but two, and the last line of the upper of those
+        two a point lower than the line spacing: that line and the value of the next row looked like one cell beside the
+        next label, which was then out of step, and the line went to it (a safety data sheet)."""
+        rows = [("Full text:", ["R11 Highly flammable", "R36 Irritating to eyes", "R38 Irritating to skin"]),
+                ("EC Directives:", ["Framework Waste Directive", "Waste Oil Directive"]),
+                ("Statutory Instruments:", ["Consumer Protection Act 1987", "Environmental Protection Act 1990",
+                                            "The Hazardous Waste Regulations 2005"]),
+                ("Approved Codes of Practice:", ["Waste Management. The Duty of Care."]),
+                ("Guidance Notes:", ["Prevention of dermatitis at work", "Workplace exposure limits"])]
+
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 9)
+            y = 700.0
+            for label, values in rows:
+                pdf.drawString(72, y, label)
+                for number, line in enumerate(values):
+                    late = 1.0 if line.startswith("The Hazardous") else 0.0
+                    pdf.drawString(216, y - number * 10.35 - late, line)
+                # an empty line under each row but the third, whose last line is a point low
+                y -= (len(values) + (0 if label.startswith("Statutory") else 1)) * 10.35 + (1.0 if label.startswith("Statutory") else 0.0)
+
+        data = _korean_pdf(draw)
+        text = self._text(data)
+
+        assert "Approved Codes of Practice: The Hazardous" not in text
+        assert text == self._without_bands(monkeypatch, data)
+
+    def test_a_value_beside_two_labels_is_not_split_between_them(self, monkeypatch):
+        """A value of three lines with a label at its first line and another beside its last two: not a table of bands."""
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 12)
+            y = 725.0
+            for label, value in (("Alpha", "one"), ("Bravo", "two")):
+                pdf.drawString(58, y, label)
+                pdf.drawString(213, y, value)
+                y -= self._PITCH + self._PADDING
+            pdf.drawString(58, y, "Charlie")
+            pdf.drawString(58, y - 1.5 * self._PITCH, "Delta")
+            for number in range(3):
+                pdf.drawString(213, y - number * self._PITCH, f"line {number + 1} of one value")
+            y -= 3 * self._PITCH + self._PADDING
+            pdf.drawString(58, y - self._PITCH / 2, "Echo")
+            pdf.drawString(213, y, "five")
+            pdf.drawString(213, y - self._PITCH, "and a half")
+            y -= 2 * self._PITCH + self._PADDING
+            pdf.drawString(58, y, "Foxtrot")
+            pdf.drawString(213, y, "six")
+
+        data = _korean_pdf(draw)
+
+        assert self._text(data) == self._without_bands(monkeypatch, data)
+
+    def test_a_value_column_going_on_under_the_table_is_two_columns_of_text(self, monkeypatch):
+        """A line of another size in the value column right under the group: the right column goes on."""
+        def under(pdf, y):
+            pdf.setFont("Helvetica-Bold", 14)
+            pdf.drawString(213, y - 12, "Right column heading")
+            pdf.setFont("Helvetica", 12)
+
+        data = self._draw(self._NOTEBOOKS, under=under)
+
+        assert self._text(data) == self._without_bands(monkeypatch, data)
+
+    def test_a_column_of_text_beside_a_list_of_points_is_not_a_table(self, monkeypatch):
+        """A flyer: points of one or two lines on the left, and on the right a heading over text at an even spacing of
+        its own, some of whose lines stand level with a point. The first line level with a point is the second line of
+        the first point, so the row above the group holds only that point's first line, and the heading over the right
+        column stood above it, out of reach of a look at the one row above."""
+        points = [(636.7, ["Instant report after", "completed measurement"]), (683.1, ["System scalable for all", "ranges of monopiles"]),
+                  (729.4, ["GPS Location registration"]), (760.3, ["Reliable in all weather", "conditions"])]
+        text = ["A camera system on top of the Flange", "Measurement Tool assists the operator during",
+                "positioning of the Flange Measurement Tool on", "top of the monopile. It will also allow the user",
+                "to determine the north line of the monopile. The", "camera system will save the video of the work",
+                "to evaluate potential deviations or failures."]
+
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 11)
+            for top, lines in points:
+                for number, line in enumerate(lines):
+                    pdf.drawString(80.5, 1400 - top - number * 15.5, line)
+            pdf.setFont("Helvetica-Bold", 14)
+            pdf.drawString(313.2, 1400 - 632.7, "Handling tools for placing")
+            pdf.setFont("Helvetica", 11.5)
+            for number, line in enumerate(text):
+                pdf.drawString(313.2, 1400 - 652.6 - number * 18.0, line)
+
+        data = _korean_pdf(draw)
+        read = self._text(data)
+
+        assert "completed measurement A camera" not in read
+        assert read == self._without_bands(monkeypatch, data)
+
+    def test_values_mostly_wider_than_half_the_page_are_not_bands(self, monkeypatch):
+        rows = [(labels, [f"{line}, written out at length so that it runs past the middle"], place)
+                for labels, (line, *_), place in self._NOTEBOOKS]
+        data = self._draw(rows)
+
+        assert self._text(data) == self._without_bands(monkeypatch, data)
+
+    def test_a_long_run_of_pairs_is_walked_once(self, monkeypatch):
+        """A walk that gives no group is not started again from each of its rows, which the ordinary pairs pass one by
+        one when their values are wide (time with the square of the rows)."""
+        import opendockit.extractors._pdf_label_values as module
+        from opendockit.extractors._pdf_model import _Line, _visual_rows
+
+        lines = []
+        for number in range(3000):
+            top = 20.0 + number * 14
+            lines += [_Line(top=top, bottom=top + 10, x0=60.0, x1=110.0, text=f"Label {number}", size=10.0),
+                      _Line(top=top, bottom=top + 10, x0=200.0, x1=560.0, text=f"A wide value {number}", size=10.0)]
+        walks = []
+        walk = module._band_walk
+        monkeypatch.setattr(module, "_band_walk", lambda *arguments: walks.append(1) or walk(*arguments))
+
+        module._label_value_rows(_visual_rows(lines), 600.0)
+
+        assert len(walks) == 1
+
+    def test_a_pair_of_lines_without_width_at_one_place_is_not_two_columns(self):
+        """Text drawn hidden, a label and its value both of no width at one place (a TeX paper and a PowerPoint export):
+        both lines are at the value column, so no line is a label, and the cells of the labels were looked up in an empty
+        list; the whole document was refused as corrupted. The pair is turned down before any walk."""
+        from opendockit.extractors._pdf_label_values import _banded_label_rows, _label_value_rows
+        from opendockit.extractors._pdf_model import _Line, _visual_rows
+
+        hidden = [_Line(top=541.0, bottom=550.0, x0=375.9, x1=375.9, text="(cid:79)", size=9.0),
+                  _Line(top=541.0, bottom=550.0, x0=375.9, x1=375.9, text="(cid:79)", size=9.0)]
+        code = [_Line(top=71.2, bottom=81.2, x0=45.4, x1=45.4, text="Copyrightcode", size=10.0),
+                _Line(top=71.2, bottom=81.2, x0=45.4, x1=45.4, text=":", size=10.0),
+                _Line(top=86.2, bottom=96.2, x0=45.4, x1=45.4, text="5c174badef38260", size=10.0)]
+
+        for lines in (hidden, code):
+            rows = _visual_rows(lines)
+            assert _banded_label_rows(rows, 0, 153.0, 612.0, []) == ([], 0, 1)
+            assert _label_value_rows(rows, 612.0) == []
+
+    # Four rows, the third a label centred beside a value of two lines, as lines (12pt, columns at 58pt and 213pt)
+    _GROUP = [(["Alpha label"], ["one"], "top"), (["Beta label"], ["two"], "top"),
+              (["Gamma label"], ["three", "four"], "middle"), (["Delta label"], ["five"], "top")]
+
+    @classmethod
+    def _rows(cls, spec):
+        """The rows of `spec` (as `_draw` takes them) built from lines, 6pt a character."""
+        from opendockit.extractors._pdf_model import _Line, _visual_rows
+
+        lines, top = [], 100.0
+        for labels, values, place, *space in spec:
+            height = max(len(labels), len(values))
+            for left, side in ((58.0, labels), (213.0, values)):
+                shift = (height - len(side)) * cls._PITCH / 2 if place == "middle" else 0
+                for number, text in enumerate(side):
+                    line_top = top + shift + number * cls._PITCH
+                    lines.append(_Line(top=line_top, bottom=line_top + 12, x0=left, x1=left + 6 * len(text), text=text, size=12.0))
+            top += height * cls._PITCH + (space[0] if space else cls._PADDING)
+        return _visual_rows(lines)
+
+    @staticmethod
+    def _banded(rows, page_width=612.0):
+        """The rows of the group `_banded_label_rows` finds from the first row, as text."""
+        from opendockit.extractors._pdf_label_values import _banded_label_rows
+
+        found, _, _ = _banded_label_rows(rows, 0, page_width * 0.25, page_width, [])
+        return [" / ".join(line.text for line in row) for row in found]
+
+    def test_the_rows_of_lines_out_of_step_are_found(self):
+        assert self._banded(self._rows(self._GROUP)) == ["Alpha label / one", "Beta label / two",
+                                                         "Gamma label / three / four", "Delta label / five"]
+
+    def test_columns_more_than_a_fifth_of_the_page_apart_are_not_a_table(self):
+        """89pt between the columns: close on a page 612pt wide, not on one 400pt wide (`_LABEL_GAP_RATIO`)."""
+        assert self._banded(self._rows(self._GROUP), page_width=400.0) == []
+
+    def test_a_first_label_without_a_word_does_not_start_a_table(self):
+        """A column of numbers beside text numbers its lines."""
+        spec = [(["1.1.1.1.1"], ["one"], "top"), *self._GROUP[1:]]
+
+        assert self._banded(self._rows(spec)) == []
+
+    def test_one_pair_at_one_height_is_not_enough(self):
+        spec = [self._GROUP[0], *((labels, ["first line", "second line"], "middle") for labels, *_ in self._GROUP[1:])]
+
+        assert self._banded(self._rows(spec)) == []
+
+    def test_a_walk_ends_at_a_space_of_more_than_two_and_a_half_lines(self):
+        from opendockit.extractors._pdf_label_values import _band_walk
+
+        rows = self._rows([*self._GROUP[:-1], (*self._GROUP[-1], 40.0), *self._GROUP])
+        label, value = rows[0]
+
+        assert _band_walk(rows, 0, label, value, 153.0) == 6
+
+    def test_a_label_wider_than_a_cell_ends_the_walk(self):
+        from opendockit.extractors._pdf_label_values import _band_walk
+
+        rows = self._rows(self._GROUP)
+        label, value = rows[0]
+
+        assert _band_walk(rows, 0, label, value, 153.0) == 6
+        assert _band_walk(rows, 0, label, value, 60.0) == 0
+
+    def test_a_line_of_another_size_ends_the_walk(self):
+        import dataclasses
+
+        from opendockit.extractors._pdf_label_values import _band_walk
+
+        rows = self._rows(self._GROUP)
+        rows[2][0] = dataclasses.replace(rows[2][0], size=9.0)
+        label, value = rows[0]
+
+        assert _band_walk(rows, 0, label, value, 153.0) == 2
+
+    def test_a_line_whose_bottom_is_above_its_top_ends_the_walk(self):
+        """The bottoms of the label cells then rise down the page, as the halving in `_band_cells` needs."""
+        import dataclasses
+
+        from opendockit.extractors._pdf_label_values import _band_walk
+
+        rows = self._rows(self._GROUP)
+        rows[1][1] = dataclasses.replace(rows[1][1], bottom=rows[1][1].top - 50)  # a value: the space above is not measured by it
+        label, value = rows[0]
+
+        assert _band_walk(rows, 0, label, value, 153.0) == 1
+
+    def test_labels_after_the_last_value_are_left_out(self):
+        rows = self._rows([*self._GROUP, (["Epsilon label"], [], "top")])
+
+        assert self._banded(rows)[-1] == "Delta label / five"
+
+    def test_a_label_takes_one_value_with_no_label_beside_it(self):
+        """A label over two rows takes the value under its own; a third value under it is not a row of a table."""
+        second = [*self._GROUP[:2], ([], ["two more"], "top"), *self._GROUP[2:]]
+        third = [*self._GROUP[:2], ([], ["two more"], "top"), ([], ["and more"], "top"), *self._GROUP[2:]]
+
+        assert self._banded(self._rows(second))[1] == "Beta label / two / two more"
+        assert self._banded(self._rows(third)) == []
+
+    def test_a_value_under_the_last_label_is_not_of_the_table(self):
+        """A note at the value column under a form: the value column goes on, and the note was the last label's."""
+        rows = self._rows([*self._GROUP[:-1], (*self._GROUP[-1], 10.0), ([], ["A note under the form"], "top")])
+
+        assert self._banded(rows) == []
+
+    def test_a_header_row_taken_already_is_not_taken_again(self):
+        from opendockit.extractors._pdf_label_values import _band_header
+
+        rows = self._rows([(["Head"], ["Heads"], "top"), *self._GROUP])
+        label, value = rows[1]
+
+        assert _band_header(rows, 1, label, value, []) == rows[0]
+        assert _band_header(rows, 1, label, value, list(rows[0])) == []
+
+    def test_paragraphs_beside_a_list_going_on_under_it_are_not_a_table(self, monkeypatch):
+        """Three points on the left, and paragraphs on the right going on past the last: the last point took every
+        paragraph under it."""
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 11)
+            for text, top in (("Fast setup", 100), ("Low cost", 160), ("Open source", 250)):
+                pdf.drawString(72, 742 - top, text)
+            tops = [100, 160, 196, 243, 290, 330, 370, 410]
+            for number, top in enumerate(tops):
+                count = 3 if number % 2 == 0 else 2
+                if number < len(tops) - 1:
+                    count = min(count, int((tops[number + 1] - top - 10) // 14) + 1)
+                for line in range(count):
+                    pdf.drawString(200, 742 - top - 14 * line, f"Paragraph {number} line {line} explains a thing.")
+
+        data = _korean_pdf(draw)
+
+        assert self._text(data) == self._without_bands(monkeypatch, data)
+
+    def test_lines_of_any_shape_are_read_without_an_error(self):
+        """Lines of no width, no height, at one place or overlapping, in and out of two columns: the walk takes them or
+        turns them down, and never fails (5,744 of 40,000 such pages failed before the case above)."""
+        import random
+
+        from opendockit.extractors._pdf_label_values import _label_value_rows
+        from opendockit.extractors._pdf_model import _Line, _visual_rows
+
+        rng = random.Random(1)
+        for _ in range(4_000):
+            lines, top = [], 20.0
+            places = [rng.choice([45.0, 58.0, 100.0, 213.0, 375.9]) for _ in range(3)]
+            for _ in range(rng.randint(1, 30)):
+                height = rng.choice([9.0, 10.0, 12.0])
+                for _ in range(rng.choice([1, 2, 2, 2, 3])):
+                    x0 = rng.choice([*places, rng.uniform(0, 500)])
+                    line_top = top + rng.choice([0.0, 0.0, 0.0, 1.0, -3.0, 6.0])
+                    lines.append(_Line(top=line_top, bottom=line_top + rng.choice([height, height, 0.0, height * 2]), x0=x0,
+                                       x1=x0 + rng.choice([0.0, 0.0, 5.0, 40.0, 120.0, rng.uniform(0, 400)]),
+                                       text=rng.choice(["Label", "value text", "(cid:79)", ":", "1", "Ab cd"]),
+                                       size=rng.choice([height, height, height, height + 2])))
+                top += rng.choice([0.0, 2.0, 10.0, 12.0, 14.0, 24.0, rng.uniform(-5, 40)])
+
+            _label_value_rows(_visual_rows(lines), rng.choice([300.0, 600.0]))
+
+    @pytest.mark.timing
+    def test_a_table_of_thousands_of_bands_takes_linear_time(self):
+        """Trying every value cell against every label cell, as first written, took 6 seconds for 12,000 rows."""
+        import time
+
+        from opendockit.extractors._pdf_label_values import _label_value_rows
+        from opendockit.extractors._pdf_model import _Line, _visual_rows
+
+        lines, top = [], 20.0
+        for number in range(12000):
+            if number % 3 == 2:  # a label centred beside a value of two lines
+                lines += [_Line(top=top + 7, bottom=top + 19, x0=58.0, x1=120.0, text=f"Label {number}", size=12.0),
+                          _Line(top=top, bottom=top + 12, x0=213.0, x1=300.0, text=f"Value {number}", size=12.0),
+                          _Line(top=top + 14.1, bottom=top + 26.1, x0=213.0, x1=260.0, text=f"and more {number}", size=12.0)]
+                top += 2 * 14.1 + 2.7
+            else:
+                lines += [_Line(top=top, bottom=top + 12, x0=58.0, x1=120.0, text=f"Label {number}", size=12.0),
+                          _Line(top=top, bottom=top + 12, x0=213.0, x1=300.0, text=f"Value {number}", size=12.0)]
+                top += 14.1 + 2.7
+        rows = _visual_rows(lines)
+
+        started = time.perf_counter()
+        found = _label_value_rows(rows, 612.0)
+        elapsed = time.perf_counter() - started
+
+        assert len(found) == 12000
+        assert elapsed < 1.5
+
+    @pytest.mark.timing
+    def test_groups_whose_last_label_reaches_far_down_are_read_in_linear_time(self):
+        """A glyph box a million points tall under each group: measured by bottoms, every row under it was near, and the
+        look for the value column going on scanned the page to its end from each group (8 seconds for 12,000 rows)."""
+        import time
+
+        from opendockit.extractors._pdf_label_values import _label_value_rows
+        from opendockit.extractors._pdf_model import _Line, _visual_rows
+
+        lines, top = [], 20.0
+        for group in range(2000):
+            value = 1000.0 + 6 * group  # each group a value column of its own
+            for name, height, tall in (("a", 16.8, False), ("b", 16.8, False), ("c", 30.9, False), ("d", 16.8, True)):
+                lines.append(_Line(top=top + (7 if name == "c" else 0), bottom=top + (1e6 if tall else 12.0), x0=value - 99,
+                                   x1=value - 39, text=f"Label {group}{name}", size=12.0))
+                lines.append(_Line(top=top, bottom=top + 12, x0=value, x1=value + 80, text=f"Value {name}", size=12.0))
+                if name == "c":
+                    lines.append(_Line(top=top + 14.1, bottom=top + 26.1, x0=value, x1=value + 80, text="Value c2", size=12.0))
+                top += height
+            top += 2
+        rows = _visual_rows(lines)
+
+        started = time.perf_counter()
+        _label_value_rows(rows, 14400.0)
+        elapsed = time.perf_counter() - started
+
+        assert elapsed < 1.5
