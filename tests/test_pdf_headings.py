@@ -1520,3 +1520,33 @@ class TestRowsOfLabels:
 
         assert self._found(*crowded(100)) == frozenset(range(4))
         assert not self._found(*crowded(101))
+
+
+class TestNeverAHeading:
+    """What no heading holds, by size or by weight (`_pdf_paragraphs._heading_shaped`): a semicolon at its end, the end of a
+    clause of a list; a letter of the mathematical alphabets, a piece of a formula set large; and the number of a page among
+    the number of pages, the header of a page whose words change from page to page. On the web PDFs whose headings were judged
+    twice, the half the rule was found on held 26 such headings and every one was text there; none of the headings of either
+    truth holds one."""
+
+    @pytest.mark.parametrize("line", ["(1) the strength of the claimants' case;", "2. Remote work places;",
+                                      "DE AT LU | Seite 1 von 4", "Annual Report Page 2 of 9"])
+    def test_a_large_line_that_no_heading_holds_is_text(self, line):
+        text = _text([*_body(80), (140, line, 14, "Times-Roman"), *_body(160)])
+
+        assert "#" not in text and line in text
+
+    @pytest.mark.parametrize("line", ["Page Layout Guidelines", "Results; Discussion and Outlook", "Seite an Seite"])
+    def test_a_title_near_those_shapes_is_still_a_heading(self, line):
+        assert f"# {line}" in _text([*_body(80), (140, line, 14, "Times-Roman"), *_body(160)])
+
+    def test_a_piece_of_a_formula_is_no_heading_shape(self):
+        from opendockit.extractors._pdf_model import _Line, _Paragraph
+        from opendockit.extractors._pdf_paragraphs import _heading_shaped
+
+        def shaped(text: str) -> bool:
+            return _heading_shaped(_Paragraph([_Line(top=100, bottom=114, x0=72, x1=300, text=text, size=14.0)]), 10.0)
+
+        assert not shaped("\U0001d451\U0001d467 = μ\U0001d45e\U0001d45f")
+        assert not shaped("\U0001d435 – напряженность")
+        assert shaped("Mathematical model")

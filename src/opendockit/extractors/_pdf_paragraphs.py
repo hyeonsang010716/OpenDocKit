@@ -1101,6 +1101,12 @@ def _heading_size(paragraph: _Paragraph) -> float:
 _TITLE_DIGITS_MAX = 0.2
 # ... and what it does not end in: '!', '?', an ellipsis, and the wide full stop, comma, '!' and '?' and the ideographic comma
 _TITLE_NEVER_ENDS = ("!", "?", "\u2026", "\u3002", "\u3001", "\uff0c", "\uff01", "\uff1f")
+# What no heading holds (`_heading_shaped`): a semicolon at its end, which ends a clause of a list ('(1) the strength of
+# the claimants' case;'); a letter of the mathematical alphabets, set in a formula ('2\U0001d45a', '\U0001d451\U0001d467'); and the number of a page
+# among the number of pages ('DE AT LU | Seite 1 von 4', 'Page 2 of 9'), the header of each page
+_HEADING_NEVER_ENDS = (";", "\uff1b")
+_MATH_LETTER = re.compile("[\U0001d400-\U0001d7ff]")
+_PAGE_OF_PAGES = re.compile(r"(?i)\b(?:page|seite|p[aá]gina|pag\.|p\.)\s*\d{1,4}\s*(?:of|von|de|di|sur|/)\s*\d{1,4}\b")
 
 
 # A heading level key: (heading size in 0.5pt steps, whether it is a bold heading at about the body size).
@@ -1175,6 +1181,8 @@ def _heading_shaped(paragraph: _Paragraph, body_size: float = 0.0) -> bool:
     text = " ".join(line.text for line in paragraph.lines)
     if _CHECKBOX_MARK.search(text) or _LEADER_RUN.search(text) or _QUOTED_LINE.fullmatch(text.strip()):
         return False
+    if text.rstrip().endswith(_HEADING_NEVER_ENDS) or _MATH_LETTER.search(text) or _PAGE_OF_PAGES.search(text):
+        return False  # a clause of a list, a piece of a formula, the header of a page (Pinned by: test_pdf_headings.py::TestNeverAHeading)
     if any(line.among_entries for line in paragraph.lines):
         return False
     if any(line.text.startswith(_SECTION_MARK) for line in paragraph.lines[1:]):
