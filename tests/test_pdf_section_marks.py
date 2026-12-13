@@ -260,7 +260,7 @@ class TestALineWithTheSquareIsNoSecondLineOfATitle:
 class TestRaisedMarks:
     """A Korean section title set a little larger than the text (between 1.05 and 1.15 times) with its mark: a Roman number,
     an article, a section number, a symbol of a Hancom font read as a private use character, brackets
-    (`_hangul.raised_mark_title`, `_pdf_paragraphs._raised_heads`): a heading of level 3, as a head by its square, and as the
+    (`_hangul.raised_mark_kind`, `_pdf_paragraphs._raised_heads`): a heading of level 3, as a head by its square, and as the
     Hangul readers write the same line (`test_hwp_section_marks.py::TestRaisedMarks`). Too little larger for a heading size, it was text; on the
     Korean documents judged twice, such a line was a heading 114 times on the half the rule was found on."""
 
@@ -347,3 +347,18 @@ class TestRaisedMarks:
                  *_named_body(190)]
 
         assert not _headings(_named_font_pdf(items))
+
+    def test_the_first_item_of_a_list_in_one_paragraph_is_no_head(self):
+        # the shortest item first: its line ends short of the next, and the items under it are of its kind
+        items = [*_named_body(80), (72, 150, "① 국비 지원", 11, "Batang"), (72, 163.5, "② 지방비 매칭 추진 계획 수립", 11, "Batang"),
+                 (72, 177, "③ 민간 투자 유치", 11, "Batang"), *_named_body(200)]
+
+        assert not _headings(_named_font_pdf(items))
+
+    @pytest.mark.parametrize("under", [True, False])
+    def test_a_title_over_the_first_title_of_another_mark_is_a_heading_too(self, under):
+        # 'Ⅰ.' over '1.' is a section over the first section under it, not a list: with the text under '1.' in its paragraph or not
+        items = [*_named_body(80), (72, 150, "Ⅰ. 사업 개요", 11, "Batang"), (72, 175, "1. 추진 배경", 11, "Batang"),
+                 *([(72, 188.5, self._UNDER, 11, "Batang")] if under else []), *_named_body(215)]
+
+        assert _headings(_named_font_pdf(items)) == ["### Ⅰ. 사업 개요", "### 1. 추진 배경"]

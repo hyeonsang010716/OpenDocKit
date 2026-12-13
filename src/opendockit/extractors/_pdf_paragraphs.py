@@ -28,7 +28,7 @@ from opendockit.extractors._hangul import (
     numbered_title,
     numbered_title_level,
     raised_alone,
-    raised_mark_title,
+    raised_mark_kind,
     section_mark_title,
     starts_with_a_box,
     titles_among,
@@ -712,9 +712,11 @@ def _with_raised_heads(paragraphs: list[_Paragraph], marked: frozenset[int], bod
     cut: set[int] = set()  # the ids of the first lines tried on their own
     for paragraph in paragraphs:
         first = paragraph.lines[0]
-        if (len(paragraph.lines) > 1 and id(paragraph) not in marked
+        kind = raised_mark_kind(first.text) if len(paragraph.lines) > 1 else None
+        # not the first item of a list whose items are lines of the paragraph ('① 국비 지원' / '② 지방비 매칭 추진 계획 수립')
+        if (kind and id(paragraph) not in marked
                 and body_size * _RAISED_SIZE_RATIO <= first.size < body_size * _HEADING_SIZE_RATIO
-                and raised_mark_title(first.text) and _ends_short(paragraph, 0)):
+                and _ends_short(paragraph, 0) and all(raised_mark_kind(line.text) != kind for line in paragraph.lines[1:])):
             tried += [_Paragraph([first]), _Paragraph(paragraph.lines[1:])]
             cut.add(id(tried[-2]))
         else:
@@ -1824,17 +1826,17 @@ def _top_of_the_page(page: _Page | None) -> tuple[str | None, bool]:
 
 def _raised_heads(paragraphs: list[_Paragraph], body_size: float, last_page: bool = False) -> frozenset[int]:
     """The ids of the one-line paragraphs that are Korean section titles by their mark and set a little larger than the
-    text, though not at a heading size of their own (`_hangul.raised_mark_title`). Like a head by its square they are
+    text, though not at a heading size of their own (`_hangul.raised_mark_kind`). Like a head by its square they are
     written at `_SECTION_MARK_LEVEL` and take no rank among the heading sizes, so the readers of the Hangul formats and
     this one write the same document alike (`SizeHeadings._raised`). None of a run of them is one (`raised_alone`: the
     items of a list, the cells of a row), nor the last line of the document, which heads nothing
     (Pinned by: test_pdf_section_marks.py::TestRaisedMarks)."""
     if not body_size:
         return frozenset()
-    raised = [len(paragraph.lines) == 1
+    raised = [raised_mark_kind(paragraph.lines[0].text) if len(paragraph.lines) == 1
               and body_size * _RAISED_SIZE_RATIO <= paragraph.lines[0].size < body_size * _HEADING_SIZE_RATIO
-              and raised_mark_title(paragraph.lines[0].text) and _heading_shaped(paragraph, body_size)
-              and not _is_numbered_caption(paragraph) for paragraph in paragraphs]
+              and _heading_shaped(paragraph, body_size) and not _is_numbered_caption(paragraph) else None
+              for paragraph in paragraphs]
     return frozenset(id(paragraphs[index]) for index in raised_alone(raised)
                      if not (last_page and index + 1 == len(paragraphs)))
 

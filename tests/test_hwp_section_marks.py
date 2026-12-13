@@ -225,7 +225,7 @@ def _raised(first: str, second: str, shape: int = 3) -> tuple[str, str]:
 
 class TestRaisedMarks:
     """A Korean section title with its mark set a little larger than the text, too little for a heading size
-    (`raised_mark_title`, `SizeHeadings._raised`): a heading of level 3, as a head by its square and as the PDF reader writes
+    (`raised_mark_kind`, `SizeHeadings._raised`): a heading of level 3, as a head by its square and as the PDF reader writes
     the same line (`test_pdf_section_marks.py::TestRaisedMarks`)."""
 
     @pytest.mark.parametrize(("first", "second"), [("Ⅰ. 사업 개요", "Ⅱ. 추진 일정"), ("① 인공지능 데이터센터의 기준", "② 진흥 기반 조성"),
@@ -259,3 +259,12 @@ class TestRaisedMarks:
 
         assert "#" not in convert(hwp, "a.hwp").text
         assert "#" not in convert(hwpx, "a.hwpx").text
+
+    def test_a_title_over_the_first_title_of_another_mark_is_a_heading_too(self):
+        # 'Ⅰ.' over '1.' is a section over the first section under it, not a list
+        items = ("Ⅰ. 사업 개요", "1. 추진 배경")
+        hwp = _hwp(_paragraph(_BODY), *(_paragraph(item, (0, 3)) for item in items), _paragraph(_BODY))
+        hwpx = _hwpx(_hwpx_paragraph(_BODY), *(_hwpx_paragraph(item, (3, item)) for item in items), _hwpx_paragraph(_BODY))
+
+        for text in (convert(hwp, "a.hwp").text, convert(hwpx, "a.hwpx").text):
+            assert [line for line in text.splitlines() if line.startswith("#")] == ["### Ⅰ. 사업 개요", "### 1. 추진 배경"]
