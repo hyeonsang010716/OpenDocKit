@@ -255,3 +255,49 @@ class TestALineWithTheSquareIsNoSecondLineOfATitle:
                                 *_lines(150, ["체크카드 안내", "□ 연회비 : 없음", "□ 주요서비스"], 12), *_named_body(220)])
 
         assert _headings(text) == ["# 다른 제목"] and "체크카드 안내\n\n□ 연회비 : 없음" in text
+
+
+class TestRaisedMarks:
+    """A Korean section title set a little larger than the text (between 1.05 and 1.15 times) with its mark: a Roman number,
+    an article, a section number, a symbol of a Hancom font read as a private use character, brackets
+    (`_hangul.raised_mark_title`, `_pdf_paragraphs._raised_heads`): a heading of level 3, as a head by its square, and as the
+    Hangul readers write the same line (`test_hwp_section_marks.py::TestRaisedMarks`). Too little larger for a heading size, it was text; on the
+    Korean documents judged twice, such a line was a heading 114 times on the half the rule was found on."""
+
+    @staticmethod
+    def _page(first: str, second: str, size: float = 11) -> list[tuple[float, float, str, float, str]]:
+        return [*_named_body(80), (72, 150, first, size, "Batang"), *_named_body(170), (72, 240, second, size, "Batang"),
+                *_named_body(260)]
+
+    @pytest.mark.parametrize(("first", "second"), [("Ⅰ. 사업 개요", "Ⅱ. 추진 일정"), ("제1조 목적", "제2조 정의"),
+                                                   ("1조. 처리 목적", "2조. 보유 기간"), ("<시험 시작 전>", "<시험 중>"),
+                                                   ("( 금리 인하 )", "( 대출 종류 )"), ("2 주요내용", "3 참고사항"),
+                                                   ("\uf000 수출 증가율 기록", "\uf000 글로벌 교역의 주요 축")])
+    def test_a_marked_title_a_little_larger_than_the_text_is_a_heading(self, first, second):
+        headings = _headings(_named_font_pdf(self._page(first, second)))
+
+        assert len(headings) == 2
+        assert all(heading.endswith(title.replace("\uf000", "").strip()) for heading, title in zip(headings, (first, second), strict=True))
+
+    def test_at_the_size_of_the_text_the_mark_alone_makes_no_heading(self):
+        assert not _headings(_named_font_pdf(self._page("Ⅰ. 사업 개요", "Ⅱ. 추진 일정", size=10)))
+
+    def test_a_size_read_a_little_off_makes_no_heading(self):
+        assert not _headings(_named_font_pdf(self._page("Ⅰ. 사업 개요", "Ⅱ. 추진 일정", size=10.3)))
+
+    @pytest.mark.parametrize("line", ["붙임1", "4. 기타 문의사항 : 강원도청 환경과", "Ⅰ. Project overview",
+                                      "1. 신청서는 기한 내에 제출합니다", "Ⅱ. 추진 일정 3", "\uf000 행사는 11월 19일 개최",
+                                      "(※ 표지에 성명은 기재하지 않음)", "(’20. 7월 말)"])
+    def test_a_label_a_value_a_sentence_or_a_line_without_a_korean_word_is_no_heading(self, line):
+        assert not _headings(_named_font_pdf(self._page(line, line)))
+
+    def test_a_raised_title_has_the_level_of_a_head_by_its_square(self):
+        # as the readers of the Hangul formats write it, whatever the other headings of the document
+        items = [(72, 40, "산지관리 담당자 워크숍 개최", 20, "Batang"), *self._page("Ⅰ. 사업 개요", "Ⅱ. 추진 일정")]
+
+        assert _headings(_named_font_pdf(items)) == ["# 산지관리 담당자 워크숍 개최", "### Ⅰ. 사업 개요", "### Ⅱ. 추진 일정"]
+        assert _headings(_named_font_pdf(self._page("Ⅰ. 사업 개요", "Ⅱ. 추진 일정"))) == ["### Ⅰ. 사업 개요", "### Ⅱ. 추진 일정"]
+
+    def test_a_numbered_title_keeps_the_level_of_its_number(self):
+        # '1.' over '2.' is a numbered title of level 2 at the size of the text, and stays one set a little larger
+        assert _headings(_named_font_pdf(self._page("1. 사업 개요", "2. 추진 일정"))) == ["## 1. 사업 개요", "## 2. 추진 일정"]

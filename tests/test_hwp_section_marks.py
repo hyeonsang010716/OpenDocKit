@@ -213,3 +213,41 @@ class TestMarkedLinesElsewhere:
         text = convert(_hwpx(_hwpx_paragraph(_BODY), table, _hwpx_paragraph(_BODY)), "a.hwpx").text
 
         assert "#" not in text and "□ 추진 배경" in text
+
+
+def _raised(first: str, second: str, shape: int = 3) -> tuple[str, str]:
+    """Two titles in character shape `shape` (3 is 11 points over a body of 10), each over a body paragraph, as HWP and HWPX."""
+    return (convert(_hwp(_paragraph(_BODY), _paragraph(first, (0, shape)), _paragraph(_BODY), _paragraph(second, (0, shape)),
+                         _paragraph(_BODY)), "a.hwp").text,
+            convert(_hwpx(_hwpx_paragraph(_BODY), _hwpx_paragraph(first, (shape, first)), _hwpx_paragraph(_BODY),
+                          _hwpx_paragraph(second, (shape, second)), _hwpx_paragraph(_BODY)), "a.hwpx").text)
+
+
+class TestRaisedMarks:
+    """A Korean section title with its mark set a little larger than the text, too little for a heading size
+    (`raised_mark_title`, `SizeHeadings._raised`): a heading of level 3, as a head by its square and as the PDF reader writes
+    the same line (`test_pdf_section_marks.py::TestRaisedMarks`)."""
+
+    @pytest.mark.parametrize(("first", "second"), [("Ⅰ. 사업 개요", "Ⅱ. 추진 일정"), ("① 인공지능 데이터센터의 기준", "② 진흥 기반 조성"),
+                                                   ("제1조 목적", "제2조 정의"), ("〈시험 시작 전〉", "( 금리 인하 )")])
+    def test_a_marked_title_a_little_larger_than_the_text_is_a_heading_in_both_formats(self, first, second):
+        for text in _raised(first, second):
+            assert [line for line in text.splitlines() if line.startswith("#")] == [f"### {first}", f"### {second}"]
+
+    def test_at_the_size_of_the_text_the_mark_alone_makes_no_heading(self):
+        for text in _raised("Ⅰ. 사업 개요", "Ⅱ. 추진 일정", shape=0):
+            assert "#" not in text
+
+    @pytest.mark.parametrize("line", ["붙임1", "4. 기타 문의사항 : 강원도청 환경과", "Ⅰ. Project overview", "1. 신청서는 기한 내에 제출합니다"])
+    def test_a_label_a_value_a_sentence_or_a_line_without_a_korean_word_is_no_heading(self, line):
+        for text in _raised(line, line):
+            assert "#" not in text
+
+    def test_the_last_block_heads_nothing(self):
+        text = convert(_hwpx(_hwpx_paragraph(_BODY), _hwpx_paragraph("Ⅰ. 사업 개요", (3, "Ⅰ. 사업 개요"))), "a.hwpx").text
+
+        assert "#" not in text
+
+    def test_a_numbered_title_keeps_the_level_of_its_number(self):
+        for text in _raised("1. 사업 개요", "2. 추진 일정"):
+            assert [line for line in text.splitlines() if line.startswith("#")] == ["## 1. 사업 개요", "## 2. 추진 일정"]

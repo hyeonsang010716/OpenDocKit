@@ -17,6 +17,7 @@ from opendockit.extractors._hangul import (
     _ATTACHMENT_LABEL,
     _CONTACT,
     _KOREAN_DATE,
+    _RAISED_SIZE_RATIO,
     _SECTION_MARK,
     _SECTION_MARK_LEVEL,
     _SECTION_MARK_SIZE,
@@ -26,6 +27,7 @@ from opendockit.extractors._hangul import (
     korean_sentence_end,
     numbered_title,
     numbered_title_level,
+    raised_mark_title,
     section_mark_title,
     starts_with_a_box,
     titles_among,
@@ -104,6 +106,7 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
     paragraphs, marked = _paragraphs_with_heads(page, line_gap, body_size, following)
     side_by_side = _side_by_side_lines(page.lines, paragraphs, body_size) if heading_levels else frozenset()
     numbered = _numbered_headings(paragraphs, body_size) if heading_levels else frozenset()
+    raised = _raised_heads(paragraphs, body_size)
     previous = None
     first_top = min([paragraph.top for paragraph in paragraphs] + [table.top for table in page.tables], default=0.0)
     bars = _attachment_bars(paragraphs, first_top, body_size)
@@ -115,7 +118,11 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
         level = heading_levels[key] if key else 0
         if key:
             level = page.numbered_levels.get(id(paragraph.lines[0]), level)  # '2.1' one below '2', whatever its size
-        if key is None and id(paragraph) in marked and id(paragraph.lines[0]) not in page.labels:
+        # a numbered title at the size of the text (`page.section_heads`) keeps the level of its number when it is set a
+        # little larger too
+        by_mark = id(paragraph) in marked or (id(paragraph) in raised and id(paragraph.lines[0]) not in page.section_heads
+                                              and not any(id(line) in side_by_side for line in paragraph.lines))
+        if key is None and by_mark and id(paragraph.lines[0]) not in page.labels:
             level = _SECTION_MARK_LEVEL  # a head by its mark: the level the Hangul readers give it, whatever the page's sizes
         elif key is None and id(paragraph.lines[0]) not in page.labels and len(paragraph.lines) == 1:
             level = page.section_heads.get(id(paragraph.lines[0]), level)  # a numbered title at the size of the text
@@ -1777,6 +1784,19 @@ def _top_of_the_page(page: _Page | None) -> tuple[str | None, bool]:
         return None, False
     first = min(page.lines, key=lambda line: line.top)
     return first.text, any(top < first.top for top in (*(table.top for table in page.tables), *(figure[1] for figure in page.figures)))
+
+
+def _raised_heads(paragraphs: list[_Paragraph], body_size: float) -> frozenset[int]:
+    """The ids of the one-line paragraphs that are Korean section titles by their mark and set a little larger than the
+    text, though not at a heading size of their own (`_hangul.raised_mark_title`). Like a head by its square they are
+    written at `_SECTION_MARK_LEVEL` and take no rank among the heading sizes, so the readers of the Hangul formats and
+    this one write the same document alike (`SizeHeadings._raised`) (Pinned by: test_pdf_section_marks.py::TestRaisedMarks)."""
+    if not body_size:
+        return frozenset()
+    return frozenset(id(paragraph) for paragraph in paragraphs if len(paragraph.lines) == 1
+                     and body_size * _RAISED_SIZE_RATIO <= paragraph.lines[0].size < body_size * _HEADING_SIZE_RATIO
+                     and raised_mark_title(paragraph.lines[0].text) and _heading_shaped(paragraph, body_size)
+                     and not _is_numbered_caption(paragraph))
 
 
 def _numbered_headings(paragraphs: list[_Paragraph], body_size: float) -> frozenset[int]:
