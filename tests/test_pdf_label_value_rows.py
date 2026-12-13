@@ -1018,6 +1018,33 @@ class TestRowsOutOfStep:
         assert "Large Language Model Flan T5 XL\nMistral 7B OpenOrca" in text
         assert text == self._text(self._draw(short)).replace("LLM", "Large Language Model")
 
+    @pytest.mark.parametrize("shape", ["list at its own spacing", "margin notes"])
+    def test_evenly_spaced_lines_beside_lines_between_them_are_not_a_table(self, monkeypatch, shape):
+        """A list at one and a half times the spacing of the text beside it, or notes in the margin of a body of evenly
+        spaced lines, one of them between two lines: every other line of the left stands between two of the right as a
+        label centred over two rows would, but with no value of two lines nothing measures the spacing inside a cell,
+        and the lines are read as two columns (`_band_cells`)."""
+        body = ["The committee met on the", "first day of the month and", "agreed the budget for the", "year ahead, with a reserve",
+                "for the roof repairs that", "were put off last winter.", "The minutes were read out", "and the members signed them."]
+
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 12)
+            if shape == "margin notes":
+                for number, line in enumerate(body):
+                    pdf.drawString(213, 740 - number * 14.4, line)
+                for note, row in (("Budget", 0), ("Reserve", 1), ("Roof repairs", 3.5), ("Minutes", 5), ("Members", 6), ("Sent", 7)):
+                    pdf.drawString(58, 740 - row * 14.4, note)
+            else:
+                for number in range(12):
+                    pdf.drawString(213, 740 - number * 14.4, f"Line {number} of the column on the right")
+                for number in range(8):
+                    pdf.drawString(58, 740 - number * 21.6, f"Point {number} here")
+            pdf.drawString(57, 500, "End of the page.")
+
+        data = _korean_pdf(draw)
+
+        assert self._text(data) == self._without_bands(monkeypatch, data)
+
     def test_lines_without_space_between_rows_are_not_cells(self, monkeypatch):
         """Two rows with no space between them look like one cell holding two pairs: the lines are left as they are."""
         rows = [(["Alpha"], ["one"], "top", 0.0), (["Bravo"], ["two"], "top"), (["Charlie"], ["three", "and a half"], "middle"),
@@ -1279,6 +1306,39 @@ class TestRowsOutOfStep:
         assert self._banded(self._rows(over)) == ["Alpha label / one / and a half", "Beta label / two / two more",
                                                   "Gamma label / three", "Delta label / five"]
         assert self._banded(self._rows(step)) == []
+
+    @classmethod
+    def _spaced(cls, labels, values=("one", "two", "three", "four", "five")):
+        """Rows of value lines one row apart (no cell of two lines) and `labels` (text, row number where it stands:
+        x.5 is centred between two rows), as lines."""
+        from opendockit.extractors._pdf_model import _Line, _visual_rows
+
+        step = cls._PITCH + cls._PADDING
+        lines = [_Line(top=100 + row * step, bottom=112 + row * step, x0=213.0, x1=213.0 + 6 * len(text), text=text, size=12.0)
+                 for row, text in enumerate(values)]
+        lines += [_Line(top=100 + row * step, bottom=112 + row * step, x0=58.0, x1=58.0 + 6 * len(text), text=text, size=12.0)
+                  for text, row in labels]
+        return _visual_rows(lines)
+
+    def test_a_centred_label_over_two_rows_of_a_table_with_no_wrapped_cell_is_not_taken(self):
+        """Every value one line and one row apart: the line spacing inside a cell cannot be measured, the values are taken
+        as one cell holding every pair, and the group is not taken. Taking each line as a cell of its own read this
+        table, but it read as well a list at one and a half times the spacing of the text beside it, or notes in a margin,
+        whose lines are these (decision row)."""
+        rows = self._spaced([("Alpha label", 0), ("Beta label", 1), ("Gamma label", 2.5), ("Delta label", 4)])
+
+        assert self._banded(rows) == []
+
+    def test_a_label_of_two_lines_centred_over_two_rows_is_one_cell(self):
+        """The two lines of the label are nearer than the values are: they measure the spacing inside a cell, and the
+        label is one cell, not two labels of a row each ('Gamma label / three', 'continued / four'). (Its second line is
+        level with a value, and the group is not taken: a pair at one height starts its cells.)"""
+        step = self._PITCH + self._PADDING
+        top = 2.5 + (6 - (self._PITCH + 12) / 2) / step  # the label's two lines centred on rows 2 and 3
+        rows = self._spaced([("Alpha label", 0), ("Beta label", 1), ("Gamma label", top), ("continued", top + self._PITCH / step),
+                             ("Delta label", 4.5)], values=("one", "two", "three", "four", "five", "six"))
+
+        assert not any(row.startswith(("Gamma label / three", "continued")) for row in self._banded(rows))
 
     def test_a_value_under_the_last_label_is_not_of_the_table(self):
         """A note at the value column under a form: the value column goes on, and the note was the last label's."""
