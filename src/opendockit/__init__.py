@@ -32,7 +32,7 @@ from opendockit.exceptions import (
     EncryptedDocumentError,
     UnsupportedFormatError,
 )
-from opendockit.isolated import TOO_COMPLEX_MESSAGE, IsolatedConverter
+from opendockit.isolated import TOO_COMPLEX_MESSAGE, IsolatedConverter, convert_file_isolated, convert_isolated
 from opendockit.models import (
     ConversionResult,
     ConvertOptions,
@@ -72,6 +72,8 @@ __all__ = [
     "aconvert",
     "convert",
     "convert_file",
+    "convert_file_isolated",
+    "convert_isolated",
     "describe_images",
     "detect_format",
     "image_describer",

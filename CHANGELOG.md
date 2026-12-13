@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- `convert_isolated` and `convert_file_isolated`: the isolated conversion of `IsolatedConverter` for a program without
+  an event loop (a worker thread, a task queue, a script), one worker per call, safe from several threads at once.
+
 ### Fixed
 
 - Packaging: the tests run from the unpacked source distribution again (10 test files failed to load and 12 tests failed
