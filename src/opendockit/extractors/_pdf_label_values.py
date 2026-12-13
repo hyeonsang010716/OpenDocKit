@@ -308,15 +308,16 @@ def _banded_label_rows(rows: list[list[_Line]], index: int, max_label: float, pa
     test_pdf_label_value_rows.py::TestRowsOutOfStep).
 
     Taken only where the ordinary pairs cannot read it: two or more pairs at one height and at least one row out of
-    step, so that a group of pairs at one height is read as before. The first label holds a word (a column of numbers
-    beside text numbers its lines). Every line of the walk is in one of the two columns at one size; the two lines of
-    each pair at one height start their cells (evenly spaced lines, or rows set without space between them, do not); a
-    value cell is beside one label cell at most, and a label takes one value cell with no label beside it at most (a
-    label over two rows; a list of points beside paragraphs gave each point the paragraphs under it); value cells under
-    the last label are not of the table; most value lines are at most half the page wide and the columns are close (as
-    `_label_value_rows`, `_stands_apart`); and the value column does not go on right above or below the group (two
-    columns of text, or a note under a form). A row right above whose two lines sit over the two columns is the header
-    of the table (`_band_header`)."""
+    step, or a label at the top of a cell over two rows (every row in step, the second value a cell of its own beside no
+    label: the pairs give it to a short label only), so that a group of pairs at one height is read as before. The first
+    label holds a word (a column of numbers beside text numbers its lines). Every line of the walk is in one of the two
+    columns at one size; the two lines of each pair at one height start their cells (evenly spaced lines, or rows set
+    without space between them, do not); a value cell is beside one label cell at most, and a label takes one value cell
+    with no label beside it at most (a label over two rows; a list of points beside paragraphs gave each point the
+    paragraphs under it); value cells under the last label are not of the table; most value lines are at most half the
+    page wide and the columns are close (as `_label_value_rows`, `_stands_apart`); and the value column does not go on
+    right above or below the group (two columns of text, or a note under a form). A row right above whose two lines sit
+    over the two columns is the header of the table (`_band_header`)."""
     label, value = rows[index]
     # The label ends before the value column, apart from it: lines of no width at one place (text drawn hidden, where a
     # pair's two lines both start at the value column) are not two columns
@@ -429,8 +430,11 @@ def _band_cells(rows: list[list[_Line]], index: int, end: int, lines: list[_Line
     while label_cells and not beside[len(label_cells) - 1]:
         label_cells.pop()
     in_step = [abs(left[0].top - cells[0][0].top) <= _TABLE_ROW_TOLERANCE for left, cells in zip(label_cells, beside, strict=False) if cells]
-    if sum(in_step) < 2 or all(in_step):
-        return None  # not two pairs at one height, or nothing out of step: the ordinary pairs read it
+    # Not two pairs at one height, or nothing out of step and no label over two rows: the ordinary pairs read it. A label
+    # at the top of a cell over two rows, every row in step, they read only when the label is short (`_short_label`):
+    # the second value is a cell of its own and broke their group, and every label came before every value
+    if sum(in_step) < 2 or (all(in_step) and not spanned):
+        return None
     return list(zip(label_cells, beside, strict=False))
 
 

@@ -1002,6 +1002,22 @@ class TestRowsOutOfStep:
 
         assert self._text(data) == self._without_bands(monkeypatch, data)
 
+    def test_a_long_label_at_the_top_of_two_rows_comes_before_both_values(self):
+        """Word and LibreOffice set a cell at the top unless told otherwise. A label of three words at the top of a cell
+        over two rows, every row in step: the ordinary pairs did not give it its second value (`_short_label`), the bands
+        left the table to them as no row was out of step, and every label came before every value. It is read as the
+        same table with a short label."""
+        rows = [(["Embeddings"], ["all-MiniLM-L6-v2"], "top"), (["Labels - Fixed"], ["Fine-tune with training", "pipeline"], "top"),
+                (["Image Captions"], ["BLIP"], "top"), (["Large Language Model"], ["Flan T5 XL"], "top"),
+                ([], ["Mistral 7B OpenOrca"], "top"), (["Summarization"], ["DistilBART"], "top"),
+                (["Translation"], ["OPUS Model Series"], "top")]
+        short = [(["LLM"] if labels == ["Large Language Model"] else labels, values, place) for labels, values, place in rows]
+        text = self._text(self._draw(rows))
+
+        self._assert_in_order(text, rows)
+        assert "Large Language Model Flan T5 XL\nMistral 7B OpenOrca" in text
+        assert text == self._text(self._draw(short)).replace("LLM", "Large Language Model")
+
     def test_lines_without_space_between_rows_are_not_cells(self, monkeypatch):
         """Two rows with no space between them look like one cell holding two pairs: the lines are left as they are."""
         rows = [(["Alpha"], ["one"], "top", 0.0), (["Bravo"], ["two"], "top"), (["Charlie"], ["three", "and a half"], "middle"),
@@ -1251,6 +1267,18 @@ class TestRowsOutOfStep:
 
         assert self._banded(self._rows(second))[1] == "Beta label / two / two more"
         assert self._banded(self._rows(third)) == []
+
+    def test_a_label_over_two_rows_is_taken_with_every_row_in_step(self):
+        """Every label at the top of its cell: with one over two rows the bands take the table (the ordinary pairs give the
+        second value to a short label only), with none they leave it to the pairs. (A value of two lines right under the
+        label over two rows would stand its label in the middle of the run from the second value, `_centred_from`.)"""
+        step = [(["Alpha label"], ["one", "and a half"], "top"), (["Beta label"], ["two"], "top"),
+                (["Gamma label"], ["three"], "top"), (["Delta label"], ["five"], "top")]
+        over = [*step[:2], ([], ["two more"], "top"), *step[2:]]
+
+        assert self._banded(self._rows(over)) == ["Alpha label / one / and a half", "Beta label / two / two more",
+                                                  "Gamma label / three", "Delta label / five"]
+        assert self._banded(self._rows(step)) == []
 
     def test_a_value_under_the_last_label_is_not_of_the_table(self):
         """A note at the value column under a form: the value column goes on, and the note was the last label's."""
