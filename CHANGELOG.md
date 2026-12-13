@@ -24,6 +24,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   its text and a tip under it), comes out row by row. With no row out of step such a table was left to the ordinary
   pairs, which give a second value to a short label only: every label came before every value, or the second line of a
   label became a heading. Two of 4,710 PDFs changed (a FrameMaker manual and a Word unit plan), and no scorecard moved.
+- PDF: in a borderless two-column table, a label of two lines beside a value of one comes whole before its value
+  ('Responsible for / the content: Uwe Knieß'). With every row in step its second line was read as a label with no
+  value, and the value stood between the two lines. Seven of 4,710 PDFs changed, and no scorecard moved. Such a label
+  in the last row only is read as before: a note under the last field has the same lines.
 
 ## [0.4.2] - 2026-12-12
 
