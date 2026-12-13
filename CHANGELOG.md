@@ -20,6 +20,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: a page holding a long borderless table whose labels stand on rows of their own (centred between two lines of
   their values) is read in time that grows with its rows, not with their cube: 1,000 entries took 70 seconds and now
   take 0.05. The text is the same.
+- PDF: a borderless two-column table whose cells are set at the top, with a label over two rows ('Client Port' beside
+  its text and a tip under it), comes out row by row. With no row out of step such a table was left to the ordinary
+  pairs, which give a second value to a short label only: every label came before every value, or the second line of a
+  label became a heading. Two of 4,710 PDFs changed (a FrameMaker manual and a Word unit plan), and no scorecard moved.
 
 ## [0.4.2] - 2026-12-12
 
