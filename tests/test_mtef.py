@@ -241,3 +241,104 @@ class TestWhatTheReviewFound:
         slides = read_ppt(*ppt_bytes([("A", [], None), ("B", [], None)], objects={0: shared, 1: shared}, streams=True))
 
         assert [slide.texts for slide in slides] == [[("equation", "$E=mc^2$")]] * 2 and len(opened) == 1
+
+
+def _v5(*parts: bytes) -> str | None:
+    return mtef_latex(mtef_equation(*parts, version=5))
+
+
+def _line5(*items: bytes) -> bytes:
+    return mtef_line(*items, version=5)
+
+
+def _template5(selector: int, variation: int, *parts: bytes) -> bytes:
+    return mtef_template(selector, variation, *parts, version=5)
+
+
+def _text5(text: str, typeface: int = 3) -> bytes:
+    return mtef_text(text, typeface, version=5)
+
+
+class TestMathType5Templates:
+    """The templates of MathType 4 and later (MTEF 5), one each: the variation bits choose the side of a fence, the slash of a
+    fraction, scripts before their base, a doubled bar, the side of a brace, the direction and labels of an arrow."""
+
+    @pytest.mark.parametrize(("equation", "latex"), [
+        (lambda: _template5(1, 1, _line5(_text5("x")), mtef_char("(", 6, version=5)), "(x"),
+        (lambda: _template5(1, 2, _line5(_text5("x")), mtef_char(")", 6, version=5)), "x)"),
+        (lambda: _template5(1, 3, _line5(_text5("x")), mtef_char("(", 6, version=5), mtef_char(")", 6, version=5)), "(x)"),
+        (lambda: _template5(9, 3, _line5(_text5("a,b")), mtef_char("[", 6, version=5), mtef_char(")", 6, version=5)), "[a,b)"),
+        (lambda: _template5(10, 1, _line5(_text5("x")), _line5(_text5("3"))), "\\sqrt[3]{x}"),
+        (lambda: _template5(11, 0, _line5(_text5("a")), _line5(_text5("b"))), "\\frac{a}{b}"),
+        (lambda: _template5(11, 2, _line5(_text5("a")), _line5(_text5("b"))), "a/b"),
+        (lambda: _template5(29, 1, _line5(_text5("i")), _line5(_text5("2"))) + _text5("x"), "{}_i^2x"),
+        (lambda: _template5(12, 0, _line5(_text5("x"))), "\\underline{x}"),
+        (lambda: _template5(13, 1, _line5(_text5("x"))), "\\overline{\\overline{x}}"),
+        (lambda: _template5(24, 1, _line5(_text5("abc")), _line5(_text5("n"))), "\\overbrace{abc}^n"),
+        (lambda: _template5(25, 0, _line5(_text5("abc")), _line5(_text5("n"))), "\\underbrace{abc}_n"),
+        (lambda: _template5(14, 0x04, _line5(_text5("k")), _line5()), "\\xrightarrow{k}"),
+        (lambda: _template5(14, 0x1C, _line5(_text5("k")), _line5(_text5("m"))), "\\xleftarrow[m]{k}"),
+        (lambda: _template5(14, 0x34, _line5(_text5("k")), _line5()), "\\xleftrightarrow{k}"),
+        (lambda: _template5(14, 0x05, _line5(_text5("k")), _line5()), "\\xrightleftarrows{k}"),
+        (lambda: _template5(14, 0x06, _line5(_text5("k")), _line5()), "\\xrightleftharpoons{k}"),
+        (lambda: _template5(31, 1, _line5(_text5("v"))), "\\overleftarrow{v}"),
+        (lambda: _template5(31, 3, _line5(_text5("v"))), "\\overleftrightarrow{v}"),
+        (lambda: _template5(31, 6, _line5(_text5("v"))), "\\underrightarrow{v}"),
+        (lambda: _template5(26, 0, _line5(_text5("12")), _line5(_text5("4"))), "4 \\overline{)12}"),
+        (lambda: _template5(30, 0, _line5(_text5("a")), _line5(_text5("b"))), "\u27e8a|b\u27e9"),
+        (lambda: _template5(32, 0, _line5(_text5("x"))), "\\widetilde{x}"),
+        (lambda: _template5(36, 0, _line5(_text5("x"))), "\\cancel{x}"),
+        (lambda: _template5(37, 0, _line5(_text5("x"))), "\\boxed{x}"),
+        # A selector no table names: its slots, in order
+        (lambda: _template5(99, 0, _line5(_text5("p")), _line5(_text5("q"))), "p q"),
+    ])
+    def test_template(self, equation, latex):
+        assert _v5(equation()) == latex
+
+
+class TestEquationEditor3Templates:
+    @pytest.mark.parametrize(("equation", "latex"), [
+        (lambda: mtef_template(16, 1, mtef_line(mtef_text("x"))), "\\underline{\\underline{x}}"),
+        (lambda: mtef_template(27, 0, mtef_line(mtef_text("abc")), mtef_line(mtef_text("n"))), "\\overbrace{abc}^n"),
+        # variation 1: the label is under the arrow
+        (lambda: mtef_template(19, 1, mtef_line(mtef_text("k"))), "\\xrightarrow[k]{}"),
+        (lambda: mtef_template(19, 0, mtef_line(mtef_text("k")), mtef_line(mtef_text("m"))), "\\xrightarrow[m]{k}"),
+        (lambda: mtef_template(48, 0, mtef_line(mtef_text("AB"))), "\\overset{\u2322}{AB}"),
+        (lambda: mtef_template(45, 0, mtef_line(mtef_text("a")), mtef_line(mtef_text("b"))), "\u27e8a|b\u27e9"),
+        (lambda: mtef_template(40, 0, mtef_line(mtef_text("12")), mtef_line(mtef_text("4"))), "4 \\overline{)12}"),
+        (lambda: mtef_template(1, 1, mtef_line(mtef_text("x")), mtef_char("(", 22)), "(x"),
+    ])
+    def test_template(self, equation, latex):
+        assert mtef_latex(mtef_equation(equation())) == latex
+
+
+class TestRecordsThatAreNotTheEquation:
+    """Sizes, fonts, colours, preferences and records of later versions before the equation are passed over, each by its own
+    length; one read a byte short or long ends the equation (None)."""
+
+    @pytest.mark.parametrize("record", [
+        b"\x08\x01\x00",  # a font style
+        b"\x09\x65\x00\x00", b"\x09\x64\x00\x00\x00", b"\x09\x02",  # sizes
+        b"\x0a",  # full size
+        b"\x0f\x02",  # a colour
+        b"\x10\x05" + bytes(8) + b"red\x00", b"\x10\x00" + bytes(6),  # colour definitions: CMYK and named, RGB
+        b"\x11\x03Symbol\x00",  # a font
+        b"\x12\x00\x01\x2f\x01\x2f\x02\x00\x01\x00",  # the equation's preferences: two arrays of dimensions, two styles
+        b"\x13abc\x00",  # an encoding
+        b"\x64\x03xyz",  # a record of a later version: its length, then that many bytes
+        b"\x64\xff\x03\x00xyz",  # the same with a length of two bytes
+    ])
+    def test_a_record_before_the_equation_is_passed_over(self, record):
+        assert mtef_latex(mtef_equation(_text5("x"), version=5, before=record)) == "x"
+
+    def test_a_ruler_of_equation_editor_3_is_passed_over(self):
+        assert mtef_latex(mtef_equation(mtef_text("x"), before=b"\x07\x02" + bytes(6))) == "x"
+
+    @pytest.mark.parametrize("nudge", [b"\x05\x05", b"\x80\x80" + bytes(4)])  # small, then large (two words more)
+    def test_a_nudged_character_keeps_its_place(self, nudge):
+        nudged = b"\x02\x08" + nudge + bytes((3 + 128,)) + b"y\x00"
+
+        assert _v5(_text5("x"), nudged) == "xy"
+
+    def test_an_unknown_record_ends_the_equation(self):
+        assert mtef_latex(mtef_equation(_text5("x"), version=5, before=b"\x14")) is None

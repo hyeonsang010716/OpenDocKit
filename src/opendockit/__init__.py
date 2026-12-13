@@ -24,7 +24,7 @@ from opendockit.describe import (
     describe_images,
     image_describer,
 )
-from opendockit.detect import detect_format
+from opendockit.detect import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS, detect_format
 from opendockit.exceptions import (
     ConversionError,
     CorruptedDocumentError,
@@ -60,10 +60,12 @@ __all__ = [
     "DocumentTooLargeError",
     "EncryptedDocumentError",
     "GeminiImageDescriber",
+    "IMAGE_EXTENSIONS",
     "ImageDescriber",
     "ImageKind",
     "IsolatedConverter",
     "OpenAIImageDescriber",
+    "SUPPORTED_EXTENSIONS",
     "Section",
     "SectionKind",
     "TOO_COMPLEX_MESSAGE",

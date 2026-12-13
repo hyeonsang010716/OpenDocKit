@@ -1507,7 +1507,7 @@ def _type_untyped_relationships(package: object) -> None:
             target = relationship.target_part
             missing = _TYPE_OF_CONTENT.get(target.content_type) if not relationship.reltype else None
             if missing is not None and missing not in types:
-                relationship._reltype = missing
+                relationship._reltype = missing  # fingerprinted in test_library_patches.py (RELIED_ON)
                 types.add(missing)
             if id(target) not in seen:
                 seen.add(id(target))

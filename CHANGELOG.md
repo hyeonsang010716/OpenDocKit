@@ -10,9 +10,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - `convert_isolated` and `convert_file_isolated`: the isolated conversion of `IsolatedConverter` for a program without
   an event loop (a worker thread, a task queue, a script), one worker per call, safe from several threads at once.
+- `opendockit.SUPPORTED_EXTENSIONS` and `opendockit.IMAGE_EXTENSIONS`: the file extensions read into text without a
+  vision model (77, `.doc` and `.ppt` included, with no LibreOffice), and those of pictures, which need an
+  `ImageDescriber`. For a host that admits uploads by their name; each is converted from a sample by the tests.
 
 ### Fixed
 
+- MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte
+  short, and the whole equation was lost.
 - Packaging: the tests run from the unpacked source distribution again (10 test files failed to load and 12 tests failed
   there: it lacked the files of the repository they read). It no longer carries the README pictures (5.5 MB to 4.0 MB),
   and CI runs the suite from it.
