@@ -121,9 +121,15 @@ dev = [
 packages = ["src/opendockit"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/tests", "/docs", "/.claude-plugin", "/plugins", "/packages", "/README.md", "/CHANGELOG.md", "/LICENSE"]
-# The demo animations are for the README on GitHub; they would add 7 MB to every source distribution.
-exclude = ["/docs/assets/*.gif", "/packages/*/target"]  # the native reader's build folder
+# The tests and every file of the repository they read, so that the suite runs from the unpacked source distribution
+# (CI runs it there, in the `build` job): the scorecard scripts, the fresh-round truth, the example runner, the translated
+# READMEs and the CI workflow that names the oldest Python.
+include = ["/src", "/tests", "/docs", "/evals", "/benchmarks/fresh_truth.py", "/benchmarks/fresh_strip.py",
+           "/benchmarks/score_fresh.py", "/benchmarks/results/fresh-round.json", "/examples/run_examples.py", "/.claude-plugin",
+           "/plugins", "/packages", "/.github/workflows/ci.yml", "/README.md", "/README.ko.md", "/README.zh-CN.md",
+           "/CHANGELOG.md", "/LICENSE"]
+# The pictures and demo animations are for the README on GitHub (no test reads them); the native reader's build folder.
+exclude = ["/docs/assets", "/packages/*/target"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
