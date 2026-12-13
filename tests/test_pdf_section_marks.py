@@ -321,3 +321,29 @@ class TestRaisedMarks:
 
     def test_the_last_line_of_the_document_heads_nothing(self):
         assert not _headings(_named_font_pdf([*_named_body(80), (72, 150, "Ⅰ. 사업 개요", 11, "Batang")]))
+
+    _UNDER = "에너지 위기 진단과 각국의 공급 다변화 대응 방향"
+
+    def test_first_line_over_its_text(self):
+        # the title set at the spacing of the line under it, which is a paragraph of its own in the Hangul document
+        items = [*_named_body(80), (72, 150, "Ⅰ. 주요 내용", 11, "Batang"), (72, 163.5, self._UNDER, 11, "Batang"),
+                 *_named_body(190)]
+        text = _named_font_pdf(items)
+
+        assert _headings(text) == ["### Ⅰ. 주요 내용"]
+        assert f"\n\n{self._UNDER}\n\n" in text
+
+    def test_a_first_line_that_is_no_head_stays_in_its_paragraph(self):
+        # one of a run of marked items: no head, and the text is as it was without the rule
+        items = [*_named_body(80), (72, 150, "① 국비 지원 확대", 11, "Batang"), (72, 175, "② 지방비 매칭 추진", 11, "Batang"),
+                 (72, 188.5, self._UNDER, 11, "Batang"), *_named_body(215)]
+        text = _named_font_pdf(items)
+
+        assert not _headings(text)
+        assert f"\n\n① 국비 지원 확대\n\n② 지방비 매칭 추진\n\n{self._UNDER}\n\n" in text
+
+    def test_a_first_line_at_the_size_of_the_text_is_not_cut(self):
+        items = [*_named_body(80), (72, 150, "Ⅰ. 주요 내용", 10, "Batang"), (72, 162.5, self._UNDER, 10, "Batang"),
+                 *_named_body(190)]
+
+        assert not _headings(_named_font_pdf(items))

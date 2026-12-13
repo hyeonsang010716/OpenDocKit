@@ -104,10 +104,9 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
     sizes: list[tuple[float, int]] = []  # (bottom coordinate, line count) in the same order as items. Tables and pictures are (bottom, 0)
     boxes: list[tuple[float, float, float, float]] = []  # (top, bottom, x0, x1) of paragraphs. Tables and pictures are not included
     relink_lines(page.lines, page.link_entries)  # lines made after the links were set (`_pdf_links.relink_lines`)
-    paragraphs, marked = _paragraphs_with_heads(page, line_gap, body_size, following)
+    paragraphs, marked, raised = _paragraphs_with_heads(page, line_gap, body_size, following)
     side_by_side = _side_by_side_lines(page.lines, paragraphs, body_size) if heading_levels else frozenset()
     numbered = _numbered_headings(paragraphs, body_size) if heading_levels else frozenset()
-    raised = _raised_heads(paragraphs, body_size, following is None)
     previous = None
     first_top = min([paragraph.top for paragraph in paragraphs] + [table.top for table in page.tables], default=0.0)
     bars = _attachment_bars(paragraphs, first_top, body_size)
@@ -657,7 +656,7 @@ _ITEM_OR_NOTE = re.compile(r"^(?:[ㅇo❍](?=\s)|[○◦●·•∙\-–*※▸�
 
 
 def _paragraphs_with_heads(page: _Page, line_gap: float, body_size: float,
-                           following: _Page | None = None) -> tuple[list[_Paragraph], frozenset[int]]:
+                           following: _Page | None = None) -> tuple[list[_Paragraph], frozenset[int], frozenset[int]]:
     """The paragraphs of a page (`_group_paragraphs`) and the ids of those that are the head of a section by their mark
     (`_marked_headings`: '□ 행사 개요'). Hangul's PDF of a release sets such a head at the size and the spacing of the
     items under it, so it is a line of their paragraph — and of the one before, the items of the section above — where
@@ -686,7 +685,7 @@ def _paragraphs_with_heads(page: _Page, line_gap: float, body_size: float,
             tried.append(_Paragraph(rest))
     marked = _marked_headings(page, tried, body_size, cuts, following)
     if not cuts:
-        return paragraphs, marked
+        return _with_raised_heads(paragraphs, marked, body_size, following is None)
     kept: list[_Paragraph] = []
     into_the_next = False
     for paragraph in tried:
@@ -696,7 +695,43 @@ def _paragraphs_with_heads(page: _Page, line_gap: float, body_size: float,
         else:
             kept.append(paragraph)
         into_the_next = under
-    return kept, marked
+    return _with_raised_heads(kept, marked, body_size, following is None)
+
+
+def _with_raised_heads(paragraphs: list[_Paragraph], marked: frozenset[int], body_size: float,
+                       last_page: bool) -> tuple[list[_Paragraph], frozenset[int], frozenset[int]]:
+    """The paragraphs, the heads by their square, and the heads by a raised mark (`_raised_heads`). A raised title can be
+    the first line of a paragraph, set at the spacing of the line under it, where the Hangul document has a paragraph of
+    its own ('1. 주요 내용' over the title of its first item, whose circled number was drawn and is no text). Such a first
+    line — set in the size of a raised head, reading as one, ending short of the line under it although the first word
+    of that line had room there (`_ends_short`) — is tried as a paragraph of its own, and goes back into its paragraph
+    when it is no head (Pinned by: test_pdf_section_marks.py::TestRaisedMarks::test_first_line_over_its_text)."""
+    if not body_size:
+        return paragraphs, marked, frozenset()
+    tried: list[_Paragraph] = []
+    cut: set[int] = set()  # the ids of the first lines tried on their own
+    for paragraph in paragraphs:
+        first = paragraph.lines[0]
+        if (len(paragraph.lines) > 1 and id(paragraph) not in marked
+                and body_size * _RAISED_SIZE_RATIO <= first.size < body_size * _HEADING_SIZE_RATIO
+                and raised_mark_title(first.text) and _ends_short(paragraph, 0)):
+            tried += [_Paragraph([first]), _Paragraph(paragraph.lines[1:])]
+            cut.add(id(tried[-2]))
+        else:
+            tried.append(paragraph)
+    raised = _raised_heads(tried, body_size, last_page)
+    if not cut:
+        return paragraphs, marked, raised
+    kept: list[_Paragraph] = []
+    back = False  # the paragraph before was a first line that is no head: this is the rest of its paragraph
+    for paragraph in tried:
+        if back:
+            kept[-1].lines.extend(paragraph.lines)
+            back = False
+            continue
+        kept.append(paragraph)
+        back = id(paragraph) in cut and id(paragraph) not in raised
+    return kept, marked, raised
 
 
 def _continues(previous: _Line, line: _Line, line_gap: float) -> bool:
@@ -2078,7 +2113,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
             over_the_break = False
             continue
         # the paragraphs as they are written (`_render_page`): a head by its mark is one of its own, and text to the titles
-        paragraphs, _ = _paragraphs_with_heads(page, line_gap, body_size, pages[number + 1] if number + 1 < len(pages) else None)
+        paragraphs, _, _ = _paragraphs_with_heads(page, line_gap, body_size, pages[number + 1] if number + 1 < len(pages) else None)
         side_by_side = _side_by_side_lines(page.lines, paragraphs, body_size)
         previous = None
         # a document that sets its body in bold has no headings at the body size: a numbered one would open them to every bold line
