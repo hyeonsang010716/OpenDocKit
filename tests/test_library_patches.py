@@ -10,7 +10,8 @@ it (`tests/library_patches.py`), and the test fails when the fingerprint is not 
 
 When it fails: read the library's new code under the name it gives beside the place of OpenDocKit's code, carry over
 what changed or confirm that nothing needs to, then add the new fingerprint to `CHECKED`. A patch added or removed is
-added to or removed from `CHECKED` (Pinned by: this module; docs/decisions/core.md).
+added to or removed from `CHECKED`. Library code OpenDocKit stands in for on one object, or whose private attribute it
+writes, is listed the same way in `RELIED_ON` (Pinned by: this module; docs/decisions/core.md).
 """
 
 import json
@@ -104,6 +105,43 @@ CHECKED = {
 }
 
 
+# Library code OpenDocKit does not replace in the library but stands in for on one object, or whose private attribute it
+# sets: a method replaced on one instance, and a property whose cache or value OpenDocKit fills (it reads the attribute
+# OpenDocKit writes). The library's own search above sees neither, and a release that renamed the attribute or reworked the
+# method would leave OpenDocKit's assignment doing nothing, silently. Each with the fingerprints of the versions of
+# uv.lock and of the lowest ones pyproject.toml allows (python-docx 1.1.0 lacks the `-> str` of `reltype`).
+RELIED_ON = {
+    "bs4.builder:TreeBuilder._replace_cdata_list_attribute_values": {"689adc2965877544"},  # _html_base.py, `counted`
+    "docx.opc.rel:_Relationship.reltype": {"3993fa4be219cf7d", "7ed02e59f5040eb1"},  # docx.py, a part's missing type
+    "openpyxl.worksheet._read_only:ReadOnlyWorksheet._get_row": {"6b7e82853f51a492"},  # spreadsheet.py, `bounded_row`
+    "pdfminer.layout:LTChar.get_text": {"c18686413a5d978d"},  # the text of a letter OpenDocKit corrects (`._text`)
+    "pdfplumber.page:FilteredPage.objects": {"ec6ba87cc4467637"},  # _pdf_model.py, the objects of a cropped search
+    "pdfplumber.pdf:PDF.pages": {"9b5a81af6517bf6d"},  # pdf.py, the pages read again after an xref repair
+}
+
+# Each private attribute OpenDocKit sets on an object of another's (an assignment to `x._name` where x is not `self` or
+# `cls`) and the library code it stands for: a key of CHECKED or RELIED_ON. None marks an attribute of OpenDocKit's own,
+# kept on a library object or on an object of OpenDocKit's that is not `self`.
+_PRIVATE_ASSIGNMENTS = {
+    "_get_row": "openpyxl.worksheet._read_only:ReadOnlyWorksheet._get_row",
+    "_get_size": "openpyxl.worksheet._read_only:ReadOnlyWorksheet._get_size",
+    "_objects": "pdfplumber.page:FilteredPage.objects",
+    "_pages": "pdfplumber.pdf:PDF.pages",
+    "_parse_hexstring": "pdfminer.pdfinterp:PDFContentParser._parse_hexstring",
+    "_parse_main": "pdfminer.pdfinterp:PDFContentParser._parse_main",
+    "_parse_string": "pdfminer.pdfinterp:PDFContentParser._parse_string",
+    "_reltype": "docx.opc.rel:_Relationship.reltype",
+    "_replace_cdata_list_attribute_values": "bs4.builder:TreeBuilder._replace_cdata_list_attribute_values",
+    "_text": "pdfminer.layout:LTChar.get_text",
+    # OpenDocKit's own: a mark on a pdfminer graphic state, a nested table of markdown.py being drawn
+    "_opendockit_blended": None,
+    "_drawn": None,
+    "_room": None,
+}
+# The prefix of the caches OpenDocKit keeps on python-pptx parts (pptx.py)
+_OWN_PREFIX = "_converter_"
+
+
 def _run(*arguments: str) -> dict[str, str]:
     """The script in a fresh interpreter, without the folder of the tests on its path (`-P`). Not isolated from the
     environment (`-I`): the job of CI that runs the suite in code page 949 finds the packages through `PYTHONPATH`."""
@@ -161,3 +199,32 @@ def test_an_f_string_is_one_token_on_every_python():
     for separator in ("\x0c", "\u2028", "\x85"):
         after = f"def f(a):\n    x = '{separator}'\n    return f'{{a}}'\n"
         assert "\nSTRING:f'{a}'\n" in library_patches._tokens(after), repr(separator)
+
+
+def test_the_library_code_each_assignment_relies_on_is_the_code_it_was_checked_against():
+    fingerprints = _run("pristine", *sorted(RELIED_ON))
+    changed = {name: fingerprints[name] for name in sorted(RELIED_ON) if fingerprints[name] not in RELIED_ON[name]}
+    assert not changed, ("the library's code under these names is not the code OpenDocKit's assignment was checked "
+                         f"against: read it, see that the assignment still does what it says, then add the fingerprint: {changed}")
+
+
+def test_every_private_attribute_set_on_another_object_is_listed():
+    """An assignment to the private attribute of an object that is not `self` or `cls` is named in `_PRIVATE_ASSIGNMENTS`,
+    and the library code it names is fingerprinted: `bounded_row` replaced openpyxl's `_get_row` on one sheet, and nothing
+    would have noticed a release that renamed it."""
+    import ast
+
+    found: dict[str, list[str]] = {}
+    root = Path(__file__).resolve().parent.parent / "src" / "opendockit"
+    for path in sorted(root.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, (ast.AnnAssign, ast.AugAssign)) else []
+            for target in targets:
+                for element in target.elts if isinstance(target, ast.Tuple) else [target]:
+                    if (isinstance(element, ast.Attribute) and element.attr.startswith("_") and not element.attr.startswith("__")
+                            and not (isinstance(element.value, ast.Name) and element.value.id in ("self", "cls"))):
+                        found.setdefault(element.attr, []).append(f"{path.relative_to(root)}:{node.lineno}")
+    unlisted = {name: places for name, places in found.items() if name not in _PRIVATE_ASSIGNMENTS and not name.startswith(_OWN_PREFIX)}
+    assert not unlisted, f"private attributes set on another object, not in _PRIVATE_ASSIGNMENTS: {unlisted}"
+    unchecked = {name: key for name, key in _PRIVATE_ASSIGNMENTS.items() if key is not None and key not in CHECKED and key not in RELIED_ON}
+    assert not unchecked, f"named in _PRIVATE_ASSIGNMENTS but fingerprinted in neither CHECKED nor RELIED_ON: {unchecked}"

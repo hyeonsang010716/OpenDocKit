@@ -861,7 +861,7 @@ def _cropped(page: object, box: tuple[float, float, float, float]) -> object:
     if near is None:
         return _crop_for_table_search(page, box)
     subset = page.filter(lambda obj: True)
-    subset._objects = near  # as pdfplumber's own `dedupe_chars` hands a derived page its objects
+    subset._objects = near  # as pdfplumber's own `dedupe_chars` hands a derived page its objects (RELIED_ON of test_library_patches.py)
     return _crop_for_table_search(subset, box)
 
 

@@ -979,7 +979,7 @@ def _streamed_rows(sheet: object, max_cols: int) -> Iterator[tuple[int, tuple[st
         return _placed_cells(kept, min_col, max_col)
 
     sheet.reset_dimensions()
-    sheet._get_row = bounded_row
+    sheet._get_row = bounded_row  # fingerprinted in test_library_patches.py (RELIED_ON)
     # Rows arrive under the number written in the file (`_consecutive`). Empty rows written in the file arrive too; row numbers
     # the file skips are not made into rows here (`_until_long_empty_gap` counts them and puts one empty row in their place).
     reading = _READING.get()
