@@ -142,61 +142,152 @@ def _centered_label_rows(rows: list[list[_Line]], index: int, max_label: float,
     elif len(first) != 1:
         return [], 0
     column, size = first[0].x0, first[0].size
+    if index and _continues_column(rows[index - 1], lambda row: first[0].top - max(line.bottom for line in row), first[0].height, column):
+        return [], 0  # The value column continues above the group (right column of a two-column layout)
     if reach is not None and not _may_hold_labels(rows, index, column, size, max_label, reach):
         return [], 0  # the walk and the first label tests below would find no group
-    values: list[_Line] = []
-    labels: list[_Line] = []
-    end = index
-
-    while end < len(rows):
-        row = rows[end]
-        if end > index and row[0].top - max(line.bottom for line in rows[end - 1]) > row[0].height * 2.5:
-            break
-        value = [line for line in row if abs(line.x0 - column) <= _TABLE_ROW_TOLERANCE and abs(line.size - size) <= 0.5]
-        label = [line for line in row if line.x1 < column and len(line.text.replace(" ", "")) >= 2 and abs(line.size - size) <= 0.5
-                 and _short_label([line], max_label) and not _LINE_NUMBER_LABEL.match(line.text)]
-        if len(value) > 1 or len(label) > 1 or len(value) + len(label) != len(row):
-            break
-        values += value
-        labels += label
-        end += 1
-
-    if len(labels) < 2 or any(abs(label.x0 - labels[0].x0) > _TABLE_ROW_TOLERANCE for label in labels):
+    run = _centred_run(rows, index, column, size, max_label, reach)
+    values, labels, end = run.values, run.labels, run.end
+    first_value, first_label = bisect_left(run.value_rows, index), bisect_left(run.label_rows, index)
+    if len(labels) - first_label < 2 or not run.aligned_from(first_label):
         return [], 0
-    if any(lower.top - upper.bottom < upper.height for upper, lower in zip(labels, labels[1:], strict=False)):
+    if run.touching_from[first_label]:
         return [], 0  # Label lines touching at line spacing are one label wrapped onto two lines ('정성 / 효과')
-    for neighbor, gap in ((rows[index - 1] if index else [], lambda row: first[0].top - max(line.bottom for line in row)),
-                          (rows[end] if end < len(rows) else [], lambda row: row[0].top - values[-1].bottom)):
-        if neighbor and gap(neighbor) <= first[0].height * 2.5 and any(
-                abs(line.x0 - column) <= _TABLE_ROW_TOLERANCE for line in neighbor):
-            return [], 0  # The value column continues above or below the group (right column of a two-column layout)
+    if end < len(rows) and _continues_column(rows[end], lambda row: row[0].top - values[-1].bottom, first[0].height, column):
+        return [], 0  # The value column continues below the group
+    blocks = _centred_blocks(run, first_value, first_label, size)
+    if blocks is None:
+        return [], 0
+    if all(abs(label.top - block[0].top) <= _TABLE_ROW_TOLERANCE for label, block in zip(labels[first_label:], blocks, strict=True)):
+        return [], 0  # Every label sits on the first line of its value — the ordinary 'label value' group handles it
+    return [[label, *block] for label, block in zip(labels[first_label:], blocks, strict=True)], end - index
 
-    # Split the value blocks at the widest gap between the centres of two neighbouring labels
+
+class _CentredRun:
+    """The value and label lines of the walk of `_centered_label_rows` down the rows `rows[start:end]` (value column and
+    size given), with the row of each, and what is asked of every later start inside it. The walk from any row of it
+    takes the same rows to the same end: a row is taken or stops the walk whatever row the walk started from. It is
+    worked out once and kept (`reach`): the walk from each row of a table of thousands of rows to its end, and the
+    tests of all its labels after it, took time with the square of the rows (6,000 rows: 2.5 seconds, 70 before the
+    splits were looked for by halving) (Pinned by: test_pdf_label_value_rows.py::TestLongRunsOfLinesForCentredLabels).
+    It is kept by the exact left edge and size of the first value line, as `_may_hold_labels` keeps its walks: value
+    lines whose left edges differ by less than `_TABLE_ROW_TOLERANCE` each walk a run of their own, which still takes
+    time with the square of the rows (as before it, a tenth of the time)."""
+
+    __slots__ = ("start", "end", "values", "value_rows", "labels", "label_rows", "tops", "last_fall", "touching_from",
+                 "low_from", "high_from")
+
+    def __init__(self, rows: list[list[_Line]], start: int, column: float, size: float, max_label: float) -> None:
+        self.start, self.end = start, start
+        self.values: list[_Line] = []
+        self.value_rows: list[int] = []
+        self.labels: list[_Line] = []
+        self.label_rows: list[int] = []
+        while self.end < len(rows):
+            row = rows[self.end]
+            if self.end > start and row[0].top - max(line.bottom for line in rows[self.end - 1]) > row[0].height * 2.5:
+                break
+            value, label = _row_split(row, column, size, max_label)
+            if len(value) > 1 or len(label) > 1 or len(value) + len(label) != len(row):
+                break
+            self.values += value
+            self.value_rows += [self.end] * len(value)
+            self.labels += label
+            self.label_rows += [self.end] * len(label)
+            self.end += 1
+        # The tops halved for a split. A top that is not a number is never at or above the centre of a label, so its
+        # value is never a split, and it is put at the top before it: a single such top turned the halving off for every
+        # start above it
+        self.tops: list[float] = []
+        for line in self.values:
+            self.tops.append(line.top if not math.isnan(line.top) else self.tops[-1] if self.tops else -math.inf)
+        # the last value whose top is above the one before it
+        self.last_fall = max((at for at in range(1, len(self.tops)) if not self.tops[at - 1] <= self.tops[at]), default=0)
+        # from each label on: whether two labels after it touch, and the smallest and largest left edge that is a number
+        count = len(self.labels)
+        self.touching_from = [False] * (count + 1)
+        self.low_from, self.high_from = [math.inf] * (count + 1), [-math.inf] * (count + 1)
+        for at in range(count - 1, -1, -1):
+            upper, x0 = self.labels[at], self.labels[at].x0
+            lower = self.labels[at + 1] if at + 1 < count else None
+            self.touching_from[at] = self.touching_from[at + 1] or (lower is not None and lower.top - upper.bottom < upper.height)
+            known = not math.isnan(x0)
+            self.low_from[at] = min(self.low_from[at + 1], x0) if known else self.low_from[at + 1]
+            self.high_from[at] = max(self.high_from[at + 1], x0) if known else self.high_from[at + 1]
+
+    def aligned_from(self, at: int) -> bool:
+        """Whether no label from `labels[at]` on has its left edge more than `_TABLE_ROW_TOLERANCE` from that label's.
+        `x - edge` grows with `x`, so the smallest and the largest edge after it tell; an edge that is not a number is
+        far from none, and the differences of infinite edges come out as measuring each label does (an infinite edge is
+        far from every other that is a number and not the same infinity)."""
+        edge = self.labels[at].x0
+        return not (self.high_from[at] - edge > _TABLE_ROW_TOLERANCE or edge - self.low_from[at] > _TABLE_ROW_TOLERANCE)
+
+
+def _centred_run(rows: list[list[_Line]], index: int, column: float, size: float, max_label: float,
+                 reach: dict | None) -> _CentredRun:
+    """The run of `_centered_label_rows` walked from `rows[index]`: the one kept in `reach` for this value column and size
+    when it holds that row, otherwise walked now (and kept). A `reach` is for one list of rows and one `max_label`, as
+    `_label_value_rows` keeps it."""
+    if reach is None:
+        return _CentredRun(rows, index, column, size, max_label)
+    key = ("run", column, size)
+    run = reach.get(key)
+    if run is None or not run.start <= index < run.end:
+        run = reach[key] = _CentredRun(rows, index, column, size, max_label)
+    return run
+
+
+def _centred_blocks(run: _CentredRun, first_value: int, first_label: int, size: float) -> list[list[_Line]] | None:
+    """The value block of each label of `run` from `labels[first_label]` on (values from `values[first_value]` on), split
+    at the widest gap between the centres of two neighbouring labels; None when there is no such split, the gaps between
+    blocks are not clearly wider than those inside a block, or a label is neither at the centre of its block nor level
+    with its first line.
+
+    Where the value tops rise down the page, a split is looked for only in the values above the centre of the lower
+    label (found by halving), not in every value to the end of the group. A test that fails stays failed whatever
+    blocks follow (the smallest gap between blocks only falls and the largest inside one only grows), so the blocks are
+    not split further once one fails: a walk from a row in the middle of a table fails at its first blocks."""
+    values, labels = run.values, run.labels
+    rising = run.last_fall <= first_value
     blocks: list[list[_Line]] = []
-    gaps: list[float] = []  # Gaps between blocks
-    start = 0
-    for upper, lower in zip(labels, labels[1:], strict=False):
+    narrowest = widest = None  # the smallest gap between blocks, the largest inside one (as `min` and `max` take them)
+    start = first_value
+
+    def taken(block: list[_Line], label: _Line) -> bool:  # the block added; False when a test fails
+        nonlocal widest
+        blocks.append(block)
+        for upper, lower in zip(block, block[1:], strict=False):
+            gap = lower.top - upper.bottom
+            widest = gap if widest is None or gap > widest else widest
+        if narrowest is not None and widest is not None and narrowest < widest + size * 0.2:
+            return False
+        middle = (block[0].top + block[-1].bottom) / 2
+        return not (abs((label.top + label.bottom) / 2 - middle) > label.height * 0.6
+                    and abs(label.top - block[0].top) > _TABLE_ROW_TOLERANCE)
+
+    for upper, lower in zip(islice(labels, first_label, None), islice(labels, first_label + 1, None), strict=False):
         middle, below = (upper.top + upper.bottom) / 2, (lower.top + lower.bottom) / 2
-        splits = [at for at in range(start + 1, len(values))
+        splits = [at for at in range(start + 1, bisect_right(run.tops, below + _TABLE_ROW_TOLERANCE, first_value) if rising else len(values))
                   if values[at - 1].bottom >= middle - _TABLE_ROW_TOLERANCE and values[at].top <= below + _TABLE_ROW_TOLERANCE]
         if not splits:
-            return [], 0
+            return None
         at = max(splits, key=lambda at: values[at].top - values[at - 1].bottom)
-        gaps.append(values[at].top - values[at - 1].bottom)
-        blocks.append(values[start:at])
+        gap = values[at].top - values[at - 1].bottom
+        narrowest = gap if narrowest is None or gap < narrowest else narrowest
+        if not taken(values[start:at], upper):
+            return None
         start = at
-    blocks.append(values[start:])
-    inner = max((lower.top - upper.bottom for block in blocks for upper, lower in zip(block, block[1:], strict=False)),
-                default=0.0)
-    if min(gaps) < inner + size * 0.2:
-        return [], 0
-    for label, block in zip(labels, blocks, strict=True):
-        middle = (block[0].top + block[-1].bottom) / 2
-        if abs((label.top + label.bottom) / 2 - middle) > label.height * 0.6 and abs(label.top - block[0].top) > _TABLE_ROW_TOLERANCE:
-            return [], 0
-    if all(abs(label.top - block[0].top) <= _TABLE_ROW_TOLERANCE for label, block in zip(labels, blocks, strict=True)):
-        return [], 0  # Every label sits on the first line of its value — the ordinary 'label value' group handles it
-    return [[label, *block] for label, block in zip(labels, blocks, strict=True)], end - index
+    if not taken(values[start:], labels[-1]):
+        return None
+    return blocks if not narrowest < (widest if widest is not None else 0.0) + size * 0.2 else None
+
+
+def _continues_column(neighbor: list[_Line], gap: Callable[[list[_Line]], float], height: float, column: float) -> bool:
+    """Whether the row `neighbor`, `gap(neighbor)` away from a group of `_centered_label_rows` whose first line is `height` tall,
+    has a line at its value column `column`. The row above is looked at before the walk down the rows, which it does not
+    need: the walk from each row of a table under such a row went to the table's end only to be turned down here."""
+    return bool(neighbor) and gap(neighbor) <= height * 2.5 and any(abs(line.x0 - column) <= _TABLE_ROW_TOLERANCE for line in neighbor)
 
 
 def _banded_label_rows(rows: list[list[_Line]], index: int, max_label: float, page_width: float,

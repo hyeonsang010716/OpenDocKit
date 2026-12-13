@@ -550,6 +550,222 @@ class TestLongRunsOfLinesForCentredLabels:
             for index in range(len(rows)):
                 assert _centered_label_rows(rows, index, 150.0, reach) == _centered_label_rows(rows, index, 150.0)
 
+    @pytest.mark.timing
+    @pytest.mark.parametrize("top_not_a_number", [False, True])
+    def test_a_long_table_of_labels_set_on_their_own_rows_takes_linear_time(self, top_not_a_number):
+        """A table of entries each a pair and a label over four values set between the second and the third, so the
+        label stands on a row of its own: the walk from each row under such a label went to the table's end, and each
+        pair of labels looked for its split in every value under it (1,000 entries: 70 seconds). One top that is not a
+        number near the end turned the halving off for every start above it. Here 6,000 entries take 0.3 seconds; 3.5
+        without the halving (or without the tops that are not numbers put on it), 33 without the tests ending at the
+        first that fails, and longer still without the walk kept."""
+        import math
+        import time
+
+        from opendockit.extractors._pdf_label_values import _label_value_rows
+        from opendockit.extractors._pdf_model import _Line, _visual_rows
+
+        count = 6000
+        lines, top = [], 100.0
+        for number in range(count):
+            lines += [_Line(top=top, bottom=top + 10, x0=58.0, x1=100.0, text=f"Label {number}", size=10.0),
+                      _Line(top=top, bottom=top + 10, x0=213.0, x1=260.0, text=f"Value {number}", size=10.0)]
+            for line in range(4):
+                part = top + 16.8 * (line + 1)
+                odd = top_not_a_number and number == count - 3 and line == 1
+                lines.append(_Line(top=math.nan if odd else part, bottom=part + 10, x0=213.0, x1=260.0, text=f"Part {number} {line}",
+                                   size=10.0))
+            lines.append(_Line(top=top + 42.0, bottom=top + 52.0, x0=58.0, x1=100.0, text=f"Merged {number}", size=10.0))
+            top += 84.0
+        rows = _visual_rows(lines)
+
+        started = time.perf_counter()
+        _label_value_rows(rows, 612.0)
+        elapsed = time.perf_counter() - started
+
+        assert elapsed < 1.5
+
+    @staticmethod
+    def _blocks_as_before(values, labels, size):
+        """The value blocks as `_centered_label_rows` split them before the splits were looked for by halving and the
+        tests ended at the first that fails: each pair of labels tried every value after the last split."""
+        from opendockit.extractors._pdf_model import _TABLE_ROW_TOLERANCE as tolerance
+
+        blocks, gaps, start = [], [], 0
+        for upper, lower in zip(labels, labels[1:], strict=False):
+            middle, below = (upper.top + upper.bottom) / 2, (lower.top + lower.bottom) / 2
+            splits = [at for at in range(start + 1, len(values))
+                      if values[at - 1].bottom >= middle - tolerance and values[at].top <= below + tolerance]
+            if not splits:
+                return None
+            at = max(splits, key=lambda at: values[at].top - values[at - 1].bottom)
+            gaps.append(values[at].top - values[at - 1].bottom)
+            blocks.append(values[start:at])
+            start = at
+        blocks.append(values[start:])
+        inner = max((lower.top - upper.bottom for block in blocks for upper, lower in zip(block, block[1:], strict=False)),
+                    default=0.0)
+        if min(gaps) < inner + size * 0.2:
+            return None
+        for label, block in zip(labels, blocks, strict=True):
+            middle = (block[0].top + block[-1].bottom) / 2
+            if abs((label.top + label.bottom) / 2 - middle) > label.height * 0.6 and abs(label.top - block[0].top) > tolerance:
+                return None
+        return blocks
+
+    @pytest.mark.parametrize("seed", range(4))
+    def test_the_blocks_are_those_of_trying_every_value(self, seed):
+        """`_centred_blocks` against the split that tried every value, on random runs whose tops may fall back up the
+        page (the splits are then not looked for by halving), whose lines may overlap, and whose blocks may be of one
+        line until a late one (the gap inside a block is then first known late), from every start in the run."""
+        import random
+
+        from opendockit.extractors._pdf_label_values import _centred_blocks, _CentredRun
+        from opendockit.extractors._pdf_model import _Line
+
+        rng = random.Random(seed)
+        found = 0
+        for _ in range(3000):
+            rows, top = [], 0.0
+            for _ in range(rng.randint(4, 9)):
+                top += rng.choice([-20.0, -8.0, 2.0, 4.0, 12.0, 12.0, 14.0, 20.0])
+                if rng.random() < 0.6:
+                    rows.append([_Line(top=top, bottom=top + rng.choice([10.0, 10.0, 40.0, 2.0]), x0=200.0, x1=260.0,
+                                       text="value", size=10.0)])
+                else:
+                    rows.append([_Line(top=top, bottom=top + 10, x0=60.0, x1=95.0, text="Label", size=10.0)])
+            run = _CentredRun(rows, 0, 200.0, 10.0, 150.0)
+            for first_label in range(len(run.labels) - 1):
+                first_value = next((at for at, row in enumerate(run.value_rows) if row >= run.label_rows[first_label]), None)
+                if first_value is None:
+                    continue
+                want = self._blocks_as_before(run.values[first_value:], run.labels[first_label:], 10.0)
+                assert _centred_blocks(run, first_value, first_label, 10.0) == want
+                found += want is not None
+        assert found > 20
+
+    @pytest.mark.parametrize(("lines", "first_value", "first_label", "sizes"), [
+        # tops falling back up the page: halving them for the split stopped before the value it was at
+        ([("v", 4, 44), ("v", 8, 48), ("l", 20, 30), ("l", 12, 22), ("v", 24, 34), ("v", 16, 26)], 0, 0, [3, 1]),
+        # tops rising from the first value on, not before it: the halving starts at the first value
+        ([("v", 20, 22), ("v", 34, 44), ("v", 36, 38), ("l", 16, 26), ("l", 18, 28), ("v", 10, 20), ("v", 22, 24)], 3, 0, [1, 1]),
+        # a top that is not a number is not under the one above it: the tops do not rise
+        ([("v", 2, 12), ("l", 22, 32), ("v", "nan", 74), ("v", 46, 86), ("v", 58, 68), ("v", "nan", 64), ("l", 42, 52),
+          ("v", 44, 54)], 1, 0, [4, 1]),
+    ])
+    def test_blocks_of_tops_that_do_not_rise_are_split_as_before(self, lines, first_value, first_label, sizes):
+        """Where the value tops do not rise down the page, every value after the last split is tried, as before."""
+        from opendockit.extractors._pdf_label_values import _centred_blocks, _CentredRun
+        from opendockit.extractors._pdf_model import _Line
+
+        rows = [[_Line(top=float(top), bottom=float(bottom), x0=200.0 if kind == "v" else 60.0, x1=260.0 if kind == "v" else 95.0,
+                       text="value" if kind == "v" else "Label", size=10.0)] for kind, top, bottom in lines]
+        run = _CentredRun(rows, 0, 200.0, 10.0, 150.0)
+
+        blocks = _centred_blocks(run, first_value, first_label, 10.0)
+
+        assert blocks is not None and [len(block) for block in blocks] == sizes
+        assert blocks == self._blocks_as_before(run.values[first_value:], run.labels[first_label:], 10.0)
+
+    def test_a_table_under_another_is_found_with_what_was_kept_of_the_first(self):
+        """The run kept from the walk of the first table is not that of the second, under a line of other text."""
+        from opendockit.extractors._pdf_label_values import _centered_label_rows
+        from opendockit.extractors._pdf_model import _Line, _visual_rows
+
+        lines = []
+        for table, start in enumerate((100.0, 300.0)):
+            for block in range(3):
+                top = start + block * 50
+                lines += [_Line(top=top + 12 * line, bottom=top + 12 * line + 10, x0=200.0, x1=260.0, text=f"값 {table} {block} {line}",
+                                size=10.0) for line in range(3)]
+                lines.append(_Line(top=top + 12, bottom=top + 22, x0=60.0, x1=90.0, text=f"항목 {table} {block}", size=10.0))
+        lines.append(_Line(top=250.0, bottom=260.0, x0=60.0, x1=400.0, text="A line of other text between the tables", size=10.0))
+        rows = _visual_rows(lines)
+        second = next(index for index, row in enumerate(rows) if row[0].text == "값 1 0 0")
+        reach: dict = {}
+
+        assert _centered_label_rows(rows, 0, 150.0, reach)[0]
+        assert _centered_label_rows(rows, second, 150.0, reach) == _centered_label_rows(rows, second, 150.0)
+        assert _centered_label_rows(rows, second, 150.0)[0]
+
+    @staticmethod
+    def _centred_table(line_above: bool = False):
+        """Three blocks of three values, each label centred on its block, and a line at the value column right above the
+        table when `line_above`."""
+        from opendockit.extractors._pdf_model import _Line, _visual_rows
+
+        lines = [_Line(top=88.0, bottom=98.0, x0=200.0, x1=400.0, text="오른쪽 단의 본문", size=10.0)] if line_above else []
+        for block in range(3):
+            top = 100.0 + block * 50
+            lines += [_Line(top=top + 12 * line, bottom=top + 12 * line + 10, x0=200.0, x1=260.0, text=f"값 {block} {line}",
+                            size=10.0) for line in range(3)]
+            lines.append(_Line(top=top + 12, bottom=top + 22, x0=60.0, x1=90.0, text=f"항목 {block} 0", size=10.0))
+        return _visual_rows(lines)
+
+    def test_a_table_of_centred_labels_is_found(self):
+        from opendockit.extractors._pdf_label_values import _centered_label_rows
+
+        found, taken = _centered_label_rows(self._centred_table(), 0, 150.0, {})
+
+        assert [[line.text for line in row] for row in found] == [
+            [f"항목 {block} 0", f"값 {block} 0", f"값 {block} 1", f"값 {block} 2"] for block in range(3)]
+        assert taken == 9
+
+    def test_a_label_wrapped_onto_two_lines_is_not_two_labels(self):
+        """The two lines of a label wrapped beside a value of two lines touch at line spacing ('정성 / 효과'), each a
+        little under a line of the value: they are one label, not two each centred on a value of one line."""
+        from opendockit.extractors._pdf_label_values import _centered_label_rows
+        from opendockit.extractors._pdf_model import _Line, _visual_rows
+
+        def line(top: float, value: bool, text: str) -> _Line:
+            return _Line(top=top, bottom=top + 10, x0=200.0 if value else 60.0, x1=260.0 if value else 90.0, text=text, size=10.0)
+
+        rows = _visual_rows([line(100.0, True, "값 하나"), line(112.0, True, "값 둘"), line(150.0, True, "값 셋"),
+                             line(103.0, False, "정성"), line(115.0, False, "효과"), line(153.0, False, "비용")])
+        apart = _visual_rows([line(100.0, True, "값 하나"), line(124.0, True, "값 둘"), line(150.0, True, "값 셋"),
+                              line(103.0, False, "정성"), line(127.0, False, "효과"), line(153.0, False, "비용")])
+
+        assert _centered_label_rows(rows, 0, 150.0, {}) == ([], 0)
+        assert _centered_label_rows(rows, 0, 150.0) == ([], 0)  # without the walk ahead of `_may_hold_labels`
+        assert _centered_label_rows(apart, 0, 150.0, {})[0]  # the same lines a row apart are three labels
+
+    def test_a_value_column_going_on_above_is_not_a_table(self):
+        """A line at the value column right above (the right column of a two-column layout) goes on with it."""
+        from opendockit.extractors._pdf_label_values import _centered_label_rows
+
+        rows = self._centred_table(line_above=True)
+
+        assert _centered_label_rows(rows, 1, 150.0, {}) == ([], 0)
+        assert _centered_label_rows(rows, 1, 150.0) == ([], 0)
+
+    @pytest.mark.parametrize("seed", range(3))
+    def test_labels_are_aligned_as_when_each_is_measured(self, seed):
+        """`_CentredRun.aligned_from` against measuring each label from the first, with left edges that are not numbers
+        or are infinite, and `touching_from` against looking at each two labels, some at line spacing."""
+        import math
+        import random
+
+        from opendockit.extractors._pdf_label_values import _CentredRun
+        from opendockit.extractors._pdf_model import _TABLE_ROW_TOLERANCE, _Line
+
+        rng = random.Random(seed)
+        for _ in range(2000):
+            rows = []
+            top = 0.0
+            for _ in range(rng.randint(2, 6)):
+                x0 = rng.choice([60.0, 60.0, 61.0, 57.0, 63.0, 62.5, 57.5, math.nan, math.inf, -math.inf])
+                rows.append([_Line(top=top, bottom=top + 10, x0=x0, x1=95.0, text="Label", size=10.0)])
+                if rng.random() < 0.7:
+                    rows.append([_Line(top=top + 12, bottom=top + 22, x0=200.0, x1=260.0, text="value", size=10.0)])
+                top += rng.choice([24.0, 24.0, 12.0, 19.0, 21.0])
+            run = _CentredRun(rows, 0, 200.0, 10.0, 150.0)
+            for at in range(len(run.labels)):
+                edge = run.labels[at].x0
+                assert run.aligned_from(at) == (not any(abs(label.x0 - edge) > _TABLE_ROW_TOLERANCE for label in run.labels[at:]))
+                after = run.labels[at:]
+                assert run.touching_from[at] == any(lower.top - upper.bottom < upper.height
+                                                    for upper, lower in zip(after, after[1:], strict=False))
+
 
 class TestLabelWithAnEdgeThatIsNotANumber:
     """A label whose right edge is NaN is dropped from its own row when the lines of another column are taken out, so the search
