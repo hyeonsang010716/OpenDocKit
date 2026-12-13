@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- `opendockit.SUPPORTED_EXTENSIONS` and `opendockit.IMAGE_EXTENSIONS`: the file extensions read into text without a
+  vision model (77, `.doc` and `.ppt` included, with no LibreOffice), and those of pictures, which need an
+  `ImageDescriber`. For a host that admits uploads by their name; each is converted from a sample by the tests.
+
 ### Fixed
 
 - Packaging: the tests run from the unpacked source distribution again (10 test files failed to load and 12 tests failed
