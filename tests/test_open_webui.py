@@ -276,8 +276,10 @@ class TestProcess:
         async def run() -> list[int]:
             first = asyncio.create_task(_put_async(app, data, "a.docx"))
             second = asyncio.create_task(_put_async(app, data, "b.docx"))
-            await asyncio.to_thread(started.acquire, True, 10)
-            await asyncio.sleep(0.2)  # the second request is accepted and waiting as well
+            # Both requests are inside the conversion, so both are counted as accepted: waited for, not slept on, which a slow
+            # machine could outlast
+            for _ in range(2):
+                assert await asyncio.to_thread(started.acquire, True, 10)
             third = await _put_async(app, data, "c.docx")
             release.set()
             return [(await first).status_code, (await second).status_code, third.status_code]

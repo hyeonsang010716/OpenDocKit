@@ -443,7 +443,7 @@ def _counted_soup(markup: str, builder: str, room: list[int]) -> BeautifulSoup:
                 _spend_attributes(left, attributes)
             return split(tag_name, attributes)
 
-        tree_builder._replace_cdata_list_attribute_values = counted
+        tree_builder._replace_cdata_list_attribute_values = counted  # fingerprinted in test_library_patches.py (RELIED_ON)
     elif HTML5_TOKENIZER:
         # A libxml2 without the HTML5 tokenizer (the Windows wheels) is not handed the page in pieces: it hands over
         # no text before the tag after it, nor the content of a script before its end, so a piece nothing came of

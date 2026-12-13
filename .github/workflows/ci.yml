@@ -145,16 +145,19 @@ jobs:
           /tmp/wheel-env/bin/python -c "import opendockit; print(opendockit.__version__)"
           /tmp/wheel-env/bin/opendockit --help
           /tmp/wheel-env/bin/opendockit-open-webui --version
-      # A test that reads a file of the repository the source distribution leaves out fails here, not in a packager's build
-      # (pyproject.toml, [tool.hatch.build.targets.sdist]). The code is the unpacked source's (PYTHONPATH); the locked
-      # environment of the checkout supplies the dependencies.
-      - name: Run the tests from the unpacked source distribution
+      # As a packager runs them: the tests of the unpacked source distribution against the wheel installed without any
+      # optional extra, with the development group's test packages but its line of OpenDocKit with every extra. A test that
+      # reads a file of the repository the source distribution leaves out (pyproject.toml, [tool.hatch.build.targets.sdist]),
+      # or that needs an extra without being skipped where it is missing (tests.has_extra), fails here.
+      - name: Run the tests from the unpacked source distribution, without the optional extras
         run: |
-          uv sync --locked
           mkdir /tmp/sdist
           tar -xzf dist/*.tar.gz -C /tmp/sdist --strip-components 1
+          uv venv --python 3.12 /tmp/sdist-env
+          /tmp/sdist-env/bin/python -c "import tomllib; print('\n'.join(requirement for requirement in tomllib.load(open('pyproject.toml', 'rb'))['dependency-groups']['dev'] if not requirement.startswith('opendockit')))" > /tmp/test-packages.txt
+          uv pip install --python /tmp/sdist-env dist/*.whl -r /tmp/test-packages.txt
           cd /tmp/sdist
-          PYTHONPATH=src "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest -n auto -m "not timing" -p no:cacheprovider
+          /tmp/sdist-env/bin/python -m pytest -n auto -m "not timing" -p no:cacheprovider
       - name: Build the launcher and start the server from the two wheels
         run: |
           uv build packages/opendockit-mcp --out-dir dist-mcp

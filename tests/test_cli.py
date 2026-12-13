@@ -12,7 +12,7 @@ import pytest
 
 from opendockit.cli import _SWITCHES, main
 from opendockit.describe import PROVIDERS
-from tests import builder, file_at_length, held_open
+from tests import builder, file_at_length, held_open, needs_openai_extra
 
 
 def _start_with_a_pipe_already_closed(args, cwd, stream):
@@ -265,6 +265,7 @@ class TestDescribeSetup:
         code = main()
         return code, capsys.readouterr()
 
+    @needs_openai_extra
     def test_missing_api_key_is_reported_and_exits_with_1(self, tmp_path, monkeypatch, capsys):
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
         monkeypatch.delenv("OPENAI_ADMIN_KEY", raising=False)

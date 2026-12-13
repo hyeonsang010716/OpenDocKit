@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 import ctypes
+import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -28,6 +29,20 @@ needs_html5_tokenizer = pytest.mark.skipif(not READS_LIKE_A_BROWSER, reason="nee
 # is quadratic on them too — so neither builder keeps the promise where libxml2 is older than 2.14.
 needs_libxml2_html5_tokenizer = pytest.mark.skipif(
     not HTML5_TOKENIZER, reason="the time this pins holds only with the HTML5 tokenizer of libxml2 2.14")
+
+
+def has_extra(*modules: str) -> bool:
+    """Whether the packages an optional extra installs are importable. The development environment has every extra; a packager
+    running the tests from the source distribution has none, and a test of an extra's code is then skipped, not failed."""
+    try:
+        return all(importlib.util.find_spec(module) is not None for module in modules)
+    except ModuleNotFoundError:  # the package of a dotted name is missing ('google' of 'google.genai')
+        return False
+
+
+# `OpenAIImageDescriber` (the `openai` extra)
+needs_openai_extra = pytest.mark.skipif(not has_extra("httpx", "langchain_core", "langchain_openai"),
+                                        reason="needs the openai extra")
 
 
 if os.name == "posix":

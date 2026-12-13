@@ -329,11 +329,6 @@ def _is_frame(group: list[_Box], text: _Text) -> bool:
     return True
 
 
-def _inside(inner: _Box, outer: _Box) -> bool:
-    return (inner != outer and inner[0] >= outer[0] - _EDGE and inner[1] >= outer[1] - _EDGE
-            and inner[2] <= outer[2] + _EDGE and inner[3] <= outer[3] + _EDGE)
-
-
 def _over(first: _Box, second: _Box) -> bool:
     """Whether two boxes cover a common area."""
     return (min(first[2], second[2]) - max(first[0], second[0]) > _EDGE

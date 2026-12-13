@@ -242,7 +242,11 @@ class _Reader:
         elif self.version == 5 and kind == 19:
             self._at = self._data.index(0, self._at) + 1
         elif self.version == 5 and kind >= 100:
-            self._at += self._unsigned()
+            # A record of a later version: its length, then that many bytes. The length is read before it is added: in
+            # `self._at += self._unsigned()` the position was taken before the length moved it, so the skip landed short and
+            # the whole equation was lost (Pinned by: test_mtef.py::TestRecordsThatAreNotTheEquation)
+            length = self._unsigned()
+            self._at += length
         else:
             raise MtefError
         if self._at > len(self._data):

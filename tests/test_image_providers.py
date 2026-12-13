@@ -22,7 +22,7 @@ from opendockit.describe import (
     describe_images,
 )
 from opendockit.models import DocumentImage, ImageKind, SectionKind
-from tests import builder
+from tests import builder, has_extra
 
 
 def _image(kind: ImageKind = ImageKind.FIGURE, tiles: tuple[bytes, ...] = ()) -> DocumentImage:
@@ -659,13 +659,19 @@ class TestClientsOfEndedLoops:
 
     @staticmethod
     def _describers():
-        yield AnthropicImageDescriber(), "_anthropic"
-        yield OpenAIImageDescriber(), "_chat_model"
-        try:
-            import google.genai  # noqa: F401
-        except ImportError:
-            return
-        yield GeminiImageDescriber(), "_gemini"
+        """Each describer whose extra is installed; the test is skipped where none is."""
+        found = False
+        if has_extra("anthropic"):
+            found = True
+            yield AnthropicImageDescriber(), "_anthropic"
+        if has_extra("httpx", "langchain_core", "langchain_openai"):
+            found = True
+            yield OpenAIImageDescriber(), "_chat_model"
+        if has_extra("google.genai"):
+            found = True
+            yield GeminiImageDescriber(), "_gemini"
+        if not found:
+            pytest.skip("needs the anthropic, openai or gemini extra")
 
     @pytest.fixture(autouse=True)
     def _keys(self, monkeypatch):
