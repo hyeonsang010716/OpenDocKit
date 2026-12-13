@@ -1102,10 +1102,13 @@ _TITLE_DIGITS_MAX = 0.2
 # ... and what it does not end in: '!', '?', an ellipsis, and the wide full stop, comma, '!' and '?' and the ideographic comma
 _TITLE_NEVER_ENDS = ("!", "?", "\u2026", "\u3002", "\u3001", "\uff0c", "\uff01", "\uff1f")
 # What no heading holds (`_heading_shaped`): a semicolon at its end, which ends a clause of a list ('(1) the strength of
-# the claimants' case;'); a letter of the mathematical alphabets, set in a formula ('2\U0001d45a', '\U0001d451\U0001d467'); and the number of a page
-# among the number of pages ('DE AT LU | Seite 1 von 4', 'Page 2 of 9'), the header of each page
+# the claimants' case;'); letters of the mathematical alphabets for half of its letters or more, a piece of a formula
+# ('2\U0001d45a', '\U0001d451\U0001d467'; `_formula_piece`); and the number of a page among the number of pages ('DE AT LU | Seite 1 von 4',
+# 'Page 2 of 9'), the header of each page
 _HEADING_NEVER_ENDS = (";", "\uff1b")
 _MATH_LETTER = re.compile("[\U0001d400-\U0001d7ff]")
+# ... four of them in a row are a word set in such an alphabet (a title made bold that way), not the symbols of a formula
+_MATH_WORD = re.compile("[\U0001d400-\U0001d7ff]{4}")
 _PAGE_OF_PAGES = re.compile(r"(?i)\b(?:page|seite|p[aá]gina|pag\.|p\.)\s*\d{1,4}\s*(?:of|von|de|di|sur|/)\s*\d{1,4}\b")
 
 
@@ -1162,6 +1165,16 @@ def _squeeze_date(text: str) -> str:
     return re.sub(r"\W+", "", text).casefold()
 
 
+def _formula_piece(text: str) -> bool:
+    """Whether letters of the mathematical alphabets are half of the letters of `text` or more, and spell no word: a
+    title with a symbol in it ('4.2 The case \U0001d45b = 2', 'Wektor polaryzacji \U0001d40f') and one made bold with such letters stay
+    titles (Pinned by: test_pdf_headings.py::TestNeverAHeading::test_a_piece_of_a_formula_is_no_heading_shape)."""
+    symbols = len(_MATH_LETTER.findall(text))
+    if not symbols or _MATH_WORD.search(text):
+        return False
+    return 2 * symbols >= sum(char.isalpha() for char in text)
+
+
 def _heading_shaped(paragraph: _Paragraph, body_size: float = 0.0) -> bool:
     """A paragraph that is short (two lines, three for a large title, see below; 100 characters at most; a line holding
     only the section number, '3.' or 'III.',
@@ -1169,7 +1182,8 @@ def _heading_shaped(paragraph: _Paragraph, body_size: float = 0.0) -> bool:
     ('2023', '2023–2024', the headings of a timeline; a bold year at the body size is still a value, `_is_bold_heading`),
     does not start with a bullet, and is not a form row with check boxes ('☐ Yes ☑'), a table-of-contents row with a dot
     leader ('2.4. Results … 7') or a line among the entries of a table of contents without leaders
-    (`_Line.among_entries`).
+    (`_Line.among_entries`), and holds nothing that no heading holds (a semicolon at its end, a piece of a formula, the
+    number of a page among the number of pages: `_HEADING_NEVER_ENDS`, `_formula_piece`, `_PAGE_OF_PAGES`).
 
     Deliberate: asked for a letter, a year set large over its part of a timeline was no heading any more (Pinned by:
     test_pdf_headings.py::TestHeadingSizes::test_a_large_year_is_a_heading).
@@ -1181,7 +1195,7 @@ def _heading_shaped(paragraph: _Paragraph, body_size: float = 0.0) -> bool:
     text = " ".join(line.text for line in paragraph.lines)
     if _CHECKBOX_MARK.search(text) or _LEADER_RUN.search(text) or _QUOTED_LINE.fullmatch(text.strip()):
         return False
-    if text.rstrip().endswith(_HEADING_NEVER_ENDS) or _MATH_LETTER.search(text) or _PAGE_OF_PAGES.search(text):
+    if text.rstrip().endswith(_HEADING_NEVER_ENDS) or _formula_piece(text) or _PAGE_OF_PAGES.search(text):
         return False  # a clause of a list, a piece of a formula, the header of a page (Pinned by: test_pdf_headings.py::TestNeverAHeading)
     if any(line.among_entries for line in paragraph.lines):
         return False

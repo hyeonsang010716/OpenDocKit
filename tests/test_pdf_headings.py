@@ -1548,5 +1548,17 @@ class TestNeverAHeading:
             return _heading_shaped(_Paragraph([_Line(top=100, bottom=114, x0=72, x1=300, text=text, size=14.0)]), 10.0)
 
         assert not shaped("\U0001d451\U0001d467 = μ\U0001d45e\U0001d45f")
-        assert not shaped("\U0001d435 – напряженность")
+        assert not shaped("2\U0001d45a")
+        assert not shaped("− \U0001d452_0\U0001d435\U0001d45f\U0001d453(\U0001d467))")  # three symbols in a row are no word yet
+        assert not shaped("(a) 当事者の費用；")  # the wide semicolon
         assert shaped("Mathematical model")
+        assert shaped("4.2 The case \U0001d45b = 2")  # a symbol in a title
+        assert shaped("Wektor polaryzacji \U0001d40f")
+        assert shaped("\U0001d400\U0001d41b\U0001d42c\U0001d42d\U0001d42b\U0001d41a\U0001d41c\U0001d42d")  # a title made bold with the letters of the bold alphabet
+
+    @pytest.mark.parametrize("line", ["Materialprüf. 28 (1986) No. 1-2 p. 20/24",
+                                      "Manual RD-XV47 (Página 3 de 10)", "Pag. 2 di 5"])
+    def test_other_forms_of_those_shapes(self, line):
+        text = _text([*_body(80), (140, line, 14, "Times-Roman"), *_body(160)])
+
+        assert "#" not in text
