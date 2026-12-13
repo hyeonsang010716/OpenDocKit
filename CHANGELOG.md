@@ -19,6 +19,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - PDF, HWP and HWPX: a Korean section title with its mark ('Ⅰ. 개요', '제1조 목적', '1. 주요 내용', a circled number) set a little larger than the text is a heading of level 3. On the Korean documents judged twice, heading F1 rose from 0.754 to 0.806 on the half the rule was found on and from 0.631 to 0.713 on the holdout.
+- PDF: a line that ends in a semicolon, is a piece of a formula ('2𝑚', 'Δ𝑣 = 𝑣_{𝑒𝑥} 𝑙𝑛') or holds the number of a
+  page among the pages ('Page 2 of 9', 'Seite 1 von 4') is no heading. On the web PDFs judged twice, heading precision
+  rose from 0.644 to 0.652 on the half the rule was found on, and the holdout did not fall.
 
 ### Fixed
 

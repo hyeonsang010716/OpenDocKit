@@ -1520,3 +1520,45 @@ class TestRowsOfLabels:
 
         assert self._found(*crowded(100)) == frozenset(range(4))
         assert not self._found(*crowded(101))
+
+
+class TestNeverAHeading:
+    """What no heading holds, by size or by weight (`_pdf_paragraphs._heading_shaped`): a semicolon at its end, the end of a
+    clause of a list; a letter of the mathematical alphabets, a piece of a formula set large; and the number of a page among
+    the number of pages, the header of a page whose words change from page to page. On the web PDFs whose headings were judged
+    twice, the half the rule was found on held 26 such headings and every one was text there; none of the headings of either
+    truth holds one."""
+
+    @pytest.mark.parametrize("line", ["(1) the strength of the claimants' case;", "2. Remote work places;",
+                                      "DE AT LU | Seite 1 von 4", "Annual Report Page 2 of 9"])
+    def test_a_large_line_that_no_heading_holds_is_text(self, line):
+        text = _text([*_body(80), (140, line, 14, "Times-Roman"), *_body(160)])
+
+        assert "#" not in text and line in text
+
+    @pytest.mark.parametrize("line", ["Page Layout Guidelines", "Results; Discussion and Outlook", "Seite an Seite"])
+    def test_a_title_near_those_shapes_is_still_a_heading(self, line):
+        assert f"# {line}" in _text([*_body(80), (140, line, 14, "Times-Roman"), *_body(160)])
+
+    def test_a_piece_of_a_formula_is_no_heading_shape(self):
+        from opendockit.extractors._pdf_model import _Line, _Paragraph
+        from opendockit.extractors._pdf_paragraphs import _heading_shaped
+
+        def shaped(text: str) -> bool:
+            return _heading_shaped(_Paragraph([_Line(top=100, bottom=114, x0=72, x1=300, text=text, size=14.0)]), 10.0)
+
+        assert not shaped("\U0001d451\U0001d467 = μ\U0001d45e\U0001d45f")
+        assert not shaped("2\U0001d45a")
+        assert not shaped("− \U0001d452_0\U0001d435\U0001d45f\U0001d453(\U0001d467))")  # three symbols in a row are no word yet
+        assert not shaped("(a) 当事者の費用；")  # the wide semicolon
+        assert shaped("Mathematical model")
+        assert shaped("4.2 The case \U0001d45b = 2")  # a symbol in a title
+        assert shaped("Wektor polaryzacji \U0001d40f")
+        assert shaped("\U0001d400\U0001d41b\U0001d42c\U0001d42d\U0001d42b\U0001d41a\U0001d41c\U0001d42d")  # a title made bold with the letters of the bold alphabet
+
+    @pytest.mark.parametrize("line", ["Materialprüf. 28 (1986) No. 1-2 p. 20/24",
+                                      "Manual RD-XV47 (Página 3 de 10)", "Pag. 2 di 5"])
+    def test_other_forms_of_those_shapes(self, line):
+        text = _text([*_body(80), (140, line, 14, "Times-Roman"), *_body(160)])
+
+        assert "#" not in text
