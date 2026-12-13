@@ -309,7 +309,8 @@ def _banded_label_rows(rows: list[list[_Line]], index: int, max_label: float, pa
 
     Taken only where the ordinary pairs cannot read it: two or more pairs at one height and at least one row out of
     step, or a label at the top of a cell over two rows (every row in step, the second value a cell of its own beside no
-    label: the pairs give it to a short label only), so that a group of pairs at one height is read as before. The first
+    label: the pairs give it to a short label only), or a label cell of two lines or more beside a value (the pairs took
+    its second line for a label with no value), so that a group of pairs at one height is read as before. The first
     label holds a word (a column of numbers beside text numbers its lines). Every line of the walk is in one of the two
     columns at one size; the two lines of each pair at one height start their cells (evenly spaced lines, or rows set
     without space between them, do not); a value cell is beside one label cell at most, and a label takes one value cell
@@ -435,10 +436,26 @@ def _band_cells(rows: list[list[_Line]], index: int, end: int, lines: list[_Line
     in_step = [abs(left[0].top - cells[0][0].top) <= _TABLE_ROW_TOLERANCE for left, cells in zip(label_cells, beside, strict=False) if cells]
     # Not two pairs at one height, or nothing out of step and no label over two rows: the ordinary pairs read it. A label
     # at the top of a cell over two rows, every row in step, they read only when the label is short (`_short_label`):
-    # the second value is a cell of its own and broke their group, and every label came before every value
-    if sum(in_step) < 2 or (all(in_step) and not spanned):
+    # the second value is a cell of its own and broke their group, and every label came before every value. Nor do they
+    # read a label of two lines beside a value of fewer (`_wrapped_label`)
+    rows_found = list(zip(label_cells, beside, strict=False))
+    if sum(in_step) < 2 or (all(in_step) and not spanned and not _wrapped_label(rows_found)):
         return None
-    return list(zip(label_cells, beside, strict=False))
+    return rows_found
+
+
+def _wrapped_label(rows: list[tuple[list[_Line], list[list[_Line]]]]) -> bool:
+    """Whether a group of 'label value' cells, every row in step, holds a label of two lines or more beside one value cell
+    of fewer lines, other than in its last row, and no label beside more than two value cells. The ordinary pairs took the
+    second line of such a label, alone in its row, for a label with no value, and the value stood between the two lines
+    ('Large Language Flan T5 XL' over 'Model'; 'Responsible for Uwe Knieß' over 'the content:').
+
+    Not the last row: a note at line spacing under the last label ('* Required fields' under 'Phone') is the same lines
+    as a label of two lines there, and its value went after the note. Not a label beside several value cells: two
+    columns of short lines whose left paragraphs each start level with a right line gave labels of up to ten lines
+    (Pinned by: test_pdf_label_value_rows.py::TestRowsOutOfStep::test_a_label_of_two_lines_is_taken_with_every_row_in_step)."""
+    return (any(len(left) >= 2 and len(cells) == 1 and len(cells[0]) < len(left) for left, cells in rows[:-1])
+            and not any(len(cells) > 2 for _, cells in rows))
 
 
 def _centred_from(label_cells: list[list[_Line]], place: int, ends: list[float], number: int, top: float) -> bool:

@@ -1044,6 +1044,16 @@ class TestRowsOutOfStep:
         data = _korean_pdf(draw)
 
         assert self._text(data) == self._without_bands(monkeypatch, data)
+    def test_a_label_of_two_lines_at_the_top_comes_whole_before_its_value(self):
+        """Every row in step, one label of two lines beside a value of one: the ordinary pairs took its second line for a
+        label with no value, and the label was cut by its value ('Large Language Flan T5 XL' over 'Model')."""
+        rows = [(["Embeddings"], ["all-MiniLM-L6-v2"], "top"), (["Image Captions"], ["BLIP"], "top"),
+                (["Large Language", "Model"], ["Flan T5 XL"], "top"), (["Summarization"], ["DistilBART"], "top"),
+                (["Translation"], ["OPUS Model Series"], "top")]
+        text = self._text(self._draw(rows))
+
+        self._assert_in_order(text, rows)
+        assert "Large Language\nModel Flan T5 XL" in text
 
     def test_lines_without_space_between_rows_are_not_cells(self, monkeypatch):
         """Two rows with no space between them look like one cell holding two pairs: the lines are left as they are."""
@@ -1339,6 +1349,41 @@ class TestRowsOutOfStep:
                              ("Delta label", 4.5)], values=("one", "two", "three", "four", "five", "six"))
 
         assert not any(row.startswith(("Gamma label / three", "continued")) for row in self._banded(rows))
+    def test_a_label_of_two_lines_is_taken_with_every_row_in_step(self):
+        """Every label at the top of its cell, one of two lines: the bands take the table; with every label of one line
+        they leave it to the pairs."""
+        step = [(["Alpha label"], ["one"], "top"), (["Beta label", "goes on"], ["two"], "top"), (["Gamma label"], ["three"], "top"),
+                (["Delta label"], ["four"], "top")]
+        single = [(labels[:1], values, place) for labels, values, place in step]
+
+        assert self._banded(self._rows(step)) == ["Alpha label / one", "Beta label / goes on / two", "Gamma label / three",
+                                                  "Delta label / four"]
+        assert self._banded(self._rows(single)) == []
+
+    def test_a_note_under_the_last_label_is_not_its_second_line(self):
+        """A note at line spacing under the last label is the same lines as a label of two lines there: with no other label
+        of two lines the table is left to the pairs, and the value is not put after the note."""
+        rows = self._rows([(["Name"], ["John Smith"], "top"), (["Company"], ["Acme Ltd."], "top"),
+                           (["Phone", "* Required fields"], ["555 0101"], "top")])
+
+        assert self._banded(rows) == []
+
+    def test_a_label_beside_more_than_two_values_does_not_make_a_table_in_step(self):
+        """A left line set tight over three right lines: a paragraph of a column of short lines whose start stands level
+        with a line on the right, not a label of a table."""
+        from opendockit.extractors._pdf_model import _Line, _visual_rows
+
+        def line(top, x, text):
+            return _Line(top=top, bottom=top + 12, x0=x, x1=x + 6 * len(text), text=text, size=12.0)
+
+        step = self._PITCH + self._PADDING
+        lines = [line(100, 58, "Alpha label"), line(100, 213, "one"), line(100 + step, 58, "Beta label"),
+                 line(100 + step + self._PITCH, 58, "goes on"), line(100 + step, 213, "two")]
+        top = 100 + step + 2 * self._PITCH + self._PADDING
+        lines += [line(top + number * self._PITCH, 58, f"left line {number}") for number in range(4)]
+        lines += [line(top + number * step, 213, f"right line {number}") for number in range(3)]
+
+        assert self._banded(_visual_rows(lines)) == []
 
     def test_a_value_under_the_last_label_is_not_of_the_table(self):
         """A note at the value column under a form: the value column goes on, and the note was the last label's."""
