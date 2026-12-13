@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- `opendockit.SUPPORTED_EXTENSIONS` and `opendockit.IMAGE_EXTENSIONS`: the file extensions read into text without a
+  vision model (77, `.doc` and `.ppt` included, with no LibreOffice), and those of pictures, which need an
+  `ImageDescriber`. For a host that admits uploads by their name; each is converted from a sample by the tests.
+
 ### Fixed
 
 - MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte

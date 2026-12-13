@@ -57,6 +57,19 @@ Branch on `code`; the message can be displayed as is.
 - The format is determined from the **file content**, not the extension.
 - Even with a wrong extension the file is read as its real format and only a warning is added (for example `.xls` that is really HTML, `.csv` that is really Excel or PDF).
 - The extension is used only to tell the text family apart (TXT, MD, CSV, TSV, HTML).
+- To admit uploads by name, use `opendockit.SUPPORTED_EXTENSIONS`: the extensions (lower case, with the dot) of the files
+  read into text without a vision model, LibreOffice or any other program, `.doc` and `.ppt` included.
+  `opendockit.IMAGE_EXTENSIONS` holds the picture extensions, which give text only with an `ImageDescriber` (`.heic` needs
+  the `heic` extra). A file of another name holding one of these formats is read too, and so is any other text file. Not
+  read: flat XML OpenDocument (`.fodt`, `.fods`, `.fodp`) and Outlook `.msg`. A notebook (`.ipynb`) is read as its JSON text.
+
+  ```python
+  from pathlib import Path
+  import opendockit
+
+  def admitted(name: str) -> bool:
+      return Path(name).suffix.lower() in opendockit.SUPPORTED_EXTENSIONS
+  ```
 
 ### Pictures
 

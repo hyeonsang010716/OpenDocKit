@@ -141,6 +141,19 @@ _EXTENSION_CLAIMS = {
     ".tif": DocumentFormat.IMAGE,
     ".tiff": DocumentFormat.IMAGE,
 }
+# The extensions of the files `convert` reads into text without a vision model, and those of pictures, which give text only
+# with an `ImageDescriber` (a picture alone is the `[Image]` placeholder). For a host that admits uploads by their name: the
+# format is always decided by the content, so a file named otherwise is read as well, and so is any other text file. Made from
+# the tables above, plus what the content alone tells (the macro and template parts of Office and OpenDocument, mail, single-file
+# web pages, a notebook read as its JSON text, the Excel 2003 XML spreadsheet). A `.heic` picture needs the `heic` extra.
+# Every extension is converted from a sample by the tests (Pinned by: test_supported_extensions.py).
+IMAGE_EXTENSIONS = frozenset(extension for extension, kind in _EXTENSION_CLAIMS.items() if kind is DocumentFormat.IMAGE)
+SUPPORTED_EXTENSIONS = frozenset(
+    {extension for extension, kind in _EXTENSION_CLAIMS.items() if kind is not DocumentFormat.IMAGE}
+    | set(_TEXT_EXTENSIONS) | _CODE_EXTENSIONS | _MARKUP_QUOTING_EXTENSIONS
+    | {".docm", ".dotx", ".dotm", ".pptm", ".potx", ".ppsx", ".xltx", ".ott", ".ots", ".otp", ".eml", ".mbox", ".mht",
+       ".mhtml", ".ipynb", ".xml"})
+
 # A text extension (`_TEXT_EXTENSIONS`) is considered right for any character-based format (HTML inside a .txt etc. gets no warning).
 # Warn only when it holds a binary document such as Excel, PDF or an image (Pinned by: test_detect.py::TestExtensionMismatchClaims).
 # Exception: warn when a `.csv`/`.tsv` is read as HTML (`_is_html_table_export`, Pinned by:
