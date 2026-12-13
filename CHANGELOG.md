@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - The `--json` output starts with `schema_version` (1): raised when a key is removed or renamed, or what it holds changes
   meaning or type. Its keys are documented in docs/options.md (JSON output).
+- `convert_isolated` and `convert_file_isolated`: the isolated conversion of `IsolatedConverter` for a program without
+  an event loop (a worker thread, a task queue, a script), one worker per call, safe from several threads at once.
 - `opendockit.SUPPORTED_EXTENSIONS` and `opendockit.IMAGE_EXTENSIONS`: the file extensions read into text without a
   vision model (77, `.doc` and `.ppt` included, with no LibreOffice), and those of pictures, which need an
   `ImageDescriber`. For a host that admits uploads by their name; each is converted from a sample by the tests.
