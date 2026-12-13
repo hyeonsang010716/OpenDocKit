@@ -165,7 +165,7 @@ def _children(container: etree._Element, *tags: str) -> Iterator[etree._Element]
             yield from _children(child, *tags)
 
 
-def _paragraph_text(paragraph: etree._Element, notes: "_NoteLabels | None",  # noqa: C901
+def _paragraph_text(paragraph: etree._Element, notes: "_NoteLabels | None",
                     image_marker: Callable[[etree._Element], str] | None = None,
                     on_object: Callable[[etree._Element], bool] | None = None, body_size: int | None = None,
                     inline: "_Inline | None" = None) -> str:
@@ -189,93 +189,111 @@ def _paragraph_text(paragraph: etree._Element, notes: "_NoteLabels | None",  # n
     with temporary marks, and the returned text **still holds those marks**: the caller decides what the paragraph is from
     `_inline.plain_inline` and writes the Markdown with `_inline.resolve_inline` (a heading is not emphasized). Without `inline`
     the text is exactly what it was before those options existed.
+
+    The reading is done by `_ParagraphReader`, one per paragraph: a single function of nested helpers had grown past 70 paths.
     """
-    parts: list[str] = []
+    reader = _ParagraphReader(notes, image_marker, on_object, body_size, inline)
+    reader.walk(paragraph)
+    return reader.text()
 
-    # For each complex field (w:fldChar begin … separate … end), True while on the instruction side (before separate). The result of
-    # a field nested in an instruction is part of the outer field's instruction and not text —
-    # `{ IF { NUMPAGES } > 1 "다음 쪽에 계속" "" }` became '4다음 쪽에 계속' ("continued on the next page") (Pinned by: test_office.py::
-    # TestOfficeLineBreaksNestedFieldsAndMetadata::test_docx_result_of_a_field_nested_in_an_instruction_is_left_out). A field that
-    # started outside the paragraph (a table of contents spanning several paragraphs) is left unknown — an unmatched end is ignored.
-    # An EQ field without result text (Word 'Enclose Characters') has its instruction read and emitted as text
-    # (`_equation_field_text`).
-    fields: list[_Field] = []
-    # Number of fields on the instruction side. Every text piece scanned the whole field stack, which took the square of the nesting
-    # depth (32,000 levels took 49 seconds. Pinned by:
-    # test_office_scaling_and_note_order.py::TestDocxLongRunsAndDeepFields::test_deeply_nested_fields_take_linear_time).
-    instruction_fields = 0
-    # In a document LibreOffice converted from a .doc, the result of a DATE or TIME field that is not locked is the time of the
-    # conversion, not the document's: it is left out like an instruction (`_converted`; Pinned by: test_legacy.py::
-    # TestClockFields). `clock_results` counts the open fields whose result is being left out.
-    clocks = drops_clock_fields()
-    clock_results = 0
 
-    # visible[i] = number of non-blank pieces in parts[:i]. It replaces joining all the pieces after a field every time one ended.
-    # Where pieces were swapped (script runs, ruby), `forget_from` discards the counts from there on.
-    visible = [0]
+class _ParagraphReader:
+    """The state of reading one paragraph (`_paragraph_text`): the text pieces in order, the open complex fields, and what has
+    been learned of its runs."""
 
-    def has_text_since(start: int) -> bool:
+    __slots__ = ("body_size", "clock_results", "clocks", "custom_marks", "fields", "image_marker", "inline",
+                 "instruction_fields", "notes", "on_object", "parts", "run_looks", "visible")
+
+    def __init__(self, notes: "_NoteLabels | None", image_marker: Callable[[etree._Element], str] | None,
+                 on_object: Callable[[etree._Element], bool] | None, body_size: int | None, inline: "_Inline | None") -> None:
+        self.notes, self.image_marker, self.on_object, self.body_size, self.inline = notes, image_marker, on_object, body_size, inline
+        self.parts: list[str] = []
+        # For each complex field (w:fldChar begin … separate … end), True while on the instruction side (before separate). The
+        # result of a field nested in an instruction is part of the outer field's instruction and not text —
+        # `{ IF { NUMPAGES } > 1 "다음 쪽에 계속" "" }` became '4다음 쪽에 계속' ("continued on the next page") (Pinned by:
+        # test_office.py::TestOfficeLineBreaksNestedFieldsAndMetadata::test_docx_result_of_a_field_nested_in_an_instruction_is_left_out).
+        # A field that started outside the paragraph (a table of contents spanning several paragraphs) is left unknown — an
+        # unmatched end is ignored. An EQ field without result text (Word 'Enclose Characters') has its instruction read and
+        # emitted as text (`_equation_field_text`).
+        self.fields: list[_Field] = []
+        # Number of fields on the instruction side. Every text piece scanned the whole field stack, which took the square of the
+        # nesting depth (32,000 levels took 49 seconds. Pinned by:
+        # test_office_scaling_and_note_order.py::TestDocxLongRunsAndDeepFields::test_deeply_nested_fields_take_linear_time).
+        self.instruction_fields = 0
+        # In a document LibreOffice converted from a .doc, the result of a DATE or TIME field that is not locked is the time of the
+        # conversion, not the document's: it is left out like an instruction (`_converted`; Pinned by: test_legacy.py::
+        # TestClockFields). `clock_results` counts the open fields whose result is being left out.
+        self.clocks = drops_clock_fields()
+        self.clock_results = 0
+        # visible[i] = number of non-blank pieces in parts[:i]. It replaces joining all the pieces after a field every time one
+        # ended. Where pieces were swapped (script runs, ruby), `forget_from` discards the counts from there on.
+        self.visible = [0]
+        # Run → the look of that run (`_RunLook`). Looking up the run properties for every w:t (scanning all children when there
+        # is no w:rPr) and joining the whole run's text again to see whether the run holds only a box took the square of the
+        # number of w:t (a 38 KB document took 312 seconds. Pinned by: test_office_scaling_and_note_order.py::
+        # TestDocxLongRunsAndDeepFields::test_run_with_many_text_pieces_takes_linear_time).
+        self.run_looks: dict[etree._Element, _RunLook] = {}
+        # The characters of a custom note mark (`_custom_mark`): the generated label stands for them
+        self.custom_marks: set[etree._Element] = set()
+
+    def has_text_since(self, start: int) -> bool:
+        parts, visible = self.parts, self.visible
         for piece in parts[len(visible) - 1:]:
             visible.append(visible[-1] + bool(piece.strip()))
         return visible[-1] > visible[start]
 
-    def forget_from(start: int) -> None:
-        del visible[start + 1:]
+    def forget_from(self, start: int) -> None:
+        del self.visible[start + 1:]
 
-    def collapse_from(start: int) -> None:
+    def collapse_from(self, start: int) -> None:
         """Called right before the pieces from `start` on are swapped for one piece (script runs, ruby). A field that began in
         there keeps a piece index that no longer exists: whether it has shown text so far is settled now, and its result is
         counted from after the swapped piece. The stale index raised IndexError (the whole document was rejected) or gave the
         wrong 'no result text' verdict (Pinned by: test_audit_office.py::TestDocxFieldStartedInsideASwappedRun)."""
-        for open_field in reversed(fields):
+        for open_field in reversed(self.fields):
             if open_field.start <= start:
                 break
-            open_field.shown = open_field.shown or has_text_since(open_field.start)
+            open_field.shown = open_field.shown or self.has_text_since(open_field.start)
             open_field.start = start + 1
             open_field.hidden = [(min(index, start + 1), text) for index, text in open_field.hidden]
 
-    # Run → the look of that run (`_RunLook`). Looking up the run properties for every w:t (scanning all children when there is no
-    # w:rPr) and joining the whole run's text again to see whether the run holds only a box took the square of the number of w:t
-    # (a 38 KB document took 312 seconds. Pinned by: test_office_scaling_and_note_order.py::
-    # TestDocxLongRunsAndDeepFields::test_run_with_many_text_pieces_takes_linear_time).
-    run_looks: dict[etree._Element, _RunLook] = {}
-    # The characters of a custom note mark (`_custom_mark`): the generated label stands for them
-    custom_marks: set[etree._Element] = set()
+    def look(self, run: etree._Element) -> "_RunLook":
+        return self.run_looks.get(run) or self.run_looks.setdefault(run, _RunLook.of(run, self.body_size, self.inline))
 
-    def with_run_marks(run: etree._Element, text: str) -> str:
+    def with_run_marks(self, run: etree._Element, text: str) -> str:
         """A character that a run writes without w:t (a non-breaking hyphen, a symbol) with the strikethrough and emphasis marks
         of that run. Left bare, it split the run's span: `**well**-**known**`, `~~x~~α~~y~~` (Pinned by:
         test_inline_formatting.py::TestDocxEmphasis::test_hyphen_and_symbol_inside_a_marked_run_stay_inside_its_span)."""
         if run.tag != _w("r") or not text:
             return text
-        look = run_looks.get(run) or run_looks.setdefault(run, _RunLook.of(run, body_size, inline))
+        look = self.look(run)
         return mark_emphasis(mark_strike(text) if look.struck else text, look.bold, look.italic)
 
-    def field_char(child: etree._Element, *, hidden: bool) -> None:
+    def field_char(self, child: etree._Element, *, hidden: bool) -> None:
         """One w:fldChar (begin, separate, end). In a hidden run (`hidden`) it writes nothing of its own — no form field value
         (Pinned by: test_office_symbols_fields_notes.py::TestDocxFieldCharactersInHiddenRuns::
         test_form_field_in_a_hidden_run_writes_no_value) — and it conceals the field it belongs to (`_Field.concealed`)."""
-        nonlocal instruction_fields, clock_results
+        parts, fields, inline = self.parts, self.fields, self.inline
         kind = child.get(_w("fldCharType"))
-        if not instruction_fields and not hidden:
+        if not self.instruction_fields and not hidden:
             parts.append(_form_field_value(child))
         if kind == "begin":
             fields.append(_Field(start=len(parts), concealed=hidden, lock=child.get(_w("fldLock"))))
-            instruction_fields += 1
+            self.instruction_fields += 1
             return
         if hidden and fields:
             fields[-1].concealed = True
         if kind == "separate" and fields:
             if fields[-1].instruction_side:
-                instruction_fields -= 1
+                self.instruction_fields -= 1
             fields[-1].instruction_side = False
-            clock = clocks and not fields[-1].clock and is_clock_field("".join(fields[-1].instruction), fields[-1].lock)
+            clock = self.clocks and not fields[-1].clock and is_clock_field("".join(fields[-1].instruction), fields[-1].lock)
             fields[-1].clock = fields[-1].clock or clock
-            clock_results += clock
+            self.clock_results += clock
             # The result of a HYPERLINK field is the link text. The link is closed where the field ends; a field that never ends
             # leaves an unclosed mark, which is not written
             # (Pinned by: test_inline_formatting.py::TestDocxLinks::test_hyperlink_field_code_is_a_link).
-            if inline is not None and inline.link is not None and not instruction_fields and fields[-1].link is None:
+            if inline is not None and inline.link is not None and not self.instruction_fields and fields[-1].link is None:
                 fields[-1].link = field_link("".join(fields[-1].instruction))
                 if fields[-1].link:
                     parts.append(LINK_OPEN)
@@ -284,169 +302,211 @@ def _paragraph_text(paragraph: etree._Element, notes: "_NoteLabels | None",  # n
         elif kind == "end" and fields:
             ended = fields.pop()
             if ended.instruction_side:
-                instruction_fields -= 1
-            clock_results -= ended.clock
+                self.instruction_fields -= 1
+            self.clock_results -= ended.clock
             # An EQ field without result text is drawn from its instruction. Hidden text is not printed: when any part of the
             # field is in a hidden run (a field character, instruction text, result text) nothing is written — the instruction
             # of a hidden field, gathered for the link of a HYPERLINK field, came out as '1/2' (Pinned by:
             # test_office_symbols_fields_notes.py::TestDocxFieldCharactersInHiddenRuns::
             # test_equation_field_with_a_hidden_part_writes_nothing).
-            if not ended.concealed and not instruction_fields and not ended.shown and not has_text_since(ended.start):
+            if not ended.concealed and not self.instruction_fields and not ended.shown and not self.has_text_since(ended.start):
                 parts.append(_equation_field_text("".join(ended.instruction)))
             if ended.link:
                 parts.append(link_close(ended.link))
 
-    def walk(element: etree._Element) -> None:  # noqa: C901
+    def walk(self, element: etree._Element) -> None:
+        """Read the children of `element` in order. A child no case takes is walked into."""
         for child in element:
             tag = child.tag
             if tag in (_w("txbxContent"), f"{{{_MC}}}Fallback", _w("pPr"), _w("rPr"), _w("moveFrom"), _w("del")):
                 continue
-            if tag in _FIELD_CODE_TEXT and (instruction_fields or clock_results):
-                if tag == _w("t") and instruction_fields:
-                    fields[-1].hidden.append((len(parts), child.text or ""))
+            if tag in _FIELD_CODE_TEXT and (self.instruction_fields or self.clock_results):
+                if tag == _w("t") and self.instruction_fields:
+                    self.fields[-1].hidden.append((len(self.parts), child.text or ""))
                 continue
             if tag == _w("r") and _is_on(child.find(_VANISH)):
-                # Deliberate: only the text of a hidden run is left out. Its field characters and instruction still shape the
-                # field: a separate in a hidden run left the field on the instruction side, so its visible result ('Total: 1,200
-                # won') was taken for instruction text and dropped, and a hidden instruction is still where the visible result
-                # of a HYPERLINK field links to (Pinned by: test_office_symbols_fields_notes.py::
-                # TestDocxFieldCharactersInHiddenRuns). Hidden instruction or result text conceals the field (`_Field.concealed`).
-                for code in child.iterchildren(_w("fldChar"), _w("instrText"), _w("t")):
-                    if code.tag == _w("fldChar"):
-                        field_char(code, hidden=True)
-                    elif fields and code.text:
-                        fields[-1].concealed = True
-                        if code.tag == _w("instrText"):  # one after the separate is read by nothing: the field is concealed
-                            fields[-1].instruction.append(code.text)
+                self.hidden_run(child)
                 continue
             if (tag == _w("sdt") and _shows_placeholder(child)) or (
-                    clocks and tag == _w("fldSimple") and is_clock_field(child.get(_w("instr"), ""), child.get(_w("fldLock")))):
+                    self.clocks and tag == _w("fldSimple") and is_clock_field(child.get(_w("instr"), ""), child.get(_w("fldLock")))):
                 continue
-            if custom_marks and child in custom_marks:
+            if self.custom_marks and child in self.custom_marks:
                 continue
             if tag == _w("t"):
-                look = run_looks.get(element) or run_looks.setdefault(element, _RunLook.of(element, body_size, inline))
+                look = self.look(element)
                 text = symbol_font_text(look.symbol_font, child.text or "", ascii_font=look.ascii_font, latin_font=look.latin_font)
                 if look.painted_box:
                     text = text.translate(_FILLED_BOXES)
                 # Emphasis is the outer mark and strikethrough the inner one: `**~~text~~**`
-                parts.append(mark_emphasis(mark_strike(text) if look.struck else text, look.bold, look.italic))
-            elif tag in (_w("tab"), _w("ptab")):
-                parts.append("\t")
-            elif tag in (_w("br"), _w("cr")):
-                parts.append("\n")
-            elif tag == _w("noBreakHyphen"):
-                parts.append(with_run_marks(element, "-"))
-            elif tag in (f"{{{_A}}}blip", f"{{{_V}}}imagedata") or (tag == _w("object") and _is_ole_object(child)):
-                if image_marker is not None:
-                    parts.append(image_marker(child))
-            elif tag in (f"{{{_CHART}}}chart", f"{{{_DIAGRAM}}}relIds"):
-                if on_object is not None:
-                    on_object(child)
-            elif tag == f"{{{_MC}}}AlternateContent" and next(child.iter(f"{{{_CHARTEX}}}chart"), None) is not None:
-                # A new chart kind (chartex: waterfall, treemap …) is emitted as a table when its values can be read; otherwise the
-                # pre-rendered picture of the fallback (mc:Fallback) is used. If there is none either, a placeholder is left. The
-                # fallback was always skipped, so the chart vanished without a trace (Pinned by:
-                # test_office.py::TestDocxFieldsAndRuns::test_chartex_falls_back_to_its_picture_or_a_placeholder).
-                if on_object is None or not on_object(next(child.iter(f"{{{_CHARTEX}}}chart"))):
-                    start = len(parts)
-                    fallback = child.find(f"{{{_MC}}}Fallback")
-                    if fallback is not None:
-                        walk(fallback)
-                    if not has_text_since(start):
-                        parts.append("[Chart]")
-            elif tag == _w("sym"):
-                parts.append(with_run_marks(element, _symbol_char(child)))
-            elif tag == _w("fldChar"):
-                field_char(child, hidden=False)
-            elif tag == _w("instrText"):
-                if fields and fields[-1].instruction_side:
-                    fields[-1].instruction.append(child.text or "")
-            elif tag == _w("fldSimple"):
-                link = None
-                if inline is not None and inline.link is not None and not instruction_fields:
-                    link = field_link(child.get(_w("instr"), ""))
-                if link:
-                    parts.append(LINK_OPEN)
-                start = len(parts)
-                walk(child)
-                if not instruction_fields and not has_text_since(start):
-                    parts.append(_equation_field_text(child.get(_w("instr"), "")))
-                if link:
-                    parts.append(link_close(link))
-            elif tag == _w("hyperlink"):
-                # Only a link out of the document (external relationship) is kept; a jump to a bookmark stays text. On the
-                # instruction side of a field nothing is emitted, so the marks would hold no text and are not written at all.
-                link = inline.link(child) if inline is not None and inline.link is not None else None
-                if link:
-                    parts.append(LINK_OPEN)
-                walk(child)
-                if link:
-                    parts.append(link_close(link))
-            elif tag == _w("ruby"):
-                # Ruby stores the annotation (w:rt) before the base text (w:rubyBase). Read in order it became '한국韓國'. It is
-                # emitted in the same shape as HWP ruby text
-                # (Pinned by: test_office.py::TestDocxFieldsAndRuns::test_ruby_is_written_as_base_then_annotation).
-                start = len(parts)
-                texts = []
-                for name in ("rubyBase", "rt"):
-                    first = len(parts)
-                    for piece in child.iterchildren(_w(name)):
-                        walk(piece)
-                    texts.append("".join(parts[first:]))
-                collapse_from(start)
-                parts[start:] = [format_dutmal(*texts)]
-                forget_from(start)
-            elif tag == _w("r") and _run_script(child, body_size) is not None:
-                # Superscript/subscript run. Appended as plain text, 10⁶ became 106
-                # (Pinned by: test_office.py::TestSuperscriptAndTextBoxes::test_docx_superscript_and_subscript_runs_are_marked).
-                start = len(parts)
-                walk(child)
-                text = mark_script("".join(parts[start:]), _run_script(child, body_size))
-                text = mark_strike(text) if _is_struck(child) else text
-                if inline is not None and inline.emphasis:
-                    # The emphasis mark goes around the script mark, so a bold formula stays one span: `**H_2O**`
-                    text = mark_emphasis(text, *_run_emphasis(child, inline.styles))
-                collapse_from(start)
-                parts[start:] = [text]
-                forget_from(start)
-            elif tag == f"{{{_M}}}oMath":
-                parts.append(render_omml(child))
-            elif tag == _SYMEX:
-                # The character takes the marks of its run, as `w:sym` does; added bare, an emoji in a bold run split the span
-                # (`**Great**😊 **job**`; Pinned by: test_office_symbols_fields_notes.py::TestDocxSymbolsOfWord2016::
-                # test_symbol_keeps_the_marks_of_its_run). The run is the w:r around its mc:AlternateContent.
-                run = next((above for above in child.iterancestors(_w("r"))), None)
-                character = _symbol_character(child.get(_SYMEX_CHAR, ""))
-                parts.append(with_run_marks(run, character) if run is not None and character else character)
-            elif tag in (_w("footnoteReference"), _w("endnoteReference")):
-                custom_marks.update(_custom_mark(child))
-                if notes is None:
-                    continue
+                self.parts.append(mark_emphasis(mark_strike(text) if look.struck else text, look.bold, look.italic))
+            elif not self.character(child, tag, element) and not self.container(child, tag):
+                self.walk(child)
+
+    def hidden_run(self, child: etree._Element) -> None:
+        """A run hidden with w:vanish.
+
+        Deliberate: only the text of a hidden run is left out. Its field characters and instruction still shape the field: a
+        separate in a hidden run left the field on the instruction side, so its visible result ('Total: 1,200 won') was taken for
+        instruction text and dropped, and a hidden instruction is still where the visible result of a HYPERLINK field links to
+        (Pinned by: test_office_symbols_fields_notes.py::TestDocxFieldCharactersInHiddenRuns). Hidden instruction or result text
+        conceals the field (`_Field.concealed`)."""
+        fields = self.fields
+        for code in child.iterchildren(_w("fldChar"), _w("instrText"), _w("t")):
+            if code.tag == _w("fldChar"):
+                self.field_char(code, hidden=True)
+            elif fields and code.text:
+                fields[-1].concealed = True
+                if code.tag == _w("instrText"):  # one after the separate is read by nothing: the field is concealed
+                    fields[-1].instruction.append(code.text)
+
+    def character(self, child: etree._Element, tag: str, element: etree._Element) -> bool:
+        """A child that stands for characters, a picture, an object or a mark where it is, read without walking into it; False
+        for any other child. `element` is the run around it."""
+        parts = self.parts
+        if tag in (_w("tab"), _w("ptab")):
+            parts.append("\t")
+        elif tag in (_w("br"), _w("cr")):
+            parts.append("\n")
+        elif tag == _w("noBreakHyphen"):
+            parts.append(self.with_run_marks(element, "-"))
+        elif tag in (f"{{{_A}}}blip", f"{{{_V}}}imagedata") or (tag == _w("object") and _is_ole_object(child)):
+            if self.image_marker is not None:
+                parts.append(self.image_marker(child))
+        elif tag in (f"{{{_CHART}}}chart", f"{{{_DIAGRAM}}}relIds"):
+            if self.on_object is not None:
+                self.on_object(child)
+        elif tag == _w("sym"):
+            parts.append(self.with_run_marks(element, _symbol_char(child)))
+        elif tag == _w("fldChar"):
+            self.field_char(child, hidden=False)
+        elif tag == _w("instrText"):
+            if self.fields and self.fields[-1].instruction_side:
+                self.fields[-1].instruction.append(child.text or "")
+        elif tag == f"{{{_M}}}oMath":
+            parts.append(render_omml(child))
+        elif tag == _SYMEX:
+            # The character takes the marks of its run, as `w:sym` does; added bare, an emoji in a bold run split the span
+            # (`**Great**😊 **job**`; Pinned by: test_office_symbols_fields_notes.py::TestDocxSymbolsOfWord2016::
+            # test_symbol_keeps_the_marks_of_its_run). The run is the w:r around its mc:AlternateContent.
+            run = next((above for above in child.iterancestors(_w("r"))), None)
+            character = _symbol_character(child.get(_SYMEX_CHAR, ""))
+            parts.append(self.with_run_marks(run, character) if run is not None and character else character)
+        elif tag in (_w("footnoteReference"), _w("endnoteReference")):
+            self.custom_marks.update(_custom_mark(child))
+            if self.notes is not None:
                 kind = "footnote" if tag == _w("footnoteReference") else "endnote"
-                label = notes.label(kind, child.get(_w("id"), ""))
+                label = self.notes.label(kind, child.get(_w("id"), ""))
                 if label is not None:
                     parts.append(f"[^{label}]")
-            else:
-                walk(child)
+        else:
+            return False
+        return True
 
-    walk(paragraph)
-    # For a field still on the instruction side when the paragraph ends (a corrupted file without separate/end), the text after the
-    # instruction is the result. Removing it made the rest of the paragraph vanish
-    # (Pinned by: test_office_symbols_fields_notes.py::TestDocxFieldWithoutAnEnd)
-    unclosed = sorted((piece for open_field in fields if open_field.instruction_side for piece in open_field.hidden),
-                      key=lambda piece: piece[0])
-    if unclosed:
-        merged, taken = [], 0
-        for index, text in unclosed:
-            merged += parts[taken:index]
-            merged.append(text)
-            taken = max(taken, index)
-        parts = merged + parts[taken:]
-    text = "".join(parts)
-    if inline is not None:
-        text = merge_emphasis_marks(text)
-    return resolve_scripts(resolve_strikes(text))
+    def container(self, child: etree._Element, tag: str) -> bool:
+        """A child whose own children are read with something around them (a chart's fallback, a simple field, a hyperlink,
+        ruby, a raised or lowered run); False for any other child."""
+        if tag == f"{{{_MC}}}AlternateContent" and next(child.iter(f"{{{_CHARTEX}}}chart"), None) is not None:
+            self.chartex(child)
+        elif tag == _w("fldSimple"):
+            self.simple_field(child)
+        elif tag == _w("hyperlink"):
+            # Only a link out of the document (external relationship) is kept; a jump to a bookmark stays text. On the
+            # instruction side of a field nothing is emitted, so the marks would hold no text and are not written at all.
+            inline = self.inline
+            link = inline.link(child) if inline is not None and inline.link is not None else None
+            if link:
+                self.parts.append(LINK_OPEN)
+            self.walk(child)
+            if link:
+                self.parts.append(link_close(link))
+        elif tag == _w("ruby"):
+            self.ruby(child)
+        elif tag == _w("r") and _run_script(child, self.body_size) is not None:
+            self.script_run(child)
+        else:
+            return False
+        return True
+
+    def chartex(self, child: etree._Element) -> None:
+        """A new chart kind (chartex: waterfall, treemap …) is emitted as a table when its values can be read; otherwise the
+        pre-rendered picture of the fallback (mc:Fallback) is used. If there is none either, a placeholder is left. The fallback
+        was always skipped, so the chart vanished without a trace (Pinned by:
+        test_office.py::TestDocxFieldsAndRuns::test_chartex_falls_back_to_its_picture_or_a_placeholder)."""
+        if self.on_object is None or not self.on_object(next(child.iter(f"{{{_CHARTEX}}}chart"))):
+            start = len(self.parts)
+            fallback = child.find(f"{{{_MC}}}Fallback")
+            if fallback is not None:
+                self.walk(fallback)
+            if not self.has_text_since(start):
+                self.parts.append("[Chart]")
+
+    def simple_field(self, child: etree._Element) -> None:
+        """A simple field (w:fldSimple): its result is its children, a link when it is a HYPERLINK field; an EQ field without
+        result text is drawn from its instruction (`_equation_field_text`)."""
+        link = None
+        inline = self.inline
+        if inline is not None and inline.link is not None and not self.instruction_fields:
+            link = field_link(child.get(_w("instr"), ""))
+        if link:
+            self.parts.append(LINK_OPEN)
+        start = len(self.parts)
+        self.walk(child)
+        if not self.instruction_fields and not self.has_text_since(start):
+            self.parts.append(_equation_field_text(child.get(_w("instr"), "")))
+        if link:
+            self.parts.append(link_close(link))
+
+    def ruby(self, child: etree._Element) -> None:
+        """Ruby stores the annotation (w:rt) before the base text (w:rubyBase). Read in order it became '한국韓國'. It is
+        emitted in the same shape as HWP ruby text
+        (Pinned by: test_office.py::TestDocxFieldsAndRuns::test_ruby_is_written_as_base_then_annotation)."""
+        parts = self.parts
+        start = len(parts)
+        texts = []
+        for name in ("rubyBase", "rt"):
+            first = len(parts)
+            for piece in child.iterchildren(_w(name)):
+                self.walk(piece)
+            texts.append("".join(parts[first:]))
+        self.collapse_from(start)
+        parts[start:] = [format_dutmal(*texts)]
+        self.forget_from(start)
+
+    def script_run(self, child: etree._Element) -> None:
+        """Superscript/subscript run. Appended as plain text, 10⁶ became 106
+        (Pinned by: test_office.py::TestSuperscriptAndTextBoxes::test_docx_superscript_and_subscript_runs_are_marked)."""
+        parts = self.parts
+        start = len(parts)
+        self.walk(child)
+        text = mark_script("".join(parts[start:]), _run_script(child, self.body_size))
+        text = mark_strike(text) if _is_struck(child) else text
+        if self.inline is not None and self.inline.emphasis:
+            # The emphasis mark goes around the script mark, so a bold formula stays one span: `**H_2O**`
+            text = mark_emphasis(text, *_run_emphasis(child, self.inline.styles))
+        self.collapse_from(start)
+        parts[start:] = [text]
+        self.forget_from(start)
+
+    def text(self) -> str:
+        """The paragraph's text once every child is read.
+
+        For a field still on the instruction side when the paragraph ends (a corrupted file without separate/end), the text after
+        the instruction is the result. Removing it made the rest of the paragraph vanish
+        (Pinned by: test_office_symbols_fields_notes.py::TestDocxFieldWithoutAnEnd)"""
+        parts = self.parts
+        unclosed = sorted((piece for open_field in self.fields if open_field.instruction_side for piece in open_field.hidden),
+                          key=lambda piece: piece[0])
+        if unclosed:
+            merged, taken = [], 0
+            for index, text in unclosed:
+                merged += parts[taken:index]
+                merged.append(text)
+                taken = max(taken, index)
+            parts = merged + parts[taken:]
+        text = "".join(parts)
+        if self.inline is not None:
+            text = merge_emphasis_marks(text)
+        return resolve_scripts(resolve_strikes(text))
 
 
 def _run_emphasis(run: etree._Element, styles: dict[str, tuple[bool, bool]]) -> tuple[bool, bool]:
@@ -533,7 +593,7 @@ def _is_struck(run: etree._Element) -> bool:
 
 @dataclass(frozen=True)
 class _RunLook:
-    """Look of a run, used when reading w:t. Built once per run (run_looks in `_paragraph_text`)."""
+    """Look of a run, used when reading w:t. Built once per run (`_ParagraphReader.run_looks`)."""
 
     # Strikethrough. For a script run it is applied outside the script mark, in the script branch (inside, it breaks the notation)
     struck: bool
@@ -542,7 +602,7 @@ class _RunLook:
     latin_font: str | None
     painted_box: bool  # a run holding only a box painted dark (`_is_painted_box`)
     # Bold / italic to mark (`_run_emphasis`). Not for the text of a script run: the script notation (`10^6`) is built from the
-    # bare text, and the run as a whole is marked where the script mark is put (`_paragraph_text`)
+    # bare text, and the run as a whole is marked where the script mark is put (`_ParagraphReader.script_run`)
     bold: bool = False
     italic: bool = False
 
@@ -653,7 +713,7 @@ class _Field:
     instruction: list[str] = field(default_factory=list)
     hidden: list[tuple[int, str]] = field(default_factory=list)  # text pieces left out on the instruction side (insert position, text)
     link: str | None = None  # address of a HYPERLINK field whose result is being read ('' when it was looked at and is not a link)
-    shown: bool = False  # result text seen in pieces that were swapped for one piece afterwards (`collapse_from` of `_paragraph_text`)
+    shown: bool = False  # result text seen in pieces that were swapped for one piece afterwards (`_ParagraphReader.collapse_from`)
     concealed: bool = False  # a field character, instruction text or result text of the field is in a hidden run (w:vanish)
     lock: str | None = None  # `w:fldLock` of its begin: a locked field is not updated, so its result is the document's
     clock: bool = False  # its result is the time of a conversion by LibreOffice, and is left out (`_converted.is_clock_field`)
