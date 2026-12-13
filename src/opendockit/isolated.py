@@ -36,7 +36,7 @@ if os.name == "nt":
 else:
     _windows = None
 
-from opendockit.converter import TOO_COMPLEX_MESSAGE, _check_arguments, _content_bytes, _ran_out_of_memory, check_size, convert
+from opendockit.converter import TOO_COMPLEX_MESSAGE, _check_arguments, _content_bytes, _ran_out_of_memory, check_size, convert, read_file
 from opendockit.exceptions import ConversionError, DocumentTooLargeError
 from opendockit.models import ConversionResult, ConvertOptions
 
@@ -234,6 +234,39 @@ class IsolatedConverter:
         except (AttributeError, OSError):   # a Python whose pool does not have this queue: the hang is the old behavior
             pass
         return pool
+
+
+def convert_isolated(data: bytes | bytearray | memoryview, filename: str | None = None, options: ConvertOptions | None = None,
+                     *, memory_limit: int | None = _DEFAULT_MEMORY_LIMIT, timeout: float = _DEFAULT_TIMEOUT) -> ConversionResult:
+    """`convert` in a worker process of its own, for a program that has no event loop: a worker thread, a script, a task
+    queue. The limits and errors are those of `IsolatedConverter.convert`; each call starts one worker for its file and ends
+    it, as the converter does for every file, so calls from several threads at once share nothing (a host bounds how many it
+    makes). In a running event loop it raises `RuntimeError`: a blocking call there would hold every other request, and
+    `IsolatedConverter.convert` is the one to await. On a spawn platform (Windows) the calling program must make its calls
+    under `if __name__ == "__main__":`, as for the converter.
+
+    A sync host had to build an event loop around `IsolatedConverter` itself (an engine of DeepTutor, whose parsers are
+    plain functions run in threads) (Pinned by: test_isolated.py::TestConvertIsolated)."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError("convert_isolated blocks: in an event loop, await IsolatedConverter.convert instead.")
+
+    async def run() -> ConversionResult:
+        async with IsolatedConverter(workers=1, memory_limit=memory_limit, timeout=timeout) as converter:
+            return await converter.convert(data, filename, options)
+
+    return asyncio.run(run())
+
+
+def convert_file_isolated(path: str | os.PathLike[str], options: ConvertOptions | None = None, *,
+                          memory_limit: int | None = _DEFAULT_MEMORY_LIMIT, timeout: float = _DEFAULT_TIMEOUT) -> ConversionResult:
+    """`convert_file` in a worker process of its own (`convert_isolated`). The file is read here as `convert_file` reads
+    it: one over `max_file_bytes` is refused from its size before it is read, and before a worker starts."""
+    data, name = read_file(path, options)
+    return convert_isolated(data, name, options, memory_limit=memory_limit, timeout=timeout)
 
 
 def _worker_context() -> BaseContext:

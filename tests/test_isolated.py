@@ -18,6 +18,9 @@ from opendockit import (
     DocumentTooLargeError,
     IsolatedConverter,
     convert,
+    convert_file,
+    convert_file_isolated,
+    convert_isolated,
     isolated,
 )
 from tests import CONSOLE_PROBE, process_is_alive, run_without_a_console
@@ -504,6 +507,57 @@ class TestIsolatedConverter:
         result = asyncio.run(scenario())
 
         assert "둘째 문단" in result.text
+
+
+class TestConvertIsolated:
+    """`convert_isolated` and `convert_file_isolated`: the isolated conversion for a program without an event loop."""
+
+    def test_result_is_the_same_as_converting_in_this_process(self, tmp_path):
+        path = tmp_path / "rows.csv"
+        path.write_bytes("이름,값\n가,1\n".encode())
+
+        assert convert_isolated(_SMALL_TEXT, "a.txt").text == convert(_SMALL_TEXT, "a.txt").text
+        assert convert_file_isolated(path).text == convert_file(path).text  # the name says CSV, as for `convert_file`
+
+    def test_ordinary_failure_is_the_same_error(self):
+        with pytest.raises(CorruptedDocumentError, match="The file is empty"):
+            convert_isolated(b"", "a.txt")
+
+    def test_time_limit_ends_the_worker_with_the_same_error(self, fresh_worker):
+        limit = 1.0 + fresh_worker
+        started = time.perf_counter()
+
+        with pytest.raises(DocumentTooLargeError) as caught:
+            convert_isolated(_SLOW_CSV, "a.csv", _NO_LIMIT, timeout=limit)
+
+        assert str(caught.value) == TOO_COMPLEX_MESSAGE
+        assert time.perf_counter() - started < limit + 5  # the limit and the stop of the worker, not the whole conversion
+
+    def test_a_file_over_the_size_limit_is_refused_before_a_worker_starts(self, tmp_path, monkeypatch):
+        path = tmp_path / "big.txt"
+        path.write_bytes(b"a" * 4096)
+        monkeypatch.setattr(isolated, "IsolatedConverter", lambda **_: pytest.fail("no worker may start"))
+
+        with pytest.raises(DocumentTooLargeError, match=r"^The file is too large \(maximum 1KB\)\.$"):
+            convert_file_isolated(path, ConvertOptions(max_file_bytes=1024))
+
+    def test_in_a_running_event_loop_it_refuses_rather_than_blocking_it(self, monkeypatch):
+        monkeypatch.setattr(isolated, "IsolatedConverter", lambda **_: pytest.fail("no worker may start"))
+
+        async def scenario():
+            convert_isolated(_SMALL_TEXT, "a.txt")
+
+        with pytest.raises(RuntimeError, match="await IsolatedConverter.convert"):
+            asyncio.run(scenario())
+
+    def test_calls_from_several_threads_at_once_each_convert_their_file(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        texts = [f"문서 {number} 본문입니다.\n".encode() for number in range(6)]
+        with ThreadPoolExecutor(max_workers=3) as threads:
+            results = list(threads.map(lambda data: convert_isolated(data, "a.txt").text, texts))
+
+        assert results == [convert(data, "a.txt").text for data in texts]
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the resource module is POSIX")

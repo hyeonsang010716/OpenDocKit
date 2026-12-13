@@ -401,6 +401,12 @@ def _extract(document_format: DocumentFormat, data: bytes, filename: str | None,
 def convert_file(path: str | os.PathLike[str], options: ConvertOptions | None = None) -> ConversionResult:
     """Convert the file at `path`. A regular file over `max_file_bytes` is refused from its size before it is read; anything
     else (a pipe, a device) is read only up to the limit (`read_limited`). A path that cannot be opened is an `OSError`."""
+    data, name = read_file(path, options)
+    return convert(data, name, options)
+
+
+def read_file(path: str | os.PathLike[str], options: ConvertOptions | None = None) -> tuple[bytes, str]:
+    """The content and the name of the file at `path`, as `convert_file` reads it (also `isolated.convert_file_isolated`)."""
     file_path = Path(path)
     _check_arguments(None, options)
     options = options or _DEFAULT_OPTIONS
@@ -414,7 +420,7 @@ def convert_file(path: str | os.PathLike[str], options: ConvertOptions | None = 
             raise DocumentTooLargeError(f"The file is too large (maximum {_size_text(options.max_file_bytes)}).")
         data = read_limited(stream, options.max_file_bytes,
                             size_hint=status.st_size if stat.S_ISREG(status.st_mode) else None)
-    return convert(data, file_path.name, options)
+    return data, file_path.name
 
 
 async def aconvert(data: bytes | bytearray | memoryview, filename: str | None = None,

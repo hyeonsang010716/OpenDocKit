@@ -78,6 +78,21 @@ async def upload(file: UploadFile):
 - A describer created without a model or client of your own (`OpenAIImageDescriber()`, `AnthropicImageDescriber()`, `GeminiImageDescriber()`) builds a separate HTTP client per event loop. A worker that calls `asyncio.run` several times should close that loop's client with `await describer.aclose()` before the loop ends; a client left behind cannot be closed any more and is let go when the describer makes the next one. A server that keeps using one loop does not need this.
 - `aconvert(..., executor=...)` is for scripts and batch jobs, where a bad file is acceptable.
 - Workers re-import the server's entry module (`__main__`) — this is how forkserver and spawn work. Started as `uvicorn myapp.main:app`, only the uvicorn launcher script is re-imported, which is harmless. Started as `python -m myapp.main`, the top-level code of `myapp.main` (application creation, logging setup) runs in every worker and the startup log is printed for every conversion. The next worker is started as soon as the previous conversion ends, so response time is hardly affected. Keep the entry module free of work done at import time such as opening database connections (connect in the lifespan), and wrap directly executed scripts in `if __name__ == "__main__":`.
+- A program without an event loop (a worker thread, a task queue, a script) calls `convert_isolated(data, filename,
+  options)` or `convert_file_isolated(path, options)`. They have the same limits and errors as `IsolatedConverter.convert`
+  (`memory_limit=`, `timeout=`). Each call starts one worker for its file and ends it, as the converter does for every file,
+  so calls from several threads at once share nothing; bound how many run at a time yourself. In a running event loop they
+  raise `RuntimeError` rather than block it: await `IsolatedConverter.convert` there.
+
+  ```python
+  from opendockit import ConversionError, convert_file_isolated
+
+  def parse(path: str) -> str:            # called from a thread of the host's pool
+      try:
+          return convert_file_isolated(path).text
+      except ConversionError as error:    # a fixed sentence: refused, encrypted, too large or too complex
+          raise ValueError(str(error)) from error
+  ```
 - In Docker (arm64 Linux) on an Apple M4 Mac, importing `cryptography` (used by pdfminer) dies with `Illegal instruction`. The virtual machine advertises an instruction set (SVE) that the CPU cannot actually execute, and OpenSSL uses it. This is not a problem of this library; set `OPENSSL_armcap=0` in that environment. Linux servers (x86_64, Graviton) are not affected.
 
 ## Resource limits
