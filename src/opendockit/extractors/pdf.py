@@ -918,7 +918,7 @@ def _with_rebuilt_cross_reference(pdf: object, data: bytes, found: int, openable
     document._cached_objs.clear()
     pdf.__dict__.pop("_pages", None)
     if pages is not None:
-        pdf._pages = pages
+        pdf._pages = pages  # fingerprinted in test_library_patches.py (RELIED_ON)
     return False
 
 
