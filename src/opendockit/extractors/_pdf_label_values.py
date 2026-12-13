@@ -401,7 +401,10 @@ def _band_cells(rows: list[list[_Line]], index: int, end: int, lines: list[_Line
     # A label and a value at one height start their row: a line of such a pair inside a cell means the cells are not
     # those of the table — evenly spaced lines, where one cell would hold two pairs, or rows set without space between
     # them, where the last line of a value went into the cell of the next row's value (a safety data sheet: 'The
-    # Hazardous Waste Regulations 2005' under 'Approved Codes of Practice')
+    # Hazardous Waste Regulations 2005' under 'Approved Codes of Practice'). A table with no value of two lines, its label
+    # over two rows centred between its values, is lost so too: taking each line as a cell of its own read it, and read
+    # as well a list at one and a half times the spacing of the text beside it, and notes in a margin (Pinned by:
+    # test_pdf_label_value_rows.py::TestRowsOutOfStep::test_evenly_spaced_lines_beside_lines_between_them_are_not_a_table)
     starts = {id(cell[0]) for cell in [*label_cells, *value_cells]}
     if any(len(row) == 2 and abs(row[0].top - row[1].top) <= _TABLE_ROW_TOLERANCE and not all(id(line) in starts for line in row)
            for row in islice(rows, index, end)):
