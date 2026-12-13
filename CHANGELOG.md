@@ -16,6 +16,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   vision model (77, `.doc` and `.ppt` included, with no LibreOffice), and those of pictures, which need an
   `ImageDescriber`. For a host that admits uploads by their name; each is converted from a sample by the tests.
 
+### Changed
+
+- PDF, HWP and HWPX: a Korean section title with its mark ('Ⅰ. 개요', '제1조 목적', '1. 주요 내용', a circled number) set a little larger than the text is a heading of level 3. On the Korean documents judged twice, heading F1 rose from 0.754 to 0.806 on the half the rule was found on and from 0.631 to 0.713 on the holdout.
+
 ### Fixed
 
 - MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte

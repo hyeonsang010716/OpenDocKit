@@ -317,13 +317,15 @@ SectionNumber = tuple[str, tuple[int, ...]]
 class _SizeCandidate(str):
     """A top-level paragraph that may be a heading by its character size (`SizeHeadings`). Its value is the paragraph as body text;
     `heading` is the same paragraph written as a heading (the number without a list bullet), `size` its character size,
-    `marked` whether it is a section head by its mark at any size (`section_mark_title`), `numbered` its section number
+    `marked` whether it is a section head by its mark at any size (`section_mark_title`), `raised` whether it is one by its
+    mark when set a little larger than the text (`raised_mark_kind`: the kind of its mark, or None), `numbered` its section number
     when it reads as a numbered title (`numbered_title`). (A `str` subclass cannot have
     `__slots__` that hold values.)"""
 
     heading: str
     size: int
     marked: bool
+    raised: str | None
     numbered: SectionNumber | None
 
 
@@ -377,6 +379,87 @@ def section_mark_title(plain: str) -> bool:
     if _CONTACT.search(title) or _SIGNATURE.search(title) or _ADDRESSEE.search(title) or _FORM_FIELD.search(title):
         return False
     return not korean_sentence_end(title)
+
+
+# The mark a Korean section title begins with when a PDF sets it a little larger than its text: a symbol of the
+# Hancom fonts without a Unicode character (a number in a square, read as a private use character from a PDF and as a
+# circled number from the Hangul formats), a circled number, a Roman number,
+# an article ('제3조', '3조.'), a section number ('1.', '2)', '2.1', '(2)', '가.'), or the label of an attachment
+# ('붙임1', '첨부'); or the whole title in brackets ('<시험 후>', '( 금리 인하 )').
+# A number is a section number only before its title: not the integer part of '3.5%' or of a version ('2.0'), not a
+# count ('10 개 기관',
+# '3 개월간'), not '00'; a Roman number not a grade ('Ⅱ급'); the letters of a list are the fourteen of its order, not every
+# syllable ('주) 단위 백만원' is a note under a table)
+_RAISED_MARK = re.compile(
+    r"(?:[\ue000-\uf8ff\U000f0000-\U0010fffd①-⑳❶-❿]|[Ⅰ-Ⅹ](?:\s*\.|(?=\s))|제\s*\d{1,3}\s*조(?:\s*의\s*\d{1,2})?|\d{1,3}\s*조\s*\."
+    r"|(?!0)\d{1,2}(?:\.[1-9]\d?){0,2}(?:[.)](?!\d)|(?=\s+\S\S)(?!\s+개월))|\(\s*\d{1,2}\s*\)|[가나다라마바사아자차카타파하][.)]"
+    r"|(?:붙\s*임|첨\s*부|참\s*고)\s*\d{0,2}(?=\s))"
+    r"\s*(?P<title>\S.*)")
+# A mark inside the title: the choices of a form ('① 예 ② 아니오')
+_MARK_INSIDE = re.compile(r"[\ue000-\uf8ff\U000f0000-\U0010fffd①-⑳❶-❿]")
+# What a page says of itself and not of a section: '(이하 여백)', '(삭제)', '(단위 백만원)', '(예시)', '(뒷면)'
+_PAGE_NOTE = re.compile(r"(?:이하\s*여백|삭\s*제|단\s*위|예\s*시|뒷\s*면|앞\s*면)")
+_RAISED_BRACKETS = re.compile(r"[<〈\[【(（]\s*(?P<title>[^<>〈〉\[\]【】()（）]+?)\s*[>〉\]】)）]")
+_RAISED_TITLE_MAX_CHARS = 45
+# The words of a time ('’20. 7월 말', '2026년 상반기'): a title of these alone says when, not what
+_TIME_WORDS = re.compile(r"’?\d{2,4}\s*[.년]\s*|\d{1,2}\s*(?:월|일)\s*(?:말|초|중순|하순|상순)?|상반기|하반기|분기")
+# How much larger than the body such a line is set, at least: a line one point over the text of 10 to 20 points, not a size
+# read a little off
+_RAISED_SIZE_RATIO = 1.05
+
+
+# The kinds of the marks of a raised title (`raised_mark_kind`): titles of one kind in a row are the items of a list, while
+# 'Ⅰ. 사업 개요' over '1. 추진 배경' is a title over the first title under it. A symbol of a Hancom font that the PDF reads as
+# a private use character is the circled number the readers of the Hangul formats write for it.
+_MARK_KINDS = ((re.compile(r"[\ue000-\uf8ff\U000f0000-\U0010fffd①-⑳❶-❿]"), "circled"), (re.compile(r"[Ⅰ-Ⅹ]"), "roman"),
+               (re.compile(r"제\s*\d|\d{1,3}\s*조"), "article"), (re.compile(r"\d"), "number"), (re.compile(r"\(\s*\d"), "bracketed number"),
+               (re.compile(r"[가-힣][.)]"), "letter"), (re.compile(r"붙\s*임|첨\s*부|참\s*고"), "attachment"))
+
+
+def raised_mark_kind(plain: str) -> str | None:
+    """The kind of mark (`_MARK_KINDS`, or 'brackets') of a line that is a Korean section title by its mark, where the PDF
+    sets it a little larger than the text, and None for any other line
+    (asked of a line set between `_RAISED_SIZE_RATIO` and 1.15 times the body size: `_pdf_paragraphs._raised_heads`,
+    `SizeHeadings._raised`; written at `_SECTION_MARK_LEVEL`, as a head by its square is): a mark of
+    `_RAISED_MARK` or brackets around it, and a title of at most `_RAISED_TITLE_MAX_CHARS` characters with a Korean
+    word of two syllables. A Hangul document is often printed to PDF with its section titles one or two points over the
+    text ('Ⅰ. 개요' at 11.4 over 10, a number in a square and '인공지능 데이터센터의 기준' at 15 over 14), too little for a heading size.
+    Read against the Korean documents judged twice (`docs/decisions/pdf.md`), on the half the rule was found on, such a line
+    was a heading 114 times; it was text only as an attachment label without its title ('붙임1') and as an item with
+    its value ('4. 기타 문의사항 : …'). The same refusals as for a head by its square (`section_mark_title`): no value,
+    day, count at the end, contact, signature, blank, or sentence; and no note ('(※ …)') and no time alone ('(’20. 7월
+    말)'), the two lines of that half the rule first made headings and the truth has as text
+    (Pinned by: test_pdf_section_marks.py::TestRaisedMarks)."""
+    text = " ".join(plain.split())
+    if len(text) > _RAISED_TITLE_MAX_CHARS:
+        return None
+    match = _RAISED_BRACKETS.fullmatch(text) or _RAISED_MARK.fullmatch(text)
+    if match is None:
+        return None
+    title = match.group("title").strip()
+    if not title or title[0] in "※*" or title[-1] in ".,;는은" or any(char in title for char in ":：" + _BOX_MARKS):
+        return None  # a note ('(※ 표지에 성명은 기재하지 않음)'), a line that goes on, a value
+    if _MARK_INSIDE.search(title) or _PAGE_NOTE.match(title):
+        return None
+    syllables = sum("가" <= char <= "힣" for char in _TIME_WORDS.sub("", title))
+    if _ENDS_IN_A_NUMBER.search(title) or _DAY.search(title) or syllables < 2:
+        return None  # an entry of a contents list, a day, a time alone ('(’20. 7월 말)')
+    if _CONTACT.search(title) or _SIGNATURE.search(title) or _ADDRESSEE.search(title) or _FORM_FIELD.search(title):
+        return None
+    if korean_sentence_end(title):
+        return None
+    if match.re is _RAISED_BRACKETS:
+        return "brackets"
+    return next(kind for pattern, kind in _MARK_KINDS if pattern.match(text))
+
+
+def raised_alone(raised: list[str | None]) -> list[int]:
+    """The places of the lines that are a raised title (`raised_mark_kind` at its size, or None) with no other of the same
+    kind right before or after them. A head stands over its text: two or more of one kind in a row are the items of a list
+    set a little larger ('① 국비 지원 확대' / '② 지방비 매칭 추진'), the cells of a row ('1. 성명', '2. 주소') or the choices
+    of a form; a title of another kind under it is the first title of its section ('Ⅰ. 사업 개요' / '1. 추진 배경')."""
+    return [index for index, kind in enumerate(raised)
+            if kind and not (index and raised[index - 1] == kind) and not (index + 1 < len(raised) and raised[index + 1] == kind)]
 
 
 # The numbered title of a section of a Korean report or notice at the size of its text ('1. 사업개요', '2) 신청 방법',
@@ -871,9 +954,11 @@ class SizeHeadings:
             body = _most_frequent(smaller) if smaller else _most_frequent(self._all_sizes)
         return body
 
-    def candidate(self, body: str, heading: str, size: int, marked: bool = False, numbered: SectionNumber | None = None) -> str:
+    def candidate(self, body: str, heading: str, size: int, marked: bool = False, numbered: SectionNumber | None = None,
+                  raised: str | None = None) -> str:
         candidate = _SizeCandidate(body)
         candidate.heading, candidate.size, candidate.marked, candidate.numbered = heading, size, marked, numbered
+        candidate.raised = raised
         return candidate
 
     def box(self, written: str, cells: list[list[str]], grid: TableGrid) -> str:
@@ -940,7 +1025,9 @@ class SizeHeadings:
         sequence = [pair for block in blocks
                     for pair in (((paragraph, boxed_body) for cell in block.cells for paragraph in cell)
                                  if type(block) is _Box else ((block, body),))]
-        heads = {**self._numbered(sequence), **dict.fromkeys(self._marked(sequence), _SECTION_MARK_LEVEL)}
+        # a numbered title keeps the level of its number when it is set a little larger too; a head by its square has its own
+        heads = {**dict.fromkeys(self._raised(sequence), _SECTION_MARK_LEVEL), **self._numbered(sequence),
+                 **dict.fromkeys(self._marked(sequence), _SECTION_MARK_LEVEL)}
         settled = []
         for block in blocks:
             if type(block) is _Box:
@@ -1001,6 +1088,18 @@ class SizeHeadings:
             if not starts_with_a_box(str(over)) or heads_its_items(under) or _is_object(under):
                 found.add(id(block))
         return frozenset(found)
+
+    @staticmethod
+    def _raised(sequence: list[tuple[str, int]]) -> frozenset[int]:
+        """The ids of the paragraphs that are the head of a section by their mark and set a little larger than the text
+        (`raised_mark_kind`: between `_RAISED_SIZE_RATIO` and the least heading size, 1.15 times), each with the size its
+        own is measured against; not the last block of the document, which heads nothing, and none of a run of them
+        (`raised_alone`). The PDF reader writes the same
+        line of the printed document as the same heading (`_pdf_paragraphs._raised_heads`)
+        (Pinned by: test_hwp_section_marks.py::TestRaisedMarks)."""
+        raised = [block.raised if type(block) is _SizeCandidate
+                  and size * _RAISED_SIZE_RATIO <= block.size < size * _SIZE_HEADING_LEVELS[-1][0] else None for block, size in sequence]
+        return frozenset(id(sequence[index][0]) for index in raised_alone(raised) if index + 1 < len(sequence))
 
     @staticmethod
     def _unfolded(box: _Box, level_of: Callable[[str | None], int], heads: dict[int, int]) -> list[str]:
@@ -1113,7 +1212,8 @@ def decorated_text(text: str, mark: str, level: int, style_name: str, margin: in
         # a title broken by hand is one heading line (a line break inside a heading would end it)
         return size_headings.candidate(head + written, heading_head + " ".join(title.split("\n")) if "\n" in title else heading_head + title, size,
                                        marked=(top or boxed) and not mark and section_mark_title(plain),
-                                       numbered=numbered_title(plain) if (top or boxed) and not mark else None)
+                                       numbered=numbered_title(plain) if (top or boxed) and not mark else None,
+                                       raised=raised_mark_kind(plain) if (top or boxed) and not mark else None)
     return head + written
 
 
