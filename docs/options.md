@@ -162,6 +162,25 @@ error (exit code 2).
 
 The size limits and the picture settings for the vision model are left to a program that calls the library.
 
+### JSON output
+
+`opendockit FILE --json` prints one JSON object. `schema_version` is raised when a key below is removed or renamed, or
+what it holds changes its meaning or type; a new key may be added within a version, so a reader ignores keys it does not
+know. Version 1:
+
+| Key | What it holds |
+| --- | --- |
+| `schema_version` | `1` |
+| `format` | the detected format (`docx`, `pdf`, `hwp`, …, `DocumentFormat`) |
+| `text` | the Markdown, as `ConversionResult.text` |
+| `sections` | each page, slide or sheet: `kind` (`page`, `slide`, `sheet`, or `document` for a format without them), `index` (from 1), `text`, `title` (or null) |
+| `metadata` | the document's properties (`title`, `author`, `page_count`, …), strings |
+| `warnings` | the warnings, sentences for a person |
+| `warning_codes` | the code of each warning, in the same order ([Warning codes](#warning-codes)) |
+| `exceeded` | whether the text was cut at `max_chars` |
+| `char_count` | the number of characters counted against `max_chars` |
+| `images` | each picture: `id`, `data` (`"<N bytes>"`, its size only), `mime_type`, `width`, `height`, `kind` (`figure`, `page`, `standalone`), `section_kind`, `section_index`, `alt`, `context`, `description`, `decorative`, `failed`, `tiles` (the size of each tile of a tall picture) |
+
 ## Exceptions
 
 Every failure to convert a document is a subclass of `ConversionError`; branch on `code`. What is not about the document is raised as it is: a wrong argument is a `TypeError` or `ValueError` (the options are checked when they are made, the file name and the data when `convert` is called), a path `convert_file` cannot open is an `OSError`, and an `IsolatedConverter` used after `aclose()` raises `RuntimeError`. The last such case is a broken installation: a library needed to read the file that cannot be imported (a broken wheel, a binary built for another Python) raises `ImportError` with a fixed sentence on each conversion that needs it, also from `IsolatedConverter`, as `import opendockit` did when it imported every reader up front. The messages are fixed wording that can be shown to end users as is, and never contain document content or parser error text. A failed image description is a warning, not an exception.

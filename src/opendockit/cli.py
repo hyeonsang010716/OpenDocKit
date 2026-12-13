@@ -132,6 +132,12 @@ def main() -> int:
     return _write(lambda: _print_result(result, args))
 
 
+# The version of the shape of the `--json` output (docs/options.md, JSON output). Raised when a key is removed or renamed, or
+# when what a key holds changes its meaning or type; a new key may be added within a version, and a reader ignores keys it
+# does not know. The output was `asdict` of the result, so a field added to `ConversionResult` changed it with nothing to
+# tell a reader; the keys of this version are pinned (Pinned by: test_cli.py::TestJsonSchema).
+JSON_SCHEMA_VERSION = 1
+
 # A limit left off the command line, told from 'none' given on it (no limit)
 _NOT_GIVEN = object()
 # The switches of `ConvertOptions` the command line sets: flag, field, the value the flag gives, and its help. Only
@@ -365,7 +371,7 @@ def _print_result(result: ConversionResult, args: argparse.Namespace, out: TextI
         payload = asdict(result)
         for key in ("base_warnings", "options", "fallbacks", "counted", "marker_key", "time_limited", "reached_sections"):
             payload.pop(key)
-        ordered = {}
+        ordered: dict[str, Any] = {"schema_version": JSON_SCHEMA_VERSION}
         for name, item in payload.items():
             ordered[name] = item
             if name == "warnings":
