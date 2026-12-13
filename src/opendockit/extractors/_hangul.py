@@ -386,10 +386,19 @@ def section_mark_title(plain: str) -> bool:
 # circled number from the Hangul formats), a circled number, a Roman number,
 # an article ('제3조', '3조.'), a section number ('1.', '2)', '2.1', '(2)', '가.'), or the label of an attachment
 # ('붙임1', '첨부'); or the whole title in brackets ('<시험 후>', '( 금리 인하 )').
+# A number is a section number only before its title: not the integer part of '3.5%' or of a version ('2.0'), not a
+# count ('10 개 기관',
+# '3 개월간'), not '00'; a Roman number not a grade ('Ⅱ급'); the letters of a list are the fourteen of its order, not every
+# syllable ('주) 단위 백만원' is a note under a table)
 _RAISED_MARK = re.compile(
-    r"(?:[\ue000-\uf8ff\U000f0000-\U0010fffd①-⑳❶-❿]|[Ⅰ-Ⅹ]\s*\.?|제\s*\d{1,3}\s*조(?:\s*의\s*\d{1,2})?|\d{1,3}\s*조\s*\."
-    r"|\d{1,2}(?:\.\d{1,2}){0,2}(?:[.)]|(?=\s))|\(\s*\d{1,2}\s*\)|[가-하][.)]|(?:붙\s*임|첨\s*부|참\s*고)\s*\d{0,2}(?=\s))"
+    r"(?:[\ue000-\uf8ff\U000f0000-\U0010fffd①-⑳❶-❿]|[Ⅰ-Ⅹ](?:\s*\.|(?=\s))|제\s*\d{1,3}\s*조(?:\s*의\s*\d{1,2})?|\d{1,3}\s*조\s*\."
+    r"|(?!0)\d{1,2}(?:\.[1-9]\d?){0,2}(?:[.)](?!\d)|(?=\s+\S\S)(?!\s+개월))|\(\s*\d{1,2}\s*\)|[가나다라마바사아자차카타파하][.)]"
+    r"|(?:붙\s*임|첨\s*부|참\s*고)\s*\d{0,2}(?=\s))"
     r"\s*(?P<title>\S.*)")
+# A mark inside the title: the choices of a form ('① 예 ② 아니오')
+_MARK_INSIDE = re.compile(r"[\ue000-\uf8ff\U000f0000-\U0010fffd①-⑳❶-❿]")
+# What a page says of itself and not of a section: '(이하 여백)', '(삭제)', '(단위 백만원)', '(예시)', '(뒷면)'
+_PAGE_NOTE = re.compile(r"(?:이하\s*여백|삭\s*제|단\s*위|예\s*시|뒷\s*면|앞\s*면)")
 _RAISED_BRACKETS = re.compile(r"[<〈\[【(（]\s*(?P<title>[^<>〈〉\[\]【】()（）]+?)\s*[>〉\]】)）]")
 _RAISED_TITLE_MAX_CHARS = 45
 # The words of a time ('’20. 7월 말', '2026년 상반기'): a title of these alone says when, not what
@@ -421,12 +430,22 @@ def raised_mark_title(plain: str) -> bool:
     title = match.group("title").strip()
     if not title or title[0] in "※*" or title[-1] in ".,;는은" or any(char in title for char in ":：" + _BOX_MARKS):
         return False  # a note ('(※ 표지에 성명은 기재하지 않음)'), a line that goes on, a value
+    if _MARK_INSIDE.search(title) or _PAGE_NOTE.match(title):
+        return False
     syllables = sum("가" <= char <= "힣" for char in _TIME_WORDS.sub("", title))
     if _ENDS_IN_A_NUMBER.search(title) or _DAY.search(title) or syllables < 2:
         return False  # an entry of a contents list, a day, a time alone ('(’20. 7월 말)')
     if _CONTACT.search(title) or _SIGNATURE.search(title) or _ADDRESSEE.search(title) or _FORM_FIELD.search(title):
         return False
     return not korean_sentence_end(title)
+
+
+def raised_alone(raised: list[bool]) -> list[int]:
+    """The places of the lines that are a raised title (`raised_mark_title` at its size) with no other right before or
+    after them. A head stands over its text: two or more of them in a row are the items of a list set a little larger
+    ('① 국비 지원 확대' / '② 지방비 매칭 추진'), the cells of a row ('1. 성명', '2. 주소') or the choices of a form."""
+    return [index for index, flag in enumerate(raised)
+            if flag and not (index and raised[index - 1]) and not (index + 1 < len(raised) and raised[index + 1])]
 
 
 # The numbered title of a section of a Korean report or notice at the size of its text ('1. 사업개요', '2) 신청 방법',
@@ -1060,12 +1079,13 @@ class SizeHeadings:
     def _raised(sequence: list[tuple[str, int]]) -> frozenset[int]:
         """The ids of the paragraphs that are the head of a section by their mark and set a little larger than the text
         (`raised_mark_title`: between `_RAISED_SIZE_RATIO` and the least heading size, 1.15 times), each with the size its
-        own is measured against; not the last block of the document, which heads nothing. The PDF reader writes the same
+        own is measured against; not the last block of the document, which heads nothing, and none of a run of them
+        (`raised_alone`). The PDF reader writes the same
         line of the printed document as the same heading (`_pdf_paragraphs._raised_heads`)
         (Pinned by: test_hwp_section_marks.py::TestRaisedMarks)."""
-        return frozenset(id(block) for index, (block, size) in enumerate(sequence)
-                         if type(block) is _SizeCandidate and block.raised and index + 1 < len(sequence)
-                         and size * _RAISED_SIZE_RATIO <= block.size < size * _SIZE_HEADING_LEVELS[-1][0])
+        raised = [type(block) is _SizeCandidate and block.raised
+                  and size * _RAISED_SIZE_RATIO <= block.size < size * _SIZE_HEADING_LEVELS[-1][0] for block, size in sequence]
+        return frozenset(id(sequence[index][0]) for index in raised_alone(raised) if index + 1 < len(sequence))
 
     @staticmethod
     def _unfolded(box: _Box, level_of: Callable[[str | None], int], heads: dict[int, int]) -> list[str]:

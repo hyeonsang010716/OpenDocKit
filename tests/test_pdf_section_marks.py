@@ -301,3 +301,23 @@ class TestRaisedMarks:
     def test_a_numbered_title_keeps_the_level_of_its_number(self):
         # '1.' over '2.' is a numbered title of level 2 at the size of the text, and stays one set a little larger
         assert _headings(_named_font_pdf(self._page("1. 사업 개요", "2. 추진 일정"))) == ["## 1. 사업 개요", "## 2. 추진 일정"]
+
+    @pytest.mark.parametrize("line", ["주) 단위 백만원", "3.5% 증가", "2.0 시대 개막", "10 개 기관 참여", "① 예 ② 아니오", "(이하 여백)",
+                                      "(단위 백만원)", "Ⅱ급 시설 현황"])
+    def test_a_note_a_number_choices_or_a_page_note_is_no_heading(self, line):
+        assert not _headings(_named_font_pdf(self._page(line, line)))
+
+    def test_a_run_of_marked_lines_is_a_list_not_titles(self):
+        items = [*_named_body(80), *[(72, 150 + 25 * index, line, 11, "Batang") for index, line in
+                                     enumerate(["① 국비 지원 확대", "② 지방비 매칭 추진", "③ 민간 투자 유치"])], *_named_body(240)]
+
+        assert not _headings(_named_font_pdf(items))
+
+    def test_a_row_of_marked_cells_is_no_title(self):
+        items = [*_named_body(80), (72, 150, "1. 성명", 11, "Batang"), (250, 150, "2. 주소", 11, "Batang"),
+                 (420, 150, "3. 연락처", 11, "Batang"), *_named_body(180)]
+
+        assert not _headings(_named_font_pdf(items))
+
+    def test_the_last_line_of_the_document_heads_nothing(self):
+        assert not _headings(_named_font_pdf([*_named_body(80), (72, 150, "Ⅰ. 사업 개요", 11, "Batang")]))

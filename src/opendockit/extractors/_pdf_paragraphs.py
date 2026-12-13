@@ -27,6 +27,7 @@ from opendockit.extractors._hangul import (
     korean_sentence_end,
     numbered_title,
     numbered_title_level,
+    raised_alone,
     raised_mark_title,
     section_mark_title,
     starts_with_a_box,
@@ -106,7 +107,7 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
     paragraphs, marked = _paragraphs_with_heads(page, line_gap, body_size, following)
     side_by_side = _side_by_side_lines(page.lines, paragraphs, body_size) if heading_levels else frozenset()
     numbered = _numbered_headings(paragraphs, body_size) if heading_levels else frozenset()
-    raised = _raised_heads(paragraphs, body_size)
+    raised = _raised_heads(paragraphs, body_size, following is None)
     previous = None
     first_top = min([paragraph.top for paragraph in paragraphs] + [table.top for table in page.tables], default=0.0)
     bars = _attachment_bars(paragraphs, first_top, body_size)
@@ -1786,17 +1787,21 @@ def _top_of_the_page(page: _Page | None) -> tuple[str | None, bool]:
     return first.text, any(top < first.top for top in (*(table.top for table in page.tables), *(figure[1] for figure in page.figures)))
 
 
-def _raised_heads(paragraphs: list[_Paragraph], body_size: float) -> frozenset[int]:
+def _raised_heads(paragraphs: list[_Paragraph], body_size: float, last_page: bool = False) -> frozenset[int]:
     """The ids of the one-line paragraphs that are Korean section titles by their mark and set a little larger than the
     text, though not at a heading size of their own (`_hangul.raised_mark_title`). Like a head by its square they are
     written at `_SECTION_MARK_LEVEL` and take no rank among the heading sizes, so the readers of the Hangul formats and
-    this one write the same document alike (`SizeHeadings._raised`) (Pinned by: test_pdf_section_marks.py::TestRaisedMarks)."""
+    this one write the same document alike (`SizeHeadings._raised`). None of a run of them is one (`raised_alone`: the
+    items of a list, the cells of a row), nor the last line of the document, which heads nothing
+    (Pinned by: test_pdf_section_marks.py::TestRaisedMarks)."""
     if not body_size:
         return frozenset()
-    return frozenset(id(paragraph) for paragraph in paragraphs if len(paragraph.lines) == 1
-                     and body_size * _RAISED_SIZE_RATIO <= paragraph.lines[0].size < body_size * _HEADING_SIZE_RATIO
-                     and raised_mark_title(paragraph.lines[0].text) and _heading_shaped(paragraph, body_size)
-                     and not _is_numbered_caption(paragraph))
+    raised = [len(paragraph.lines) == 1
+              and body_size * _RAISED_SIZE_RATIO <= paragraph.lines[0].size < body_size * _HEADING_SIZE_RATIO
+              and raised_mark_title(paragraph.lines[0].text) and _heading_shaped(paragraph, body_size)
+              and not _is_numbered_caption(paragraph) for paragraph in paragraphs]
+    return frozenset(id(paragraphs[index]) for index in raised_alone(raised)
+                     if not (last_page and index + 1 == len(paragraphs)))
 
 
 def _numbered_headings(paragraphs: list[_Paragraph], body_size: float) -> frozenset[int]:

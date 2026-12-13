@@ -251,3 +251,11 @@ class TestRaisedMarks:
     def test_a_numbered_title_keeps_the_level_of_its_number(self):
         for text in _raised("1. 사업 개요", "2. 추진 일정"):
             assert [line for line in text.splitlines() if line.startswith("#")] == ["## 1. 사업 개요", "## 2. 추진 일정"]
+
+    @pytest.mark.parametrize("items", [("① 국비 지원 확대", "② 지방비 매칭 추진"), ("가. 서울 지역", "나. 부산 지역", "다. 대구 지역")])
+    def test_a_run_of_marked_lines_is_a_list_not_titles(self, items):
+        hwp = _hwp(_paragraph(_BODY), *(_paragraph(item, (0, 3)) for item in items), _paragraph(_BODY))
+        hwpx = _hwpx(_hwpx_paragraph(_BODY), *(_hwpx_paragraph(item, (3, item)) for item in items), _hwpx_paragraph(_BODY))
+
+        assert "#" not in convert(hwp, "a.hwp").text
+        assert "#" not in convert(hwpx, "a.hwpx").text
