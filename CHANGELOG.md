@@ -17,6 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   (a row the document does not have); the table is read as in 0.4.2, every word kept. Its lines are the same as those
   of a label over fewer rows with empty label cells around it, so a few tables of that other kind that were read row
   by row are read as in 0.4.2 too. No text changed over 4,710 PDFs of the corpora.
+- PDF: a page holding a long borderless table whose labels stand on rows of their own (centred between two lines of
+  their values) is read in time that grows with its rows, not with their cube: 1,000 entries took 70 seconds and now
+  take 0.05. The text is the same.
 
 ## [0.4.2] - 2026-12-12
 
