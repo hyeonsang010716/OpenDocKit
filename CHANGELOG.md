@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte
+  short, and the whole equation was lost.
 - PDF: a two-column table without borders whose rows are out of step (a label centred beside a value of two lines, a
   label of two lines beside a value of one, a label over two rows beside two values) comes out row by row, each label
   with its values on one line, and its header row is a row, not two headings. Every label came before every value
