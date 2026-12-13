@@ -1323,16 +1323,6 @@ def _too_many_merges(archive: zipfile.ZipFile, sheet_names: list[str]) -> bool:
     return cells > _MAX_MERGED_CELLS or ranges > _MAX_MERGE_RANGES
 
 
-def _merged_cell_count(archive: zipfile.ZipFile, sheet_names: list[str]) -> int:
-    """Total number of cells covered by the merge ranges of the sheets (stops once the cap is exceeded)."""
-    total = 0
-    for area in _merge_areas(archive, sheet_names):
-        total += area
-        if total > _MAX_MERGED_CELLS:
-            return total
-    return total
-
-
 def _merge_areas(archive: zipfile.ZipFile, sheet_names: list[str]) -> Iterator[int]:
     """The number of cells each usable merge range of the sheets covers, one range at a time."""
     for name in sheet_names:
