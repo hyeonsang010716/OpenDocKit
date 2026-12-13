@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Packaging: the tests run from the unpacked source distribution again (10 test files failed to load and 12 tests failed
+  there: it lacked the files of the repository they read). It no longer carries the README pictures (5.5 MB to 4.0 MB),
+  and CI runs the suite from it.
 - PDF: a two-column table without borders whose rows are out of step (a label centred beside a value of two lines, a
   label of two lines beside a value of one, a label over two rows beside two values) comes out row by row, each label
   with its values on one line, and its header row is a row, not two headings. Every label came before every value
