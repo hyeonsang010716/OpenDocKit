@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte
+  short, and the whole equation was lost.
 - Packaging: the tests run from the unpacked source distribution again (10 test files failed to load and 12 tests failed
   there: it lacked the files of the repository they read). It no longer carries the README pictures (5.5 MB to 4.0 MB),
   and CI runs the suite from it.
