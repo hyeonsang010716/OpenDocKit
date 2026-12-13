@@ -20,7 +20,7 @@ from opendockit import ConvertOptions, convert
 from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError, EncryptedDocumentError, UnsupportedFormatError
 from opendockit.extractors import xls
 from opendockit.extractors._sheet_format import format_cell
-from opendockit.extractors.spreadsheet import _merged_cell_count
+from opendockit.extractors.spreadsheet import _merge_areas
 from opendockit.extractors.xls import _xls_value
 from opendockit.models import Extraction, image_marker
 from tests import builder
@@ -2932,7 +2932,7 @@ class TestEmptyRangeReferences:
         data = self._workbook()
 
         with zipfile.ZipFile(BytesIO(data)) as archive:
-            count = _merged_cell_count(archive, ["xl/worksheets/sheet1.xml"])
+            count = sum(_merge_areas(archive, ["xl/worksheets/sheet1.xml"]))
 
         assert count == 4 + 2  # A1:D1, A3:A4
 

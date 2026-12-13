@@ -617,10 +617,6 @@ def _colour(rect: dict) -> object:
     return (components, rect.get("ncs"), rect.get("non_stroking_pattern"))
 
 
-def _overlaps(shape: dict, box: tuple[float, float, float, float]) -> bool:
-    return shape["x0"] < box[2] and box[0] < shape["x1"] and shape["top"] < box[3] and box[1] < shape["bottom"]
-
-
 def _without_highlights(page: object) -> object:
     """Page without highlight rectangles (for finding tables). `page` itself when there are none.
 
