@@ -34,7 +34,7 @@ from opendockit.extractors.hwp import (
     TAG_SHAPE_PICTURE,
 )
 from opendockit.image import ImageSkipped, ImageUnreadable, prepare_image
-from tests import builder
+from tests import builder, needs_openai_extra
 from tests.timing import Fastest, fastest
 
 
@@ -923,6 +923,7 @@ class TestDescribeImages:
         assert updated.text.startswith("> [Image] 설명 1")
 
 
+@needs_openai_extra
 class TestOpenAIImageDescriber:
     def test_sends_prompt_context_and_image_as_data_url(self):
         class FakeChatModel:
@@ -965,6 +966,7 @@ def _hwp_container(streams):
     return builder.ole_file(streams)
 
 
+@needs_openai_extra
 def test_openai_describer_uses_separate_http_client_per_event_loop(monkeypatch):
     """The default async HTTP client of langchain_openai is a process-global cache, so it is bound to the event loop that first used
     it. In workers and scripts that call asyncio.run several times, the second call failed with 'Event loop is closed'."""
@@ -981,6 +983,7 @@ def test_openai_describer_uses_separate_http_client_per_event_loop(monkeypatch):
     assert first.http_async_client is not second.http_async_client
 
 
+@needs_openai_extra
 def test_openai_describer_closes_the_http_client_of_the_current_event_loop(monkeypatch):
     """There was no way to close the HTTP client created per event loop, so connections stayed open after the loop ended."""
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
@@ -1030,6 +1033,7 @@ class ScriptedChatModel:
         return AIMessage(content=self.answers.pop(0))
 
 
+@needs_openai_extra
 class TestNoContentSecondOpinion:
     """The real gpt-4o-mini answered '(판독 불가)' (illegible) about a third of the time even for pictures of sharp text. Trusting
     that answer alone and removing the picture as decoration loses the content, so a "no information" answer is followed by

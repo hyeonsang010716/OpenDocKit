@@ -8,7 +8,7 @@ import pytest
 
 from opendockit import ConvertOptions, DocumentFormat, convert
 from opendockit.exceptions import DocumentTooLargeError
-from tests import builder
+from tests import builder, needs_openai_extra
 
 
 _CODE = "<pre>def a():\n    pass\n\n\n\ndef b():\n    pass</pre>"
@@ -199,6 +199,7 @@ class TestTallPictures:
 
         assert result.images[0].tiles == ()
 
+    @needs_openai_extra
     def test_openai_describer_sends_every_tile_in_order(self):
         class FakeChatModel:
             messages = None
