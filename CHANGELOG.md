@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- The `--json` output starts with `schema_version` (1): raised when a key is removed or renamed, or what it holds changes
+  meaning or type. Its keys are documented in docs/options.md (JSON output).
+
 ### Fixed
 
 - Packaging: the tests run from the unpacked source distribution again (10 test files failed to load and 12 tests failed

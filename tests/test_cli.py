@@ -70,6 +70,48 @@ def test_json_output_has_no_internal_fields(tmp_path, monkeypatch, capsys):
 
 
 
+class TestJsonSchema:
+    """The keys of `--json` are those of its `schema_version` (docs/options.md, JSON output). The output was `asdict` of the
+    result, so a field added to `ConversionResult` changed it with nothing to tell a reader. A key added here is documented
+    there; one removed or renamed, or whose meaning or type changes, raises `JSON_SCHEMA_VERSION`."""
+
+    _TOP = ["schema_version", "format", "text", "sections", "metadata", "warnings", "warning_codes", "exceeded", "char_count",
+            "images"]
+    _SECTION = {"kind", "index", "text", "title"}
+    _IMAGE = {"id", "data", "mime_type", "width", "height", "kind", "section_kind", "section_index", "alt", "context",
+              "description", "decorative", "failed", "tiles"}
+
+    def test_the_keys_are_those_of_the_version(self, tmp_path, monkeypatch, capsys):
+        import json
+
+        from opendockit.cli import JSON_SCHEMA_VERSION
+
+        path = tmp_path / "a.hwpx"
+        path.write_bytes(builder.hwpx_with_images())
+        monkeypatch.setattr("sys.argv", ["opendockit", str(path), "--json"])
+
+        assert main() == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert list(payload) == self._TOP
+        assert payload["schema_version"] == JSON_SCHEMA_VERSION == 1
+        assert payload["sections"] and all(set(section) == self._SECTION for section in payload["sections"])
+        assert payload["images"] and all(set(image) == self._IMAGE for image in payload["images"])
+
+    def test_the_documentation_names_the_keys_of_the_version(self):
+        import re
+
+        text = (Path(__file__).resolve().parent.parent / "docs" / "options.md").read_text(encoding="utf-8")
+        table = text.split("### JSON output", 1)[1].split("\n## ", 1)[0]
+        rows = {match.group(1): match.group(2) for match in re.finditer(r"^\| `(\w+)` \| (.*) \|$", table, re.MULTILINE)}
+
+        def keys(row: str) -> set[str]:  # the names after the colon, without the values given in parentheses
+            return set(re.findall(r"`(\w+)`", re.sub(r"\([^()]*\)", "", row.split(":", 1)[1])))
+
+        assert list(rows) == self._TOP
+        assert keys(rows["sections"]) == self._SECTION
+        assert keys(rows["images"]) == self._IMAGE
+
+
 def test_json_output_gives_the_code_of_each_warning_after_the_warnings(tmp_path, monkeypatch, capsys):
     import json
 
