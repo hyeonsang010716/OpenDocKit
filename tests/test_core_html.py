@@ -199,6 +199,35 @@ class TestLineBreaksInALinkAddress:
         assert convert(html.encode(), "a.html", ConvertOptions(keep_links=True)).text == f"[열기]({expected})"
 
 
+class TestRelativeLinksOfAPageWithABase:
+    """A relative address is written as text, because a saved file does not say where it came from. One with `<base href>` does:
+    4,610 links on 81 of 2,300 saved pages lost their address."""
+
+    @pytest.mark.parametrize(("base", "href", "expected"), [
+        ("https://example.com/news/", "a.html", "[read](https://example.com/news/a.html)"),
+        ("https://example.com/news/", "/b?x=1", "[read](https://example.com/b?x=1)"),
+        ("https://example.com/news/", "//other.org/c", "[read](https://other.org/c)"),
+        ("https://example.com/news/", "https://other.org/d", "[read](https://other.org/d)"),
+        ("https://example.com/news/", "#top", "read"),
+        ("https://example.com/news/", "", "read"),
+        ("https://example.com/news/", "javascript:go()", "read"),
+        ("https://example.com/news/", "http://[", "[read](http://[)"),   # as without a base
+        ("https://example.com/news/", "//[", "read"),
+        ("/news/", "a.html", "read"),
+        ("javascript:x", "a.html", "read"),
+        ("file:///c:/", "a.html", "read"),
+        ("http://", "a.html", "read"),
+        ("http://[domain]/", "a.html", "read"),
+        ("http://[domain]/", "https://other.org/d", "[read](https://other.org/d)"),
+        ("http://example.com/news/", "http://", "read"),
+        ("https://example.com/" + "a" * 2_000 + "/", "a.html", "read"),   # every link would repeat it: 1.2 GB for a page of 280 KB
+    ])
+    def test_start_from_it(self, base, href, expected):
+        html = f'<html><head><base target="_top"><base href="{base}"></head><body><p><a href="{href}">read</a></p></body></html>'
+
+        assert convert(html.encode(), "a.html").text == expected
+
+
 class TestFallbackContentOfObjectAndCanvas:
     """The fallback content of `<object>` and `<canvas>`, which a page shows where the object or drawing cannot be shown, was
     removed with the element: a page made of an embedded PDF with a fallback paragraph gave 'No text was extracted'."""

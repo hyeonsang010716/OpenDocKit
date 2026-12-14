@@ -10,6 +10,7 @@ and `mailto` addresses, only `<b>` / `<strong>` / `<i>` / `<em>`, and nothing fo
 from collections.abc import Callable
 from email.message import Message
 import re
+from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 from bs4.element import PreformattedString
@@ -39,6 +40,7 @@ from opendockit.extractors._html_dom import (
     _drop_hidden,
     _drop_permalinks,
     _drop_sidebars,
+    _drop_skip_links,
     _drop_unsettled_cut_table,
     _flatten_nested_headings,
     _folded_answers,
@@ -365,6 +367,22 @@ def _unread_title(documents: list[str], read: int = 0) -> str:
     return ""
 
 
+_BASE_ADDRESS_MAX = 2_000
+
+
+def _base_address(soup: BeautifulSoup) -> str | None:
+    """The web address the first `<base href>` of the page gives its relative addresses, or None: for one that names no host
+    ('http://', 'http://[domain]/') or is longer than `_BASE_ADDRESS_MAX`, which every link of the page would repeat."""
+    base = soup.find("base", href=True)
+    address = str(base["href"]).strip() if base is not None else ""
+    if len(address) > _BASE_ADDRESS_MAX or not address.lower().startswith(("http://", "https://")):
+        return None
+    try:
+        return address if urlsplit(address).hostname else None
+    except ValueError:
+        return None
+
+
 def _counted(text: str, options: ConvertOptions) -> int:
     """The characters of rendered text counted against the limit, never more than the final text holds: without Markdown
     decoration (`_MARKDOWN_DECORATION`) and, with links kept, without link addresses and brackets."""
@@ -501,6 +519,9 @@ def _extract(text: str, encoding: str, options: ConvertOptions,
     _keep_expander_buttons(soup, openers)
     _keep_svg_labels(soup, cut)
     _put_tex_scripts(soup)
+    if "skip" in text.lower():   # every link of a page is looked at
+        _drop_skip_links(soup)
+    base = _base_address(soup)
     _open_menus_holding_the_page(soup, whole)
     _decompose_all(_unrendered(soup))
     _drop_sidebars(soup)
@@ -540,7 +561,7 @@ def _extract(text: str, encoding: str, options: ConvertOptions,
     rows: list[int] = []
     token = _omitted_rows.set(rows)
     room_token = _table_room.set(options.max_chars)
-    inline = _Inline(options.keep_links, options.keep_emphasis, cut) if options.keep_links or options.keep_emphasis else None
+    inline = _Inline(options.keep_links, options.keep_emphasis, cut, base) if options.keep_links or options.keep_emphasis else None
     inline_token = _inline.set(inline)
     try:
         rendered = _settle_fences(_render_nodes(_document_nodes(soup), list_depth=0))

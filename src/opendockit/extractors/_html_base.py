@@ -660,11 +660,13 @@ _table_room: ContextVar[int | None] = ContextVar("table_room", default=None)
 class _Inline:
     """Links and emphasis to keep while the document is rendered (`ConvertOptions.keep_links`, `keep_emphasis`). `cut` holds the
     `id`s of the elements that may be cut at the end of the front part of a large document (`_open_at_the_end`): a link among
-    them stays text, because its text may be different in the whole conversion."""
+    them stays text, because its text may be different in the whole conversion. `base` is the address the page says its
+    relative addresses start from (`<base href>`)."""
 
     links: bool
     emphasis: bool
     cut: frozenset[int]
+    base: str | None = None
 
 
 # None when both options are off — rendering is then exactly what it was before the options existed.

@@ -5,7 +5,7 @@ full-width row in it."""
 import pytest
 
 from opendockit import convert
-from tests.timing import fastest
+from tests.timing import allowed, fastest
 
 
 class TestAnEmbedHasNoContent:
@@ -79,6 +79,67 @@ class TestMenuHoldingThePage:
         small, large = page(500), page(4_000)
 
         assert fastest(lambda: convert(large, "a.html")) < 8 * 3 * fastest(lambda: convert(small, "a.html"))
+
+
+class TestSkipLinks:
+    """'Skip to main content' stood first in the text of 208 of 2,300 saved pages. A browser shows it only to a keyboard user."""
+
+    @pytest.mark.parametrize("link", [
+        '<a class="skip-link screen-reader-text" href="#content">Skip to content</a>',
+        '<a class="skipLink" href="#content">Zum Inhalt</a>',
+        '<div id="skipNavi"><a href="#container">본문 바로가기</a> <a href="#gnb">주메뉴 바로가기</a></div>',
+        '<ul class="skip"><li><a href="#menu">Aller au menu</a></li><li><a href="#main">Aller au contenu</a></li></ul>',
+    ])
+    def test_are_left_out(self, link):
+        assert convert(f"<body>{link}<h1>Title</h1><p>Text.</p></body>".encode(), "a.html").text == "# Title\n\nText."
+
+    @pytest.mark.parametrize("link", [
+        '<p><a class="skipper" href="#crew">The skipper</a></p>',
+        '<p><a class="toc" href="#one">One</a></p>',
+        '<p><a class="skip" href="/next">Skip this part</a></p>',
+        '<div class="skip-wrapper"><p>Read <a href="#two">part two</a> and <a href="/shop">buy</a>.</p></div>',
+        f'<div class="skip"><p>{"A long text. " * 20}<a href="#two">part two</a></p></div>',
+        '<p id="skip-to-q5">If no, go to <a href="#q5">question 5</a>.</p>',
+        '<p class="skip-lazy">See <a href="#t1">Table 1</a> for the numbers.</p>',
+        '<section id="skip-tests"><h2>Marks</h2><p>Use <a href="#marks">marks</a> for this.</p></section>',
+    ])
+    def test_other_links_stay(self, link):
+        assert convert(f"<body>{link}</body>".encode(), "a.html").text == convert(
+            f"<body>{link}</body>".replace("skip", "x").encode(), "a.html").text.replace("xper", "skipper")
+
+    @pytest.mark.parametrize(("html", "expected"), [
+        ('<h2 id="skip-connections"><a href="#skip-connections">Skip connections</a></h2><p>Text</p>', "## Skip connections\n\nText"),
+        ('<h2><a id="skip-links" href="#skip-links">Skip links</a></h2><p>Text</p>', "## Skip links\n\nText"),
+        ('<h3 class="skip"><a href="#toc">Skip</a></h3><p>Text</p>', "### Skip\n\nText"),
+        ('<p id="skip"><a href="#skip">skip(n)</a></p><p>Text</p>', "skip(n)\n\nText"),
+    ])
+    def test_the_title_of_a_section_about_skipping_stays(self, html, expected):
+        """A documentation page gives a section an id made of its title, and the title links to it."""
+        assert convert(html.encode(), "a.html").text == expected
+
+    @pytest.mark.timing
+    @pytest.mark.parametrize("html", ['<div class="skip"><a href="#x">a</a>' * 8_000,
+                                      f'<div class="{"x " * 100_000}">' + '<a href="#x">a</a> ' * 8_000])
+    def test_blocks_so_named_inside_each_other_are_read_in_linear_time(self, html):
+        data = f"<body><p>Skip</p>{html}</body>".encode()
+
+        assert fastest(lambda: convert(data, "a.html")) < allowed(3)
+
+
+class TestItemsWithNothingToWrite:
+    """An item that holds an icon or nothing was written as a lone `-`: 2,800 lines on 527 of 2,300 saved pages."""
+
+    def test_are_left_out(self):
+        html = '<ul><li>one</li><li></li><li><a href="/f"><i class="icon"></i></a></li><li>two<ul><li> </li></ul></li></ul><p>after</p>'
+
+        assert convert(html.encode(), "a.html").text == "- one\n- two\n\nafter"
+
+    @pytest.mark.parametrize(("html", "expected"), [
+        ("<ol><li>one</li><li></li><li>three</li></ol>", "1. one\n2.\n3. three"),   # the number counts
+        ("<ul><li><ul><li>inner</li></ul></li></ul>", "-\n  - inner"),
+    ])
+    def test_a_number_and_a_nested_list_stay(self, html, expected):
+        assert convert(html.encode(), "a.html").text == expected
 
 
 class TestAsideInsideTheMainContent:
