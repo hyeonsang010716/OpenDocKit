@@ -59,6 +59,14 @@ class TestHtmlAlternativeWithOnlyHiddenText:
 
         assert convert(_alternative(html), "a.eml").text == f"{_HEAD}\n\nHTML 본문"
 
+    def test_text_inside_a_menu_left_open_is_text_of_the_part(self):
+        """Judged empty while the rendering wrote it, the mail had its text twice."""
+        html = "<nav><ul><li>Menu</li></ul><main><p>HTML 본문</p></main></nav>"
+
+        text = convert(_alternative(html), "a.eml").text
+
+        assert "HTML 본문" in text and _PLAIN not in text
+
 
 def _fold(line: bytes, width: int = 75) -> bytes:
     """iCalendar folding (RFC 5545): the line is split every 75 bytes, with a space before each continuation line. It works on

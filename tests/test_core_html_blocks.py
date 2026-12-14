@@ -45,11 +45,31 @@ class TestMenuHoldingThePage:
         "<aside><h1>About us</h1><p>We have written about ships and harbours since 1980.</p></aside>",
         "<aside><article><h2>Read next</h2><p>Another story.</p></article></aside>",
         "<nav><main></main>Home News</nav>",
+        "<nav><ul><li>Home</li></ul><main hidden>loading</main></nav>",
+        "<nav>Menu<noscript><main>template</main></noscript></nav>",
+        '<nav>Menu<button role="main">Open</button></nav>',
     ])
     def test_a_menu_with_a_title_is_still_a_menu(self, menu):
         html = f"<body>{menu}<div>{self._ARTICLE}</div></body>"
 
         assert convert(html.encode(), "a.html").text == convert(f"<body><div>{self._ARTICLE}</div></body>".encode(), "a.html").text
+
+    @pytest.mark.parametrize("menu", [
+        '<nav><ul role="main"><li>Home</li><li>News</li></ul></nav>',
+        '<aside><div role="main"><p>We use cookies.</p></div></aside>',
+        "<aside><h1>About us</h1><p>We write about ships and harbours.</p></aside>",
+    ])
+    def test_a_menu_beside_the_main_content_is_still_a_menu(self, menu):
+        """Index pages write each story as one link, so the few words of the menu are nearly all of the text outside links."""
+        stories = '<main><a href="/1"><h2>Harbour reopens</h2><p>Ships may enter.</p></a></main>'
+
+        assert convert(f"<body>{menu}{stories}</body>".encode(), "a.html").text == convert(
+            f"<body>{stories}</body>".encode(), "a.html").text
+
+    def test_a_main_inside_a_menu_inside_a_main_is_read(self):
+        html = '<div role="main"><nav><ul><li>Home</li></ul><main><p>The notice.</p></main></nav></div>'
+
+        assert convert(html.encode(), "a.html").text.endswith("The notice.")
 
     @pytest.mark.timing
     def test_many_menus_inside_each_other_take_linear_time(self):
