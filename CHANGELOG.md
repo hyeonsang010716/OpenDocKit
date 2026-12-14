@@ -33,6 +33,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `1. Acronyms`.
 - ODF: a point of a chart without a value is an empty cell, not the word `NaN`; the lines and the list items of a
   comment no longer run together (`its sourceplease`).
+- HTML: a table whose header row has no text (an icon in each cell, empty cells kept for the widths) is written
+  without a header: its first row of data was written as the names of the columns.
+- HTML: the header group of a table (`<thead>`) written after its body is read first, as a browser draws it: its
+  row came out as the last row of data.
 - Two crafted documents no longer take long: a PDF page of labels drawn at an angle over each other (31 s to 1.4 s)
   and a `.doc` whose table names one page of paragraph properties 100,000 times (2.5 s and 561 MB to under 0.1 s
   and 92 MB). A PDF page of 700 short lines in a column keeps all of them: it was read without structure and lost
