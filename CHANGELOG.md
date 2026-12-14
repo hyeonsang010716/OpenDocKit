@@ -25,6 +25,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- ODP: the comments of a presentation saved by LibreOffice are read (`> Comment(author): text` after the slide, as in
+  PPTX). Impress writes them in an element of its own, and every one was dropped without a warning.
 - MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte
   short, and the whole equation was lost.
 - Packaging: the tests run from the unpacked source distribution again (10 test files failed to load and 12 tests failed
