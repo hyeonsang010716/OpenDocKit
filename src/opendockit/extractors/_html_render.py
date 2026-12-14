@@ -863,6 +863,14 @@ def _item_blocks(text: str) -> list[str]:
     return blocks
 
 
+def _is_name_cell(cell: Tag) -> bool:
+    """Whether a cell is written as the name of a column: a th, or a td whose whole text is bold."""
+    if cell.name == "th":
+        return True
+    text = cell.get_text(strip=True)
+    return bool(text) and any(bold.get_text(strip=True) == text for bold in cell.find_all(["b", "strong"], limit=4))
+
+
 def _render_table(table: Tag) -> str:
     caption_text = "\n\n".join(text for caption in _own_captions(table) if (text := _title_text(caption)))
     rows = _table_rows(table)
@@ -876,6 +884,21 @@ def _render_table(table: Tag) -> str:
     grid, header, placed_rows = _table_grid(rows, header_count, embedding=False, marks=marks)
     # A table drawn into a cell of another table is not cut: the cell text is reworked there.
     room = None if _in_cell.get() else _table_room.get()
+    # A header that says nothing (cells for an icon each, a row of empty th kept for the widths) names no column: the table
+    # is drawn without one. The empty rows are left out of the drawing, so the first row of data was written as the
+    # names of the columns: `| Kim | 90 |` over `| Lee | 80 |` (Pinned by:
+    # test_text_html.py::TestHeaderRowsOfThOnlyTables::test_a_header_without_text_names_no_column).
+    # Only a header with a cell for more than one column: one empty cell across the table is a gap over a title row or a
+    # row of links, read as before (a real page: the title stayed a line over its table).
+    header_cells = header.rows() if header_count and any(len(_row_cells(row)) > 1 for row in rows[:header_count]) else []
+    blank_header = bool(header_cells) and not any(value and value.strip() for row in header_cells for value in row)
+    if blank_header:
+        # The names of the columns may stand in the row under an empty one (a row of empty th for the widths, an empty
+        # thead, then the names as th or in bold): that row is the header, as before.
+        below = next((row for row in rows[header_count:] if any(cell.get_text(strip=True) for cell in _row_cells(row))), None)
+        blank_header = below is None or not all(_is_name_cell(cell) for cell in _row_cells(below))
+    if blank_header:
+        header_count = 0
     titles = _header_titles(grid.rows(), rows, header_count, placed_rows) if header_count > 1 else []
     if header_count - len(titles) <= 1 < header_count:
         # When the header rows are just a title row + one row, there is nothing to merge. The grid drawing (`render_table`, `TableGrid`)
@@ -897,7 +920,7 @@ def _render_table(table: Tag) -> str:
         rendered = "\n\n".join([*titles, render_table([merged, *grid.rows()[header_rows:]], room=room)])
         drawn = grid
     else:
-        headless = header_count == 0 and _names_values_in_pairs(rows)
+        headless = blank_header or (header_count == 0 and _names_values_in_pairs(rows))
         rendered, drawn = grid.render(headless=headless, room=room), grid  # an HTML table if horizontal spans remain (markdown.TableGrid)
         if any(_inner_tables(cell) for row in rows for cell in _row_cells(row)) and (
                 _is_html_table(rendered) or _mostly_nested_tables(rows)):

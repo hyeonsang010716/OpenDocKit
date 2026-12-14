@@ -306,14 +306,26 @@ def _nearest_head(row: Tag, table: Tag) -> Tag | None:
 
 
 def _table_rows(table: Tag) -> list[Tag]:
-    """Collect only this table's rows, leaving out the rows of nested tables (rows inside thead / tbody / tfoot included). tfoot rows go
-    last.
+    """Collect only this table's rows, leaving out the rows of nested tables (rows inside thead / tbody / tfoot included). The rows
+    of the first thead go first, tfoot rows go last.
 
     HTML4 has `<tfoot>` written before `<tbody>`, so reading in document order put the total row ahead of the data
     (Pinned by: test_text_html.py::TestHtmlInlineRendering::test_table_footer_written_before_the_body_goes_last).
     """
     rows = _nearest(table, wanted={"tr"}, stop={"table"})
-    return sorted(rows, key=lambda row: row.parent is not None and row.parent.name == "tfoot")  # stable sort: the rest keeps its order
+    # The rows of the table's first thead go first, wherever it is written: a browser draws that group on top. Written
+    # after the body (a script that adds the header last, a table built from a template), its row came out as the
+    # last row of data and the first row of data as the names of the columns (Pinned by:
+    # test_text_html.py::TestHeaderRowsOfThOnlyTables::test_a_header_group_written_after_the_body_goes_first).
+    head = next((row.parent for row in rows if row.parent is not None and row.parent.name == "thead"), None)
+
+    def place(row: Tag) -> int:
+        parent = row.parent
+        if parent is None or parent is table:
+            return 1
+        return 0 if parent is head else 2 if parent.name == "tfoot" else 1
+
+    return sorted(rows, key=place)  # stable sort: the rest keeps its order
 
 
 def _nearest(node: Tag, *, wanted: set[str], stop: set[str]) -> list[Tag]:

@@ -1559,6 +1559,64 @@ class TestHeaderRowsOfThOnlyTables:
 
         assert result.text == "| 구분 | 요금 정가 | 요금 할인가 |\n| --- | --- | --- |\n| 성인 | 100 | 80 |"
 
+    _BODY = "<tbody><tr><td>Kim</td><td>90</td></tr><tr><td>Lee</td><td>80</td></tr></tbody>"
+
+    @pytest.mark.parametrize("header", [
+        "<thead><tr><th></th><th>&nbsp;</th></tr></thead>",                                     # kept for the widths
+        '<tr><th><i class="icon-user"></i></th><th><i class="icon-star"></i></th></tr>',         # an icon each
+        "<thead><tr><th></th><th></th></tr><tr><th> </th><th></th></tr></thead>",
+    ])
+    def test_a_header_without_text_names_no_column(self, header):
+        """The empty rows are left out of the drawing, so the first row of data was written as the names of the columns."""
+        text = convert(f"<table>{header}{self._BODY}</table>".encode(), "a.html").text
+
+        assert text == "| | |\n| --- | --- |\n| Kim | 90 |\n| Lee | 80 |"
+
+    @pytest.mark.parametrize(("header", "first"), [
+        ("<thead><tr><th></th><th>Score</th></tr></thead>", "| | Score |"),                    # one name is a header
+        ('<tr><th><img src="a.png" alt="Name"></th><th></th></tr>', "| [Image: Name] | |"),     # so is a picture with its text
+        ("<thead><tr></tr></thead>", "| Kim | 90 |"),                                          # a header group without a cell
+        ("<thead><tr><th colspan=2></th></tr></thead>", "| Kim | 90 |"),                        # one empty cell across: a gap
+    ])
+    def test_a_header_that_says_something_is_read_as_before(self, header, first):
+        assert convert(f"<table>{header}{self._BODY}</table>".encode(), "a.html").text.split("\n")[0] == first
+
+    @pytest.mark.parametrize("header", [
+        "<tr><th></th><th></th></tr><tr><th>Name</th><th>Score</th></tr>",
+        "<thead><tr><th></th><th></th></tr></thead><tr><th>Name</th><th>Score</th></tr>",
+        "<thead><tr><th></th><th></th></tr></thead><thead><tr><th>Name</th><th>Score</th></tr></thead>",
+        "<tr><th></th><th></th></tr><tr><th> </th><th></th></tr><tr><th>Name</th><th>Score</th></tr>",
+        "<tr><th></th><th></th></tr><tr><td><b>Name</b></td><td><strong>Score</strong></td></tr>",
+    ])
+    def test_the_names_under_an_empty_row_are_the_header(self, header):
+        text = convert(f"<table>{header}{self._BODY}</table>".encode(), "a.html").text
+
+        assert text == "| Name | Score |\n| --- | --- |\n| Kim | 90 |\n| Lee | 80 |"
+
+    def test_a_header_group_written_after_the_body_goes_first(self):
+        """A browser draws the first thead of a table on top wherever it is written. Its row came out as the last row
+        of data, and the first row of data as the names of the columns."""
+        header = "<thead><tr><th>Name</th><th>Score</th></tr></thead>"
+        footer = "<tfoot><tr><td>Sum</td><td>170</td></tr></tfoot>"
+        expected = "| Name | Score |\n| --- | --- |\n| Kim | 90 |\n| Lee | 80 |"
+
+        assert convert(f"<table>{self._BODY}{header}</table>".encode(), "a.html").text == expected
+        assert convert(f"<table>{footer}{self._BODY}{header}</table>".encode(), "a.html").text == expected + "\n| Sum | 170 |"
+
+    def test_a_two_row_header_group_written_after_the_body_is_joined_as_one_on_top(self):
+        html = ("<table><tbody><tr><td>Kim</td><td>90</td><td>1</td></tr><tr><td>Lee</td><td>80</td><td>2</td></tr></tbody>"
+                "<thead><tr><th rowspan=2>Name</th><th colspan=2>Score</th></tr><tr><th>mid</th><th>final</th></tr></thead></table>")
+
+        assert convert(html.encode(), "a.html").text == ("| Name | Score mid | Score final |\n| --- | --- | --- |\n"
+                                                         "| Kim | 90 | 1 |\n| Lee | 80 | 2 |")
+
+    def test_only_the_first_header_group_goes_on_top(self):
+        """A second thead is a group of rows where it stands, as a browser draws it; so is the thead of a table in a cell."""
+        html = ("<table><thead><tr><th>Name</th><th>Score</th></tr></thead><tbody><tr><td>Kim</td><td>90</td></tr></tbody>"
+                "<thead><tr><th>Name2</th><th>Score2</th></tr></thead><tbody><tr><td>Lee</td><td>80</td></tr></tbody></table>")
+
+        assert convert(html.encode(), "a.html").text == "| Name | Score |\n| --- | --- |\n| Kim | 90 |\n| Name2 | Score2 |\n| Lee | 80 |"
+
 
 class TestNestedScriptsAndStrikethrough:
     def test_nested_superscript_marks_the_inner_one_first(self):
