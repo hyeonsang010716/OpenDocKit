@@ -279,14 +279,25 @@ def _merged_overlapping_pieces(pieces: list[LTTextLineHorizontal], word_margin: 
     if all(len(group) == 1 for group in groups.values()):
         return pieces, False
 
-    result, done, merged = [], set(), False
+    # The characters of a group are put in order and looked at for collisions once, when its first piece is met: done for
+    # every piece of the group, a page of pieces that all share one baseline and collide (1,900 tilted labels over each
+    # other) sorted its characters 1,900 times, 31 s for one page (Pinned by:
+    # test_pdf_reading_order.py::TestPiecesOnOneBaseline::test_the_characters_of_a_group_are_put_in_order_once).
+    result, lines, merged = [], {}, False   # lines: group → its characters as one line, None when they collide or are written
     for index in range(len(pieces)):
-        group = groups[root(index)]
-        chars = sorted((obj for member in group for obj in pieces[member] if isinstance(obj, LTChar)), key=lambda char: char.x0)
-        if len(group) == 1 or _glyphs_collide(chars):
+        key = root(index)
+        group = groups[key]
+        if len(group) == 1:
             result.append(pieces[index])
-        elif root(index) not in done:
-            done.add(root(index))
+            continue
+        if key not in lines:
+            chars = sorted((obj for member in group for obj in pieces[member] if isinstance(obj, LTChar)), key=lambda char: char.x0)
+            lines[key] = (False, None) if _glyphs_collide(chars) else (True, chars)
+        joined, chars = lines[key]
+        if not joined:
+            result.append(pieces[index])
+        elif chars is not None:
+            lines[key] = (True, None)
             line = LTTextLineHorizontal(word_margin)
             for char in chars:
                 line.add(char)

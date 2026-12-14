@@ -1481,3 +1481,37 @@ class TestTwoPagesOnASheet:
         order = [text.index(part) for part in ("왼쪽 3번 문단", "왼쪽 2. 세부 내역", "왼쪽 표 1. 연도별 매출", "| 연도 |", "왼쪽 끝.",
                                                 "오른쪽 1번 문단", "오른쪽 2번 문단")]
         assert order == sorted(order)
+
+
+class TestPiecesOnOneBaseline:
+    """Pieces that share a baseline are one group, joined into one line unless their characters collide."""
+
+    @staticmethod
+    def _tilted_labels(count: int) -> bytes:
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(count * 12 + 300, 800))
+        pdf.setFont("Helvetica", 9)
+        for label in range(count):
+            pdf.saveState()
+            pdf.translate(50 + label * 12, 100)
+            pdf.rotate(45)
+            pdf.drawString(0, 0, f"Tilted label {label} text")
+            pdf.restoreState()
+        pdf.drawString(50, 700, "Body line.")
+        pdf.save()
+        return buffer.getvalue()
+
+    def test_the_characters_of_a_group_are_put_in_order_once(self, monkeypatch):
+        """Labels drawn at an angle over each other are one group whose characters collide. They were put in order and
+        looked at for every piece of the group: 1,900 labels took 31 s for one page."""
+        from opendockit.extractors import _pdf_pieces
+
+        looked, collide = [], _pdf_pieces._glyphs_collide
+        monkeypatch.setattr(_pdf_pieces, "_glyphs_collide", lambda chars: looked.append(len(chars)) or collide(chars))
+
+        text = convert(self._tilted_labels(120), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "Body line." in text
+        assert 1 <= len(looked) <= 4   # a look for each group, not for each of its 120 pieces
