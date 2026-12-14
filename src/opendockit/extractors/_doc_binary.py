@@ -271,15 +271,16 @@ def _with_section_ends(characters: str, table: bytes, sections: tuple[int, int],
     A section mark ends the last paragraph of its section as a paragraph mark does, and the properties of that paragraph
     are those of its run ([MS-DOC] 2.4.3). Read as a line break, like the same character typed as a page break, the last
     paragraph of a section ran on into the first of the next: a heading that opens a section was a second line of the
-    text before it, and no heading (22 of 252 real documents held one; Pinned by:
+    text before it, and no heading (22 of 413 real documents held one; Pinned by:
     test_legacy_native.py::TestSectionMarks). A 0x0C the table of sections does not name is a page break inside its
     paragraph and stays a line break.
 
-    Deliberate: a section mark that stands right after the end of a paragraph or a cell is left as it was. It is an empty
-    paragraph of its own with the properties of the paragraphs around it: made a paragraph in a numbered list, it took a
-    number ('(d)' became '(e)' in one of 413 real documents, where LibreOffice writes '(d)')."""
+    Deliberate: a section mark that stands right after the end of a paragraph or a cell, or after a page break or
+    another section mark, is left as it was. It is an empty paragraph of its own with the properties of the paragraphs
+    around it: made a paragraph in a numbered list, it took a number ('(d)' became '(e)' in one of 413 real documents,
+    where LibreOffice writes '(d)')."""
     ends = sorted({cp - 1 for cp in _plc_cps(table, sections, _SED_SIZE)[1:]
-                   if 1 < cp <= text_end and characters[cp - 1:cp] == "\x0c" and characters[cp - 2] not in "\r\x07"})
+                   if 1 < cp <= text_end and characters[cp - 1:cp] == "\x0c" and characters[cp - 2] not in "\r\x07\x0c"})
     if not ends:
         return characters
     pieces, start = [], 0

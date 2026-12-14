@@ -1127,6 +1127,15 @@ class TestSectionMarks:
 
         assert text == "1. One\n2. Two\n3. Three"
 
+    @pytest.mark.parametrize("paragraphs", [
+        ["One", "Two", ("\x0c", 0, "section"), "Three"],                   # a page break, then the section mark
+        ["One", ("Two", 0, "section"), ("", 0, "section"), "Three"],       # two section marks back to back
+    ])
+    def test_a_section_mark_right_after_another_break_is_no_paragraph_of_a_list(self, paragraphs):
+        """The same empty paragraph, reached by a page break or by the mark of the section before: LibreOffice numbers
+        the item after it 3."""
+        assert _listed(paragraphs, {0: (1, 0), 1: (1, 0), 2: (1, 0), 3: (1, 0)}) == "1. One\n2. Two\n3. Three"
+
     def test_a_page_break_typed_into_a_paragraph_stays_a_line_break(self):
         """The same character where the table of sections names no section end."""
         document = doc_bytes([("Before the break\x0cafter it", 0, "para"), ("Last of the section", 0, "section"),
