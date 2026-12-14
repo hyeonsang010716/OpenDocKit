@@ -10,6 +10,7 @@ and `mailto` addresses, only `<b>` / `<strong>` / `<i>` / `<em>`, and nothing fo
 from collections.abc import Callable
 from email.message import Message
 import re
+from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 from bs4.element import PreformattedString
@@ -366,11 +367,20 @@ def _unread_title(documents: list[str], read: int = 0) -> str:
     return ""
 
 
+_BASE_ADDRESS_MAX = 2_000
+
+
 def _base_address(soup: BeautifulSoup) -> str | None:
-    """The web address the first `<base href>` of the page gives its relative addresses, or None."""
+    """The web address the first `<base href>` of the page gives its relative addresses, or None: for one that names no host
+    ('http://', 'http://[domain]/') or is longer than `_BASE_ADDRESS_MAX`, which every link of the page would repeat."""
     base = soup.find("base", href=True)
     address = str(base["href"]).strip() if base is not None else ""
-    return address if address.lower().startswith(("http://", "https://")) else None
+    if len(address) > _BASE_ADDRESS_MAX or not address.lower().startswith(("http://", "https://")):
+        return None
+    try:
+        return address if urlsplit(address).hostname else None
+    except ValueError:
+        return None
 
 
 def _counted(text: str, options: ConvertOptions) -> int:

@@ -260,6 +260,9 @@ def _frame_text(frame: list[str | InlineMark], inline: _Inline | None) -> str:
     return "".join(frame) if inline is None else resolve_inline(frame)
 
 
+_HAS_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")   # an address that needs no base, written as it stands
+
+
 def _link_address(anchor: Tag, inline: _Inline) -> str | None:
     """The address `<a href>` is written with, or None when it stays text: links are not kept, the address is not an `http`,
     `https` or `mailto` one (`#fragment`, `javascript:`, empty ones, and relative addresses unless the page itself says where they start: nothing
@@ -273,12 +276,12 @@ def _link_address(anchor: Tag, inline: _Inline) -> str | None:
     if not isinstance(address, str):
         return None
     address = _ADDRESS_BREAKS.sub("", address).strip()
-    if inline.base is not None and address and not address.startswith("#"):
+    if inline.base is not None and address and not address.startswith("#") and not _HAS_SCHEME.match(address):
         # The page says where its relative addresses start: 4,610 links on 81 of 2,300 saved pages were written as text
         # (Pinned by: test_core_html.py::TestRelativeLinksOfAPageWithABase)
         try:
             address = urljoin(inline.base, address)
-        except ValueError:   # `http://[`
+        except ValueError:   # `//[`
             return None
     return link_target(address)
 

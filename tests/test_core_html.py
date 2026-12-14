@@ -211,10 +211,16 @@ class TestRelativeLinksOfAPageWithABase:
         ("https://example.com/news/", "#top", "read"),
         ("https://example.com/news/", "", "read"),
         ("https://example.com/news/", "javascript:go()", "read"),
-        ("https://example.com/news/", "http://[", "read"),
+        ("https://example.com/news/", "http://[", "[read](http://[)"),   # as without a base
+        ("https://example.com/news/", "//[", "read"),
         ("/news/", "a.html", "read"),
         ("javascript:x", "a.html", "read"),
         ("file:///c:/", "a.html", "read"),
+        ("http://", "a.html", "read"),
+        ("http://[domain]/", "a.html", "read"),
+        ("http://[domain]/", "https://other.org/d", "[read](https://other.org/d)"),
+        ("http://example.com/news/", "http://", "read"),
+        ("https://example.com/" + "a" * 2_000 + "/", "a.html", "read"),   # every link would repeat it: 1.2 GB for a page of 280 KB
     ])
     def test_start_from_it(self, base, href, expected):
         html = f'<html><head><base target="_top"><base href="{base}"></head><body><p><a href="{href}">read</a></p></body></html>'

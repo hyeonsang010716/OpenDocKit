@@ -281,36 +281,64 @@ def _text_lengths(soup: BeautifulSoup, wanted: set[int]) -> dict[int, _Lengths]:
 # A class or id that says an element is for skipping the menu: `skip-link`, `skipNavi`, `skip_to_content`
 _SKIP_NAME = re.compile(r"(?:\A|\s)(?i:skip)(?:\Z|[\s_-]|(?i:to|link|nav|menu|content|main)|[A-Z])")
 _SKIP_TEXT_MAX = 200
+_SKIP_NODES_MAX = 100   # elements and texts in such a block; a page may nest one block so named in another without end
+# The title of a section often is a link to itself, by an id made of its words: 'Skip connections', `--skip`
+_TITLES = frozenset(("h1", "h2", "h3", "h4", "h5", "h6", "dt", "th", "summary", "caption"))
 
 
 def _drop_skip_links(soup: BeautifulSoup) -> None:
-    """Remove the links that let a keyboard user skip the menu ('Skip to main content', '본문 바로가기'): they lead to a place in
-    the page (`#…`), and the class or id of the link, or of the block of nothing but such links around it, says so
+    """Remove the links that let a keyboard user skip the menu ('Skip to main content', '본문 바로가기'): they lead to another
+    place in the page (`#…`), and the class or id of the link, or of the block of nothing but such links around it, says so
     (`_SKIP_NAME`). A browser shows them only when they have the focus, by a rule of a style sheet a saved page does not
     bring. They are the menu's, which is not written either, and they were the first line of 208 of 2,300 saved pages. Told by the name
-    and not by the words, which every language has its own for; a link so named that leaves the page stays
+    and not by the words, which every language has its own for; a link so named that leaves the page stays, and so do a title
+    (`_TITLES`), a link to itself or to the block it is in, and a link in a sentence
     (Pinned by: test_core_html_blocks.py::TestSkipLinks)."""
     dropped = []
-    blocks: dict[int, bool] = {}   # id of a block so named → whether it holds nothing but such links
+    blocks: dict[int, bool] = {}   # id of a block → whether it is so named and holds nothing but such links
     for link in soup.find_all("a", href=True):
         if not _within_page(link):
             continue
-        if _named_skip(link):
-            dropped.append(link)
-            continue
+        target = str(link["href"]).strip()[1:]
+        skips = _named_skip(link)
+        around = []
         block = link.parent
         for _ in range(3):   # ul > li > p > a
             if block is None or block.name in ("body", "html", "main", "article"):
                 break
-            if _named_skip(block):
-                if id(block) not in blocks:
-                    blocks[id(block)] = (all(map(_within_page, block.find_all("a", href=True)))
-                                         and _solid_length(block) <= _SKIP_TEXT_MAX)
-                if blocks[id(block)]:
-                    dropped.append(link)
-                break
+            around.append(block)
             block = block.parent
+        if any(tag.name in _TITLES for tag in around) or any(str(tag.attrs.get("id")) == target for tag in (link, *around)):
+            continue
+        for block in around:
+            if skips:
+                break
+            if id(block) not in blocks:
+                blocks[id(block)] = _named_skip(block) and _only_links_within_the_page(block)
+            skips = blocks[id(block)]
+        if skips:
+            dropped.append(link)
     _decompose_all(dropped)
+
+
+def _only_links_within_the_page(block: Tag) -> bool:
+    """Whether all the text of a short block (`_SKIP_TEXT_MAX`, `_SKIP_NODES_MAX`) stands in links to places in the page."""
+    length = 0
+    waiting: list[tuple[PageElement, bool]] = [(child, False) for child in block.children]
+    for count, (node, linked) in enumerate(waiting):   # grows while it is read
+        if count >= _SKIP_NODES_MAX:
+            return False
+        if isinstance(node, Tag):
+            if node.name == "a" and node.get("href") is not None:
+                if not _within_page(node):
+                    return False
+                linked = True
+            waiting += [(child, linked) for child in itertools.islice(node.children, _SKIP_NODES_MAX)]
+        elif type(node) is NavigableString and not node.isspace():
+            length += len(node)
+            if not linked or length > _SKIP_TEXT_MAX:
+                return False
+    return True
 
 
 def _named_skip(tag: Tag) -> bool:
