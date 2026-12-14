@@ -86,9 +86,14 @@ _LISTS_MAX = 2048
 _LIST_LEVELS = 9
 _NUMBER_TEXT_MAX = 64  # characters of a number text that are read (the longest of 254 public documents has 18)
 # The number formats (nfc) by the names DOCX gives them (`_lists.DOCX_NUMBER_SHAPES`); another is written in digits
-_NUMBER_FORMATS = {0: "decimal", 1: "upperRoman", 2: "lowerRoman", 3: "upperLetter", 4: "lowerLetter", 5: "decimal",
+_NUMBER_FORMATS = {0: "decimal", 1: "upperRoman", 2: "lowerRoman", 3: "upperLetter", 4: "lowerLetter", 5: "ordinal", 12: "aiueo", 13: "iroha",
                    14: "decimalFullWidth", 18: "decimalEnclosedCircle", 22: "decimalZero", 23: "bullet",
-                   24: "ganada", 25: "chosung", 26: "decimalEnclosedFullstop", 27: "decimalEnclosedParen", 255: "none"}
+                   24: "ganada", 25: "chosung", 26: "decimalEnclosedFullstop", 27: "decimalEnclosedParen",
+                   30: "ideographTraditional", 31: "ideographZodiac", 33: "taiwaneseCounting", 34: "ideographLegalTraditional",
+                   35: "taiwaneseCountingThousand", 37: "chineseCounting", 38: "chineseLegalSimplified",
+                   39: "chineseCountingThousand", 41: "koreanDigital", 42: "koreanCounting", 43: "koreanLegal",
+                   44: "koreanDigital2", 45: "hebrew1", 46: "arabicAlpha", 48: "arabicAbjad", 58: "russianLower",
+                   59: "russianUpper", 255: "none"}
 # Character properties read: the sprms that turn bold, italic and strike-through on or off (a toggle: 0 off, 1 on, 0x80
 # as the style has it, 0x81 the opposite of the style), the one of superscript and subscript, and the one that names
 # the character style; and the bits of a look, how a character is written

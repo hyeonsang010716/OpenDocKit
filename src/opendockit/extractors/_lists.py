@@ -144,7 +144,25 @@ _JAMO = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"
 # as counting words — shapes checked on screen in LibreOffice (십일, 이십, 백일, 백십일, 十一, 二十, 一百, 一百零一, 一百一十一). Korean
 # does not write '일' before a place and does not write empty places
 # (Pinned by: test_office_round45.py::TestNumbersPastTheTable).
-_COUNTING = {"HANGUL_PHONETIC": ("일이삼사오육칠팔구", "십백천", ""), "IDEOGRAPH": ("一二三四五六七八九", "十百千", "零")}
+_COUNTING = {"HANGUL_PHONETIC": ("일이삼사오육칠팔구", "십백천", ""), "IDEOGRAPH": ("一二三四五六七八九", "十百千", "零"),
+             "LEGAL_SIMPLIFIED": ("壹贰叁肆伍陆柒捌玖", "拾佰仟", "零"), "LEGAL_TRADITIONAL": ("壹貳參肆伍陸柒捌玖", "拾佰仟", "零")}
+# Word's lists of letters and of words, as LibreOffice shows them. The Japanese ones start again at their end; past the end of
+# another the number is written in digits (Word and LibreOffice go on in different ways)
+# (Pinned by: test_office.py::TestDocxNumbering::test_numbers_of_other_scripts).
+_KATAKANA = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン"
+_IROHA = "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセスン"
+_SEQUENCES = {
+    "KATAKANA": _KATAKANA, "IROHA": _IROHA, "ZODIAC": "子丑寅卯辰巳午未申酉戌亥",
+    "RUSSIAN_SMALL": "абвгдежзиклмнопрстуфхцчшщыэюя", "RUSSIAN_CAPITAL": "АБВГДЕЖЗИКЛМНОПРСТУФХЦЧШЩЫЭЮЯ",
+    "ARABIC_ALPHA": "\u0623\u0628\u062a\u062b\u062c\u062d\u062e\u062f\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u0637\u0638\u0639"
+                    "\u063a\u0641\u0642\u0643\u0644\u0645\u0646\u0647\u0648\u064a",
+    "ARABIC_ABJAD": "\u0627\u0628\u062c\u062f\u0647\u0648\u0632\u062d\u0637\u064a\u0643\u0644\u0645\u0646\u0633\u0639\u0641\u0635"
+                    "\u0642\u0631\u0634\u062a\u062b\u062e\u0630\u0636\u0638\u063a",
+}
+_STARTING_AGAIN = ("KATAKANA", "IROHA")
+_NATIVE_KOREAN = (("", "하나", "둘", "셋", "넷", "다섯", "여섯", "일곱", "여덟", "아홉"),
+                  ("", "열", "스물", "서른", "마흔", "쉰", "예순", "일흔", "여든", "아흔"))
+_HEBREW = ("\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5\u05d6\u05d7\u05d8", "\u05d9\u05db\u05dc\u05de\u05e0\u05e1\u05e2\u05e4\u05e6")  # 1-9, 10-90
 # Word's koreanDigital writes a digit per place (10 → 일영, same as the LibreOffice screen)
 _HANGUL_DIGIT_LETTERS = "영일이삼사오육칠팔구"
 # Circled characters only as far as Unicode has them (beyond that, written without the circle). The same for parenthesized digits
@@ -163,7 +181,8 @@ _UNCIRCLED = {"CIRCLED_DIGIT": "DIGIT", "PARENTHESIZED_DIGIT": "DIGIT", "DIGIT_F
               "CIRCLED_LATIN_CAPITAL": "LATIN_CAPITAL", "CIRCLED_LATIN_SMALL": "LATIN_SMALL",
               "CIRCLED_HANGUL_SYLLABLE": "GANADA", "CIRCLED_HANGUL_JAMO": "HANGUL_JAMO",
               "CIRCLED_IDEOGRAPH": "IDEOGRAPH"}
-# Word number format (w:numFmt) → Hangul (HWP) number shape name. A format not listed here is written in Arabic digits. 01., ⑴, ⒈
+# Word number format (w:numFmt) → Hangul (HWP) number shape name. A format not listed here is written in Arabic digits: words
+# (One, First), and those Word and LibreOffice write differently (japaneseLegal). 01., ⑴, ⒈
 # and １ are Word-only shapes that Hangul lacks, so they get names of their own (Pinned by: test_office.py::
 # TestOfficeReadingOrderAndListMarks::test_zero_padded_parenthesized_full_stop_and_full_width_numbers).
 DOCX_NUMBER_SHAPES = {
@@ -174,6 +193,14 @@ DOCX_NUMBER_SHAPES = {
     "lowerLetter": "LATIN_SMALL", "ganada": "GANADA", "chosung": "HANGUL_JAMO",
     "koreanDigital": "HANGUL_DIGIT", "koreanCounting": "HANGUL_PHONETIC", "ideographDigital": "IDEOGRAPH",
     "chineseCounting": "IDEOGRAPH", "japaneseCounting": "IDEOGRAPH", "ideographEnclosedCircle": "CIRCLED_IDEOGRAPH",
+    # 一、二、三 as Word for Chinese numbers (Simplified and Traditional), and the characters of a sum of money (壹贰叁)
+    "chineseCountingThousand": "IDEOGRAPH", "taiwaneseCounting": "IDEOGRAPH", "taiwaneseCountingThousand": "IDEOGRAPH",
+    "chineseLegalSimplified": "LEGAL_SIMPLIFIED", "ideographLegalTraditional": "LEGAL_TRADITIONAL",
+    "ideographTraditional": "DECAGON_CIRCLE_HANJA", "ideographZodiac": "ZODIAC",
+    "aiueo": "KATAKANA", "aiueoFullWidth": "KATAKANA", "iroha": "IROHA", "irohaFullWidth": "IROHA",
+    "koreanLegal": "HANGUL_NATIVE", "koreanDigital2": "IDEOGRAPH_DIGIT", "ordinal": "ORDINAL",
+    "russianLower": "RUSSIAN_SMALL", "russianUpper": "RUSSIAN_CAPITAL", "hebrew1": "HEBREW",
+    "arabicAlpha": "ARABIC_ALPHA", "arabicAbjad": "ARABIC_ABJAD",
     "none": "NONE",
 }
 _FULLWIDTH_DIGITS = str.maketrans("0123456789", "０１２３４５６７８９")
@@ -209,6 +236,8 @@ def format_number(value: int, shape: str) -> str:
         return letters[(value - 1) % len(letters)]
     if shape in _COUNTING and value < 10_000:
         return _counting_number(value, *_COUNTING[shape])
+    if shape in _SEQUENCES or shape in _FURTHER_SHAPES:
+        return _further_number(value, shape)
     if shape == "HANGUL_DIGIT":
         return "".join(_HANGUL_DIGIT_LETTERS[int(digit)] for digit in _arabic(value))
     if shape == "ZERO_PADDED_DIGIT":
@@ -217,6 +246,30 @@ def format_number(value: int, shape: str) -> str:
         return _arabic(value).zfill(int(shape[18:]))
     if shape == "FULLWIDTH_DIGIT":
         return _arabic(value).translate(_FULLWIDTH_DIGITS)
+    return _arabic(value)
+
+
+_FURTHER_SHAPES = frozenset({"ORDINAL", "IDEOGRAPH_DIGIT", "HANGUL_NATIVE", "HEBREW"})
+
+
+def _further_number(value: int, shape: str) -> str:
+    """A number in one of the shapes only Word has (`_SEQUENCES`, `_FURTHER_SHAPES`), or in digits past its end."""
+    if shape in _SEQUENCES:
+        letters = _SEQUENCES[shape]
+        if shape in _STARTING_AGAIN or value <= len(letters):
+            return letters[(value - 1) % len(letters)]
+    elif shape == "ORDINAL":
+        ending = "th" if value % 100 in (11, 12, 13) else {1: "st", 2: "nd", 3: "rd"}.get(value % 10, "th")
+        return _arabic(value) + ending
+    elif shape == "IDEOGRAPH_DIGIT":
+        return "".join("零一二三四五六七八九"[int(digit)] for digit in _arabic(value))
+    elif value < 100:
+        tens, ones = divmod(value, 10)
+        if shape == "HANGUL_NATIVE":
+            return _NATIVE_KOREAN[1][tens] + _NATIVE_KOREAN[0][ones]
+        if value in (15, 16):   # 9 + 6 and 9 + 7: 10 + 5 and 10 + 6 would spell the name of God
+            return _HEBREW[0][8] + _HEBREW[0][value - 10]
+        return (_HEBREW[1][tens - 1] if tens else "") + (_HEBREW[0][ones - 1] if ones else "")
     return _arabic(value)
 
 
@@ -260,7 +313,7 @@ def _counting_number(value: int, digits: str, units: str, zero: str) -> str:
         unit = units[place - 1] if place else ""
         parts.append(unit if digit == 1 and unit and not zero else digits[digit - 1] + unit)
     text = "".join(parts)
-    return text[1:] if zero and 10 <= value < 20 else text
+    return text[1:] if zero and digits[0] == "一" and 10 <= value < 20 else text   # 十一, but 壹拾壹
 
 
 def _roman(value: int) -> str:

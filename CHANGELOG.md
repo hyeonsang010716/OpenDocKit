@@ -25,6 +25,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- DOCX, DOC: the numbers of Chinese, Japanese, Korean, Russian, Hebrew and Arabic lists are written as the document shows
+  them (`一、`, `甲、`, `壹、`, `ア、`), and ordinals as `1st`: they came out as `1`.
+- XLSX: 5 under the format `0#` is `05`.
 - ODS: a date whose format ends in `;@` (every date of Excel's own list of formats) is written from its value,
   `2006-09-11`, as in the XLSX of the same workbook: it kept the text the sheet shows, `09/11/06`.
 - ODT, ODP: a character of the Symbol font (what LibreOffice writes for a symbol Word inserts) is read: `angle α ≥ 30`
