@@ -635,6 +635,16 @@ class TestHostileCharacterProperties:
 
         assert len(_character_runs(bytes(page), table, (0, len(table)))) == 100
 
+    def test_a_page_of_paragraphs_named_many_times_is_read_once(self):
+        from opendockit.extractors._doc_binary import _paragraph_properties
+
+        page = bytearray(512)
+        struct.pack_into("<21I", page, 0, *range(0x400, 0x400 + 21))
+        page[511] = 20
+        times = 5000
+        table = struct.pack(f"<{times + 1}I", *[0x400] * (times + 1)) + struct.pack(f"<{times}I", *[0] * times)
+
+        assert len(_paragraph_properties(bytes(page), table, (0, len(table)))) == 20
 
     def _document(self, change) -> bytes:
         text = "A bold word in a paragraph."
@@ -1099,6 +1109,61 @@ class TestLists:
                              looks=_looks(text, ("bold", _sprm(_BOLD, 1))))
 
         assert convert(document, "a.doc").text == "- A **bold** word and [a page](http://example.org/)."
+
+
+class TestSectionMarks:
+    """Pinned for docs/decisions/legacy-office.md: the mark that ends a section (0x0C, named by the table of sections)
+    ends the last paragraph of its section. It was read as a line break, like a page break typed into a paragraph, so a
+    heading that opens a section was the second line of the paragraph before it."""
+
+    @pytest.mark.parametrize("utf16", [False, True])
+    def test_the_heading_that_opens_a_section_is_a_heading(self, utf16):
+        document = doc_bytes([("Chapter one", 1, "para"), ("I would be happy to answer your questions.", 0, "section"),
+                              ("Enforcement Strategies", 1, "para"), ("Body.", 0, "para")], utf16=utf16)
+
+        assert convert(document, "a.doc").text == (
+            "# Chapter one\n\nI would be happy to answer your questions.\n\n# Enforcement Strategies\n\nBody.")
+
+    def test_the_last_paragraph_of_a_section_keeps_its_own_style_and_number(self):
+        """The section mark is the mark of its paragraph: the heading level and the list of the run that holds it."""
+        text = _listed(["One", ("Two", 0, "section"), ("Title", 1, "section"), "Three"], {0: (1, 0), 1: (1, 0), 3: (1, 0)})
+
+        assert text == "1. One\n2. Two\n\n# Title\n\n3. Three"
+
+    def test_a_section_mark_right_after_a_paragraph_is_no_paragraph_of_a_list(self):
+        """A section mark on a line of its own is an empty paragraph with the properties of those around it: as a
+        paragraph of the list it took a number, and the items after it were one too high."""
+        text = _listed(["One", "Two", ("", 0, "section"), "Three"], {0: (1, 0), 1: (1, 0), 2: (1, 0), 3: (1, 0)})
+
+        assert text == "1. One\n2. Two\n3. Three"
+
+    @pytest.mark.parametrize("paragraphs", [
+        ["One", "Two", ("\x0c", 0, "section"), "Three"],                   # a page break, then the section mark
+        ["One", ("Two", 0, "section"), ("", 0, "section"), "Three"],       # two section marks back to back
+    ])
+    def test_a_section_mark_right_after_another_break_is_no_paragraph_of_a_list(self, paragraphs):
+        """The same empty paragraph, reached by a page break or by the mark of the section before: LibreOffice numbers
+        the item after it 3."""
+        assert _listed(paragraphs, {0: (1, 0), 1: (1, 0), 2: (1, 0), 3: (1, 0)}) == "1. One\n2. Two\n3. Three"
+
+    def test_a_page_break_typed_into_a_paragraph_stays_a_line_break(self):
+        """The same character where the table of sections names no section end."""
+        document = doc_bytes([("Before the break\x0cafter it", 0, "para"), ("Last of the section", 0, "section"),
+                              ("Next\x0csection", 0, "para")])
+
+        assert convert(document, "a.doc").text == "Before the break\nafter it\n\nLast of the section\n\nNext\nsection"
+
+    def test_a_table_of_sections_that_points_elsewhere_changes_nothing(self):
+        """Section starts past the text, at its first character and after characters that are no section mark."""
+        document = doc_bytes([("One", 0, "section"), ("Two", 0, "para")])
+        word, table = _streams(document)
+        at = table.find(struct.pack("<III", 0, 4, 8))
+        assert at >= 0
+        for starts in ((0, 2, 8), (0, 1, 8), (0, 0xFFFFFFFF, 8), (0, 0, 8)):
+            struct.pack_into("<III", table, at, *starts)
+            rebuilt = ole_container({"WordDocument": bytes(word), "1Table": bytes(table)})
+
+            assert convert(rebuilt, "a.doc").text == "One\nTwo"
 
 
 class TestHostileLists:

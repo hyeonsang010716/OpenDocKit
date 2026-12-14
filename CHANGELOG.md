@@ -25,6 +25,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- ODS: a date whose format ends in `;@` (every date of Excel's own list of formats) is written from its value,
+  `2006-09-11`, as in the XLSX of the same workbook: it kept the text the sheet shows, `09/11/06`.
+- ODT, ODP: a character of the Symbol font (what LibreOffice writes for a symbol Word inserts) is read: `angle α ≥ 30`
+  came out `angle 30`.
+- ODT: a numbered heading shows the numbers of the levels above it where its style says so: `2.1.1 Acronyms` was
+  `1. Acronyms`.
+- ODF: a point of a chart without a value is an empty cell, not the word `NaN`; the lines and the list items of a
+  comment no longer run together (`its sourceplease`).
+- HTML: a table whose header row has no text (an icon in each cell, empty cells kept for the widths) is written
+  without a header: its first row of data was written as the names of the columns.
+- HTML: the header group of a table (`<thead>`) written after its body is read first, as a browser draws it: its
+  row came out as the last row of data.
+- Two crafted documents no longer take long: a PDF page of labels drawn at an angle over each other (31 s to 1.4 s)
+  and a `.doc` whose table names one page of paragraph properties 100,000 times (2.5 s and 561 MB to under 0.1 s
+  and 92 MB). A PDF page of 700 short lines in a column keeps all of them: it was read without structure and lost
+  a quarter.
+- `opendockit.IMAGE_EXTENSIONS` holds `.avif`, `.heif`, `.jpe` and `.jfif` too: pictures of those names were read,
+  but a host admitting uploads by the list refused them.
+- Command line: `--pdf-time-budget inf` is a usage error (exit code 2) like any other value out of range, not a
+  traceback; the word for no limit is `none`.
+- `opendockit-mcp` and `opendockit-open-webui` start the worker of each file in a few ms, as the library alone does:
+  every worker imported the server's SDK again (0.21 s a file for the MCP server, 6 ms now, measured on macOS).
+- ODP: the comments of a presentation saved by LibreOffice are read (`> Comment(author): text` after the slide, as in
+  PPTX). Impress writes them in an element of its own, and every one was dropped without a warning.
+- EPUB: a named character in an attribute value of a chapter with an XHTML DOCTYPE (`alt="Caf&eacute;"`) is kept. The
+  alt text of a picture lost its accented letters and the address of a link ended before one.
+- `.doc` read without LibreOffice: the mark that ends a section ends its paragraph. The first paragraph of the next
+  section was a second line of the one before it, so a heading that opens a section was no heading. Of 413 real
+  documents 22 changed, and 76 of the 78 blocks that changed are exactly what LibreOffice makes of the same file.
+- A page or a mail declared EUC-JP or ISO-2022-JP that holds a character Japanese systems add to the standard (a
+  circled number, a Roman numeral, `㈱`, some kanji of names) is read: one such character garbled the whole text
+  (`$B$*@$OC…` in a mail, replacement characters in a page).
+- A page or a mail declared ISO-8859-9, TIS-620 or ISO-8859-11 keeps the quotes, the dashes and the euro sign of the
+  Windows code page of its alphabet, as one declared ISO-8859-1 does: they were dropped.
 - PDF: large light text with a line right under it is kept: the white title of a dark slide over its subtitle, the
   white figures of dashboard tiles over their captions, a light headline of two lines set tight. Its box reached the
   line under it, so it was dropped as a watermark over text (`SATURDAY, JULY 17, 2021 11:00 AM START TIME` read
