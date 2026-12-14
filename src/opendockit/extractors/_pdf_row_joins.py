@@ -64,6 +64,48 @@ _LEADER_VALUE_MAX_RATIO = 10.0
 _LEADER_TAIL = re.compile(r"(?:(?<![.·∙・])[.·∙・]{5,}|(?<![…‥])[…‥]{2,})\s*\S{1,12}$")
 
 
+# The end of a line a footnote mark may stand at: a word of four letters or more (two in Korean, Japanese and Chinese), or one of
+# three with a mark that closes a sentence or a quotation behind it. A shorter word is a variable or a unit, and the number its
+# power ('\u03c3 d', 'km', 'mol')
+_CLOSING = "[.,;:!?)\\]\"'\u00bb\u2019\u201d\u3002\u3001]"
+_ENDS_IN_A_WORD = re.compile(f"(?:[^\\W\\d_]{{4}}{_CLOSING}*|[^\\W\\d_]{{3}}{_CLOSING}+|[\uac00-\ud7a3\u3040-\u30ff\u4e00-\u9fff]{{2}}{_CLOSING}*)$")
+_RAISED_NUMBER = re.compile(r"^\d{1,3}$")
+_RAISED_NUMBER_SIZE = 0.85   # of the size of the line at most
+_RAISED_NUMBER_GAP = 0.35    # in sizes of the line: how far behind its end the number may start
+_RAISED_NUMBERS_MAX = 200    # on a page; each is looked for among all its lines
+
+
+def _put_raised_numbers_back(page: _Page) -> None:
+    """Write a small raised number that stands alone right behind the end of a line at that end, as a superscript ('.^{33}').
+
+    pdfminer puts two characters on one line only when their boxes overlap by half the smaller height, so a footnote mark
+    raised further became a line of its own, and then a paragraph of its own, often far from its sentence. Only behind a word
+    (`_ENDS_IN_A_WORD`): the powers of a formula are left as they are, like the pieces of one
+    (`_pdf_pieces._footnote_mark_piece`) (Pinned by: test_pdf_footnotes.py::TestRaisedNumberBehindALine).
+
+    The line itself is changed, not replaced: the page knows the lines of its columns by their identity (`prose_lines`)."""
+    if page.simple:
+        return
+    numbers = [line for line in page.lines if line.size > 0 and _RAISED_NUMBER.match(line.text.strip())]
+    if not numbers or len(numbers) > _RAISED_NUMBERS_MAX:
+        return
+    ends = [line for line in page.lines if line.size > 0 and _ENDS_IN_A_WORD.search(line.text.rstrip()[-12:])]
+    taken = set()
+    for number in numbers:
+        line = next((line for line in ends if number.size <= line.size * _RAISED_NUMBER_SIZE
+                     and -1.0 <= number.x0 - line.x1 <= line.size * _RAISED_NUMBER_GAP
+                     and number.top < line.top < number.bottom < line.bottom), None)
+        if line is None:
+            continue
+        mark = number.text.strip()
+        line.text = line.text.rstrip() + (f"^{mark}" if len(mark) == 1 else f"^{{{mark}}}")
+        line.x1, line.space_at_end, line.parts, line.fine_parts = number.x1, None, (), ()
+        ends = [other for other in ends if other is not line]
+        taken.add(id(number))
+    if taken:
+        page.lines = [line for line in page.lines if id(line) not in taken]
+
+
 def _join_row_fragments(page: _Page) -> None:
     """Join fragments that sit at the same height but were split apart by pdfminer into one line of the body flow (not a table).
 

@@ -714,3 +714,42 @@ class TestLeftAsIs:
         self._assert_unlinked(convert(buffer.getvalue(), "a.pdf").text)
 
 
+
+
+class TestRaisedNumberBehindALine:
+    """A mark raised so far that its box overlaps the line by less than half its height is a line of its own to pdfminer, and
+    was a paragraph of its own: '…disposal habits.' and '33'."""
+
+    @staticmethod
+    def _page(ending: str, mark: str, *, rise: float = 6.5, gap: float = 0.0, size: float = 7.0) -> str:
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer)
+        for index, line in enumerate(["The committee reviewed the results for the whole of the period", ending,
+                                      "against the targets that were set for the year by the members"]):
+            pdf.setFont(_LATIN, 11)
+            pdf.drawString(_LEFT, 700 - index * 14, line)
+        pdf.setFont(_LATIN, size)
+        pdf.drawString(_LEFT + pdf.stringWidth(ending, _LATIN, 11) + gap, 686 + rise, mark)
+        pdf.showPage()
+        pdf.save()
+        return convert(buffer.getvalue(), "a.pdf", ConvertOptions(page_markers=False)).text
+
+    @pytest.mark.parametrize(("ending", "mark", "written"), [
+        ("and a given household has its disposal habits.", "33", "disposal habits.^{33}\n"),
+        ('that was called "the obscure setting"', "3", '"the obscure setting"^3\n'),
+        ("as (the members are known to be risk averse)", "1", "risk averse)^1\n")])
+    def test_it_is_written_at_the_end_of_the_line(self, ending, mark, written):
+        text = self._page(ending, mark)
+
+        assert written in text and f"\n{mark}\n" not in text
+
+    @pytest.mark.parametrize("ending", ["the spread of the values is given by 3 d", "the area of the site is 20 km", "a mass of 20 g mol",
+                                        "in 2019"])
+    def test_the_power_of_a_variable_or_a_unit_is_left_alone(self, ending):
+        assert "^" not in self._page(ending, "2")
+
+    def test_a_number_away_from_the_line_or_as_large_as_it_is_left_alone(self):
+        assert "^" not in self._page("has its disposal habits.", "33", gap=8)
+        assert "^" not in self._page("has its disposal habits.", "33", size=10.5, rise=8)
