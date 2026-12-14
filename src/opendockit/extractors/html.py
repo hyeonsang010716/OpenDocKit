@@ -17,7 +17,6 @@ from bs4.element import PreformattedString
 from opendockit._compat import sum
 from opendockit.extractors._encoding import decode_text, decoding_warning, decoding_warnings
 from opendockit.extractors._html_base import (
-    _DROP_TAGS,
     READS_LIKE_A_BROWSER,
     TREE_BUILDER,
     _Inline,
@@ -26,6 +25,7 @@ from opendockit.extractors._html_base import (
     _Places,
     _replace,
     _table_room,
+    _unrendered,
     builder_for,
     builder_for_document,
     parse_html,
@@ -53,6 +53,7 @@ from opendockit.extractors._html_dom import (
     _nest_google_docs_lists,
     _nest_word_lists,
     _open_at_the_end,
+    _open_menus_holding_the_page,
     _put_form_values,
     _put_quotes,
     _put_ruby,
@@ -500,7 +501,8 @@ def _extract(text: str, encoding: str, options: ConvertOptions,
     _keep_expander_buttons(soup, openers)
     _keep_svg_labels(soup, cut)
     _put_tex_scripts(soup)
-    _decompose_all(soup.find_all(_DROP_TAGS))
+    _open_menus_holding_the_page(soup, whole)
+    _decompose_all(_unrendered(soup))
     _drop_sidebars(soup)
     # Not only comments: a DOCTYPE in the middle of the body is a node of its own too, and its name came out as the paragraph
     # `html` (Pinned by: test_audit_html_text.py::TestDoctypeInsideTheBody)

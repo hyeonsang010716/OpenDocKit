@@ -12,6 +12,7 @@ import base64
 from dataclasses import dataclass
 from html.entities import html5 as _HTML_ENTITIES
 from io import BytesIO
+import itertools
 import posixpath
 import re
 import unicodedata
@@ -56,6 +57,11 @@ _CHARSET_PRESCAN_BYTES = 4096
 _XML_DECLARATION = re.compile(r"\A\s*<\?xml\b[^>]*\?>")
 _SPACE_ENTITIES = frozenset({"nbsp", "ensp", "emsp", "thinsp"})
 _UNREAD_TAGS = frozenset({"script", "style"})
+# The number of a printed page as its mark in the text shows it (`_is_page_number`): `175`, `xii`, `[Page 12]`, `p. A-3`
+_PAGE_LABEL = re.compile(r"[\s\[({|-]*(?:(?:page|pg|p)\.?\s*)?(?:[ivxlcdm]{1,12}|(?:[a-z]{1,2}[-.]?)?\d{1,5}[a-z]?)[\s\])}|.-]*", re.IGNORECASE)
+_PAGE_MARK_TAGS = frozenset({"span", "a", "p", "div", "section", "b", "strong", "i", "em", "small", "sup", "sub"})
+_PAGE_MARK_CHARS = 60    # of its text, white space included
+_PAGE_MARK_PIECES = 20   # of text, and elements, looked at
 # EPUB 3 content switching (`_choose_switch_branches`): the element names of the OPS namespace as XML and as the HTML parser
 # reads them (prefix kept), and the namespaces whose markup is read here (MathML becomes `$LaTeX$`).
 _OPS = "{http://www.idpf.org/2007/ops}"
@@ -349,6 +355,7 @@ class _Book:
         body = None
         pictures: list[tuple[etree._Element, str]] = []
         raw: list[etree._Element] = []
+        numbers: list[etree._Element] = []
         for element in elements:
             name = _local(element)
             if name != element.tag:
@@ -357,6 +364,8 @@ class _Book:
                 raw.append(element)
             elif name == "body" and body is None:
                 body = element
+            elif _is_page_number(element):
+                numbers.append(element)
             elif name == "aside":
                 element.tag = "div"
             elif name == "a":
@@ -368,6 +377,8 @@ class _Book:
                     pictures.append((element, source))
         for element in raw:
             _remove_keeping_tail(element)
+        for element in numbers:
+            _empty(element)
         if body is None:
             body = root
             for element in elements:
@@ -415,6 +426,36 @@ class _Book:
         # The type label only has to say 'image': the converter recognizes the picture by its content.
         label = media_type if _PICTURE_TYPE.match(media_type) else "image/png"
         image.set("src", f"data:{label};base64,{base64.b64encode(data).decode('ascii')}")
+
+
+def _is_page_number(element: etree._Element) -> bool:
+    """Whether `element` marks where a page of the printed book begins (`epub:type="pagebreak"`, or the ARIA role of it) and
+    its text is the number of that page (`_PAGE_LABEL`). A reading system keeps the number out of the text; written there it
+    stands in the middle of sentences ("comply 175 with"). Told by the shape of the text and not by its length: a heading, a
+    dedication or a word so marked is a mistake of the book's maker and is read, as is a table cell, which holds its place in
+    the row (Pinned by: test_epub.py::TestChapterMarkup::test_the_numbers_of_the_printed_pages_are_left_out,
+    test_text_marked_as_a_printed_page_by_mistake_is_read)."""
+    if element.tag not in _PAGE_MARK_TAGS:
+        return False
+    kinds = f"{element.get(_OPS + 'type') or element.get('epub:type') or ''} {element.get('role') or ''}".lower().split()
+    if "pagebreak" not in kinds and "doc-pagebreak" not in kinds:
+        return False
+    text = ""
+    for piece in itertools.islice(element.itertext(), _PAGE_MARK_PIECES):
+        text += piece
+        if len(text) > _PAGE_MARK_CHARS:
+            return False
+    return _PAGE_LABEL.fullmatch(text) is not None and all(
+        _local(node) in _PAGE_MARK_TAGS for node in itertools.islice(element.iter(etree.Element), _PAGE_MARK_PIECES))
+
+
+def _empty(element: etree._Element) -> None:
+    """Take everything out of `element`, which stays where it is: what it parts stays parted, and the text after it is not
+    moved. White space around its text stays as one space, for words that only it parted."""
+    text = "".join(element.itertext())
+    for child in list(element):
+        element.remove(child)
+    element.text = " " if text != text.strip() else None
 
 
 def _numbered(reference: re.Match[bytes]) -> bytes:

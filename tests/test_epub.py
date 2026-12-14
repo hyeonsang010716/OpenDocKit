@@ -360,6 +360,42 @@ class TestChapterMarkup:
         assert result.text.startswith("\uc81c\ubaa9\n\n")
         assert result.text.endswith("[Image: Caf]")  # not rewritten: the alt text is without its letter, as before
 
+    def test_the_numbers_of_the_printed_pages_are_left_out(self) -> None:
+        """The marks of the printed pages an accessible book keeps (`epub:type="pagebreak"`) stood in the middle of its
+        sentences: 85 in one real book, 'comply 175 with'."""
+        body = ('<p>He had to comply <span epub:type="pagebreak" id="p175" title="175">175</span> with the order.</p>'
+                '<div epub:type="pagebreak">xii</div><p>Next <a role="doc-pagebreak" id="p176"><span>176</span></a>page, 177.</p>')
+
+        result = convert(_epub({"c1.xhtml": self._xhtml(body)}), "b.epub")
+
+        assert result.text == "He had to comply with the order.\n\nNext page, 177."
+
+    @pytest.mark.parametrize(("body", "expected"), [
+        ("<p>comply<span {}> 175 </span>with</p>", "comply with"),
+        ("<p>First<span {}> </span>second</p>", "First second"),
+        ("<div>First line<div {}>[Page 12]</div>second line</div>", "First line\n\nsecond line"),
+        ("<div>First<hr {}/>second</div>", "First\n\nsecond"),
+    ])
+    def test_what_a_printed_page_parts_stays_parted(self, body, expected) -> None:
+        result = convert(_epub({"c1.xhtml": self._xhtml(body.replace("{}", 'epub:type="pagebreak"'))}), "b.epub")
+
+        assert result.text == expected
+
+    @pytest.mark.parametrize(("body", "expected"), [
+        ("<section {}><p>A whole page of the book inside its mark.</p></section>", "A whole page of the book inside its mark."),
+        ('<h1 {} title="5">Chapter One</h1><p>text</p>', "# Chapter One\n\ntext"),
+        ("<h1 {}>12</h1><p>text</p>", "# 12\n\ntext"),
+        ("<section {}><p>For my mother</p></section>", "For my mother"),
+        ('<p>he <span {} title="12">went</span> home</p>', "he went home"),
+        ("<p {}>Caf&#233; du Monde</p>", "Café du Monde"),
+        ("<table><tr><th>a</th><th>b</th></tr><tr><td {}>12</td><td>x</td></tr></table>", "| a | b |\n| --- | --- |\n| 12 | x |"),
+        ('<section epub:type="chapter"><p>175</p></section>', "175"),
+    ])
+    def test_text_marked_as_a_printed_page_by_mistake_is_read(self, body, expected) -> None:
+        result = convert(_epub({"c1.xhtml": self._xhtml(body.replace("{}", 'epub:type="pagebreak"'))}), "b.epub")
+
+        assert result.text == expected
+
     def test_a_value_shaped_piece_of_text_reads_the_same(self) -> None:
         body = '<p>Write x="&eacute;" or y=\'&nbsp;&amp;\' here.</p>'
 

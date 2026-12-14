@@ -10,6 +10,7 @@ from collections import deque
 from collections.abc import Callable, Container, Iterator
 import itertools
 import re
+from typing import NamedTuple
 
 from bs4 import BeautifulSoup, NavigableString, Tag
 from bs4.element import CData, PageElement, PreformattedString, RubyTextString
@@ -20,6 +21,7 @@ from opendockit.extractors._html_base import (
     _BLOCK_TAGS,
     _CHECKED,
     _CODE_BLOCKS,
+    _DROP_TAGS,
     _HEADER_PROBE_ROWS,
     _HEADINGS,
     _MAIN_CONTENT_TAGS,
@@ -180,6 +182,100 @@ _SPACER_SIDE = 2
 
 
 _MARKDOWN_HEADING = re.compile(r"^#{1,6} ", re.MULTILINE)
+
+
+# Share of the page's text outside links that a `<nav>` or `<aside>` with a title (h1) in it must hold to be the page and no
+# menu (`_open_menus_holding_the_page`). Of 2,300 saved pages the seven whose article lies in one hold 0.92 of it or more, and
+# the fullest side bar with a title of its own ('About us') 0.76.
+_PAGE_SHARE = 0.9
+_MENU_TAGS = frozenset({"nav", "aside"})
+# What `_text_lengths` does not count, because it is not written. Not `<embed>`, whose content is the page (`_unrendered`).
+_NEVER_SHOWN = frozenset(_DROP_TAGS) - {"nav", "embed"} | {"select", "textarea"}
+
+
+def _open_menus_holding_the_page(soup: BeautifulSoup, whole: bool = True) -> None:
+    """Make a plain element of every `<nav>` and `<aside>` that holds the page itself, before both are removed as menus
+    (`_DROP_TAGS`, `_drop_sidebars`): one with the text of the page's only `<main>` (or element of that role), or one with an
+    `<h1>` and nearly all of the page's text outside links (`_PAGE_SHARE`; only when `whole`, as the half of `_drop_hidden`).
+    Neither when a main element (for the second, an article too) with text stands outside it: that is the page.
+
+    An end tag left out, or one a parser does not match, leaves the rest of the page inside its menu: the article was removed
+    with it and the page came out as its site name and its footer, without a warning. The menu is written with the page:
+    which part of it was meant as the menu is not known. A title alone says nothing: a side bar has one ('Recent comments'),
+    and so does a menu ('Navigation') (Pinned by: test_core_html_blocks.py::TestMenuHoldingThePage).
+    """
+    menus, titles, mains = [], [], []
+    for node in soup.descendants:   # one walk: three searches of bs4 took 2 % of the conversion
+        if isinstance(node, Tag):
+            if node.name in _MENU_TAGS:
+                menus.append(node)
+            elif node.name == "h1":
+                titles.append(node)
+            if _landmark(node) == "main":
+                mains.append(node)
+    if not menus:
+        return
+    titled = _holding(titles) if whole else set()
+    holding = _holding(mains)
+    candidates = [menu for menu in menus if id(menu) in titled or id(menu) in holding]
+    if not candidates:
+        return
+    lengths = _text_lengths(soup, {id(menu) for menu in candidates})
+    page = lengths[id(soup)]
+    for menu in candidates:
+        held = lengths.get(id(menu))
+        if held is None:   # never shown
+            continue
+        if page.main == held.main and (held.main or (id(menu) in titled and page.article == held.article
+                                                     and held.plain >= max(_PAGE_SHARE * page.plain, 1))):
+            menu.name = "div"
+
+
+def _landmark(tag: Tag) -> str | None:
+    """`main` or `article` for an element of that name or role."""
+    if tag.name in ("main", "article"):
+        return tag.name
+    role = tag.attrs.get("role") if tag.attrs else None
+    if role is None:
+        return None
+    roles = str(role).lower().split()
+    return "main" if "main" in roles else "article" if "article" in roles else None
+
+
+class _Lengths(NamedTuple):
+    """Characters of text, white space left out: outside links, and of what lies in a main element or an article (links too)
+    with no menu between."""
+
+    plain: int
+    main: int
+    article: int
+
+
+def _text_lengths(soup: BeautifulSoup, wanted: set[int]) -> dict[int, _Lengths]:
+    """The text lengths of the document and of each element whose `id` is in `wanted`, without what is never shown
+    (`_NEVER_SHOWN`, hidden elements). One walk."""
+    lengths: dict[int, _Lengths] = {}
+    plain = main = article = 0
+    # an element with the link and the landmark it lies in, or, after its content, with the totals before it
+    stack: list[tuple[PageElement, bool, str | None, _Lengths | None]] = [(soup, False, None, None)]
+    while stack:
+        node, linked, landmark, before = stack.pop()
+        if before is not None:
+            lengths[id(node)] = _Lengths(plain - before.plain, main - before.main, article - before.article)
+        elif isinstance(node, Tag):
+            if node.name in _NEVER_SHOWN or (node.attrs and _hidden_by_style(node)):
+                continue
+            if node is soup or id(node) in wanted:
+                stack.append((node, False, None, _Lengths(plain, main, article)))
+            linked = linked or (node.name == "a" and "href" in node.attrs)
+            landmark = None if node.name in _MENU_TAGS else _landmark(node) or landmark
+            stack.extend((child, linked, landmark, None) for child in reversed(node.contents))
+        elif type(node) is NavigableString:
+            length = sum(map(len, str(node).split()))
+            plain += 0 if linked else length
+            main += length if landmark == "main" else 0
+            article += length if landmark == "article" else 0
+    return lengths
 
 
 def _drop_sidebars(soup: BeautifulSoup) -> None:
