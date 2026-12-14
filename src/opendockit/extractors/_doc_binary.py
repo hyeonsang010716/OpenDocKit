@@ -201,6 +201,7 @@ def read_doc(word: bytes, table: bytes, data: bytes = b"", *, links: bool = True
     starts = [sum(counts[:index]) for index in range(len(counts))]
     runs = _character_runs(word, table, fib.fc_lcb(_FC_PLCF_BTE_CHPX))
     characters = _with_symbols(characters, offsets, runs, table, fib.fc_lcb(_FC_FONTS))
+    characters = _with_section_ends(characters, table, fib.fc_lcb(_FC_PLCF_SED), text_end)
     looks = _Looks(runs, *_style_looks(table, fib.fc_lcb(_FC_STSHF)), 0 if emphasis else _BOLD | _ITALIC, properties)
     notes: list[tuple[str, str]] = []
     markers: dict[int, str] = {}
@@ -257,6 +258,35 @@ def _plc_cps(table: bytes, plc: tuple[int, int], data_size: int) -> list[int]:
         return []
     count = min((length - 4) // (4 + data_size), _PIECES_MAX)
     return list(struct.unpack_from(f"<{count}I", table, at)) if count else []
+
+
+# The table of sections (PlcfSed) and the size of what it holds for each section (a Sed)
+_FC_PLCF_SED, _SED_SIZE = 6, 12
+
+
+def _with_section_ends(characters: str, table: bytes, sections: tuple[int, int], text_end: int) -> str:
+    """The text with the mark that ends a section (0x0C, the last character before the start of the next section) made a
+    paragraph mark. Nothing moves, so every position stays what the file says.
+
+    A section mark ends the last paragraph of its section as a paragraph mark does, and the properties of that paragraph
+    are those of its run ([MS-DOC] 2.4.3). Read as a line break, like the same character typed as a page break, the last
+    paragraph of a section ran on into the first of the next: a heading that opens a section was a second line of the
+    text before it, and no heading (22 of 252 real documents held one; Pinned by:
+    test_legacy_native.py::TestSectionMarks). A 0x0C the table of sections does not name is a page break inside its
+    paragraph and stays a line break.
+
+    Deliberate: a section mark that stands right after the end of a paragraph or a cell is left as it was. It is an empty
+    paragraph of its own with the properties of the paragraphs around it: made a paragraph in a numbered list, it took a
+    number ('(d)' became '(e)' in one of 413 real documents, where LibreOffice writes '(d)')."""
+    ends = sorted({cp - 1 for cp in _plc_cps(table, sections, _SED_SIZE)[1:]
+                   if 1 < cp <= text_end and characters[cp - 1:cp] == "\x0c" and characters[cp - 2] not in "\r\x07"})
+    if not ends:
+        return characters
+    pieces, start = [], 0
+    for end in ends:
+        pieces += (characters[start:end], "\r")
+        start = end + 1
+    return "".join(pieces) + characters[start:]
 
 
 # A note mark typed by the author is ten characters at most in Word
