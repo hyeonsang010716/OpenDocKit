@@ -278,6 +278,51 @@ def _text_lengths(soup: BeautifulSoup, wanted: set[int]) -> dict[int, _Lengths]:
     return lengths
 
 
+# A class or id that says an element is for skipping the menu: `skip-link`, `skipNavi`, `skip_to_content`
+_SKIP_NAME = re.compile(r"(?:\A|\s)(?i:skip)(?:\Z|[\s_-]|(?i:to|link|nav|menu|content|main)|[A-Z])")
+_SKIP_TEXT_MAX = 200
+
+
+def _drop_skip_links(soup: BeautifulSoup) -> None:
+    """Remove the links that let a keyboard user skip the menu ('Skip to main content', '본문 바로가기'): they lead to a place in
+    the page (`#…`), and the class or id of the link, or of the block of nothing but such links around it, says so
+    (`_SKIP_NAME`). A browser shows them only when they have the focus, by a rule of a style sheet a saved page does not
+    bring. They are the menu's, which is not written either, and they were the first line of 208 of 2,300 saved pages. Told by the name
+    and not by the words, which every language has its own for; a link so named that leaves the page stays
+    (Pinned by: test_core_html_blocks.py::TestSkipLinks)."""
+    dropped = []
+    blocks: dict[int, bool] = {}   # id of a block so named → whether it holds nothing but such links
+    for link in soup.find_all("a", href=True):
+        if not _within_page(link):
+            continue
+        if _named_skip(link):
+            dropped.append(link)
+            continue
+        block = link.parent
+        for _ in range(3):   # ul > li > p > a
+            if block is None or block.name in ("body", "html", "main", "article"):
+                break
+            if _named_skip(block):
+                if id(block) not in blocks:
+                    blocks[id(block)] = (all(map(_within_page, block.find_all("a", href=True)))
+                                         and _solid_length(block) <= _SKIP_TEXT_MAX)
+                if blocks[id(block)]:
+                    dropped.append(link)
+                break
+            block = block.parent
+    _decompose_all(dropped)
+
+
+def _named_skip(tag: Tag) -> bool:
+    attributes = tag.attrs
+    return ("class" in attributes and _SKIP_NAME.search(" ".join(tag.get_attribute_list("class"))) is not None) or (
+        "id" in attributes and _SKIP_NAME.search(str(attributes["id"])) is not None)
+
+
+def _within_page(link: Tag) -> bool:
+    return str(link["href"]).lstrip().startswith("#")
+
+
 def _drop_sidebars(soup: BeautifulSoup) -> None:
     """Removes `<aside>` (side menus, ads, related posts) outside the main content (`_is_main_content`: main, article, or an
     element with the ARIA role main or article). An aside inside the main content is kept.

@@ -81,6 +81,46 @@ class TestMenuHoldingThePage:
         assert fastest(lambda: convert(large, "a.html")) < 8 * 3 * fastest(lambda: convert(small, "a.html"))
 
 
+class TestSkipLinks:
+    """'Skip to main content' stood first in the text of 208 of 2,300 saved pages. A browser shows it only to a keyboard user."""
+
+    @pytest.mark.parametrize("link", [
+        '<a class="skip-link screen-reader-text" href="#content">Skip to content</a>',
+        '<a class="skipLink" href="#content">Zum Inhalt</a>',
+        '<div id="skipNavi"><a href="#container">본문 바로가기</a> <a href="#gnb">주메뉴 바로가기</a></div>',
+        '<ul class="skip"><li><a href="#menu">Aller au menu</a></li><li><a href="#main">Aller au contenu</a></li></ul>',
+    ])
+    def test_are_left_out(self, link):
+        assert convert(f"<body>{link}<h1>Title</h1><p>Text.</p></body>".encode(), "a.html").text == "# Title\n\nText."
+
+    @pytest.mark.parametrize("link", [
+        '<p><a class="skipper" href="#crew">The skipper</a></p>',
+        '<p><a class="toc" href="#one">One</a></p>',
+        '<p><a class="skip" href="/next">Skip this part</a></p>',
+        '<div class="skip-wrapper"><p>Read <a href="#two">part two</a> and <a href="/shop">buy</a>.</p></div>',
+        f'<div class="skip"><p>{"A long text. " * 20}<a href="#two">part two</a></p></div>',
+    ])
+    def test_other_links_stay(self, link):
+        assert convert(f"<body>{link}</body>".encode(), "a.html").text == convert(
+            f"<body>{link}</body>".replace("skip", "x").encode(), "a.html").text.replace("xper", "skipper")
+
+
+class TestItemsWithNothingToWrite:
+    """An item that holds an icon or nothing was written as a lone `-`: 2,800 lines on 527 of 2,300 saved pages."""
+
+    def test_are_left_out(self):
+        html = '<ul><li>one</li><li></li><li><a href="/f"><i class="icon"></i></a></li><li>two<ul><li> </li></ul></li></ul><p>after</p>'
+
+        assert convert(html.encode(), "a.html").text == "- one\n- two\n\nafter"
+
+    @pytest.mark.parametrize(("html", "expected"), [
+        ("<ol><li>one</li><li></li><li>three</li></ol>", "1. one\n2.\n3. three"),   # the number counts
+        ("<ul><li><ul><li>inner</li></ul></li></ul>", "-\n  - inner"),
+    ])
+    def test_a_number_and_a_nested_list_stay(self, html, expected):
+        assert convert(html.encode(), "a.html").text == expected
+
+
 class TestAsideInsideTheMainContent:
     """`<aside>` was taken for a site menu or advertisement and removed whole, so warning and note boxes inside the main content
     (article, main) vanished without a warning. An aside inside the main content is kept; an aside outside it (a side menu) is
