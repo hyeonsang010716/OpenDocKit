@@ -74,6 +74,11 @@ _JUSTIFIED_EDGE_RATIO = 1.0
 _JUSTIFIED_PASSES = 8
 # Lines one page may look at in all for the justified rows (`_JustifiedLines`); the rows after that stay apart.
 _JUSTIFIED_WORK = 1_000_000
+# A row that says by its even word gaps alone that it is one line (`_justified_joints`): the word gaps it has at least, the
+# widest one between its pieces in sizes, and the pieces of a row that is looked at part by part at most.
+_EVEN_GAPS_MIN = 4
+_EVEN_GAP_MAX_RATIO = 2.0
+_EVEN_PARTS_MAX = 64
 
 
 _LIGATURE_MAX = 4  # characters one glyph of right-to-left letters may stand for (`_is_plain_glyph`)
@@ -509,6 +514,13 @@ def _justified_joints(pieces: list[LTTextLineHorizontal], following: dict[int, i
       (`_JUSTIFIED_EDGE_RATIO` of the size; with a single gap, which cannot be checked against others, within
       `_JUSTIFIED_GAP_SPREAD_RATIO`): one paragraph line spans all its gaps, which no row of a table or of side-by-side
       columns has. A row joined this way serves as that line for the row next to it (two split rows in a row).
+
+    The last condition leaves out a first line with an indent, a row beside another column, and a row over the short last
+    line of its paragraph. A row or a part of one (`_even_parts`: a row is parted at its widest gaps, where the next
+    column starts) that holds `_EVEN_GAPS_MIN` word gaps and more, all the same, says by itself that it is one line, if
+    no gap is wider than `_EVEN_GAP_MAX_RATIO`, its pieces are not the cells of a table (`_evenly_pitched`), and a line
+    of the same size right above or below crosses all the gaps between them
+    (Pinned by: test_pdf.py::TestLinesDrawnInPieces::test_a_justified_row_is_told_by_its_even_gaps).
     """
     joined = set(following) | set(following.values())
     edges: dict[int, tuple[LTChar, LTChar]] = {}
@@ -543,38 +555,70 @@ def _justified_joints(pieces: list[LTTextLineHorizontal], following: dict[int, i
         chains.append(chain)
         start = end
 
-    pending = [(chain, single) for chain in chains if (single := _evenly_gapped(pieces, edges, chain)) is not None]
+    word_gaps = {index: _word_gaps(pieces[index], max(edges[index][0].size, 1.0)) for chain in chains if len(chain) > 1
+                 for index in chain}
+    # (row, its number of word gaps, whether it is a whole row)
+    pending = [(part, count, part == chain) for chain in chains if len(chain) > 1
+               for part, count in _even_parts(chain, edges, word_gaps)]
     found: dict[int, int] = {}
     for _ in range(_JUSTIFIED_PASSES):  # a row joined serves the split row next to it in the next pass
         rest = []
-        for chain, single in pending:
+        for chain, count, whole in pending:
             first, last = edges[chain[0]][0], edges[chain[-1]][1]
-            if lines.spans(first, last, single):
+            if (whole and lines.spans(first, last, count == 1)) or (
+                    count >= _EVEN_GAPS_MIN and not _evenly_pitched(chain, edges)
+                    and lines.crosses(first, edges[chain[0]][1].x1, edges[chain[-1]][0].x0)
+                    and all(edges[right][0].x0 - edges[left][1].x1 <= max(first.size, 1.0) * _EVEN_GAP_MAX_RATIO
+                            for left, right in zip(chain, chain[1:], strict=False))):
                 found.update(zip(chain, chain[1:], strict=False))
                 lines.add(first, last)
             else:
-                rest.append((chain, single))
+                rest.append((chain, count, whole))
         if len(rest) == len(pending):
             break
         pending = rest
     return found
 
 
-def _evenly_gapped(pieces: list[LTTextLineHorizontal], edges: dict[int, tuple[LTChar, LTChar]], chain: list[int]) -> bool | None:
-    """For a row of pieces (`chain`, left to right, each a wide gap from the one before) whose word gaps, between the pieces
-    and inside them, are all the same (`_justified_joints`): whether it has a single gap. None for any other row."""
-    if len(chain) < 2:
-        return None
-    size = max(edges[chain[0]][0].size, 1.0)
-    gaps = [edges[right][0].x0 - edges[left][1].x1 for left, right in zip(chain, chain[1:], strict=False)]
-    for index in chain:
-        chars = sorted((obj for obj in pieces[index] if isinstance(obj, LTChar) and obj.get_text().strip()),
-                       key=lambda char: char.x0)
-        gaps += [gap for left, right in zip(chars, chars[1:], strict=False)
-                 if (gap := right.x0 - left.x1) > size * _JUSTIFIED_WORD_GAP_RATIO]
-    if max(gaps) - min(gaps) > size * _JUSTIFIED_GAP_SPREAD_RATIO:
-        return None
-    return len(gaps) == 1
+def _evenly_pitched(chain: list[int], edges: dict[int, tuple[LTChar, LTChar]]) -> bool:
+    """Whether the pieces of a row are the cells of evenly set columns. Such cells have even gaps only when they are equally
+    wide (all but the last when they start at their column's edge, all but the first when they end there): years, two-letter
+    Korean heads ('구분 성명 직급 부서'). The words of a line are not
+    (Pinned by: test_pdf.py::TestLinesDrawnInPieces::test_evenly_set_cells_as_wide_as_each_other_stay_a_table)."""
+    if len(chain) < 4:   # fewer pieces hold word gaps inside them too (`_EVEN_GAPS_MIN`), as wide as those between
+        return False
+    tolerance = max(edges[chain[0]][0].size, 1.0) * _JUSTIFIED_GAP_SPREAD_RATIO
+    widths = [edges[index][1].x1 - edges[index][0].x0 for index in chain]
+    return any(max(some) - min(some) <= tolerance for some in (widths[1:], widths[:-1]))
+
+
+def _word_gaps(piece: LTTextLineHorizontal, size: float) -> tuple[int, float, float]:
+    """The word gaps inside a piece: how many, the narrowest and the widest."""
+    chars = sorted((obj for obj in piece if isinstance(obj, LTChar) and obj.get_text().strip()), key=lambda char: char.x0)
+    gaps = [gap for left, right in zip(chars, chars[1:], strict=False)
+            if (gap := right.x0 - left.x1) > size * _JUSTIFIED_WORD_GAP_RATIO]
+    return len(gaps), min(gaps, default=math.inf), max(gaps, default=-math.inf)
+
+
+def _even_parts(chain: list[int], edges: dict[int, tuple[LTChar, LTChar]],
+                word_gaps: dict[int, tuple[int, float, float]]) -> Iterator[tuple[list[int], int]]:
+    """The parts of a row of pieces (`chain`, left to right, each a wide gap from the one before) whose word gaps, between
+    the pieces and inside them, are all the same, each with the number of those gaps. A row whose gaps differ is parted at
+    the widest gap between its pieces, and its parts are looked at again."""
+    waiting = [chain]
+    while waiting:
+        part = waiting.pop()
+        if len(part) < 2:
+            continue
+        size = max(edges[part[0]][0].size, 1.0)
+        between = [edges[right][0].x0 - edges[left][1].x1 for left, right in zip(part, part[1:], strict=False)]
+        narrowest = min(min(between), *(word_gaps[index][1] for index in part))
+        widest = max(max(between), *(word_gaps[index][2] for index in part))
+        if widest - narrowest <= size * _JUSTIFIED_GAP_SPREAD_RATIO:
+            yield part, len(between) + sum(word_gaps[index][0] for index in part)
+        elif len(part) <= _EVEN_PARTS_MAX:
+            at = between.index(max(between)) + 1
+            waiting += [part[at:], part[:at]]
 
 
 class _JustifiedLines:
@@ -585,10 +629,25 @@ class _JustifiedLines:
 
     def __init__(self) -> None:
         self._by_start: dict[int, list[tuple[float, float, float, float]]] = {}
+        self._all: list[tuple[float, float, float, float]] = []
         self._work = 0
 
     def add(self, first: LTChar, last: LTChar) -> None:
-        insort(self._by_start.setdefault(round(first.x0), []), (first.y0, first.x0, last.x1, first.size))
+        line = (first.y0, first.x0, last.x1, first.size)
+        insort(self._by_start.setdefault(round(first.x0), []), line)
+        insort(self._all, line)
+
+    def crosses(self, first: LTChar, start: float, end: float) -> bool:
+        """Whether a line of the size of `first` right above or below it runs from before `start` to behind `end`."""
+        size = max(first.size, 1.0)
+        reach = size * _JUSTIFIED_PITCH_MAX_RATIO
+        low = bisect_left(self._all, (first.y0 - reach, -math.inf, -math.inf, -math.inf))
+        high = bisect_right(self._all, (first.y0 + reach, math.inf, math.inf, math.inf))
+        self._work += high - low
+        if self._work > _JUSTIFIED_WORK:
+            return False
+        return any(abs(bottom - first.y0) >= size * 0.5 and abs(other_size - first.size) <= 0.1
+                   and x0 <= start - size and x1 >= end + size for bottom, x0, x1, other_size in self._all[low:high])
 
     def spans(self, first: LTChar, last: LTChar, single: bool) -> bool:
         """Whether a line of the size of `first` right above or below the row from `first` to `last` (bottoms

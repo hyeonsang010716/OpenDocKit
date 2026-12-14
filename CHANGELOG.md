@@ -31,6 +31,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: text set with a character spacing of a tenth of its size no longer has spaces inside its words (`Mig rat io n`).
+- PDF: a justified line with wide word gaps is one line also where it is indented, stands beside another column or closes
+  a paragraph: its words were lines of their own, some far from their place.
 - HTML: a page is no longer lost with an `<embed>` it opens near its top, or with a `<nav>` or `<aside>` left open around
   its article. 12 of 2,300 saved pages lost their article or part of it so, two of them everything.
 - EPUB: the numbers of the printed pages (`epub:type="pagebreak"`) no longer stand in the middle of sentences.

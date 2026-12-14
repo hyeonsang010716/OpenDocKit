@@ -37,6 +37,21 @@ class TestWideCharacterSpacing:
 
         assert "| 인건비 | 45,600 | 3% |" in text and "| 합계 | 57,900 | 17% |" in text
 
+    @pytest.mark.parametrize(("size", "spacing"), [(9, 0.9), (10, 1.0), (11, 1.1), (12, 1.2), (18, 1.8)])
+    def test_a_spacing_of_exactly_the_word_margin(self, size, spacing):
+        """Gaps of exactly a tenth of the size come out of the rounding on both sides of pdfminer's threshold: 'ASEAN Mig rat
+        io n Out lo o k'."""
+        def draw(pdf, index):
+            run = pdf.beginText(72, 700)
+            run.setFont("Helvetica", size)
+            run.setCharSpace(spacing)
+            run.textOut("ASEAN Migration Outlook and the review")
+            pdf.drawText(run)
+
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert text.lstrip("# ") == "ASEAN Migration Outlook and the review"
+
     def test_line_with_ordinary_spacing_is_unchanged(self):
         assert "총 사업비는 1,234,567천원이다." in _spaced_lines(0.3, [(50, 780, "총 사업비는 1,234,567천원이다.")])
 

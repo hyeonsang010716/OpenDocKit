@@ -150,6 +150,12 @@ def _glyph_gaps(chars: list[dict]) -> tuple[list[dict], list[float]]:
     return ordered, gaps
 
 
+# The narrowest character spacing in character sizes that pdfminer takes for word gaps: its `word_margin`, less what the rounding
+# of the places leaves. Text set with a spacing of exactly a tenth of its size has gaps on both sides of it
+# (Pinned by: test_pdf_character_spacing.py::TestWideCharacterSpacing::test_a_spacing_of_exactly_the_word_margin)
+_LETTER_SPACING_MIN = _LAPARAMS["word_margin"] * 0.98
+
+
 def _letter_spacings(lines: list[list[dict]]) -> list[float]:
     """The gap values on the page that look like widened character spacing (Tc). The narrowest gap of each line in which every gap
     between characters exceeds pdfminer's word-gap criterion (`word_margin` × character size), the gaps close to the narrowest one
@@ -164,7 +170,7 @@ def _letter_spacings(lines: list[list[dict]]) -> list[float]:
             continue
         narrowest = min(gaps)
         near = sum(1 for gap in gaps if gap - narrowest <= _SPACING_TOLERANCE)
-        if (_LAPARAMS["word_margin"] * size < narrowest < _LETTER_SPACING_MAX * size and near >= 3
+        if (_LETTER_SPACING_MIN * size <= narrowest < _LETTER_SPACING_MAX * size and near >= 3
                 and near >= len(gaps) * 0.6 and not any(abs(narrowest - known) <= _SPACING_TOLERANCE for known in found)):
             found.append(narrowest)
     return found
@@ -317,7 +323,7 @@ def _letter_spaced_text(chars: list[dict], spacings: list[float]) -> str | None:
     (Pinned by: test_pdf_character_spacing.py::TestWideCharacterSpacing)."""
     ordered, gaps = _glyph_gaps(chars)
     size = max((char["size"] for char in chars), default=0.0)
-    if not gaps or size <= 0 or min(gaps) <= _LAPARAMS["word_margin"] * size:
+    if not gaps or size <= 0 or min(gaps) < _LETTER_SPACING_MIN * size:
         return None
     spacing = next((known for known in spacings if abs(min(gaps) - known) <= _SPACING_TOLERANCE), None)
     if spacing is None:
