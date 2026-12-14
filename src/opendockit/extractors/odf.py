@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from io import BytesIO
 from itertools import groupby
+import operator
 import re
 import sys
 from urllib.parse import unquote
@@ -52,6 +53,7 @@ from opendockit.extractors._package import decimal_int
 # Pinned by: test_odf.py::TestSpreadsheet::test_two_tables_on_one_sheet_are_split_like_xlsx).
 from opendockit.extractors._sheet_format import format_cell
 from opendockit.extractors._sheet_layout import _append_sheet, _collect_rows, _warn_once
+from opendockit.extractors._symbols import SYMBOL_GLYPHS, has_other_meanings, symbol_font_text
 from opendockit.extractors._xml import charge_markup, thread_parser
 from opendockit.markdown import CellHeading, TableGrid, join_blocks, merged_copy, render_table, solid_length
 from opendockit.models import ConvertOptions, Extraction, Section, SectionKind, name_in_warning
@@ -213,6 +215,7 @@ class _ListLevel:
     prefix: str = ""
     suffix: str = "."
     start: int = 1
+    display: int = 1        # how many levels the label shows, its own and those above it (`text:display-levels`)
 
 
 _DEFAULT_LEVEL = _ListLevel()
@@ -238,6 +241,9 @@ class _Styles:
         self.hidden_tables: set[str] = set()
         self.hidden_pages: set[str] = set()
         self._date_codes: dict[str, str | None] = {}   # date or time style → its format in the codes of a workbook (`_date_code`)
+        self._fonts: dict[str, str] = {}   # text style → the font it names, in lower case
+        self._symbol_fonts: dict[str | None, str | None] = {}   # text style → its symbol font, once looked up (`symbol_font`)
+        self._positive_styles: dict[str, str | None] = {}   # another data style → the style it shows a value above zero in
         self._cell_styles: dict[str, tuple[str | None, str | None]] = {}   # cell style → (parent, data style)
 
     def add(self, container: etree._Element | None) -> None:
@@ -253,11 +259,17 @@ class _Styles:
                 self._lists[name] = _list_levels(node)
             elif tag == _DATE_STYLE or tag == _TIME_STYLE:
                 self._date_codes[name] = _date_code(node)
+            elif tag.startswith(_NUMBER_STYLES):
+                self._positive_styles[name] = _style_of_a_date(node)
             elif tag == f"{{{_STYLE}}}style":
                 family = node.get(_FAMILY)
                 if family == "text":
                     properties = node.find(f"{{{_STYLE}}}text-properties")
                     self._text[name] = (node.get(_PARENT_STYLE), _own_look(properties))
+                    font = (properties.get(_FONT_FAMILY) or properties.get(_FONT_NAME)) if properties is not None else None
+                    if font is not None:
+                        self._fonts[name] = font.strip("'\" ").lower()
+                    self._symbol_fonts.clear()
                     display = properties.get(f"{{{_TEXT}}}display") if properties is not None else None
                     if display is not None:
                         self._hidden[name] = display == "none"
@@ -306,8 +318,31 @@ class _Styles:
                 return None
             current, data_style = self._cell_styles[current]
             if data_style is not None:
-                return self._date_codes.get(data_style)
+                # The format of a workbook that ends in `;@` ('m/d/yy;@', every date of Excel's own list) is saved by
+                # LibreOffice as a style for text that hands a number to the date style (`_style_of_a_date`): the cell
+                # kept the text the sheet shows, `09/11/06`, where the XLSX of the same workbook is `2006-09-11`
+                # (Pinned by: test_odf.py::TestSpreadsheetDates::test_a_date_format_with_a_section_for_text).
+                return self._date_codes.get(data_style if data_style in self._date_codes else self._positive_styles.get(data_style))
         return None
+
+    def symbol_font(self, name: str | None) -> str | None:
+        """The symbol font a text style writes its characters in (Symbol, Wingdings, Webdings …), from the style or the
+        nearest parent that names a font (16 styles at most); None for any other font."""
+        if not self._fonts:
+            return None   # no text style names a font: nothing to look up for any span
+        if name in self._symbol_fonts:
+            return self._symbol_fonts[name]
+        current, found = name, None
+        for _ in range(16):
+            if current is None or current not in self._text:
+                break
+            font = self._fonts.get(current)
+            if font is not None:
+                found = font if font in SYMBOL_GLYPHS or has_other_meanings(font) else None
+                break
+            current = self._text[current][0]
+        self._symbol_fonts[name] = found
+        return found
 
     def hides(self, name: str | None) -> bool:
         """Whether a text style hides its text (`text:display="none"`, the character attribute 'Hidden'), from the style or the
@@ -420,7 +455,8 @@ def _list_levels(style: etree._Element) -> dict[int, _ListLevel]:
             start = decimal_int(node.get(f"{{{_TEXT}}}start-value"), 1)
             levels[level - 1] = _ListLevel("number", _NUMBER_SHAPES.get(number_format[0], "DIGIT"),
                                            node.get(f"{{{_STYLE}}}num-prefix") or "", node.get(f"{{{_STYLE}}}num-suffix") or "",
-                                           min(max(start, 0), _FAR))
+                                           min(max(start, 0), _FAR),
+                                           min(max(decimal_int(node.get(f"{{{_TEXT}}}display-levels"), 1), 1), level))
         else:
             levels[level - 1] = _DEFAULT_LEVEL
     return levels
@@ -597,6 +633,22 @@ def _flat_text(node: etree._Element) -> str:
     return " ".join("".join(node.itertext()).split())
 
 
+_WORD_ENDS = frozenset((_P, _H, _TAB, _LINE_BREAK, _S))
+
+
+def _words(node: etree._Element) -> str:
+    """`_flat_text` with a space where the text has a tab, a line break, a space written as an element, or a new
+    paragraph: the two lines of a comment, and the items of a list in one, read `its sourceplease` and `onetwo` (Pinned
+    by: test_odf.py::TestTextDocument::test_the_lines_and_the_items_of_a_comment_stay_apart)."""
+    pieces: list[str] = []
+    for event, element in etree.iterwalk(node, events=("start", "end", "comment", "pi")):
+        if event == "start":
+            pieces.append((" " if element.tag in _WORD_ENDS else "") + (element.text or ""))
+        elif element is not node:
+            pieces.append(element.tail or "")   # after an element, a comment or a processing instruction
+    return " ".join("".join(pieces).split())
+
+
 def _mathml_latex(node: etree._Element, depth: int) -> str:
     """Presentation MathML as one LaTeX-style line: scripts, fractions, radicals, limits, fences and matrices; unknown elements
     have their children joined. The same rules as `_html_math._mathml_latex` (which works on a parsed HTML tree), so an equation reads
@@ -631,14 +683,42 @@ def _number_text(value: float) -> str:
 
 _NUMBER_NS = "urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0"
 _DATE_STYLE, _TIME_STYLE = f"{{{_NUMBER_NS}}}date-style", f"{{{_NUMBER_NS}}}time-style"
+_NUMBER_STYLES = f"{{{_NUMBER_NS}}}"
+_FONT_FAMILY, _FONT_NAME = f"{{{_FO}}}font-family", f"{{{_STYLE}}}font-name"
+_STYLE_MAP, _MAP_CONDITION, _MAP_APPLIES = f"{{{_STYLE}}}map", f"{{{_STYLE}}}condition", f"{{{_STYLE}}}apply-style-name"
 _DATA_STYLE = f"{{{_STYLE}}}data-style-name"
 _DEFAULT_CELL_STYLE = f"{{{_TABLE}}}default-cell-style-name"
 _CELL_STYLE = f"{{{_TABLE}}}style-name"
 _VALUE_TYPE, _DATE_VALUE = f"{{{_OFFICE}}}value-type", f"{{{_OFFICE}}}date-value"
+_OFFICE_VALUE = f"{{{_OFFICE}}}value"
 _LONG, _TEXTUAL = f"{{{_NUMBER_NS}}}style", f"{{{_NUMBER_NS}}}textual"
 # The parts of a date or time style → the code of a workbook format for it, (short, long).
 _DATE_PARTS = {"year": ("yy", "yyyy"), "day": ("d", "dd"), "day-of-week": ("ddd", "dddd"), "hours": ("h", "hh"),
                "minutes": ("m", "mm"), "seconds": ("s", "ss")}
+
+
+# A condition of a `style:map` on the value of the cell, and the serial numbers of the first and the last day a workbook
+# can hold (1900-01-01, 9999-12-31): a condition that holds for both holds for every date.
+_VALUE_CONDITION = re.compile(r"value\(\)(<=|>=|!=|<|>|=)(-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)")
+_COMPARISONS = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge, "=": operator.eq, "!=": operator.ne}
+_DATE_SERIALS = (1.0, 2958465.0)
+
+
+def _style_of_a_date(style: etree._Element) -> str | None:
+    """The style a data style that is none for dates (`number:text-style`, `number:number-style`) shows a date in: that
+    of its first `style:map` whose condition holds for every date (`value()>0`, `value()<=1.7976931348623157E+308`). None
+    when it has none, or when the first condition that may hold does not hold for every date: which style applies then
+    depends on the day."""
+    for rule in style.iterchildren(_STYLE_MAP):
+        match = _VALUE_CONDITION.fullmatch((rule.get(_MAP_CONDITION) or "").replace(" ", ""))
+        if match is None:
+            return None
+        holds = [_COMPARISONS[match.group(1)](serial, float(match.group(2))) for serial in _DATE_SERIALS]
+        if all(holds):
+            return rule.get(_MAP_APPLIES)
+        if any(holds):
+            return None
+    return None
 
 
 def _date_code(style: etree._Element) -> str | None:
@@ -838,7 +918,17 @@ class _Renderer:
             elif tag == _SPAN:
                 own = self.styles.look(child.get(_TEXT_STYLE_NAME))
                 inner = tuple(have if have is not None else outer for have, outer in zip(own, look, strict=True))
+                first = len(pieces)
                 self._inline(child, inner, href, pieces, context, depth + 1)
+                font = self.styles.symbol_font(child.get(_TEXT_STYLE_NAME))
+                if font is not None:
+                    # A character of a symbol font is its number in the font, in the private use area: read by the table
+                    # of that font. Left to the shared table, which holds the meanings of Wingdings, the alpha of Symbol
+                    # (what LibreOffice writes for the `w:sym` of Word) was dropped: `angle \u03b1 \u2265 30` came out
+                    # `angle 30` (Pinned by: test_odf.py::TestTextDocument::test_a_character_of_a_symbol_font).
+                    for piece in pieces[first:]:
+                        if isinstance(piece, _Run):
+                            piece.text = symbol_font_text(font, piece.text)
             elif tag == _A:
                 # Only web and mail addresses are links (`_inline.link_target`); a bookmark or a file keeps its text only.
                 self._inline(child, look, link_target(child.get(_HREF)) or href, pieces, context, depth + 1)
@@ -918,7 +1008,7 @@ class _Renderer:
     def _comment(self, node: etree._Element, cell: str = "") -> None:
         """A comment (`office:annotation`) → a comment line at the end of the document, sheet or slide, as the other formats do."""
         author = node.find(f"{{{_DC}}}creator")
-        text = " ".join(_flat_text(child) for child in node if child.tag in (_P, _LIST))
+        text = " ".join(_words(child) for child in node if child.tag in (_P, _LIST))
         if text.strip():
             self.comments.append(comment_line(author.text or "" if author is not None else "", text, cell=cell))
 
@@ -1164,9 +1254,27 @@ class _Renderer:
         counters[level] = value
         if text is not None:
             text.shown[level] = spec
+        if heading and spec.display > 1:
+            return self._numbers_of_levels(style, level, spec, counters)
         # Arabic numbers are always written '1.' so that Markdown reads an ordered list; other shapes keep the file's prefix and suffix.
         number = f"{value}." if spec.shape == "DIGIT" else _label_text(f"{spec.prefix}{format_number(value, spec.shape)}{spec.suffix}")
         return number if heading else paragraph_head(number, shown, in_cell=context.in_cell, heading=False)
+
+    def _numbers_of_levels(self, style: str | None, level: int, spec: _ListLevel, counters: dict[int, int]) -> str:
+        """The label of a heading whose level shows the numbers of the levels above it (`text:display-levels`, what
+        LibreOffice writes for the 1 / 1.1 / 1.1.1 of Word's headings): those numbers and its own, a full stop between
+        them, each in the shape of its level; a level above that is no number is left out, one not counted yet is
+        counted from the number it starts at. The heading of section 2.1.1 was labelled '1.', its own number alone, where the DOCX of
+        the same document reads '2.1.1' (Pinned by: test_odf.py::TestTextDocument::
+        test_a_numbered_heading_shows_the_numbers_of_the_levels_above_it)."""
+        numbers = []
+        for shown in range(level - spec.display + 1, level + 1):
+            above = self.styles.list_level(style, shown)
+            if above.kind == "number":
+                # A level passed over (a heading 3 right under a heading 1) is counted from where it starts, and stays
+                # counted, as LibreOffice numbers it: `2.1.1` and then `2.2`, not `2.1` again.
+                numbers.append(format_number(counters.setdefault(shown, above.start), above.shape))
+        return _label_text(f"{spec.prefix}{'.'.join(numbers)}{spec.suffix}")
 
     # ---- Tables --------------------------------------------------------------------------------------------------
 
@@ -1363,7 +1471,10 @@ class _Renderer:
         titles = [_flat_text(node) for name in ("title", "subtitle") for node in chart.iterchildren(f"{{{_CHART}}}{name}")]
         head = "[Chart] " + " — ".join(title for title in titles if title)
         table = chart.find(_TABLE_ELEMENT)
-        found = ([" ".join(_flat_text(child) for child in cell if child.tag == _P) for cell in row if cell.tag == _CELL]
+        # A point without a value is written as the number `NaN` (LibreOffice): an empty cell, as in the chart of the PPTX of
+        # the same deck, and not the word (Pinned by: test_odf.py::TestObjects::test_a_point_without_a_value_is_an_empty_cell).
+        found = (["" if cell.get(_OFFICE_VALUE) == "NaN" and cell.get(_VALUE_TYPE) == "float"
+                  else " ".join(_flat_text(child) for child in cell if child.tag == _P) for cell in row if cell.tag == _CELL]
                  for row in _rows(table)) if values and table is not None else iter(())
         found = (row for row in found if any(row))
         header = next(found, None)

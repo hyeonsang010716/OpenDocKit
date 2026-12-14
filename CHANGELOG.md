@@ -25,6 +25,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- ODS: a date whose format ends in `;@` (every date of Excel's own list of formats) is written from its value,
+  `2006-09-11`, as in the XLSX of the same workbook: it kept the text the sheet shows, `09/11/06`.
+- ODT, ODP: a character of the Symbol font (what LibreOffice writes for a symbol Word inserts) is read: `angle α ≥ 30`
+  came out `angle 30`.
+- ODT: a numbered heading shows the numbers of the levels above it where its style says so: `2.1.1 Acronyms` was
+  `1. Acronyms`.
+- ODF: a point of a chart without a value is an empty cell, not the word `NaN`; the lines and the list items of a
+  comment no longer run together (`its sourceplease`).
 - `opendockit.IMAGE_EXTENSIONS` holds `.avif`, `.heif`, `.jpe` and `.jfif` too: pictures of those names were read,
   but a host admitting uploads by the list refused them.
 - Command line: `--pdf-time-budget inf` is a usage error (exit code 2) like any other value out of range, not a
