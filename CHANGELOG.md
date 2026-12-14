@@ -31,6 +31,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- DOCX, DOC: the numbers of Chinese, Japanese, Korean, Russian, Hebrew and Arabic lists are written as the document shows
+  them (`一、`, `甲、`, `壹、`, `ア、`), and ordinals as `1st`: they came out as `1`.
+- XLSX: 5 under the format `0#` is `05`.
 - HTML: a page is no longer lost with an `<embed>` it opens near its top, or with a `<nav>` or `<aside>` left open around
   its article. 12 of 2,300 saved pages lost their article or part of it so, two of them everything.
 - EPUB: the numbers of the printed pages (`epub:type="pagebreak"`) no longer stand in the middle of sentences.

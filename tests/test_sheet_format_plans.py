@@ -54,3 +54,12 @@ def test_the_callers_decimal_context_changes_nothing():
         # A format with more places than can be computed shows the value, as in any other context
         assert format_cell(1.5, "0." + "0" * 500) == "1.5"
     assert expected == ["2.68", "72.50", "1000000000000000.00"]  # rounded from 15 significant digits, as Excel shows it
+
+
+@pytest.mark.parametrize(("number_format", "value", "expected"), [
+    ("0#", 5, "05"), ("00#", 5, "005"), ("#0#", 5, "05"), ("0#", 123, "123"), ("0#", -5, "-05"), ("0#.0", 5, "05.0"),
+    ("0#,###", 5, "5"), ("0##", 5, "5"),   # LibreOffice pads less, Excel was not seen: the value as it is
+])
+def test_an_optional_place_after_a_zero(number_format, value, expected):
+    """5 under `0#` (a month or a day typed as a number) came out as `5`."""
+    assert format_cell(value, number_format) == expected

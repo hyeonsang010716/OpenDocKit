@@ -651,17 +651,21 @@ def _number_plan(number_format: str, sign: int) -> _NumberPlan | None:
     # (Pinned by: test_audit_spreadsheet_fixes.py::TestLiteralsBetweenDecimalPlaces).
     fraction_literals = (tuple(literals[literals_before + whole.count("\x00"):])
                          if any(char not in "0#?," for char in fraction) else None)
+    one_optional = False
     if (any(char not in "0#?," for char in whole) or "?" in whole) and "," not in whole:
         # A format with literals between digit places (phone number `0##\-####\-####`, date shape `0000\-00\-00`) fills the places
         # from the right and inserts the literals. Dropping the literals turned 010-1234-5678 into 1012345678
         # (Pinned by: test_quality.py::TestSpreadsheetNumberFormats). An integer place `?` without a digit is a space, as in
         # Excel (0.5 under `?.??` → ` .5 `, Pinned by: test_audit_spreadsheet.py::TestQuestionMarkPlaces).
         integer_mode = _FILL_DIGITS
-    elif whole.count("0") > 1 and all(char in "0#?," for char in whole):
+    elif (one_optional := re.fullmatch(r"#*0+#", whole) is not None) or (
+            whole.count("0") > 1 and all(char in "0#?," for char in whole)):
         # The 0s of the integer part are the minimum number of digits (employee number / postal code 001234 written as `000000`).
         # With a thousands separator Excel pads first and groups the padded digits: 1234 under `00,000` is `01,234` and 5 under
         # `0,000` is `0,005`. The padding was dropped, giving `1,234` and `5`
         # (Pinned by: test_spreadsheet.py::TestZeroPaddingWithAThousandsSeparator).
+        # A `#` after a 0 shows its zero too: 5 under `0#` is `05` in LibreOffice. With more of them, or with a comma, it
+        # pads less, Excel was not seen, and only the 0s count (Pinned by: test_sheet_format_plans.py::test_an_optional_place_after_a_zero).
         integer_mode = _PAD_ZEROS
     elif not whole.strip("#,"):
         # A `#` integer place shows nothing for a zero integer part, as does a format without integer places: 0.5 under `#.##` is
@@ -674,7 +678,7 @@ def _number_plan(number_format: str, sign: int) -> _NumberPlan | None:
         integer_mode = _AS_IS
     return _NumberPlan(_DIGITS, negate, signed_by_format, prefix, suffix, percents, scale, len(places), "," in whole, places,
                        places.endswith(("#", "?")), fraction, fraction_literals, whole, tuple(literals[literals_before:]),
-                       integer_mode, whole.count("0"))
+                       integer_mode, len(whole) - whole.index("0") if one_optional else whole.count("0"))
 
 
 def _grouped(digits: str) -> str:
