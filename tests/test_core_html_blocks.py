@@ -5,6 +5,60 @@ full-width row in it."""
 import pytest
 
 from opendockit import convert
+from tests.timing import fastest
+
+
+class TestAnEmbedHasNoContent:
+    """`<embed>` has no end tag, but the parser put what follows it inside it, and both were removed: a page with a Flash
+    banner near its top came out as 'No text was extracted'. 8 of 2,300 saved pages lost text so."""
+
+    @pytest.mark.parametrize(("html", "expected"), [
+        ('<body><p>before</p><embed src="a.swf"><p>after one</p><div>after two</div></body>', "before\n\nafter one\n\nafter two"),
+        ('<body><div><embed src="a.mp3" hidden="true"><h1>Title</h1><p>Text.</p></div><p>End.</p></body>', "# Title\n\nText.\n\nEnd."),
+        ('<body><embed src="a.swf"><embed src="b.swf"><p>after both</p></body>', "after both"),
+        ('<body><p>one <embed src="a.swf">two</p></body>', "one two"),
+        ('<body><embed src="a.swf"><script>var x = 1;</script><p>text</p></body>', "text"),
+    ])
+    def test_what_follows_it_is_read(self, html, expected):
+        assert convert(html.encode(), "a.html").text == expected
+
+
+class TestMenuHoldingThePage:
+    """A `<nav>` or `<aside>` left open holds the rest of the page, which was removed with it as a menu. 7 of 2,300 saved pages
+    came out as their site name and footer."""
+
+    _ARTICLE = "<h1>Harbour reopens</h1><p>The harbour reopened on Monday after two years of work.</p><p>Ships may enter again.</p>"
+
+    @pytest.mark.parametrize("html", [
+        "<body><aside><div>Menu</div><main>{}</main></aside></body>",
+        '<body><nav><ul><li><a href="/">Home</a></li></ul><div role="main">{}</div></nav></body>',
+        '<body><nav><ul><li><a href="/">Home</a></li></ul><div>{}</div></body>',   # no main: nearly all of the text
+        '<body><p>Site</p><aside><a href="/a">A long list of links to other stories</a>{}</body>',
+    ])
+    def test_the_page_inside_it_is_read(self, html):
+        text = convert(html.replace("{}", self._ARTICLE).encode(), "a.html").text
+
+        assert "# Harbour reopens\n\nThe harbour reopened on Monday after two years of work.\n\nShips may enter again." in text
+
+    @pytest.mark.parametrize("menu", [
+        "<nav><h1>Navigation</h1><ul><li>Home</li><li>News</li></ul></nav>",
+        "<aside><h1>About us</h1><p>We have written about ships and harbours since 1980.</p></aside>",
+        "<aside><article><h2>Read next</h2><p>Another story.</p></article></aside>",
+        "<nav><main></main>Home News</nav>",
+    ])
+    def test_a_menu_with_a_title_is_still_a_menu(self, menu):
+        html = f"<body>{menu}<div>{self._ARTICLE}</div></body>"
+
+        assert convert(html.encode(), "a.html").text == convert(f"<body><div>{self._ARTICLE}</div></body>".encode(), "a.html").text
+
+    @pytest.mark.timing
+    def test_many_menus_inside_each_other_take_linear_time(self):
+        def page(count: int) -> bytes:
+            return ("<body>" + "<aside><h1>t</h1><main>" * count + "<p>Text.</p>").encode()
+
+        small, large = page(500), page(4_000)
+
+        assert fastest(lambda: convert(large, "a.html")) < 8 * 3 * fastest(lambda: convert(small, "a.html"))
 
 
 class TestAsideInsideTheMainContent:

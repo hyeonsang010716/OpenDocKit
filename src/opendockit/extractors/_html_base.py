@@ -502,6 +502,24 @@ def _type_the_text_of_scripts_and_styles(soup: BeautifulSoup) -> None:
 # (Pinned by: test_text_html.py::TestMediaFallbackAndQuotes). Their text alternative is a caption file (`<track>`).
 _DROP_TAGS = ["script", "style", "noscript", "noframes", "noembed", "template", "svg", "iframe", "embed", "button", "head", "nav",
               "datalist", "video", "audio"]
+def _unrendered(soup: BeautifulSoup) -> list[Tag]:
+    """The elements of `_DROP_TAGS`, to be removed whole.
+
+    An `<embed>` has no content and no end tag, but libxml2 does not know it as such: whatever follows it up to the end of
+    the element around it became its content, and was removed with it. A page with a Flash banner near its top came out as
+    'No text was extracted', its article inside the `<embed>`. One that holds something is made a plain element instead,
+    without its attributes (`hidden` is common on a sound), so that what follows it stays where it is
+    (Pinned by: test_core_html_blocks.py::TestAnEmbedHasNoContent)."""
+    dropped = []
+    for tag in soup.find_all(_DROP_TAGS):
+        if tag.name == "embed" and tag.contents:
+            tag.name = "span"
+            tag.attrs = {}
+        else:
+            dropped.append(tag)
+    return dropped
+
+
 # An aside inside these elements is a warning/note box of the main content (`_drop_sidebars`). An element with one of these ARIA
 # roles is the same landmark: Sphinx themes, docs.python.org and Read the Docs mark the body `<div role="main">`, and their
 # footnotes, topics and sidebars (`<aside>` since docutils 0.18) were removed as side menus

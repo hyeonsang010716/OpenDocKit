@@ -56,6 +56,8 @@ _CHARSET_PRESCAN_BYTES = 4096
 _XML_DECLARATION = re.compile(r"\A\s*<\?xml\b[^>]*\?>")
 _SPACE_ENTITIES = frozenset({"nbsp", "ensp", "emsp", "thinsp"})
 _UNREAD_TAGS = frozenset({"script", "style"})
+# Characters (and elements) the mark of a printed page may hold and still be only its number: `175`, `xii`, `Page 12`
+_PAGE_LABEL_MAX = 20
 # EPUB 3 content switching (`_choose_switch_branches`): the element names of the OPS namespace as XML and as the HTML parser
 # reads them (prefix kept), and the namespaces whose markup is read here (MathML becomes `$LaTeX$`).
 _OPS = "{http://www.idpf.org/2007/ops}"
@@ -357,6 +359,8 @@ class _Book:
                 raw.append(element)
             elif name == "body" and body is None:
                 body = element
+            elif _is_page_number(element):
+                raw.append(element)
             elif name == "aside":
                 element.tag = "div"
             elif name == "a":
@@ -415,6 +419,23 @@ class _Book:
         # The type label only has to say 'image': the converter recognizes the picture by its content.
         label = media_type if _PICTURE_TYPE.match(media_type) else "image/png"
         image.set("src", f"data:{label};base64,{base64.b64encode(data).decode('ascii')}")
+
+
+def _is_page_number(element: etree._Element) -> bool:
+    """Whether `element` marks where a page of the printed book begins (`epub:type="pagebreak"`, or the ARIA role of it) and
+    holds no more than its number. A reading system keeps the number out of the text; written there it stands in the middle
+    of sentences ("comply 175 with"). An element so marked that holds more than a label (`_PAGE_LABEL_MAX`) or a picture is a
+    mistake of the book's maker and is read
+    (Pinned by: test_epub.py::TestChapterMarkup::test_the_numbers_of_the_printed_pages_are_left_out)."""
+    kinds = f"{element.get(_OPS + 'type') or element.get('epub:type') or ''} {element.get('role') or ''}".lower().split()
+    if "pagebreak" not in kinds and "doc-pagebreak" not in kinds:
+        return False
+    length = 0
+    for count, node in enumerate(element.iter(etree.Element)):
+        length += len((node.text or "").strip()) + (0 if node is element else len((node.tail or "").strip()))
+        if count > _PAGE_LABEL_MAX or length > _PAGE_LABEL_MAX or _local(node) in ("img", "svg", "image"):
+            return False
+    return True
 
 
 def _numbered(reference: re.Match[bytes]) -> bytes:

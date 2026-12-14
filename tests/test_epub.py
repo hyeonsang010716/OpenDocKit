@@ -360,6 +360,24 @@ class TestChapterMarkup:
         assert result.text.startswith("\uc81c\ubaa9\n\n")
         assert result.text.endswith("[Image: Caf]")  # not rewritten: the alt text is without its letter, as before
 
+    def test_the_numbers_of_the_printed_pages_are_left_out(self) -> None:
+        """The marks of the printed pages an accessible book keeps (`epub:type="pagebreak"`) stood in the middle of its
+        sentences: 85 in one real book, 'comply 175 with'."""
+        body = ('<p>He had to comply <span epub:type="pagebreak" id="p175" title="175">175</span> with the order.</p>'
+                '<div epub:type="pagebreak">xii</div><p>Next <a role="doc-pagebreak" id="p176"><span>176</span></a>page, 177.</p>')
+
+        result = convert(_epub({"c1.xhtml": self._xhtml(body)}), "b.epub")
+
+        assert result.text == "He had to comply with the order.\n\nNext page, 177."
+
+    def test_text_marked_as_a_printed_page_by_mistake_is_read(self) -> None:
+        body = ('<section epub:type="pagebreak"><p>A whole page of the book inside its mark.</p></section>'
+                '<section epub:type="chapter"><p>175</p></section>')
+
+        result = convert(_epub({"c1.xhtml": self._xhtml(body)}), "b.epub")
+
+        assert result.text == "A whole page of the book inside its mark.\n\n175"
+
     def test_a_value_shaped_piece_of_text_reads_the_same(self) -> None:
         body = '<p>Write x="&eacute;" or y=\'&nbsp;&amp;\' here.</p>'
 
