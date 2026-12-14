@@ -5357,3 +5357,101 @@ class TestHorizontalWatermark:
 
     def test_half_transparent_dark_text_is_kept(self):
         assert "DRAFT" in self._page(0.0, alpha=0.6)
+
+    @pytest.mark.parametrize("caption_size", [10, 8, 6])
+    def test_large_light_text_with_a_line_right_under_it_is_kept(self, caption_size):
+        """Tiles of a dashboard: a white figure of 48pt on a dark fill and its caption right under it. The box of the
+        figure reaches under its baseline by the room of the descenders, where the caption stands, so the figure was a
+        watermark 'over' the caption and was dropped: the page kept its captions and lost its numbers."""
+        figures = ("87%", "1,240", "36")
+
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 10)
+            for line in range(20):
+                pdf.drawString(72, 500 - line * 15, f"Line {line + 1} of the report: orders from the main customers rose again.")
+            for place, figure in enumerate(figures):
+                pdf.setFillColorRGB(0.1, 0.2, 0.45)
+                pdf.rect(60 + place * 170, 640, 150, 120, fill=1, stroke=0)
+                pdf.setFillColorRGB(1, 1, 1)
+                pdf.setFont("Helvetica-Bold", 48)
+                pdf.drawString(70 + place * 170, 690, figure)
+                pdf.setFont("Helvetica", caption_size)
+                pdf.drawString(70 + place * 170, 690 - caption_size, f"Caption of tile {place + 1}")
+
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert all(figure in text for figure in figures)
+        assert text.count("Caption of tile") == 3
+        assert text.count("of the report") == 20
+
+    def test_a_large_white_title_with_its_subtitle_under_it_is_kept(self):
+        """A dark slide: the title in white, 40pt, and a small subtitle under it. The title was dropped and the subtitle
+        was the first line of the page."""
+        def draw(pdf, index):
+            pdf.setFillColorRGB(0.05, 0.1, 0.3)
+            pdf.rect(0, 0, 595, 842, fill=1, stroke=0)
+            pdf.setFillColorRGB(1, 1, 1)
+            pdf.setFont("Helvetica-Bold", 40)
+            pdf.drawString(60, 700, "Roadmap for 2027")
+            pdf.setFont("Helvetica", 8)
+            pdf.drawString(60, 692, "What the platform team will deliver")
+            pdf.setFont("Helvetica", 10)
+            for line in range(20):
+                pdf.drawString(60, 600 - line * 16, f"Milestone {line}: a deliverable of the quarter is described on this line.")
+
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "Roadmap for 2027" in text.split("\n")[0]
+        assert "What the platform team will deliver" in text
+
+    def test_two_lines_of_a_large_light_headline_set_tight_are_kept(self):
+        def draw(pdf, index):
+            pdf.setFillColorRGB(0.05, 0.15, 0.4)
+            pdf.rect(0, 600, 595, 242, fill=1, stroke=0)
+            pdf.setFillColorRGB(1, 1, 1)
+            pdf.setFont("Helvetica-Bold", 36)
+            pdf.drawString(60, 760, "Annual Sustainability")
+            pdf.drawString(60, 760 - 32, "Report 2026")  # a leading of 0.9
+            pdf.setFillColorRGB(0, 0, 0)
+            pdf.setFont("Helvetica", 10)
+            for line in range(25):
+                pdf.drawString(60, 560 - line * 14, f"Body line {line}: the company reduced its emissions again this year.")
+
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "Annual Sustainability" in text and "Report 2026" in text
+
+    @pytest.mark.parametrize("baseline", [420, 425, 428, 432, 436])
+    def test_a_watermark_is_dropped_wherever_its_letters_stand_among_the_lines(self, baseline):
+        """The letters of a mark three times the text or more are taller than the room between two lines of it: over
+        the text, they touch a line at every height."""
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 10)
+            for line in range(40):
+                pdf.drawString(72, 780 - line * 15, f"Line {line + 1}: orders from the main customers rose again this quarter.")
+            pdf.setFillGray(0.85)
+            pdf.setFont("Helvetica-Bold", 31)
+            pdf.drawCentredString(297, baseline, "DRAFT")
+
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "DRAFT" not in text
+        assert text.count("rose again") == 40
+
+    @pytest.mark.parametrize("under_the_last_line", [20, 30, 36, 44])
+    def test_a_watermark_whose_capitals_cross_the_last_line_is_dropped(self, under_the_last_line):
+        """Text that ends in the middle of the page and a mark of 60pt whose baseline is under the last line: its
+        capitals stand across that line. Only the room under a baseline is left out of the comparison, not the top of
+        the box, where the capitals are."""
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 10)
+            for line in range(12):
+                pdf.drawString(72, 780 - line * 15, f"Line {line + 1}: orders from the main customers rose again this quarter.")
+            pdf.setFillGray(0.85)
+            pdf.setFont("Helvetica-Bold", 60)
+            pdf.drawCentredString(297, 780 - 11 * 15 - under_the_last_line, "DRAFT")
+
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "DRAFT" not in text
+        assert text.count("rose again") == 12
