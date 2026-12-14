@@ -33,6 +33,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   every worker imported the server's SDK again (0.21 s a file for the MCP server, 6 ms now, measured on macOS).
 - ODP: the comments of a presentation saved by LibreOffice are read (`> Comment(author): text` after the slide, as in
   PPTX). Impress writes them in an element of its own, and every one was dropped without a warning.
+- EPUB: a named character in an attribute value of a chapter with an XHTML DOCTYPE (`alt="Caf&eacute;"`) is kept. The
+  alt text of a picture lost its accented letters and the address of a link ended before one.
 - MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte
   short, and the whole equation was lost.
 - Packaging: the tests run from the unpacked source distribution again (10 test files failed to load and 12 tests failed

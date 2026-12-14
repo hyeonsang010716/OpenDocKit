@@ -305,6 +305,68 @@ class TestChapterMarkup:
 
         assert result.text == "시작 &l9; 끝"
 
+    _XHTML_11 = '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">'
+
+    def _xhtml(self, body: str, *, declaration: str = '<?xml version="1.0" encoding="UTF-8"?>', subset: str = "") -> str:
+        doctype = self._XHTML_11[:-1] + f" [{subset}]>" if subset else self._XHTML_11
+        return f'{declaration}{doctype}<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body>{body}</body></html>'
+
+    def test_named_characters_in_attribute_values_are_kept(self) -> None:
+        """A chapter with the XHTML 1.1 DOCTYPE, as EPUB 2 books have: `&eacute;` is declared in a DTD that is not fetched.
+        In text it was read; in an attribute value the parser left nothing of it, so an alt text lost its accented letters
+        and the address of a link ended before one."""
+        body = ('<p>Text: caf&eacute;&nbsp;cr&egrave;me.</p>'
+                '<p><img src="missing.png" alt="Caf&eacute; de Flore, &laquo;terrasse&raquo; &copy; 1950"/></p>'
+                "<p><a href='http://example.com/caf&eacute;?a=1&amp;b=2' title=\"Caf&eacute;\">link</a></p>")
+
+        result = convert(_epub({"c1.xhtml": self._xhtml(body)}), "b.epub")
+
+        assert result.text == ("Text: caf\u00e9 cr\u00e8me.\n\n[Image: Caf\u00e9 de Flore, \u00abterrasse\u00bb \u00a9 1950]\n\n"
+                               "[link](http://example.com/caf%C3%A9?a=1&b=2)")
+
+    def test_a_name_html_does_not_know_and_a_name_of_two_characters(self) -> None:
+        body = '<p><img src="missing.png" alt="x &bogus; y &NotEqualTilde; z"/></p>'
+
+        result = convert(_epub({"c1.xhtml": self._xhtml(body)}), "b.epub")
+
+        # The name nobody knows is not rewritten: the parser leaves nothing of it, or with another libxml2 (the Windows
+        # wheels of lxml) writes it before the picture. Only what the alt text holds is the same everywhere.
+        assert result.text.endswith("[Image: x y \u2242\u0338 z]")
+
+    def test_a_chapter_defining_entities_of_its_own_is_read_as_before(self) -> None:
+        """A name the chapter defines is never expanded, and with definitions in the chapter the parser keeps the
+        references of an attribute value as they are written: nothing is rewritten there."""
+        body = '<p>&eacute; and <img src="missing.png" alt="Caf&eacute; &mine;"/></p>'
+
+        result = convert(_epub({"c1.xhtml": self._xhtml(body, subset='<!ENTITY mine "ha"><!ENTITY eacute "E">')}), "b.epub")
+
+        assert result.text == "\u00e9 and [Image: Caf\u00e9 &mine;]"
+
+    def test_a_reference_in_a_cdata_section_stays_text(self) -> None:
+        body = '<p><![CDATA[write alt="Caf&eacute;" there]]></p><p><img src="missing.png" alt="Caf&eacute;"/></p>'
+
+        result = convert(_epub({"c1.xhtml": self._xhtml(body)}), "b.epub")
+
+        assert result.text.startswith('write alt="Caf&eacute;" there\n\n')
+        assert result.text.endswith("[Image: Caf]")  # not rewritten: the alt text is without its letter, as before
+
+    def test_a_chapter_in_another_encoding_is_read_as_before(self) -> None:
+        """The bytes of another encoding can hold `=`, a quote and `&` inside a character: only UTF-8 is rewritten."""
+        body = '<p>\uc81c\ubaa9</p><p><img src="missing.png" alt="Caf&eacute;"/></p>'
+        chapter = self._xhtml(body, declaration='<?xml version="1.0" encoding="EUC-KR"?>').encode("euc-kr")
+
+        result = convert(_epub({"c1.xhtml": chapter}), "b.epub")
+
+        assert result.text.startswith("\uc81c\ubaa9\n\n")
+        assert result.text.endswith("[Image: Caf]")  # not rewritten: the alt text is without its letter, as before
+
+    def test_a_value_shaped_piece_of_text_reads_the_same(self) -> None:
+        body = '<p>Write x="&eacute;" or y=\'&nbsp;&amp;\' here.</p>'
+
+        result = convert(_epub({"c1.xhtml": self._xhtml(body)}), "b.epub")
+
+        assert result.text == "Write x=\"\u00e9\" or y=' &' here."
+
     def test_chapter_nested_deeper_than_the_parser_reads_is_reported(self) -> None:
         """100,000 nested `<div>`s in one chapter: the parser stops at 2,048 levels, so the innermost text cannot be vouched
         for. The book is still converted, the next chapter is read, and the gap is reported."""
