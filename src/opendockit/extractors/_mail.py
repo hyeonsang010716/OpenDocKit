@@ -29,7 +29,15 @@ import urllib.parse
 from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError
 from opendockit.extractors._codecs import portable_codec
-from opendockit.extractors._encoding import _EVERYDAY_HANGUL, _KOREAN_LEGACY, _WESTERN, _declared_codec, _strict, decode_text
+from opendockit.extractors._encoding import (
+    _EVERYDAY_HANGUL,
+    _KOREAN_LEGACY,
+    _WESTERN,
+    _as_declared,
+    _declared_codec,
+    _strict,
+    decode_text,
+)
 from opendockit.models import name_in_warning
 
 
@@ -1486,9 +1494,10 @@ def _header_chunk_text(chunk: bytes | str, charset: str | None) -> str:
     if codec in (None, "unknown-8bit"):
         return decode_text(chunk, charset)[0]
     try:
-        return chunk.decode(codec)
-    except (LookupError, UnicodeError):
-        return decode_text(chunk, charset)[0]
+        text = _as_declared(chunk, codec)[0]  # as a body of that charset is read: `=?iso-8859-9?q?100_=80?=` is `100 \u20ac`
+    except UnicodeError:
+        text = None
+    return text if text is not None else decode_text(chunk, charset)[0]
 
 
 # Signature parts that are not counted as attachments (S/MIME and PGP detached signatures). They are not content but the

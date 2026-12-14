@@ -25,6 +25,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- A page or a mail declared EUC-JP or ISO-2022-JP that holds a character Japanese systems add to the standard (a
+  circled number, a Roman numeral, `㈱`, some kanji of names) is read: one such character garbled the whole text
+  (`$B$*@$OC…` in a mail, replacement characters in a page).
+- A page or a mail declared ISO-8859-9, TIS-620 or ISO-8859-11 keeps the quotes, the dashes and the euro sign of the
+  Windows code page of its alphabet, as one declared ISO-8859-1 does: they were dropped.
 - MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte
   short, and the whole equation was lost.
 - Packaging: the tests run from the unpacked source distribution again (10 test files failed to load and 12 tests failed
