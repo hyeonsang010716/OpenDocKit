@@ -1058,6 +1058,33 @@ class TestPresentation:
             "4월 말 출시\n\n> Speaker notes: 보안 검토 일정에 달려 있음을 강조\n> 질문은 마지막에")
         assert _convert("presentation", body, ConvertOptions(include_speaker_notes=False)).sections[0].text == "4월 말 출시"
 
+    def test_comments_of_a_slide_as_libreoffice_writes_them_follow_the_slide(self):
+        """Impress writes a comment as `officeooo:annotation` (its own namespace: OpenDocument 1.2 has no comment on a
+        slide), a child of the page with the place of its mark, the author, the initials, the date and the paragraphs.
+        A reply is one more such element. They are comment lines after the slide's text and its notes, as in PPTX."""
+        ooo = 'xmlns:officeooo="http://openoffice.org/2009/office"'
+        comments = (f'<officeooo:annotation {ooo} svg:x="4.761cm" svg:y="4.761cm"><dc:creator>John Reviewer</dc:creator>'
+                    "<meta:creator-initials>JR</meta:creator-initials><dc:date>2026-01-01T00:00:00</dc:date>"
+                    "<text:p>Check this figure</text:p><text:p>and its source</text:p></officeooo:annotation>"
+                    f'<officeooo:annotation {ooo}><dc:creator>Jane Smith</dc:creator><text:p>Done</text:p></officeooo:annotation>')
+        notes = "<presentation:notes>" + _text_frame("<text:p>Slow down here</text:p>", 'presentation:class="notes"') + "</presentation:notes>"
+        body = (_slide(_text_frame("<text:p>Plan</text:p>", self.TITLE), _text_frame("<text:p>Ship in April</text:p>"), comments, notes)
+                + _slide(_text_frame("<text:p>Next</text:p>", self.TITLE), _text_frame("<text:p>No comment here</text:p>")))
+
+        result = _convert("presentation", body)
+
+        assert [section.text for section in result.sections] == [
+            "Ship in April\n\n> Speaker notes: Slow down here\n\n"
+            "> Comment(John Reviewer): Check this figure and its source\n> Comment(Jane Smith): Done",
+            "No comment here"]
+
+    def test_a_comment_of_a_slide_in_the_standard_element_is_read_the_same(self):
+        comment = "<office:annotation><dc:creator>A</dc:creator><text:p>Check</text:p></office:annotation>"
+
+        result = _convert("presentation", _slide(_text_frame("<text:p>Plan</text:p>", self.TITLE), comment))
+
+        assert result.sections[0].text == "> Comment(A): Check"
+
     def test_empty_layout_placeholders_are_left_out(self):
         """`presentation:placeholder="true"` frames are the 'Click to add text' prompts of the layout."""
         result = _convert("presentation", _slide(

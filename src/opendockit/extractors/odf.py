@@ -90,6 +90,9 @@ _FRAME, _TEXT_BOX, _IMAGE, _OBJECT = f"{{{_DRAW}}}frame", f"{{{_DRAW}}}text-box"
 _PAGE, _GROUP, _DRAW_LINK = f"{{{_DRAW}}}page", f"{{{_DRAW}}}g", f"{{{_DRAW}}}a"
 _DRAW_PREFIX = f"{{{_DRAW}}}"
 _ANNOTATION = f"{{{_OFFICE}}}annotation"
+# A comment on a slide as LibreOffice writes it: OpenDocument 1.2 has no comment for a `draw:page`, so Impress puts its own
+# element there, with the children of `office:annotation` (`slide`).
+_SLIDE_ANNOTATION = "{http://openoffice.org/2009/office}annotation"
 _HREF = f"{{{_XLINK}}}href"
 _XML_ID = "{http://www.w3.org/XML/1998/namespace}id"
 _CLASS, _PLACEHOLDER = f"{{{_PRESENTATION}}}class", f"{{{_PRESENTATION}}}placeholder"
@@ -1586,7 +1589,10 @@ class _Renderer:
             tag = child.tag
             if child is title_frame or not isinstance(tag, str):
                 continue
-            if tag == _ANNOTATION:
+            # Only `office:annotation` was read here, and no presentation holds one: every comment of a deck saved by
+            # LibreOffice was dropped without a warning (Pinned by: test_odf.py::TestPresentation::
+            # test_comments_of_a_slide_as_libreoffice_writes_them_follow_the_slide)
+            if tag == _ANNOTATION or tag == _SLIDE_ANNOTATION:
                 self._comment(child)
             elif tag.startswith(_DRAW_PREFIX) and child.get(_CLASS) not in _SKIPPED_CLASSES:
                 blocks.extend(self._shape(child, _BODY, 1))

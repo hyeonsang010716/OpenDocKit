@@ -25,6 +25,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- `opendockit.IMAGE_EXTENSIONS` holds `.avif`, `.heif`, `.jpe` and `.jfif` too: pictures of those names were read,
+  but a host admitting uploads by the list refused them.
+- Command line: `--pdf-time-budget inf` is a usage error (exit code 2) like any other value out of range, not a
+  traceback; the word for no limit is `none`.
+- `opendockit-mcp` and `opendockit-open-webui` start the worker of each file in a few ms, as the library alone does:
+  every worker imported the server's SDK again (0.21 s a file for the MCP server, 6 ms now, measured on macOS).
+- ODP: the comments of a presentation saved by LibreOffice are read (`> Comment(author): text` after the slide, as in
+  PPTX). Impress writes them in an element of its own, and every one was dropped without a warning.
+- EPUB: a named character in an attribute value of a chapter with an XHTML DOCTYPE (`alt="Caf&eacute;"`) is kept. The
+  alt text of a picture lost its accented letters and the address of a link ended before one.
+- `.doc` read without LibreOffice: the mark that ends a section ends its paragraph. The first paragraph of the next
+  section was a second line of the one before it, so a heading that opens a section was no heading. Of 413 real
+  documents 22 changed, and 76 of the 78 blocks that changed are exactly what LibreOffice makes of the same file.
 - A page or a mail declared EUC-JP or ISO-2022-JP that holds a character Japanese systems add to the standard (a
   circled number, a Roman numeral, `㈱`, some kanji of names) is read: one such character garbled the whole text
   (`$B$*@$OC…` in a mail, replacement characters in a page).

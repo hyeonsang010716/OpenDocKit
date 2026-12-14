@@ -283,8 +283,26 @@ def _worker_context() -> BaseContext:
     context = multiprocessing.get_context("forkserver")
     # The extractors are imported on first use (`opendockit.extractors`); preloaded here, a new worker still starts with all of
     # them loaded (Pinned by: test_converter.py::TestExtractorsImportedOnFirstUse::test_forkserver_preloads_every_extractor)
-    context.set_forkserver_preload(["opendockit", "opendockit.extractors.all"])
+    context.set_forkserver_preload(["opendockit", "opendockit.extractors.all", *_own_servers_running()])
     return context
+
+
+# The servers of this package (`opendockit-mcp`, `opendockit-open-webui`).
+_OWN_SERVERS = ("opendockit.mcp_server", "opendockit.open_webui")
+
+
+def _own_servers_running() -> list[str]:
+    """The servers of this package that this process has imported, or runs as its main module (`python -m`): preloaded
+    with the package, so that a worker finds what they import already loaded.
+
+    A worker runs the script its server was started from once more, as every process of forkserver and spawn does, and
+    that script imports the server's module: with only the package preloaded, every worker of `opendockit-mcp` imported the
+    MCP SDK again, 0.2 to 0.4 s for each file where the docstring above promises a few ms (and Starlette for
+    `opendockit-open-webui`, 0.05 s). Deliberate: only these two modules, whose imports are known to start no thread; the
+    main module of another program is not preloaded, since what it starts when imported would be forked with the
+    forkserver's workers (Pinned by: test_isolated.py::TestOwnServersPreloaded)."""
+    main = getattr(sys.modules.get("__main__"), "__spec__", None)
+    return [name for name in _OWN_SERVERS if name in sys.modules or (main is not None and main.name == name)]
 
 
 if os.name == "nt":
