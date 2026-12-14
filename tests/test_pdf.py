@@ -5437,3 +5437,21 @@ class TestHorizontalWatermark:
 
         assert "DRAFT" not in text
         assert text.count("rose again") == 40
+
+    @pytest.mark.parametrize("under_the_last_line", [20, 30, 36, 44])
+    def test_a_watermark_whose_capitals_cross_the_last_line_is_dropped(self, under_the_last_line):
+        """Text that ends in the middle of the page and a mark of 60pt whose baseline is under the last line: its
+        capitals stand across that line. Only the room under a baseline is left out of the comparison, not the top of
+        the box, where the capitals are."""
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 10)
+            for line in range(12):
+                pdf.drawString(72, 780 - line * 15, f"Line {line + 1}: orders from the main customers rose again this quarter.")
+            pdf.setFillGray(0.85)
+            pdf.setFont("Helvetica-Bold", 60)
+            pdf.drawCentredString(297, 780 - 11 * 15 - under_the_last_line, "DRAFT")
+
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "DRAFT" not in text
+        assert text.count("rose again") == 12

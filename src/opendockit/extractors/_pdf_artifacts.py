@@ -51,13 +51,12 @@ _WATERMARK_SIZE_RATIO = 2.0
 # heading, so it is judged more narrowly than slanted text (_WATERMARK_SIZE_RATIO).
 _WATERMARK_FLAT_RATIO = 3.0
 _WATERMARK_LIGHT_MIN = 0.7
-# A watermark is over other text when the letters of the two overlap, not their boxes: the box of a character is as tall as
-# its font size whatever the letter, with the room of the descenders under the baseline and room over the capitals. These
-# shares of the box are left out at its top and at its bottom (`_ink_band`). With the boxes compared, a caption right under
-# a large light figure, or a subtitle under a large light title, was 'over' it by the room of the descenders alone, and the
-# figure or the title was dropped as a watermark: the white headline of a dark slide, the white figures of dark tiles (Pinned
-# by: test_pdf.py::TestHorizontalWatermark::test_large_light_text_with_a_line_right_under_it_is_kept).
-_BOX_ABOVE_CAPITALS = 0.25
+# A watermark is over other text when the two overlap above their baselines: the box of a character is as tall as its font
+# size and reaches under the baseline by the room of the descenders, this share of it (`_above_baseline`). With the whole
+# boxes compared, a caption right under a large light figure, or a subtitle under a large light title, was 'over' it by the
+# room of the descenders alone, and the figure or the title was dropped as a watermark: the white headline of a dark
+# slide, the white figures of dark tiles (Pinned by:
+# test_pdf.py::TestHorizontalWatermark::test_large_light_text_with_a_line_right_under_it_is_kept).
 _BOX_UNDER_BASELINE = 0.2
 
 
@@ -665,8 +664,8 @@ def _faint_watermark(chars: list[dict], min_size: float) -> set[int]:
     test_pdf.py::TestHorizontalWatermark). Faint large text that does not overlap other text (decorative numbers on covers and
     slides) is kept.
 
-    'Overlaps' is of the letters (`_ink_band`), not of the boxes: a line right under a large light line touches its box and
-    not its letters.
+    'Overlaps' is above the baselines (`_above_baseline`), not of the whole boxes: a line right under a large light line
+    touches only the room of its descenders.
     """
     groups: dict[tuple, list[dict]] = {}
     for char in chars:
@@ -684,18 +683,16 @@ def _faint_watermark(chars: list[dict], min_size: float) -> set[int]:
     for group in groups.values():
         ids = {id(char) for char in group}
         x0, x1 = min(char["x0"] for char in group), max(char["x1"] for char in group)
-        top, bottom = min(_ink_band(char)[0] for char in group), max(_ink_band(char)[1] for char in group)
-        if any(id(char) not in ids and char["x0"] < x1 and x0 < char["x1"] and _bands_overlap(_ink_band(char), top, bottom)
+        top, bottom = min(_above_baseline(char)[0] for char in group), max(_above_baseline(char)[1] for char in group)
+        if any(id(char) not in ids and char["x0"] < x1 and x0 < char["x1"] and _bands_overlap(_above_baseline(char), top, bottom)
                for char in nearby.overlapping(x0, top, x1, bottom)):
             faint |= ids
     return faint
 
 
-def _ink_band(char: dict) -> tuple[float, float]:
-    """Where the letters of a character's line are drawn, from the top of its capitals to its baseline: its box less the
-    share above the capitals and the share under the baseline (`_BOX_ABOVE_CAPITALS`, `_BOX_UNDER_BASELINE`)."""
-    height = char["bottom"] - char["top"]
-    return char["top"] + height * _BOX_ABOVE_CAPITALS, char["bottom"] - height * _BOX_UNDER_BASELINE
+def _above_baseline(char: dict) -> tuple[float, float]:
+    """The box of a character less the room of the descenders under its baseline (`_BOX_UNDER_BASELINE`): top, baseline."""
+    return char["top"], char["bottom"] - (char["bottom"] - char["top"]) * _BOX_UNDER_BASELINE
 
 
 def _bands_overlap(band: tuple[float, float], top: float, bottom: float) -> bool:
