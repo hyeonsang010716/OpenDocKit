@@ -15,11 +15,8 @@ import os
 from pathlib import Path
 
 from opendockit.converter import convert, convert_file, read_limited
-from opendockit.integrations._documents import Mode, check_mode, pieces
+from opendockit.integrations._documents import Mode, check_mode, pieces, text_options
 from opendockit.models import ConvertOptions
-
-
-_DEFAULT_OPTIONS = ConvertOptions()
 
 
 try:
@@ -40,7 +37,8 @@ class OpenDocKitLoader(BaseLoader):
     physical units — DOCX, HWP, HTML — are one Document in either mode.
 
     The metadata also has `source`, `format`, what the document says about itself (`title`, `author`, `page_count`, …),
-    `warnings` (one line each) when the converter raised any, and `exceeded` when `options.max_chars` stopped the conversion.
+    `warnings` (one line each) when the converter raised any, and `exceeded` when `options.max_chars` stopped the conversion
+    (also logged). Without `options` a file is read up to 10,000,000 characters and its pictures are not decoded.
     A file that cannot be converted raises the `opendockit.ConversionError` that `convert_file` raises.
     """
 
@@ -54,7 +52,7 @@ class OpenDocKitLoader(BaseLoader):
 
     def lazy_load(self) -> Iterator[Document]:
         for path in self.file_paths:
-            result = convert_file(path, self.options)
+            result = convert_file(path, self.options or text_options(path.name))
             for text, metadata in pieces(result, str(path), self.mode):
                 yield Document(page_content=text, metadata=metadata)
 
@@ -73,13 +71,14 @@ class OpenDocKitParser(BaseBlobParser):
     def lazy_parse(self, blob: Blob) -> Iterator[Document]:
         source = blob.source
         name = Path(str(blob.path)).name if blob.path else None
+        options = self.options or text_options(name)
         if blob.data is not None:   # already in memory (bytes, or text that `as_bytes` encodes)
             data = blob.as_bytes()
         else:
             # A blob backed by a file is read only up to `max_file_bytes`: `as_bytes()` read it whole before the size limit
             # refused it (Pinned by: test_integrations.py::TestLangChainLoader::test_parser_reads_a_blob_only_up_to_the_size_limit).
             with blob.as_bytes_io() as stream:
-                data = read_limited(stream, (self.options or _DEFAULT_OPTIONS).max_file_bytes)
-        result = convert(data, name, self.options)
+                data = read_limited(stream, options.max_file_bytes)
+        result = convert(data, name, options)
         for text, metadata in pieces(result, source, self.mode):
             yield Document(page_content=text, metadata={**blob.metadata, **metadata})

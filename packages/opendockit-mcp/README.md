@@ -31,12 +31,12 @@ the server may read. Without it the server can read any file your user can read.
 | Tool | What it returns |
 | --- | --- |
 | `document_outline(path)` | Format, title, size, and the numbered pages / slides / sheets with their titles and lengths — no text |
-| `convert_document(path, sections=None, max_chars=100000)` | The Markdown of the file, or of the pages / slides / sheets asked for (`"3"` or `"2-5"`), followed by the converter's warnings |
+| `convert_document(path, sections=None, max_chars=100000, start=0)` | The Markdown of the file, or of the pages / slides / sheets asked for (`"3"` or `"2-5"`), followed by the converter's warnings |
 
 - **Read-only and offline.** Both tools are marked read-only, nothing is written, and nothing is sent anywhere. No API
   key.
 - **The answer is bounded.** One call returns at most `max_chars` characters of the document; a longer one is cut with a
-  note that tells the agent to read the outline and ask for sections.
+  note that tells the agent to read the outline and ask for sections, or the `start` from which to read on.
 - **One file cannot take the server down.** Every conversion runs in a disposable worker process that is ended after
   2 minutes or when it passes 2 GB of memory (on macOS the memory is looked at every 50 ms, so the limit is laxer).
 - **The text of a document is data.** A document can contain sentences addressed to the agent. The server returns what

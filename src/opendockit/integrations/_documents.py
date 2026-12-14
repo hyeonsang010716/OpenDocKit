@@ -10,7 +10,8 @@ import re
 from typing import Literal, TypeAlias
 
 from opendockit.converter import section_heading
-from opendockit.models import ConversionResult, SectionKind
+from opendockit.detect import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS, extension_of
+from opendockit.models import ConversionResult, ConvertOptions, SectionKind
 
 
 Mode: TypeAlias = Literal["single", "sections"]
@@ -23,6 +24,30 @@ _LOG = logging.getLogger("opendockit.integrations")
 # test_pictures_without_a_description_give_no_document).
 _NOTHING_SAID = re.compile(r"\[(?:Image|Chart|Video|OLE object)\]|\(cell [A-Z]+\d+\)|<!-- Page \d+ -->")
 _BARE_PICTURE = re.compile(r"\[Image\]")
+
+
+# Where the conversion of one file stops unless the caller gives options. The default of `ConvertOptions` (500,000) is for a
+# service that refuses a longer document; these adapters have nobody to refuse it to, and the rest of a long book was left
+# out of the index with nothing but a metadata key to say so. The same number as for LightRAG and Open WebUI
+# (Pinned by: test_integrations.py::TestLangChainLoader::test_a_long_document_is_read_whole_without_options).
+MAX_CHARS = 10_000_000
+_WITHOUT_DECODING = SUPPORTED_EXTENSIONS - {".pdf"}
+
+
+def needs_decoding(filename: str | None) -> bool:
+    """Whether the pictures of a file have to be decoded for its text alone. Not where the format says itself that a picture
+    is there: only the placeholder is written, and decoding the pictures was most of the time (a HWPX of photographs took
+    ten times as long). A PDF, read without decoding, has no `[Image]` marks, and a picture file is refused, so those and
+    a name that does not tell are read as before. Told by the name because the content is looked at in the worker; a PDF
+    under another name loses its marks, no text
+    (Pinned by: test_integrations.py::TestPicturesAreNotDecodedForText)."""
+    extension = extension_of(filename)
+    return extension in IMAGE_EXTENSIONS or extension not in _WITHOUT_DECODING
+
+
+def text_options(filename: str | None) -> ConvertOptions:
+    """The options of an adapter that hands on text and was given none."""
+    return ConvertOptions(max_chars=MAX_CHARS, decode_images=needs_decoding(filename))
 
 
 def check_mode(mode: str) -> None:
@@ -46,6 +71,10 @@ def pieces(result: ConversionResult, source: str | None, mode: Mode) -> Iterator
         base["warnings"] = "\n".join(result.warnings)
     if result.exceeded:
         base["exceeded"] = True
+        # The metadata says it to whoever looks; an indexing job does not
+        # (Pinned by: test_integrations.py::TestLangChainLoader::test_a_document_cut_by_max_chars_is_logged)
+        _LOG.warning("%s is longer than max_chars (%s) and was cut: the rest is missing.", source or "A document",
+                     f"{result.options.max_chars:,}")
 
     # What there is to hand on: sections with text, and slides that are only a title (a divider or agenda slide — its title
     # is its content). A scanned PDF has neither: read whole it is nothing but page markers, so it gives no piece in either

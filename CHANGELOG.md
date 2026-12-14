@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- MCP server: `convert_document` takes `start`, the character to begin at, and the note under a cut answer names the next
+  one. A long document without pages, slides or sheets could only be read from its beginning.
 - The `--json` output starts with `schema_version` (1): raised when a key is removed or renamed, or what it holds changes
   meaning or type. Its keys are documented in docs/options.md (JSON output).
 - `convert_isolated` and `convert_file_isolated`: the isolated conversion of `IsolatedConverter` for a program without
@@ -18,6 +20,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- LangChain and LlamaIndex: without `options` a file is read up to 10,000,000 characters (it was cut at 500,000), and a
+  document cut by `max_chars` is logged.
+- LangChain, LlamaIndex, MCP server: the pictures of a file are no longer decoded where its text does not need it (PDF and
+  picture files do). A HWPX or HWP with many pictures is read several times faster.
 - HTML: relative links are written with their address when the page has a `<base href>`.
 - HTML: 'Skip to content' links and empty bullet items are left out.
 - PDF, HWP and HWPX: a Korean section title with its mark ('Ⅰ. 개요', '제1조 목적', '1. 주요 내용', a circled number) set a little larger than the text is a heading of level 3. On the Korean documents judged twice, heading F1 rose from 0.754 to 0.806 on the half the rule was found on and from 0.631 to 0.713 on the holdout.
@@ -27,6 +33,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- DOCX, DOC: the numbers of Chinese, Japanese, Korean, Russian, Hebrew and Arabic lists are written as the document shows
+  them (`一、`, `甲、`, `壹、`, `ア、`), and ordinals as `1st`: they came out as `1`.
+- XLSX: 5 under the format `0#` is `05`.
 - HTML: a page is no longer lost with an `<embed>` it opens near its top, or with a `<nav>` or `<aside>` left open around
   its article. 12 of 2,300 saved pages lost their article or part of it so, two of them everything.
 - EPUB: the numbers of the printed pages (`epub:type="pagebreak"`) no longer stand in the middle of sentences.

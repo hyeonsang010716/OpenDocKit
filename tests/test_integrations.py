@@ -6,6 +6,7 @@ import sys
 import pytest
 
 from opendockit import ConvertOptions, CorruptedDocumentError, DocumentTooLargeError, convert_file
+from opendockit.integrations._documents import needs_decoding
 from tests import builder
 from tests.test_converter import WritingPipe
 
@@ -42,6 +43,24 @@ def files(tmp_path: Path) -> dict[str, Path]:
     return {name: tmp_path / name for name in documents}
 
 
+class TestPicturesAreNotDecodedForText:
+    """The adapters hand on text: the pictures were decoded and thrown away. The text is the same without."""
+
+    @pytest.mark.parametrize(("name", "decoded"), [
+        ("a.hwpx", False), ("A.DOCX", False), ("a.pptx", False), ("a.md", False),
+        ("a.pdf", True), ("a.png", True), ("a", True), (None, True), ("a.unknown", True),
+    ])
+    def test_decoding_is_told_by_the_name(self, name, decoded):
+        assert needs_decoding(name) is decoded
+
+    def test_the_text_is_the_same(self, tmp_path):
+        for name, data in (("a.docx", builder.docx_with_images()), ("a.pdf", builder.pdf_with_images())):
+            (tmp_path / name).write_bytes(data)
+            document = langchain.OpenDocKitLoader(tmp_path / name).load()[0]
+
+            assert document.page_content == convert_file(tmp_path / name).text and "[Image]" in document.page_content
+
+
 class TestLangChainLoader:
     def test_one_document_per_file_by_default(self, files):
         """Two files, default mode: one Document each, holding the full Markdown, with the path as `source` and the format."""
@@ -67,6 +86,24 @@ class TestLangChainLoader:
         assert [(d.metadata["section_kind"], d.metadata["section_index"]) for d in pages] == [("page", 1), ("page", 2)]
         assert not any("<!-- Page" in d.page_content for d in pages)   # the page number is metadata, not text
         assert pages[0].metadata["page_count"] == "2"
+
+    def test_a_long_document_is_read_whole_without_options(self, tmp_path):
+        """The limit of `ConvertOptions` (500,000) is for a service that refuses a longer document: a loader cut the book
+        there and indexed the rest away."""
+        book = tmp_path / "book.txt"
+        book.write_text("word " * 120_000 + "END", encoding="utf-8")
+
+        document = langchain.OpenDocKitLoader(book).load()[0]
+
+        assert document.page_content.endswith("END") and "exceeded" not in document.metadata
+        assert langchain.OpenDocKitParser().parse(langchain.Blob.from_path(book))[0].page_content == document.page_content
+
+    def test_a_document_cut_by_max_chars_is_logged(self, files, caplog):
+        with caplog.at_level("WARNING", logger="opendockit.integrations"):
+            langchain.OpenDocKitLoader(files["report.docx"], options=ConvertOptions(max_chars=40)).load()
+
+        assert [record.getMessage() for record in caplog.records] == [
+            f"{files['report.docx']} is longer than max_chars (40) and was cut: the rest is missing."]
 
     def test_document_without_units_is_one_piece_in_either_mode(self, files):
         for name in ("report.docx", "notice.hwpx"):
