@@ -51,6 +51,23 @@ class TestHtmlAlternativeWithOnlyHiddenText:
         assert result.text == f"{_HEAD}\n\nHTML 본문"
 
 
+    def test_title_beside_a_script_and_an_embed_around_the_text(self):
+        """Whether the HTML part shows text is asked of a tree without titles, scripts and styles: what is removed from under one
+        parent has to come in document order, and what the parser put inside an `<embed>` is text of the part."""
+        html = ("<html><head><title>세일</title><script>x</script><b></b><style>s</style></head>"
+                '<body><embed src="a.mp3" hidden="true"><p>HTML 본문</p></body></html>')
+
+        assert convert(_alternative(html), "a.eml").text == f"{_HEAD}\n\nHTML 본문"
+
+    def test_text_inside_a_menu_left_open_is_text_of_the_part(self):
+        """Judged empty while the rendering wrote it, the mail had its text twice."""
+        html = "<nav><ul><li>Menu</li></ul><main><p>HTML 본문</p></main></nav>"
+
+        text = convert(_alternative(html), "a.eml").text
+
+        assert "HTML 본문" in text and _PLAIN not in text
+
+
 def _fold(line: bytes, width: int = 75) -> bytes:
     """iCalendar folding (RFC 5545): the line is split every 75 bytes, with a space before each continuation line. It works on
     bytes, so it also splits in the middle of a UTF-8 character."""

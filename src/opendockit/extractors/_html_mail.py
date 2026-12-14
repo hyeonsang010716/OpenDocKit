@@ -14,8 +14,15 @@ from bs4.element import PreformattedString
 from opendockit._compat import sum
 from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors._encoding import decode_text
-from opendockit.extractors._html_base import _DROP_TAGS, _WHITESPACE, parse_html
-from opendockit.extractors._html_dom import _closed_at_the_end, _decompose_all, _drop_hidden, _reopen_raw_text_elements, _with_table_around_bare_rows
+from opendockit.extractors._html_base import _WHITESPACE, _unrendered, parse_html
+from opendockit.extractors._html_dom import (
+    _closed_at_the_end,
+    _decompose_all,
+    _drop_hidden,
+    _open_menus_holding_the_page,
+    _reopen_raw_text_elements,
+    _with_table_around_bare_rows,
+)
 from opendockit.extractors._mail import (
     MIME_HEAD_BYTES,
     MIME_VERSION,
@@ -246,7 +253,9 @@ def _visible_strings(html: str) -> list[str]:
     characters (`_INVISIBLE_TEXT`) are removed."""
     soup = parse_html(html)
     _reopen_raw_text_elements(soup, _closed_at_the_end(html))
-    _decompose_all(soup.find_all([*_DROP_TAGS, "title"]))
+    _open_menus_holding_the_page(soup)   # as the rendering: text it writes is text the part has
+    _decompose_all(_unrendered(soup))
+    _decompose_all(soup.find_all("title"))  # on its own: the nodes of one call are in document order
     _drop_hidden(soup)
     return [_INVISIBLE_TEXT.sub("", text) for text in soup.find_all(string=True) if not isinstance(text, PreformattedString)]
 
