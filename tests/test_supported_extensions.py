@@ -9,6 +9,7 @@ from io import BytesIO
 import json
 import zipfile
 
+from PIL import features
 import pytest
 
 from opendockit import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS, DocumentFormat, convert, detect_format
@@ -136,8 +137,8 @@ _SAMPLES: dict[str, Callable[[], bytes]] = {
     ".diff": lambda: b"--- a/x\n+++ b/x\n@@ -1 +1 @@\n-Sample\n+Sample words\n",
     **{extension: (lambda: b"Sample words = 1\n") for extension in _CODE_EXTENSIONS},
 }
-_PICTURES = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".gif": "GIF", ".bmp": "BMP", ".tif": "TIFF", ".tiff": "TIFF",
-             ".webp": "WEBP", ".heic": "HEIF"}
+_PICTURES = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".jpe": "JPEG", ".jfif": "JPEG", ".gif": "GIF", ".bmp": "BMP",
+             ".tif": "TIFF", ".tiff": "TIFF", ".webp": "WEBP", ".heic": "HEIF", ".heif": "HEIF", ".avif": "AVIF"}
 
 
 def test_every_supported_extension_has_a_sample_and_every_sample_an_extension():
@@ -162,9 +163,11 @@ def test_a_file_of_a_supported_extension_is_read_into_text(extension):
 
 @pytest.mark.parametrize("extension", sorted(_PICTURES))
 def test_a_file_of_a_picture_extension_is_a_picture(extension):
-    if extension == ".heic" and importlib.util.find_spec("pillow_heif") is None:
+    if _PICTURES[extension] == "HEIF" and importlib.util.find_spec("pillow_heif") is None:
         pytest.skip("needs the heic extra")
-    if extension == ".heic":
+    if _PICTURES[extension] == "AVIF" and not features.check("avif"):
+        pytest.skip("this build of Pillow writes no AVIF")
+    if _PICTURES[extension] == "HEIF":
         import pillow_heif
 
         pillow_heif.register_heif_opener()

@@ -1547,7 +1547,9 @@ class TestExtractorsImportedOnFirstUse:
 
         isolated._worker_context()
 
-        assert preloaded == [["opendockit", "opendockit.extractors.all"]]
+        # then the servers of the package this process has imported (test_isolated.py::TestOwnServersPreloaded)
+        assert [modules[:2] for modules in preloaded] == [["opendockit", "opendockit.extractors.all"]]
+        assert set(preloaded[0][2:]) <= set(isolated._OWN_SERVERS)
         loaded = _libraries_loaded_by("import opendockit.extractors.all")
         assert loaded >= {"openpyxl", "bs4", "pdfplumber", "pypdfium2", "pptx", "docx"}
 
