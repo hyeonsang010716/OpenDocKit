@@ -713,7 +713,8 @@ class TestConversionOptions:
 
     @pytest.mark.parametrize("arguments", [
         ["--max-chars", "-1"], ["--max-chars", "many"], ["--max-chars", "2.5"], ["--max-pages", "0"],
-        ["--pdf-time-budget", "-1"], ["--pdf-time-budget", "nan"],
+        ["--pdf-time-budget", "-1"], ["--pdf-time-budget", "nan"], ["--pdf-time-budget", "inf"],
+        ["--pdf-time-budget", "1e400"], ["--pdf-time-budget", "Infinity"],
     ])
     def test_a_limit_out_of_range_is_a_usage_error(self, arguments, tmp_path, monkeypatch, capsys):
         path = tmp_path / "memo.txt"

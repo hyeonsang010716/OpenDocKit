@@ -25,6 +25,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- `opendockit.IMAGE_EXTENSIONS` holds `.avif`, `.heif`, `.jpe` and `.jfif` too: pictures of those names were read,
+  but a host admitting uploads by the list refused them.
+- Command line: `--pdf-time-budget inf` is a usage error (exit code 2) like any other value out of range, not a
+  traceback; the word for no limit is `none`.
+- `opendockit-mcp` and `opendockit-open-webui` start the worker of each file in a few ms, as the library alone does:
+  every worker imported the server's SDK again (0.21 s a file for the MCP server, 6 ms now, measured on macOS).
+- ODP: the comments of a presentation saved by LibreOffice are read (`> Comment(author): text` after the slide, as in
+  PPTX). Impress writes them in an element of its own, and every one was dropped without a warning.
 - EPUB: a named character in an attribute value of a chapter with an XHTML DOCTYPE (`alt="Caf&eacute;"`) is kept. The
   alt text of a picture lost its accented letters and the address of a link ended before one.
 - MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte
