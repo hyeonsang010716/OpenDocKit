@@ -712,3 +712,70 @@ class TestStartMethod:
         assert method == expected
         assert len(made) == (0 if platform == "linux" else 1)
         assert all(probe.fileno() == -1 for probe in made)   # closed again
+
+
+_PRELOAD_SCRIPT = """
+import json, multiprocessing, sys, threading
+{imports}
+from opendockit import isolated
+
+if __name__ == "__main__":
+    methods = multiprocessing.get_all_start_methods()
+    context = isolated._worker_context()
+    import multiprocessing.forkserver as forkserver
+    print(json.dumps({{"preload": forkserver._forkserver._preload_modules if "forkserver" in methods else None,
+                      "method": context.get_start_method(), "threads": threading.active_count()}}))
+"""
+
+
+class TestOwnServersPreloaded:
+    """A worker runs the script its server was started from once more, and that script imports the server's module. With
+    only the package preloaded into the forkserver, every worker of `opendockit-mcp` imported the MCP SDK again: 0.2 s for
+    each file, where a worker of the library alone starts in a few ms. The package's own servers are preloaded with it
+    when they are what runs (`isolated._own_servers_running`)."""
+
+    @staticmethod
+    def _state(imports: str) -> dict:
+        import subprocess
+
+        finished = subprocess.run([sys.executable, "-B", "-c", _PRELOAD_SCRIPT.format(imports=imports)], capture_output=True,
+                                  text=True, timeout=120, check=True, stdin=subprocess.DEVNULL)
+        return json.loads(finished.stdout.strip().splitlines()[-1])
+
+    @pytest.mark.parametrize("module", ["opendockit.mcp_server", "opendockit.open_webui"])
+    def test_a_server_of_the_package_that_was_imported_is_preloaded_and_starts_no_thread(self, module):
+        """Preloaded, the module is imported by the forkserver, which forks every worker: an import that left a thread
+        running there would be a lock a worker can wait on for ever. Without its extra the module imports all the same
+        (the command says what to install), so this holds in every install."""
+        state = self._state(f"import {module}")
+
+        assert state["threads"] == 1
+        if state["method"] == "forkserver":
+            assert state["preload"] == ["opendockit", "opendockit.extractors.all", module]
+
+    def test_a_program_that_imported_no_server_preloads_the_package_alone(self):
+        state = self._state("import opendockit")
+
+        if state["method"] == "forkserver":
+            assert state["preload"] == ["opendockit", "opendockit.extractors.all"]
+
+    def test_a_server_run_as_the_main_module_is_named(self, monkeypatch):
+        """`python -m opendockit.mcp_server`: the module is `__main__` there and not under its own name."""
+        main = types.ModuleType("__main__")
+        main.__spec__ = types.SimpleNamespace(name="opendockit.open_webui")
+        monkeypatch.setitem(sys.modules, "__main__", main)
+        monkeypatch.delitem(sys.modules, "opendockit.open_webui", raising=False)
+        monkeypatch.delitem(sys.modules, "opendockit.mcp_server", raising=False)
+
+        assert isolated._own_servers_running() == ["opendockit.open_webui"]
+
+    def test_the_main_module_of_another_program_is_not_preloaded(self, monkeypatch):
+        """What another program starts when it is imported (a thread, a client) would be forked with every worker."""
+        main = types.ModuleType("__main__")
+        main.__spec__ = types.SimpleNamespace(name="host.app")
+        monkeypatch.setitem(sys.modules, "__main__", main)
+        monkeypatch.delitem(sys.modules, "opendockit.open_webui", raising=False)
+        monkeypatch.delitem(sys.modules, "opendockit.mcp_server", raising=False)
+
+        assert isolated._own_servers_running() == []
+

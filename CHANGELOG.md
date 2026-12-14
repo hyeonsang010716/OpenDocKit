@@ -25,6 +25,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- `opendockit-mcp` and `opendockit-open-webui` start the worker of each file in a few ms, as the library alone does:
+  every worker imported the server's SDK again (0.21 s a file for the MCP server, 6 ms now, measured on macOS).
 - MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte
   short, and the whole equation was lost.
 - Packaging: the tests run from the unpacked source distribution again (10 test files failed to load and 12 tests failed
