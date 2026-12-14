@@ -25,6 +25,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- HTML: a table whose header row has no text (an icon in each cell, empty cells kept for the widths) is written
+  without a header: its first row of data was written as the names of the columns.
+- HTML: the header group of a table (`<thead>`) written after its body is read first, as a browser draws it: its
+  row came out as the last row of data.
 - `opendockit.IMAGE_EXTENSIONS` holds `.avif`, `.heif`, `.jpe` and `.jfif` too: pictures of those names were read,
   but a host admitting uploads by the list refused them.
 - Command line: `--pdf-time-budget inf` is a usage error (exit code 2) like any other value out of range, not a
