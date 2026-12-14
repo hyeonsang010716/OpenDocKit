@@ -131,6 +131,9 @@ _WINDOWS_PAGES = {"iso8859-9": "cp1254", "tis-620": "cp874", "iso8859-11": "cp87
 _VENDOR_ROWS = frozenset({13, 89, 90, 91, 92})
 _JIS_DESIGNATION = re.compile(rb"\x1b(?:\$[@B]|\([BJ])")
 _JIS_TWO_BYTES = (b"\x1b$@", b"\x1b$B")
+# Pairs of JIS X 0208 as ISO-2022-JP writes them, and nothing else: no byte of 8 bits, no control, no half pair
+_JIS_PAIRS = re.compile(rb"(?:[\x21-\x7e]{2})*")
+_JIS_ONE_BYTE = re.compile(rb"[^\x0e\x0f\x1b\x80-\xff]*")
 _AS_EUC = bytes(byte | 0x80 for byte in range(0x100))
 # Codec names that are not character encodings (escape, idna) or that depend on the runtime environment (mbcs, oem). Not used
 # even when declared. The codecs only Windows has are also refused by what a name leads to (`_codecs.portable_codec`): `ansi`
@@ -636,16 +639,20 @@ codecs.register_error(_VENDOR_PAIRS, _vendor_character)
 
 
 def _iso2022_jp_with_vendor_pairs(data: bytes) -> str | None:
-    """ISO-2022-JP that the codec does not read, read stretch by stretch: each stretch between two designations as the
-    codec reads it, and a stretch of JIS X 0208 it does not read as EUC-JP with the vendor pairs (`_vendor_character`).
-    None when a stretch reads in neither way, or holds another designation (JIS X 0212, half-width katakana)."""
+    """ISO-2022-JP that the codec does not read, read stretch by stretch: a stretch of one byte a character (ASCII,
+    JIS-Roman) as the codec reads it, and a stretch of JIS X 0208 as EUC-JP, which has the same table, with the vendor
+    pairs (`_vendor_character`). None when a stretch is not of its kind: a stretch of JIS X 0208 is pairs of the 94
+    printing bytes and nothing else (`_JIS_PAIRS`), the other holds no byte of 8 bits, no shift character and no escape
+    (`_JIS_ONE_BYTE`), so another designation (JIS X 0212, half-width katakana) or raw EUC-JP between two designations
+    is not read."""
     pieces: list[str] = []
     designation, start = b"", 0
     for match in [*_JIS_DESIGNATION.finditer(data), None]:
         stretch = data[start:match.start() if match else len(data)]
-        text = _strict(designation + stretch, "iso2022_jp")
-        if text is None and designation in _JIS_TWO_BYTES and len(stretch) % 2 == 0 and b"\x1b" not in stretch:
-            text = _strict(stretch.translate(_AS_EUC), "euc_jp", _VENDOR_PAIRS)
+        if designation in _JIS_TWO_BYTES:
+            text = _strict(stretch.translate(_AS_EUC), "euc_jp", _VENDOR_PAIRS) if _JIS_PAIRS.fullmatch(stretch) else None
+        else:
+            text = _strict(designation + stretch, "iso2022_jp") if _JIS_ONE_BYTE.fullmatch(stretch) else None
         if text is None:
             return None
         pieces.append(text)

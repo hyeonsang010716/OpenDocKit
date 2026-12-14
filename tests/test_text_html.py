@@ -1211,6 +1211,9 @@ class TestDeclaredCharsetsReadAsBrowsersReadThem:
         b"\x1b$B/!\x1b(B",                                # row 15
         b"\x1b$(D-!\x1b(B",                               # JIS X 0212, which has no vendor rows
         b"\x1b$B-!\n-!\x1b(B",                           # a line break inside the pairs
+        b"abc \x1b$B\xa4\xa2\xa4\xa4\x1b(B def",             # EUC-JP between the designations
+        b"\x1b$B\x0e1\x0e2\x1b(B",                        # shift characters, which would be half-width katakana
+        b"\x1b$B-! \x1b(B",                               # a space among the pairs
     ])
     def test_bytes_no_japanese_system_writes_are_not_read_as_iso_2022_jp(self, data):
         from opendockit.extractors._encoding import _as_declared
