@@ -122,6 +122,19 @@ _HIGH_BYTE = re.compile(rb"[\x80-\xff]")
 _DECLARED_CODECS = {"euc_kr": _KOREAN_LEGACY, "windows-949": _KOREAN_LEGACY, "x-windows-949": _KOREAN_LEGACY,
                     "iso8859-1": _WESTERN, "ascii": _WESTERN, "shift_jis": "cp932", "x-sjis": "cp932", "windows-31j": "cp932",
                     "gb2312": "gbk"}
+# A declared charset whose bytes 0x80-0x9F browsers read as the Windows code page of its alphabet (the quotes, the dashes
+# and the euro sign: in the ISO page they are controls nobody writes), tried before the page itself (`_as_declared`)
+_WINDOWS_PAGES = {"iso8859-9": "cp1254", "tis-620": "cp874", "iso8859-11": "cp874"}
+# The rows of JIS X 0208 that the standard leaves empty and Japanese systems fill: NEC's row 13 (the circled numbers, the
+# Roman numerals, units and `\u3231`) and the kanji NEC took from IBM in rows 89 to 92 (`\u9ad9`, `\ufa11` of names). Browsers
+# read them in EUC-JP and ISO-2022-JP; Python reads them in Windows-31J (cp932) only (`_vendor_character`).
+_VENDOR_ROWS = frozenset({13, 89, 90, 91, 92})
+_JIS_DESIGNATION = re.compile(rb"\x1b(?:\$[@B]|\([BJ])")
+_JIS_TWO_BYTES = (b"\x1b$@", b"\x1b$B")
+# Pairs of JIS X 0208 as ISO-2022-JP writes them, and nothing else: no byte of 8 bits, no control, no half pair
+_JIS_PAIRS = re.compile(rb"(?:[\x21-\x7e]{2})*")
+_JIS_ONE_BYTE = re.compile(rb"[^\x0e\x0f\x1b\x80-\xff]*")
+_AS_EUC = bytes(byte | 0x80 for byte in range(0x100))
 # Codec names that are not character encodings (escape, idna) or that depend on the runtime environment (mbcs, oem). Not used
 # even when declared. The codecs only Windows has are also refused by what a name leads to (`_codecs.portable_codec`): `ansi`
 # and `dbcs` are `mbcs`, and from Python 3.14 `cp20866` and `cp0` are code pages Windows converts.
@@ -194,7 +207,7 @@ def decode_text(data: bytes, declared: str | None = None, *, markup: bool = Fals
     # declaration (`a+b`), strict decoding fails and it goes on to the steps below.
     seven_bit = _seven_bit_codec(declared)
     if seven_bit is not None and data.isascii():
-        text = _strict(data, seven_bit)
+        text = _as_declared(data, seven_bit)[0]
         if text is not None and all(_printable(ch) for ch in text if not ch.isascii()) and "\x1b" not in text:
             return text, seven_bit
 
@@ -228,9 +241,9 @@ def decode_text(data: bytes, declared: str | None = None, *, markup: bool = Fals
         return data.decode("utf-8", errors="replace"), f"utf-8{_REPLACED}"
     codec = _declared_codec(declared)
     if codec not in (None, _WESTERN):
-        text = _strict(data, codec)
+        text, read_as = _as_declared(data, codec)
         if text is not None:
-            return (_with_filler_syllables(text) if codec == _KOREAN_LEGACY else text), codec
+            return (_with_filler_syllables(text) if codec == _KOREAN_LEGACY else text), read_as
 
     utf16 = utf16_encoding(data)
     if utf16:
@@ -573,12 +586,79 @@ def _one_script(text: str) -> tuple[str | None, int]:
     return (script, scripts[script]) if (letters - scripts[script]) * _WIDE_TEXT_STRAYS <= letters else (None, 0)
 
 
-def _strict(data: bytes, encoding: str) -> str | None:
+def _strict(data: bytes, encoding: str, errors: str = "strict") -> str | None:
     """The string if it decodes strictly as `encoding`, otherwise None."""
     try:
-        return data.decode(encoding)
+        return data.decode(encoding, errors)
     except (UnicodeDecodeError, LookupError):
         return None
+
+
+def _as_declared(data: bytes, codec: str) -> tuple[str | None, str]:
+    """`data` read strictly as the codec its document declares (`_declared_codec`), with the codec it was read as; None
+    when it does not read so. Two things a browser reads and the codec of the name alone does not:
+
+    - ISO-8859-9, TIS-620 and ISO-8859-11 are read as the Windows page of their alphabet (`_WINDOWS_PAGES`) when every
+      byte is one of that page, as ISO-8859-1 is read as Windows-1252: `100 \u20ac \u201cindirim\u201d` of a Turkish page lost
+      its euro sign and its quotes, which are controls in the ISO page and were cleaned away.
+    - EUC-JP and ISO-2022-JP with the characters Japanese systems add to JIS X 0208 (`_VENDOR_ROWS`): one `\u2460` or
+      `\u3231` failed the strict reading, and the whole text went to the guess: a mail came out as `$B$*@$OC…`, a page as
+      Chinese characters labelled Big5. Only the pairs the codec does not read are read from Windows-31J; a text it reads
+      is read by it as before.
+
+    Pinned by: test_text_html.py::TestDeclaredCharsetsReadAsBrowsersReadThem."""
+    wider = _WINDOWS_PAGES.get(codec)
+    text = _strict(data, wider) if wider is not None else None
+    if text is not None:
+        return text, wider or codec
+    text = _strict(data, codec)
+    if text is None and codec == "euc_jp":
+        text = _strict(data, codec, _VENDOR_PAIRS)
+    elif text is None and codec == "iso2022_jp":
+        text = _iso2022_jp_with_vendor_pairs(data)
+    return text, codec
+
+
+def _vendor_character(error: UnicodeDecodeError) -> tuple[str, int]:
+    """The character of a pair of EUC-JP that the codec does not read, when it is in a row Japanese systems fill
+    (`_VENDOR_ROWS`): the same row and cell of Windows-31J. Any other byte fails the reading as before."""
+    data, start = error.object, error.start
+    if isinstance(data, bytes) and start + 1 < len(data) and data[start] - 0xA0 in _VENDOR_ROWS and 0xA1 <= data[start + 1] <= 0xFE:
+        row, cell = data[start] - 0xA0, data[start + 1] - 0xA0
+        lead = (row + 1) // 2 + (0x80 if row <= 62 else 0xC0)
+        trail = cell + (0x3F if cell <= 63 else 0x40) if row % 2 else cell + 0x9E
+        try:
+            return bytes((lead, trail)).decode("cp932"), start + 2
+        except UnicodeDecodeError:
+            pass
+    raise error
+
+
+_VENDOR_PAIRS = "opendockit.jis_vendor_pairs"
+codecs.register_error(_VENDOR_PAIRS, _vendor_character)
+
+
+def _iso2022_jp_with_vendor_pairs(data: bytes) -> str | None:
+    """ISO-2022-JP that the codec does not read, read stretch by stretch: a stretch of one byte a character (ASCII,
+    JIS-Roman) as the codec reads it, and a stretch of JIS X 0208 as EUC-JP, which has the same table, with the vendor
+    pairs (`_vendor_character`). None when a stretch is not of its kind: a stretch of JIS X 0208 is pairs of the 94
+    printing bytes and nothing else (`_JIS_PAIRS`), the other holds no byte of 8 bits, no shift character and no escape
+    (`_JIS_ONE_BYTE`), so another designation (JIS X 0212, half-width katakana) or raw EUC-JP between two designations
+    is not read."""
+    pieces: list[str] = []
+    designation, start = b"", 0
+    for match in [*_JIS_DESIGNATION.finditer(data), None]:
+        stretch = data[start:match.start() if match else len(data)]
+        if designation in _JIS_TWO_BYTES:
+            text = _strict(stretch.translate(_AS_EUC), "euc_jp", _VENDOR_PAIRS) if _JIS_PAIRS.fullmatch(stretch) else None
+        else:
+            text = _strict(designation + stretch, "iso2022_jp") if _JIS_ONE_BYTE.fullmatch(stretch) else None
+        if text is None:
+            return None
+        pieces.append(text)
+        if match:
+            designation, start = match.group(), match.end()
+    return "".join(pieces)
 
 
 def _declared_codec(name: str | None) -> str | None:
