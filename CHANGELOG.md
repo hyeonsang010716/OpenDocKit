@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- MCP server: `convert_document` takes `start`, the character to begin at, and the note under a cut answer names the next
+  one. A long document without pages, slides or sheets could only be read from its beginning.
 - The `--json` output starts with `schema_version` (1): raised when a key is removed or renamed, or what it holds changes
   meaning or type. Its keys are documented in docs/options.md (JSON output).
 - `convert_isolated` and `convert_file_isolated`: the isolated conversion of `IsolatedConverter` for a program without
@@ -18,6 +20,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- LangChain and LlamaIndex: without `options` a file is read up to 10,000,000 characters (it was cut at 500,000), and a
+  document cut by `max_chars` is logged.
+- LangChain, LlamaIndex, MCP server: the pictures of a file are no longer decoded where its text does not need it (PDF and
+  picture files do). A HWPX or HWP with many pictures is read several times faster.
 - PDF, HWP and HWPX: a Korean section title with its mark ('Ⅰ. 개요', '제1조 목적', '1. 주요 내용', a circled number) set a little larger than the text is a heading of level 3. On the Korean documents judged twice, heading F1 rose from 0.754 to 0.806 on the half the rule was found on and from 0.631 to 0.713 on the holdout.
 - PDF: a line that ends in a semicolon, is a piece of a formula ('2𝑚', 'Δ𝑣 = 𝑣_{𝑒𝑥} 𝑙𝑛') or holds the number of a
   page among the pages ('Page 2 of 9', 'Seite 1 von 4') is no heading. On the web PDFs judged twice, heading precision

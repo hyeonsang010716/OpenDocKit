@@ -3,6 +3,7 @@
 import asyncio
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -11,8 +12,8 @@ import time
 
 import pytest
 
-from opendockit import mcp_server
-from opendockit.exceptions import ConversionError
+from opendockit import convert_file, mcp_server
+from opendockit.exceptions import ConversionError, DocumentTooLargeError
 from tests import builder, file_at_length, held_open
 
 
@@ -106,16 +107,33 @@ class TestConvertDocument:
         cut = call("convert_document", {"path": str(files["report.docx"]), "sections": "5", "max_chars": 20})
 
         assert whole.split("\n\n[")[-1].startswith("The document is not divided into pages, slides or sheets; this is all of it.")
-        assert "is longer than max_chars: it was cut. Raise max_chars" in cut and "fewer sections" not in cut
+        assert "slides or sheets. Cut at max_chars:" in cut and "start=20" in cut and "fewer sections" not in cut
 
-    def test_long_document_without_units_is_told_to_raise_max_chars_not_to_read_by_sections(self, files):
+    def test_pictures_are_not_decoded(self, tmp_path, monkeypatch):
+        """No answer holds a picture, and decoding them was most of the time a document of photographs took. A PDF is read as
+        before: its `[Image]` marks need it."""
+        seen = {}
+        convert = mcp_server.IsolatedConverter.convert
+
+        async def spy(self, data, filename, options):
+            seen[filename] = options.decode_images
+            return await convert(self, data, filename, options)
+
+        monkeypatch.setattr(mcp_server.IsolatedConverter, "convert", spy)
+        (tmp_path / "a.docx").write_bytes(builder.docx_with_images())
+        (tmp_path / "b.pdf").write_bytes(builder.pdf_with_images())
+        texts = [call("convert_document", {"path": str(tmp_path / name)}) for name in ("a.docx", "b.pdf")]
+
+        assert seen == {"a.docx": False, "b.pdf": True}
+        assert all(texts)
+
+    def test_long_document_without_units_is_told_where_to_read_on(self, files):
         """A long DOCX has no pages to ask for: the note sent the agent to the outline and `sections`, and `sections="2"`
         returned the same first 100,000 characters again, so the rest could not be reached that way."""
         text = call("convert_document", {"path": str(files["report.docx"]), "max_chars": 20})
         note = text.split("\n\n[", 1)[1]
 
-        assert note.startswith("The document is longer than max_chars and was cut. It is not divided into pages, slides or "
-                               "sheets: raise max_chars to read more.]")
+        assert note.startswith("Cut at max_chars: these are the characters 0 to 20 of 154. Call again with start=20 to read on.]")
         assert "sections" not in note and "document_outline" not in note
 
     def test_long_document_is_cut_at_max_chars_with_a_note_saying_how_to_read_the_rest(self, files):
@@ -169,6 +187,60 @@ class TestConvertDocument:
             listed = [line for line in answer.splitlines() if line.startswith("- Hidden sheet")]
             assert len(listed) == 20
             assert answer.endswith("- … and 10 more warnings.")
+
+class TestReadingOn:
+    """A long document without pages, slides or sheets could only be read from its start: the note said to raise max_chars,
+    and an agent that cannot take 300,000 characters at once never saw the rest."""
+
+    def _read(self, path: Path, size: int, **arguments) -> tuple[str, int]:
+        text, start, calls = "", 0, 0
+        while calls < 100:
+            answer = call("convert_document", {"path": str(path), "max_chars": size, "start": start, **arguments})
+            calls += 1
+            following = re.search(r"\n\n\[[^\[]*start=(\d+) to read on\.\]\Z", answer)
+            if following is None:
+                return text + answer, calls
+            text, start = text + answer[:following.start()], int(following[1])
+        raise AssertionError("no end")
+
+    def test_the_parts_put_together_are_the_document(self, tmp_path):
+        # A table cut in its middle: a conversion that stops there does not write the beginning of the whole text
+        rows = "".join(f"<tr><td rowspan=2>{i}</td><td>a  b</td></tr><tr><td>c{i}</td></tr>" for i in range(40))
+        page = tmp_path / "long.html"
+        page.write_text(f"<h1>T</h1><p>{'word ' * 50}</p><table>{rows}</table><p>End.</p>", encoding="utf-8")
+
+        text, calls = self._read(page, 150)
+
+        assert text == convert_file(page).text and calls > 5
+
+    def test_a_long_sheet_is_read_on_too(self, tmp_path):
+        book = _workbook(tmp_path / "book.xlsx", 2)
+        whole = call("convert_document", {"path": str(book), "sections": "2"})
+
+        text, calls = self._read(book, 7, sections="2")
+
+        assert text == whole and calls > 1
+
+    def test_a_start_past_the_end_says_how_long_the_text_is(self, files):
+        answer = call("convert_document", {"path": str(files["report.docx"]), "start": 5_000})
+
+        assert answer == "[Nothing is left at start=5000: the text has 154 characters.]"
+        with pytest.raises(ToolError, match="start must be 0 or more"):
+            call("convert_document", {"path": str(files["report.docx"]), "start": -1})
+
+    def test_a_document_too_much_to_convert_whole_keeps_its_first_answer(self, files, monkeypatch):
+        convert = mcp_server.IsolatedConverter.convert
+
+        async def fails_whole(self, data, filename, options):
+            if options.max_chars is None:
+                raise DocumentTooLargeError("too much")
+            return await convert(self, data, filename, options)
+
+        monkeypatch.setattr(mcp_server.IsolatedConverter, "convert", fails_whole)
+        answer = call("convert_document", {"path": str(files["report.docx"]), "max_chars": 20})
+
+        assert answer.startswith("# ") and "raise max_chars to read more" in answer
+
 
 class TestDocumentOutline:
     def test_lists_format_size_and_units_without_the_text(self, files):
@@ -234,8 +306,8 @@ class TestDocumentOutline:
         long = call("document_outline", {"path": str(files["report.docx"])}, default_max_chars=20)
 
         assert "The document is not divided into pages, slides or sheets; convert_document returns it whole." in short
-        assert ("The document is not divided into pages, slides or sheets; convert_document returns its first 20 characters "
-                "unless max_chars is raised.") in long
+        assert ("The document is not divided into pages, slides or sheets; convert_document returns its first 20 characters, "
+                "and the rest from `start`.") in long
         assert "returns it whole" not in long
 
 
@@ -858,8 +930,9 @@ class TestRepeatedCalls:
             ("convert_document", {"path": path}),
         ])
 
-        assert converted == ["report.docx", "report.docx"]
-        assert answers[0] == answers[2] and "was cut" in answers[1]
+        # the third conversion is the whole text the cut answer is taken from; the default limit's own result was kept
+        assert converted == ["report.docx", "report.docx", "report.docx"]
+        assert answers[0] == answers[2] and "Cut at max_chars" in answers[1]
 
     def test_only_the_last_few_results_are_kept(self, tmp_path, monkeypatch):
         paths = []
@@ -932,8 +1005,8 @@ class TestCommandLine:
         tools = {tool.name: tool for tool in asyncio.run(mcp_server.create_server().list_tools())}
 
         assert set(tools) == {"convert_document", "document_outline"}
-        assert set(tools["convert_document"].input_schema["properties"]) == {"path", "sections", "max_chars"}
-        assert all(word in tools["convert_document"].description for word in ("path:", "sections:", "max_chars:"))
+        assert set(tools["convert_document"].input_schema["properties"]) == {"path", "sections", "max_chars", "start"}
+        assert all(word in tools["convert_document"].description for word in ("path:", "sections:", "max_chars:", "start:"))
         assert all(tool.annotations.read_only_hint and not tool.annotations.destructive_hint for tool in tools.values())
         assert all(tool.title and tool.annotations.title == tool.title for tool in tools.values())
 

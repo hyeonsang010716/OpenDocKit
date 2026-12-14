@@ -6,8 +6,8 @@
 
 Two tools:
 
-- `convert_document(path, sections=None, max_chars=100000)`: the Markdown of a file, or of some of its pages / slides /
-  sheets (`sections="3"`, `"2-5"`).
+- `convert_document(path, sections=None, max_chars=100000, start=0)`: the Markdown of a file, or of some of its pages /
+  slides / sheets (`sections="3"`, `"2-5"`); `start` reads on where a long answer was cut.
 - `document_outline(path)`: format, size and the list of pages / slides / sheets, to decide what to ask for.
 
 Conversion is offline (no vision model, nothing fetched); pictures stay `[Image]` placeholders.
@@ -17,7 +17,7 @@ import argparse
 import asyncio
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 import errno
 import hashlib
@@ -31,6 +31,7 @@ from opendockit._compat import sum
 from opendockit.converter import _size_text, read_limited, section_heading
 from opendockit.exceptions import ConversionError, DocumentTooLargeError
 from opendockit.extractors import IMPORT_FAILED_MESSAGE
+from opendockit.integrations._documents import needs_decoding
 from opendockit.isolated import IsolatedConverter
 from opendockit.models import ConversionResult, ConvertOptions, Section, SectionKind
 
@@ -60,7 +61,7 @@ _RANGE = re.compile(r"\s*(\d{1,9})\s*(?:-\s*(\d{1,9})\s*)?\Z")
 _INSTRUCTIONS = (
     "Converts local documents (PDF, DOCX, PPTX, XLSX, HWP/HWPX, ODT/ODS/ODP, RTF, EPUB, HTML, email, CSV, text) to Markdown, "
     "keeping tables, headings and lists. For a long document call document_outline first, then convert_document with "
-    "`sections` to read the pages, slides or sheets you need. A document without them is returned up to max_chars."
+    "`sections` to read the pages, slides or sheets you need. An answer that was cut says which `start` reads on."
 )
 # What the SDK serves for every server, whether or not anything was registered for it.
 _UNUSED_METHODS = ("prompts/list", "prompts/get", "resources/list", "resources/read", "resources/templates/list")
@@ -137,7 +138,9 @@ def create_server(roots: list[Path] | None = None, default_max_chars: int = DEFA
         # name — contacting a host that never answers. On the event loop that stops the whole server, and with it the
         # agent's session (Pinned by: test_mcp_server.py::TestWhichFilesMayBeRead::test_a_slow_path_check_does_not_stop_the_server).
         file = await asyncio.to_thread(_checked_path, path, allowed)
-        options = ConvertOptions(max_chars=limit)
+        # No answer holds a picture: they are only decoded where the placeholders need it
+        # (Pinned by: test_mcp_server.py::TestConvertDocument::test_pictures_are_not_decoded)
+        options = ConvertOptions(max_chars=limit, decode_images=needs_decoding(file.name))
         try:
             data, digest = await asyncio.to_thread(_read, file, options.max_file_bytes, allowed)
             # The few last results are kept by what the file holds (its SHA-256), not by its path and times: a file changed
@@ -191,30 +194,38 @@ def create_server(roots: list[Path] | None = None, default_max_chars: int = DEFA
         'sections: which pages, slides or sheets to return, by their numbers in document_outline: "3" or "2-5". '
         "Leave out for the whole document.\n"
         f"max_chars: the most characters of the document to return (default {default_max_chars:,}). A longer text is cut "
-        "there, and a note after it says so."))
-    async def convert_document(path: str, sections: str | int | None = None, max_chars: int = default_max_chars) -> str:
+        "there, and a note after it says so.\n"
+        "start: the character to begin at (default 0), to read on where an answer was cut: the note gives the number. "
+        "Keep path and sections the same."))
+    async def convert_document(path: str, sections: str | int | None = None, max_chars: int = default_max_chars,
+                               start: int = 0) -> str:
         if max_chars < 1:
             raise ToolError("max_chars must be at least 1.")
+        if start < 0:
+            raise ToolError("start must be 0 or more.")
         chosen = _parse_range(sections)
-        # A range is cut out of the whole document, so the whole document has to be read; only the answer is limited.
-        result = await converted(path, None if chosen else max_chars)
+        # A range is cut out of the whole document, so the whole document has to be read; only the answer is limited. So is
+        # what comes after the first answer.
+        result = await converted(path, None if chosen or start else max_chars)
+        if result.exceeded and not _units(result):
+            # Only a document with pages, slides or sheets can be read by `sections`; another is read on by `start`, which
+            # counts in the whole text. The text of a conversion that stopped is not always the beginning of it (a table cut
+            # in its middle has other rows), so the first answer is taken from the whole text too, which the next call finds
+            # in the cache. A document too much to convert whole keeps the answer it has
+            # (Pinned by: test_mcp_server.py::TestReadingOn).
+            with suppress(ToolError):
+                result = await converted(path, None)
         if chosen:
-            text, note = _selected(result, chosen, max_chars)
-        else:
-            text = result.text
-            # Only a document with pages, slides or sheets can be read by `sections`. A long DOCX was sent to the outline,
-            # and `sections` gave the same first characters again
-            # (Pinned by: test_mcp_server.py::TestConvertDocument::
-            # test_long_document_without_units_is_told_to_raise_max_chars_not_to_read_by_sections).
+            text, note = _selected(result, chosen, start, max_chars)
+        elif not result.exceeded:
+            text, note = _part(result.text, start, max_chars)
+        elif _units(result):
             # A cut result keeps the units up to the cut, the first one at least.
-            if not result.exceeded:
-                note = ""
-            elif _units(result):
-                note = ("The document is longer than max_chars and was cut. Call document_outline and read it by `sections`, "
-                        "or raise max_chars.")
-            else:
-                note = ("The document is longer than max_chars and was cut. It is not divided into pages, slides or sheets: "
-                        "raise max_chars to read more.")
+            text, note = result.text, ("The document is longer than max_chars and was cut. Call document_outline and read it by "
+                                       "`sections`, or raise max_chars.")
+        else:
+            text, note = result.text, ("The document is longer than max_chars and was cut. It is not divided into pages, slides "
+                                       "or sheets: raise max_chars to read more.")
         warnings = _warning_lines([warning for warning, code in zip(result.warnings, result.warning_codes, strict=True) if code != "text_limit"])
         tail = [f"[{note}]"] if note else []
         if warnings:
@@ -241,7 +252,7 @@ def create_server(roots: list[Path] | None = None, default_max_chars: int = DEFA
             # Not 'returns it whole': a call without max_chars stops at the default (Pinned by: test_mcp_server.py::
             # TestDocumentOutline::test_document_without_units_longer_than_max_chars_is_not_said_to_be_returned_whole).
             lines.append("The document is not divided into pages, slides or sheets; convert_document returns its first "
-                         f"{default_max_chars:,} characters unless max_chars is raised.")
+                         f"{default_max_chars:,} characters, and the rest from `start`.")
         elif result.text.strip():
             lines.append("The document is not divided into pages, slides or sheets; convert_document returns it whole.")
         else:
@@ -494,26 +505,34 @@ def _parse_range(sections: str | int | None) -> tuple[int, int] | None:
     return first, last
 
 
-def _selected(result: ConversionResult, chosen: tuple[int, int], max_chars: int) -> tuple[str, str]:
+def _part(text: str, start: int, max_chars: int) -> tuple[str, str]:
+    """`max_chars` characters of `text` from `start` on, and a note that says where to read on, or that nothing is there. The
+    parts put together are the text: none is trimmed."""
+    if start and start >= len(text):
+        return "", f"Nothing is left at start={start}: the text has {len(text):,} characters."
+    end = start + max_chars
+    if end >= len(text):
+        return text[start:], ""
+    return text[start:end], (f"Cut at max_chars: these are the characters {start:,} to {end:,} of {len(text):,}. "
+                             f"Call again with start={end} to read on.")
+
+
+def _selected(result: ConversionResult, chosen: tuple[int, int], start: int, max_chars: int) -> tuple[str, str]:
     """The text of the chosen pages / slides / sheets and a note when something has to be said about the choice."""
     units = _units(result)
     if not units:
         if not result.text.strip():
             return "", ""
-        if len(result.text) > max_chars:
-            return result.text[:max_chars].rstrip(), ("The document is not divided into pages, slides or sheets, and it is longer "
-                                                      "than max_chars: it was cut. Raise max_chars to read more.")
-        return result.text, "The document is not divided into pages, slides or sheets; this is all of it."
+        text, note = _part(result.text, start, max_chars)
+        return text, "The document is not divided into pages, slides or sheets" + (f". {note}" if note else "; this is all of it."
+                                                                                   if not start else ".")
     first, last = chosen
     picked = [section for section in units if first <= section.index <= last]
     if not picked:
         # The numbers that exist, not their count: a workbook whose first sheet is hidden has a sheet 2 and no sheet 1.
         return "", (f"Nothing is in the range asked for. The {_UNIT[units[0].kind].lower()}s of this document are numbered "
                     f"{_numbers([section.index for section in units])}.")
-    text = "\n\n".join(_section_text(section) for section in picked)
-    if len(text) > max_chars:
-        return text[:max_chars].rstrip(), "The selection is longer than max_chars and was cut. Ask for fewer sections or raise max_chars."
-    return text, ""
+    return _part("\n\n".join(_section_text(section) for section in picked), start, max_chars)
 
 
 def _section_text(section: Section) -> str:
