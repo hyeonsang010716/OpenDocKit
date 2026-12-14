@@ -1,6 +1,7 @@
 """PDF conversion: reading order, tables, paragraphs, headings, removal of repeated header lines."""
 
 from collections import Counter
+import math
 import re
 
 import pytest
@@ -3717,6 +3718,93 @@ class TestLinesDrawnInPieces:
 
         assert sorted(text.split()) == sorted(self._JUSTIFIED.split())
         assert "the documentation of" not in text.split("\n")
+
+    @staticmethod
+    def _rows_of_words(rows: list[tuple[float, float, list[str]]], *, size: float = 10) -> bytes:
+        """Rows of words: (left edge, gap between the words, words), 12 pt apart (a row at the place of the one before it,
+        when it starts right of where that one ends)."""
+        from io import BytesIO
+
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer)
+        pdf.setFont("Helvetica", size)
+        top, end = 712.0, math.inf
+        for left, gap, words in rows:
+            top -= 12 if left < end else 0
+            x = left
+            for word in words:
+                pdf.drawString(x, top, word)
+                x += stringWidth(word, "Helvetica", size) + gap
+            end = x - gap
+        pdf.showPage()
+        pdf.save()
+        return buffer.getvalue()
+
+    @pytest.mark.parametrize("beside", [False, True])
+    def test_a_justified_row_is_told_by_its_even_gaps(self, beside):
+        """A first line with an indent, or a row over the short last line, has no line as wide as itself beside it, and stayed
+        in pieces: 'The', 'Burceraceae' and 'family comprises' as three lines. Beside a second column too."""
+        rows = [(84, 11.5, ["The", "Burceraceae", "family", "comprises", "many"]),
+                (72, 3, ["genera", "and", "more", "than", "seven", "hundred", "species", "of", "shrubs"]),
+                (72, 12.4, ["distributed", "over", "the", "warm", "regions"]),
+                (72, 3, ["of", "the", "world."])]
+        column = [(330, 3, ["Another", "column", "goes", "on", "with", "its", "own", "text", "here"])] * 4
+        drawn = [row for pair in zip(rows, column, strict=True) for row in pair] if beside else rows
+
+        lines = convert(self._rows_of_words(drawn), "a.pdf", ConvertOptions(page_markers=False)).text.split("\n")
+
+        assert {"The Burceraceae family comprises many", "distributed over the warm regions"} <= set(lines)
+
+    def test_a_justified_row_beside_another_column_is_told_by_the_edges_of_its_line(self):
+        """Four words that fill their column, with fewer gaps than tell a row by themselves: the line above has both edges."""
+        rows = [(72, 3, ["genera", "and", "more", "than", "seven", "hundred", "species", "of", "shrubs"]),
+                (360, 3, ["Another", "column", "goes", "on", "with", "its", "own", "text", "here"]),
+                (72, 18.94, ["distributed", "throughout", "mountainous", "territories"]),
+                (360, 3, ["Another", "column", "goes", "on", "with", "its", "own", "text", "here"]),
+                (72, 3, ["of", "the", "world."])]
+
+        lines = convert(self._rows_of_words(rows), "a.pdf", ConvertOptions(page_markers=False)).text.split("\n")
+
+        assert "distributed throughout mountainous territories" in lines
+
+    _CAPTION = ["The", "table", "below", "gives", "the", "figures", "of", "all", "regions", "for", "each", "of", "the", "years", "asked", "about"]
+
+    def test_heads_of_columns_as_wide_as_their_text_stay_in_their_table(self):
+        """Columns as wide as their text (LaTeX, HTML) stand evenly apart, and so do their heads where each is wider than what
+        is under it: under a caption that crosses them they were glued into a line, and the table lost its header."""
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+
+        heads = ["Weight", "Minimum", "Amount", "Position", "Duration"]
+        starts = [72.0]
+        for head in heads:
+            starts.append(starts[-1] + stringWidth(head, "Helvetica", 10) + 14)
+        rows = [(72, 3, self._CAPTION), (72, 14, heads)]
+        for cells in (["Busan", "72", "low", "59", "2.7"], ["Seoul", "8", "high", "113", "11"], ["Jeju", "640", "mid", "7", "3.25"]):
+            rows += [(x, 0, [cell]) for x, cell in zip(starts, cells, strict=False)]
+
+        text = convert(self._rows_of_words(rows), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "| Weight | Minimum | Amount | Position | Duration |" in text and "| Busan | 72 | low | 59 | 2.7 |" in text
+
+    def test_rows_of_codes_of_one_length_stay_a_table(self):
+        rows = [(72, 3, self._CAPTION), *((72, 14, [f"KR{k}", "Busan", f"12{k}", "open", f"4{k}%"]) for k in range(4))]
+
+        text = convert(self._rows_of_words(rows), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "| KR0 | Busan | 120 | open | 40% |" in text and "| KR3 | Busan | 123 | open | 43% |" in text
+
+    def test_evenly_set_cells_as_wide_as_each_other_stay_a_table(self):
+        """Years and numbers of four digits in even columns have even gaps too, under a caption that crosses them."""
+        rows = [(72, 3, ["The", "number", "of", "visitors", "in", "each", "of", "these", "years", "by", "region"]),
+                *((72, 14, words) for words in (["2019", "2020", "2021", "2022", "2023"], ["1010", "2020", "3030", "4040", "5050"],
+                                                ["1111", "2222", "3333", "4444", "5555"]))]
+
+        text = convert(self._rows_of_words(rows), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "| 2019 | 2020 | 2021 | 2022 | 2023 |" in text and "| 1111 | 2222 | 3333 | 4444 | 5555 |" in text
 
     def test_evenly_spaced_row_of_a_table_under_a_line_as_wide_stays_a_table(self):
         """Cells of a borderless table may be evenly spaced and a line above may be exactly as wide as the header row; the table is
