@@ -59,8 +59,8 @@ Branch on `code`; the message can be displayed as is.
 - The extension is used only to tell the text family apart (TXT, MD, CSV, TSV, HTML).
 - To admit uploads by name, use `opendockit.SUPPORTED_EXTENSIONS`: the extensions (lower case, with the dot) of the files
   read into text without a vision model, LibreOffice or any other program, `.doc` and `.ppt` included.
-  `opendockit.IMAGE_EXTENSIONS` holds the picture extensions, which give text only with an `ImageDescriber` (`.heic` needs
-  the `heic` extra). A file of another name holding one of these formats is read too, and so is any other text file. Not
+  `opendockit.IMAGE_EXTENSIONS` holds the picture extensions, which give text only with an `ImageDescriber` (`.heic` and
+  `.heif` need the `heic` extra). A file of another name holding one of these formats is read too, and so is any other text file. Not
   read: flat XML OpenDocument (`.fodt`, `.fods`, `.fodp`) and Outlook `.msg`. A notebook (`.ipynb`) is read as its JSON text.
 
   ```python
