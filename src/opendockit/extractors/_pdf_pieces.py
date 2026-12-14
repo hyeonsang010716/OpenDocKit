@@ -13,6 +13,7 @@ import re
 
 from pdfminer.layout import LTChar, LTContainer, LTFigure, LTLayoutContainer, LTTextLineHorizontal
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT
 from opendockit.extractors._pdf_chars import (
     _SCRIPT_FAR_SHIFT,
