@@ -1135,3 +1135,32 @@ class TestEnclosedNumbersAsScripts:
         document.save(buffer)
 
         assert convert(buffer.getvalue(), "a.docx").text == "❶GMO labelling, general➊, 10^6"
+
+
+class TestTextShownInCapitals:
+    """Capitals a document only shows are a look of the text, not the text: 'pH' written 'PH' cannot be told from it again."""
+
+    def test_docx_text_is_written_as_typed(self):
+        from docx import Document
+
+        document = Document()
+        document.add_paragraph().add_run("The pH of an eBay sample").font.all_caps = True
+        stream = BytesIO()
+        document.save(stream)
+
+        assert convert(stream.getvalue(), "a.docx").text == "The pH of an eBay sample"
+
+    def test_pptx_text_is_written_as_typed(self):
+        from pptx import Presentation
+        from pptx.util import Inches
+
+        deck = Presentation()
+        slide = deck.slides.add_slide(deck.slide_layouts[6])
+        frame = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(6), Inches(1)).text_frame
+        run = frame.paragraphs[0].add_run()
+        run.text = "The pH of an eBay sample"
+        run.font._element.set("cap", "all")
+        stream = BytesIO()
+        deck.save(stream)
+
+        assert "The pH of an eBay sample" in convert(stream.getvalue(), "a.pptx").text
