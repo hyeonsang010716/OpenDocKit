@@ -573,6 +573,30 @@ class TestTooManyTextBoxes:
         assert result.sections[0].text.count("o") == 200 + 2  # and the two of "Hello world"
 
     @staticmethod
+    def _column(count: int) -> bytes:
+        """One short line every 30pt down a tall page: each a box of its own, all of one width."""
+        body = b"BT /F1 9 Tf " + b"".join(b"1 0 0 1 50 %d Tm (%s) Tj " % (50 + index * 30, b"cd" if index % 2 else b"ab")
+                                         for index in range(count)) + b"ET"
+        return _one_page(_flate(body), mediabox=b"[0 0 300 %d]" % (count * 30 + 100))
+
+    def test_boxes_that_chain_into_a_deep_tree_are_ordered_without_grouping(self):
+        """Boxes of one width in a column are grouped two by two into a tree as deep as there are boxes, and pdfminer walks
+        the tree by recursion: 700 of them ended in RecursionError, and the page was read without structure, most of
+        its lines after the 500th gone."""
+        result = convert(self._column(700), "a.pdf")
+        text = result.sections[0].text
+
+        assert text.count("ab") + text.count("cd") == 700
+        assert any("read without text-box reading-order analysis" in warning for warning in result.warnings)
+        assert not any("Structure analysis failed" in warning for warning in result.warnings)
+
+    def test_a_tree_of_ordinary_depth_is_still_grouped(self):
+        result = convert(self._column(100), "a.pdf")
+
+        assert result.sections[0].text.count("ab") + result.sections[0].text.count("cd") == 100
+        assert result.warnings == []
+
+    @staticmethod
     def _drawn_form(boxes: int, times: int) -> bytes:
         """A page drawing `times` times a form whose `boxes` characters lie apart far off the page (each its own box)."""
         inner = zlib.compress(b"BT /F1 10 Tf " + b"".join(b"1 0 0 1 %d 500 Tm (o) Tj " % (2_000_000_000 + index * 20)

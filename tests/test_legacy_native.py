@@ -635,6 +635,16 @@ class TestHostileCharacterProperties:
 
         assert len(_character_runs(bytes(page), table, (0, len(table)))) == 100
 
+    def test_a_page_of_paragraphs_named_many_times_is_read_once(self):
+        from opendockit.extractors._doc_binary import _paragraph_properties
+
+        page = bytearray(512)
+        struct.pack_into("<21I", page, 0, *range(0x400, 0x400 + 21))
+        page[511] = 20
+        times = 5000
+        table = struct.pack(f"<{times + 1}I", *[0x400] * (times + 1)) + struct.pack(f"<{times}I", *[0] * times)
+
+        assert len(_paragraph_properties(bytes(page), table, (0, len(table)))) == 20
 
     def _document(self, change) -> bytes:
         text = "A bold word in a paragraph."

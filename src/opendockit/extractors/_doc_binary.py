@@ -518,10 +518,15 @@ def _paragraph_properties(word: bytes, table: bytes, plcf: tuple[int, int], data
     count = min((length - 4) // 8, _PAGES_MAX)
     pages = struct.unpack_from(f"<{count}I", table, at + (count + 1) * 4)
     runs = []
+    read: set[int] = set()
     for page in pages:
         base = (page & 0x3FFFFF) * 512
-        if base + 512 > len(word):
+        # A page is read once, whatever the bin table says, as a page of character runs is (`_character_runs`): one page
+        # named 100,000 times took 5 s and 556 MB for a file of 800 KB
+        # (Pinned by: test_legacy_native.py::TestHostileCharacterProperties::test_a_page_of_paragraphs_named_many_times_is_read_once)
+        if base + 512 > len(word) or base in read:
             continue
+        read.add(base)
         fkp = word[base:base + 512]
         crun = fkp[511]
         if crun == 0 or (crun + 1) * 4 + crun * 13 > 511:

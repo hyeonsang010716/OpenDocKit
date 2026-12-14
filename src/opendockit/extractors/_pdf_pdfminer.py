@@ -25,7 +25,16 @@ from pdfminer import pdffont, pdftypes
 from pdfminer.ascii85 import asciihexdecode
 from pdfminer.cmapdb import CMap, CMapParser, FileUnicodeMap
 from pdfminer.encodingdb import EncodingDB, name2unicode
-from pdfminer.layout import LTChar, LTFigure, LTLayoutContainer, LTPage, LTTextBoxHorizontal, LTTextBoxVertical, LTTextLineHorizontal
+from pdfminer.layout import (
+    LTChar,
+    LTFigure,
+    LTLayoutContainer,
+    LTPage,
+    LTTextBoxHorizontal,
+    LTTextBoxVertical,
+    LTTextGroup,
+    LTTextLineHorizontal,
+)
 from pdfminer.pdfdevice import PDFTextDevice
 from pdfminer.pdfinterp import LITERAL_FORM, PDFContentParser, PDFGraphicState, PDFPageInterpreter
 from pdfminer.pdftypes import (
@@ -1615,12 +1624,15 @@ def _group_few_textboxes(self: LTLayoutContainer, laparams: object, boxes: list)
         budget.line_spent_layout = None
     else:
         cost = len(boxes) ** 2
+        groups = None
         if not isinstance(self, LTFigure):
             if cost <= _PAGE_GROUPING_COST:
-                return _group_all_textboxes(self, laparams, boxes)
+                groups = _grouped_to_a_bounded_depth(self, laparams, boxes)
         elif budget.grouping_cost + cost <= _PAGE_GROUPING_COST:
             budget.grouping_cost += cost
-            return _group_all_textboxes(self, laparams, boxes)
+            groups = _grouped_to_a_bounded_depth(self, laparams, boxes)
+        if groups is not None:
+            return groups
         budget.ungrouped_layouts += 1
     for box in boxes:
         box.analyze(laparams)
@@ -1628,6 +1640,29 @@ def _group_few_textboxes(self: LTLayoutContainer, laparams: object, boxes: list)
     for index, box in enumerate(ordered):
         box.index = index
     return []
+
+
+# The tree of groups pdfminer builds is walked by recursion (`LTTextGroup.analyze`, two frames a level), and boxes of one
+# width in a column are grouped two by two into a tree as deep as there are boxes: a page of 700 short lines ended in
+# RecursionError and was read without structure, a quarter of its lines gone. A layout whose tree is deeper than
+# `_GROUP_DEPTH_MAX` is ordered without grouping instead, with the warning of such pages. Of 2,307 real PDFs the deepest
+# tree has 61 levels. Pinned by:
+# test_audit_pdf_text.py::TestTooManyTextBoxes::test_boxes_that_chain_into_a_deep_tree_are_ordered_without_grouping.
+_GROUP_DEPTH_MAX = 200
+
+
+def _grouped_to_a_bounded_depth(self: LTLayoutContainer, laparams: object, boxes: list) -> list | None:
+    """pdfminer's grouping of the text boxes of a layout, or None when its tree of groups is deeper than
+    `_GROUP_DEPTH_MAX`: the caller orders the boxes without grouping."""
+    groups = _group_all_textboxes(self, laparams, boxes)
+    stack = [(group, 1) for group in groups]
+    while stack:
+        member, depth = stack.pop()
+        if depth > _GROUP_DEPTH_MAX:
+            return None
+        if isinstance(member, LTTextGroup):
+            stack.extend((inner, depth + 1) for inner in member)
+    return groups
 
 
 LTLayoutContainer.group_textboxes = _group_few_textboxes  # outside a conversion (no budget) it behaves as before
