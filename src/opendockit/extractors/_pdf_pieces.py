@@ -520,7 +520,9 @@ def _justified_joints(pieces: list[LTTextLineHorizontal], following: dict[int, i
     column starts) that holds `_EVEN_GAPS_MIN` word gaps and more, all the same, says by itself that it is one line, if
     no gap is wider than `_EVEN_GAP_MAX_RATIO`, its pieces are not the cells of a table (`_evenly_pitched`), and a line
     of the same size right above or below crosses all the gaps between them
-    (Pinned by: test_pdf.py::TestLinesDrawnInPieces::test_a_justified_row_is_told_by_its_even_gaps).
+    (Pinned by: test_pdf.py::TestLinesDrawnInPieces::test_a_justified_row_is_told_by_its_even_gaps). A part with two gaps or more
+    is one line too when both its edges are those of the line beside it (Pinned by: test_pdf.py::TestLinesDrawnInPieces::
+    test_a_justified_row_beside_another_column_is_told_by_the_edges_of_its_line).
     """
     joined = set(following) | set(following.values())
     edges: dict[int, tuple[LTChar, LTChar]] = {}
@@ -565,7 +567,8 @@ def _justified_joints(pieces: list[LTTextLineHorizontal], following: dict[int, i
         rest = []
         for chain, count, whole in pending:
             first, last = edges[chain[0]][0], edges[chain[-1]][1]
-            if (whole and lines.spans(first, last, count == 1)) or (
+            # Of a part of a row both edges have to be those of the line beside it (0.1 em), as of a row with a single gap
+            if ((whole or count > 1 and not _evenly_pitched(chain, edges)) and lines.spans(first, last, count == 1 or not whole)) or (
                     count >= _EVEN_GAPS_MIN and not _evenly_pitched(chain, edges)
                     and lines.crosses(first, edges[chain[0]][1].x1, edges[chain[-1]][0].x0)
                     and all(edges[right][0].x0 - edges[left][1].x1 <= max(first.size, 1.0) * _EVEN_GAP_MAX_RATIO

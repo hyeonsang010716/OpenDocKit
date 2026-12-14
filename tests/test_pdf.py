@@ -3758,6 +3758,18 @@ class TestLinesDrawnInPieces:
 
         assert {"The Burceraceae family comprises many", "distributed over the warm regions"} <= set(lines)
 
+    def test_a_justified_row_beside_another_column_is_told_by_the_edges_of_its_line(self):
+        """Four words that fill their column, with fewer gaps than tell a row by themselves: the line above has both edges."""
+        rows = [(72, 3, ["genera", "and", "more", "than", "seven", "hundred", "species", "of", "shrubs"]),
+                (360, 3, ["Another", "column", "goes", "on", "with", "its", "own", "text", "here"]),
+                (72, 18.94, ["distributed", "throughout", "mountainous", "territories"]),
+                (360, 3, ["Another", "column", "goes", "on", "with", "its", "own", "text", "here"]),
+                (72, 3, ["of", "the", "world."])]
+
+        lines = convert(self._rows_of_words(rows), "a.pdf", ConvertOptions(page_markers=False)).text.split("\n")
+
+        assert "distributed throughout mountainous territories" in lines
+
     def test_evenly_set_cells_as_wide_as_each_other_stay_a_table(self):
         """Years and numbers of four digits in even columns have even gaps too, under a caption that crosses them."""
         rows = [(72, 3, ["The", "number", "of", "visitors", "in", "each", "of", "these", "years", "by", "region"]),
