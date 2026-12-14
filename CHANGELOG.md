@@ -31,6 +31,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: a footnote mark raised high above its line is written at the end of its sentence, not as a paragraph of its own.
 - DOCX, DOC: the numbers of Chinese, Japanese, Korean, Russian, Hebrew and Arabic lists are written as the document shows
   them (`一、`, `甲、`, `壹、`, `ア、`), and ordinals as `1st`: they came out as `1`.
 - XLSX: 5 under the format `0#` is `05`.

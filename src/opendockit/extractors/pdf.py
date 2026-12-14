@@ -175,7 +175,7 @@ from opendockit.extractors._pdf_reading_order import (
     _read_sidebar_first,
 )
 from opendockit.extractors._pdf_record_tables import _extract_record_tables
-from opendockit.extractors._pdf_row_joins import _join_row_fragments
+from opendockit.extractors._pdf_row_joins import _join_row_fragments, _put_raised_numbers_back
 from opendockit.extractors._pdf_ruled_tables import _real_tables, _ruled_table, _TableLookups, _with_headers_above, _with_open_below
 from opendockit.extractors._pdf_shaded_tables import _shade_bands, _thin_rules
 from opendockit.extractors._pdf_table_filters import (
@@ -755,6 +755,7 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
         _extract_record_tables(page)
         _extract_price_lists(page)
         _read_tables_from_the_right(page)
+        _put_raised_numbers_back(page)
         _join_row_fragments(page)
         _read_columns_in_turn(page)
         _read_alternating_sides_in_turn(page)
