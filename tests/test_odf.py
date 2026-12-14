@@ -107,6 +107,100 @@ class TestTextDocument:
         assert result.metadata["author"] == "김민수"
         assert result.text == "본문입니다."
 
+    @staticmethod
+    def _font(name: str, font: str | None = None, parent: str | None = None, attribute: str = "fo:font-family") -> str:
+        inherits = f' style:parent-style-name="{parent}"' if parent else ""
+        properties = f'<style:text-properties {attribute}="{font}" style:font-charset="x-symbol"/>' if font else ""
+        return f'<style:style style:name="{name}" style:family="text"{inherits}>{properties}</style:style>'
+
+    def test_a_character_of_a_symbol_font(self):
+        """What LibreOffice writes for a symbol Word inserts (`w:sym`): the number of the character in its font, in the
+        private use area, in a span whose style names the font. The alpha and the sign of Symbol were dropped, since
+        the shared table holds the meanings of Wingdings: `angle 30, done` where the DOCX reads the line whole."""
+        fonts = self._font("T4", "Symbol") + self._font("T5", "Wingdings")
+        body = ('<text:p>angle <text:span text:style-name="T4">\uf061</text:span> '
+                '<text:span text:style-name="T4">\uf0b3</text:span> 30, done <text:span text:style-name="T5">\uf0fc</text:span></text:p>')
+
+        assert _odt(body, automatic=fonts) == "angle \u03b1 \u2265 30, done \u2713"
+
+    @pytest.mark.parametrize(("fonts", "style"), [
+        (_font("T4", "&apos;Symbol&apos;"), "T4"),                                     # the name in quotes
+        (_font("T4", "SYMBOL"), "T4"),
+        (_font("T4", "Symbol", attribute="style:font-name"), "T4"),
+        (_font("T4", "Symbol") + _font("T6", parent="T4"), "T6"),                      # from the parent style
+    ])
+    def test_the_symbol_font_of_a_style_however_it_is_named(self, fonts, style):
+        body = f'<text:p>angle <text:span text:style-name="{style}">\uf061</text:span>, <text:span text:style-name="{style}"><text:span>\uf062</text:span></text:span></text:p>'
+
+        assert _odt(body, automatic=fonts) == "angle \u03b1, \u03b2"
+
+    def test_a_character_of_another_font_is_read_as_before(self):
+        """The private use characters of a font that is no symbol font, the letters of a symbol font (LibreOffice
+        writes the numbers, not the letters), and a child style that names another font."""
+        fonts = self._font("T4", "Symbol") + self._font("T7", "Arial", parent="T4") + self._font("T8", "Arial")
+        body = ('<text:p><text:span text:style-name="T8">a \uf0fc</text:span>, <text:span text:style-name="T7">b \uf0fc</text:span>, '
+                '<text:span text:style-name="T4">abc</text:span></text:p>')
+
+        assert _odt(body, automatic=fonts) == "a \u2713, b \u2713, abc"
+
+    _NUMBERED_HEADINGS = ('<office:styles><text:list-style style:name="WWNum1">'
+                          '<text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/>'
+                          '<text:list-level-style-number text:level="2" style:num-format="1" text:display-levels="2"/>'
+                          '<text:list-level-style-number text:level="3" style:num-format="1" text:display-levels="{third}"{more}/>'
+                          "</text:list-style></office:styles>")
+
+    def _numbered_headings(self, third: int = 3, more: str = "", first: str = "1") -> str:
+        """Headings in a numbered list as LibreOffice writes those of Word: each in a list of its own that goes on
+        counting, a heading of level n inside n lists."""
+        def heading(level: int, text: str) -> str:
+            inner = f'<text:h text:outline-level="{level}">{text}</text:h>'
+            for _ in range(level - 1):
+                inner = f"<text:list><text:list-item>{inner}</text:list-item></text:list>"
+            return f'<text:list text:style-name="WWNum1" text:continue-numbering="true"><text:list-item>{inner}</text:list-item></text:list>'
+
+        body = "".join(heading(level, text) for level, text in ((1, "Intro"), (2, "Scope"), (2, "Terms"), (1, "Design"),
+                                                               (2, "Overview"), (3, "Acronyms"), (3, "Units")))
+        styles = self._NUMBERED_HEADINGS.format(third=third, more=more).replace('text:level="1" style:num-format="1"',
+                                                                               f'text:level="1" style:num-format="{first}"')
+        return _odt(body, styles=styles)
+
+    def test_a_numbered_heading_shows_the_numbers_of_the_levels_above_it(self):
+        """`text:display-levels`: the heading of section 2.1.1 was labelled '1.', its own number alone, where the DOCX
+        of the same document reads '2.1.1'."""
+        assert self._numbered_headings() == ("# 1. Intro\n\n## 1.1 Scope\n\n## 1.2 Terms\n\n# 2. Design\n\n## 2.1 Overview\n\n"
+                                             "### 2.1.1 Acronyms\n\n### 2.1.2 Units")
+
+    def test_the_levels_shown_are_as_many_as_the_style_says_in_the_shape_of_each(self):
+        assert self._numbered_headings(third=2).endswith("### 1.1 Acronyms\n\n### 1.2 Units")
+        assert self._numbered_headings(third=1).endswith("### 1. Acronyms\n\n### 2. Units")
+        assert self._numbered_headings(third=9).endswith("### 2.1.1 Acronyms\n\n### 2.1.2 Units")   # no more than there are
+        assert self._numbered_headings(more=' style:num-prefix="\u00a7" style:num-suffix=")"').endswith("### \u00a72.1.1) Acronyms\n\n### \u00a72.1.2) Units")
+        assert self._numbered_headings(first="I").endswith("# II. Design\n\n## II.1 Overview\n\n### II.1.1 Acronyms\n\n### II.1.2 Units")
+
+    def test_a_heading_under_a_level_not_counted_yet_shows_the_number_it_starts_at(self):
+        styles = self._NUMBERED_HEADINGS.format(third=3, more="")
+        body = ('<text:list text:style-name="WWNum1"><text:list-item><text:list><text:list-item><text:list><text:list-item>'
+                '<text:h text:outline-level="3">Alone</text:h></text:list-item></text:list></text:list-item></text:list>'
+                "</text:list-item></text:list>")
+
+        assert _odt(body, styles=styles) == "### 1.1.1 Alone"
+
+    def test_a_level_passed_over_is_counted_as_libreoffice_counts_it(self):
+        """A heading 3 right under a heading 1: LibreOffice numbers it 2.1.1 and the heading 2 after it 2.2; a
+        document that opens with a heading 3 goes on with 2."""
+        def heading(level: int, text: str) -> str:
+            inner = f'<text:h text:outline-level="{level}">{text}</text:h>'
+            for _ in range(level - 1):
+                inner = f"<text:list><text:list-item>{inner}</text:list-item></text:list>"
+            return f'<text:list text:style-name="WWNum1" text:continue-numbering="true"><text:list-item>{inner}</text:list-item></text:list>'
+
+        styles = self._NUMBERED_HEADINGS.format(third=3, more="")
+        passed = "".join(heading(level, text) for level, text in ((1, "F"), (1, "G"), (3, "H"), (2, "I"), (3, "J")))
+        opening = "".join(heading(level, text) for level, text in ((3, "Alone"), (1, "One"), (3, "Three"), (2, "Two")))
+
+        assert _odt(passed, styles=styles) == "# 1. F\n\n# 2. G\n\n### 2.1.1 H\n\n## 2.2 I\n\n### 2.2.1 J"
+        assert _odt(opening, styles=styles) == "### 1.1.1 Alone\n\n# 2. One\n\n### 2.1.1 Three\n\n## 2.2 Two"
+
     def test_headings_follow_the_outline_level_and_the_title_style(self):
         """`text:h` with outline levels 1, 2 and 9 and a paragraph in the 'Title' style: `#` per level (at most six), and the
         title is a level-1 heading as in the DOCX the document came from."""
@@ -480,6 +574,17 @@ class TestHiddenText:
                     '</office:annotation>입니다.</text:p>')
         assert text == "초안입니다.\n\n> Comment(이영희): 수치 확인 필요"
 
+    def test_the_lines_and_the_items_of_a_comment_stay_apart(self):
+        """A comment of two lines, as LibreOffice writes one of a PPTX (`text:line-break`), a tab, a space written as an
+        element and the items of a list: the words on either side were joined, `its sourceplease`."""
+        text = _odt('<text:p>Draft<office:annotation><dc:creator>Lee</dc:creator>'
+                    '<text:p><text:span>Check the figure and its source<text:line-break/>please</text:span><text:tab/>today<text:s/>or'
+                    '<!-- a note -->later</text:p>'
+                    '<text:list><text:list-item><text:p>one</text:p></text:list-item><text:list-item><text:p>two</text:p>'
+                    '</text:list-item></text:list></office:annotation>.</text:p>')
+
+        assert text == "Draft.\n\n> Comment(Lee): Check the figure and its source please today orlater one two"
+
     def test_ruby_text_follows_its_base_in_parentheses(self):
         text = _odt('<text:p><text:ruby><text:ruby-base>漢字</text:ruby-base><text:ruby-text>한자</text:ruby-text></text:ruby>'
                     ' 표기</text:p>')
@@ -748,6 +853,41 @@ class TestSpreadsheetDates:
         assert text == ("| what | when |\n| --- | --- |\n| day first | 2024-01-05 |\n| month and year | 2024-01 |\n"
                         "| with a time | 2024-01-05 14:30 |\n| in Korean | 2024-01-05 |\n| year | 2024 |\n"
                         "| time of day | 2:30 PM |\n| inherited | 2024-01-05 |")
+
+    @staticmethod
+    def _mapped(name: str, *rules: tuple[str, str], kind: str = "text") -> str:
+        """A data style that is none for dates, with the styles it hands a value to: (condition, style)."""
+        maps = "".join(f'<style:map style:condition="{condition.replace("<", "&lt;").replace(">", "&gt;")}" '
+                       f'style:apply-style-name="{style}"/>' for condition, style in rules)
+        return f'<number:{kind}-style style:name="{name}"><number:text-content/>{maps}</number:{kind}-style>'
+
+    def _mapped_text(self, *rules: tuple[str, str], kind: str = "text") -> str:
+        styles = self._STYLES.replace("</office:styles>", self._mapped("N20", *rules, kind=kind) + "</office:styles>")
+        body = _sheet("Dates", "", _row(_cell("when"), _date_cell("09/11/06", "2006-09-11", "ce20")))
+        return _convert("spreadsheet", body, automatic=_cell_style("ce20", "N20"), styles=styles).sections[0].text
+
+    @pytest.mark.parametrize("condition", ["value()<=1.7976931348623157E+308", "value()>0", "value()>=0", "value() != 0"])
+    def test_a_date_format_with_a_section_for_text(self, condition):
+        """Every date of Excel's own list ends in `;@` ('m/d/yy;@'). LibreOffice saves such a format as a style for text
+        that hands a number to the date style: the cell kept `09/11/06`, where the XLSX of the workbook is 2006-09-11."""
+        assert self._mapped_text((condition, "N1")) == "| when | 2006-09-11 |\n| --- | --- |"
+
+    @pytest.mark.parametrize("rules", [
+        [],                                                        # a style for text alone
+        [("value()>40000", "N1")],                                 # for some days and not for others
+        [("value()<0", "N1")],                                     # for no day
+        [("value()<0", "N2"), ("value()>40000", "N1")],
+        [("is-true-formula(1)", "N1")],                            # a condition that is none on the value
+        [("value()>0", "N6")],                                     # a date style this reader cannot write
+        [("value()>0", "missing")],
+        [("value()>0", "N20")],                                    # itself
+    ])
+    def test_a_style_that_hands_no_date_style_to_every_day_keeps_the_text_shown(self, rules):
+        assert self._mapped_text(*rules) == "| when | 09/11/06 |\n| --- | --- |"
+
+    def test_the_first_condition_that_holds_is_the_one(self):
+        assert self._mapped_text(("value()<0", "N2"), ("value()>0", "N1"), ("value()>=0", "N2")) == "| when | 2006-09-11 |\n| --- | --- |"
+        assert self._mapped_text(("value()>0", "N2"), kind="number") == "| when | 2006-09 |\n| --- | --- |"
 
     def test_cell_without_a_style_takes_that_of_its_row_then_of_its_column(self):
         """LibreOffice leaves the cells of a column formatted as dates without a style of their own."""
@@ -1058,6 +1198,33 @@ class TestPresentation:
             "4월 말 출시\n\n> Speaker notes: 보안 검토 일정에 달려 있음을 강조\n> 질문은 마지막에")
         assert _convert("presentation", body, ConvertOptions(include_speaker_notes=False)).sections[0].text == "4월 말 출시"
 
+    def test_comments_of_a_slide_as_libreoffice_writes_them_follow_the_slide(self):
+        """Impress writes a comment as `officeooo:annotation` (its own namespace: OpenDocument 1.2 has no comment on a
+        slide), a child of the page with the place of its mark, the author, the initials, the date and the paragraphs.
+        A reply is one more such element. They are comment lines after the slide's text and its notes, as in PPTX."""
+        ooo = 'xmlns:officeooo="http://openoffice.org/2009/office"'
+        comments = (f'<officeooo:annotation {ooo} svg:x="4.761cm" svg:y="4.761cm"><dc:creator>John Reviewer</dc:creator>'
+                    "<meta:creator-initials>JR</meta:creator-initials><dc:date>2026-01-01T00:00:00</dc:date>"
+                    "<text:p>Check this figure</text:p><text:p>and its source</text:p></officeooo:annotation>"
+                    f'<officeooo:annotation {ooo}><dc:creator>Jane Smith</dc:creator><text:p>Done</text:p></officeooo:annotation>')
+        notes = "<presentation:notes>" + _text_frame("<text:p>Slow down here</text:p>", 'presentation:class="notes"') + "</presentation:notes>"
+        body = (_slide(_text_frame("<text:p>Plan</text:p>", self.TITLE), _text_frame("<text:p>Ship in April</text:p>"), comments, notes)
+                + _slide(_text_frame("<text:p>Next</text:p>", self.TITLE), _text_frame("<text:p>No comment here</text:p>")))
+
+        result = _convert("presentation", body)
+
+        assert [section.text for section in result.sections] == [
+            "Ship in April\n\n> Speaker notes: Slow down here\n\n"
+            "> Comment(John Reviewer): Check this figure and its source\n> Comment(Jane Smith): Done",
+            "No comment here"]
+
+    def test_a_comment_of_a_slide_in_the_standard_element_is_read_the_same(self):
+        comment = "<office:annotation><dc:creator>A</dc:creator><text:p>Check</text:p></office:annotation>"
+
+        result = _convert("presentation", _slide(_text_frame("<text:p>Plan</text:p>", self.TITLE), comment))
+
+        assert result.sections[0].text == "> Comment(A): Check"
+
     def test_empty_layout_placeholders_are_left_out(self):
         """`presentation:placeholder="true"` frames are the 'Click to add text' prompts of the layout."""
         result = _convert("presentation", _slide(
@@ -1092,6 +1259,22 @@ class TestObjects:
         assert result.sections[0].text == ("[Chart] 예상 가입자\n\n| Category | 활성 | 유료 |\n| --- | --- | --- |\n"
                                            "| 1주 | 1200 | 150 |\n| 2주 | 2900 | 420 |")
         assert not result.images and not result.warnings
+
+    def test_a_point_without_a_value_is_an_empty_cell(self):
+        """LibreOffice writes a point a series has no value for as the number `NaN`, shown as `NaN`: the word stood in
+        the table, where the chart of the PPTX of the same deck has an empty cell. A label that reads NaN is text."""
+        def number(value: str) -> str:
+            return _cell(value, f'office:value-type="float" office:value="{value}"')
+
+        chart = (f'<office:document-content {_NAMESPACES}><office:body><office:chart><chart:chart>'
+                 '<table:table table:name="local-table">'
+                 f'<table:table-header-rows>{_row(_cell(""), _cell("S1"), _cell("S2"))}</table:table-header-rows>'
+                 f'<table:table-rows>{_row(_cell("Q1"), number("1.5"), number("NaN"))}{_row(_cell("NaN"), number("NaN"), number("3"))}'
+                 '</table:table-rows></table:table></chart:chart></office:chart></office:body></office:document-content>').encode()
+        result = _convert("presentation", _slide('<draw:frame><draw:object xlink:href="./Object 1"/></draw:frame>'),
+                          parts={"Object 1/content.xml": chart})
+
+        assert result.sections[0].text == "[Chart]\n\n| Category | S1 | S2 |\n| --- | --- | --- |\n| Q1 | 1.5 | |\n| NaN | | 3 |"
 
     FORMULA = ('<math:math {namespaces}><math:semantics>{mathml}'
                '<math:annotation math:encoding="StarMath 5.0">g = {{a - b}} over b</math:annotation></math:semantics></math:math>')

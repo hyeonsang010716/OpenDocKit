@@ -10,6 +10,7 @@ namespace, differ in nothing else that matters here.
 
 import base64
 from dataclasses import dataclass
+from html.entities import html5 as _HTML_ENTITIES
 from io import BytesIO
 import posixpath
 import re
@@ -62,6 +63,13 @@ _SWITCH_NAMES = {name: (f"{_OPS}{name}", f"epub:{name}") for name in ("switch", 
 _READ_NAMESPACES = frozenset({"http://www.w3.org/1998/Math/MathML"})
 # Entities stay unexpanded (an entity defined in the chapter cannot multiply itself) and nothing is fetched.
 _chapter_parser = thread_parser(resolve_entities=False, no_network=True, remove_comments=True, remove_pis=True)
+# A named character of HTML in an attribute value (`_named_characters_in_attributes_as_numbers`): a quoted value after `=`
+# holding a reference, the references in it, the names XML itself knows, and a chapter the rewriting is not for (see there).
+_VALUE_WITH_REFERENCE = re.compile(rb"""=\s*(?:"[^"<&]*&[^"<]*"|'[^'<&]*&[^'<]*')""")
+_NAMED_REFERENCE = re.compile(rb"&([A-Za-z][A-Za-z0-9]{1,31});")
+_XML_ENTITIES = frozenset({b"amp", b"lt", b"gt", b"quot", b"apos"})
+_NOT_REWRITTEN = re.compile(rb"<!ENTITY|<!\[CDATA\[|\A(?:\xef\xbb\xbf)?\s*<\?xml\b[^>]*?\bencoding\s*=\s*[\"'](?!utf-?8[\"'])",
+                            re.IGNORECASE)
 # libxml2's HTML parser keeps at most 2,048 nested elements and drops what lies deeper. A chapter that reaches that depth
 # (no real book does) is reported (Pinned by: test_epub.py::TestChapterMarkup::test_chapter_nested_deeper_than_the_parser_reads_is_reported).
 _HTML_PARSER_DEPTH = 2_000
@@ -409,13 +417,38 @@ class _Book:
         image.set("src", f"data:{label};base64,{base64.b64encode(data).decode('ascii')}")
 
 
+def _numbered(reference: re.Match[bytes]) -> bytes:
+    characters = None if reference.group(1) in _XML_ENTITIES else _HTML_ENTITIES.get(reference.group(1).decode("ascii") + ";")
+    return reference.group() if characters is None else b"".join(b"&#%d;" % ord(character) for character in characters)
+
+
+def _named_characters_in_attributes_as_numbers(data: bytes) -> bytes:
+    """`data` with the named characters of HTML inside attribute values (`alt="Caf&eacute;"`) written as numbers (`&#233;`).
+
+    Entities are not expanded (`_chapter_parser`). In text one is kept as a node and written out again by name for the HTML
+    reader, but in an attribute value the parser leaves nothing (the libxml2 of the Windows wheels of lxml writes it before
+    the element instead): under an XHTML DOCTYPE, whose names are declared in a DTD that is not fetched, the alt text of a
+    picture and the address of a link lost every accented letter ('Caf de Flore', a link ending at `/caf`), without an
+    error (Pinned by: test_epub.py::TestChapterMarkup::test_named_characters_in_attribute_values_are_kept). A number
+    means the same in every XML reader.
+
+    Deliberate: only a chapter in UTF-8 (the bytes of another encoding can hold these ASCII bytes inside a character), with
+    no entity of its own (a name it defines stays unexpanded, as before) and no CDATA section (a reference there is
+    text). A value-shaped piece of the text (`x="&eacute;"` in a sentence) is rewritten too: it reads the same."""
+    if b"&" not in data or data.startswith((b"\xff\xfe", b"\xfe\xff")) or _VALUE_WITH_REFERENCE.search(data) is None:
+        return data
+    if _NOT_REWRITTEN.search(data):
+        return data
+    return _VALUE_WITH_REFERENCE.sub(lambda value: _NAMED_REFERENCE.sub(_numbered, value.group()), data)
+
+
 def _parse_chapter(data: bytes, warnings: list[str]) -> etree._Element | None:
     """The chapter as a tree: XML when it is well-formed, otherwise what the HTML parser makes of it (as reading systems do
     for `&nbsp;` without a DTD or an unclosed `<p>`). None when even that gives nothing."""
     before = markup_left()
     charge_markup(data)
     try:
-        return etree.fromstring(data, parser=_chapter_parser())
+        return etree.fromstring(_named_characters_in_attributes_as_numbers(data), parser=_chapter_parser())
     except etree.XMLSyntaxError:
         pass
     match = _DECLARED_CHARSET.search(data[:_CHARSET_PRESCAN_BYTES])
