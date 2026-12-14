@@ -1129,6 +1129,129 @@ class TestHtmlDeclaredCharset:
         assert any("were replaced with �" in warning for warning in result.warnings)
 
 
+def _jis_pair(character: str) -> bytes:
+    """The row and cell of a character of JIS X 0208 with the rows Japanese systems add, as two bytes of EUC-JP: from
+    Python's codec where it has the character, else from its bytes in Windows-31J."""
+    try:
+        return character.encode("euc_jp")
+    except UnicodeEncodeError:
+        lead, trail = character.encode("cp932")
+        row = (lead - (0x81 if lead <= 0x9F else 0xC1)) * 2 + (1 if trail < 0x9F else 2)
+        cell = trail - 0x3F - (trail >= 0x80) if trail < 0x9F else trail - 0x9E
+        return bytes((row + 0xA0, cell + 0xA0))
+
+
+def _euc_jp(text: str) -> bytes:
+    return b"".join(character.encode("ascii") if character.isascii() else _jis_pair(character) for character in text)
+
+
+def _iso_2022_jp(text: str) -> bytes:
+    """ISO-2022-JP as a Japanese mail program writes it: JIS X 0208 between its two designations, ASCII outside."""
+    written, wide = b"", False
+    for character in text:
+        if character.isascii() == wide:
+            written, wide = written + (b"\x1b(B" if wide else b"\x1b$B"), not wide
+        written += character.encode("ascii") if character.isascii() else bytes(byte & 0x7F for byte in _jis_pair(character))
+    return written + (b"\x1b(B" if wide else b"")
+
+
+# A business mail: a company mark, a circled number, a Roman numeral, and a name of two kanji NEC took from IBM
+_JAPANESE = ("\u304a\u4e16\u8a71\u306b\u306a\u3063\u3066\u304a\u308a\u307e\u3059\u3002\u3231\u5c71\u7530\u5546\u4e8b\u306e"
+             "\u9ad9\ufa11\u3067\u3059\u3002\u8cc7\u6599\u2460\u3068\u7b2c\u2161\u7ae0\u3092\u9001\u4ed8\u3057\u307e\u3059\u3002")
+_PLAIN_JAPANESE = "\u304a\u4e16\u8a71\u306b\u306a\u3063\u3066\u304a\u308a\u307e\u3059\u3002\u5c71\u7530\u5546\u4e8b\u3067\u3059\u3002"
+
+
+class TestDeclaredCharsetsReadAsBrowsersReadThem:
+    """A declared charset is read as browsers read it where the codec of its name reads less.
+
+    EUC-JP and ISO-2022-JP: Japanese systems fill rows of JIS X 0208 the standard leaves empty (the circled numbers and
+    Roman numerals of NEC's row 13, kanji of names in rows 89 to 92). One such character failed the strict reading of
+    the whole text, which then went to the guess: a mail came out as `$B$*@$OC…`, a page as Chinese characters labelled
+    Big5. ISO-8859-9, TIS-620 and ISO-8859-11: the bytes 0x80 to 0x9F are the quotes, dashes and euro sign of the
+    Windows page, and were cleaned away as controls."""
+
+    @pytest.mark.parametrize("declared", ["euc-jp", "EUC-JP", "ujis"])
+    def test_euc_jp_with_the_characters_japanese_systems_add(self, declared):
+        assert decode_text(_euc_jp(_JAPANESE + " ABC"), declared) == (_JAPANESE + " ABC", "euc_jp")
+
+    @pytest.mark.parametrize("declared", ["iso-2022-jp", "ISO-2022-JP", "csISO2022JP"])
+    def test_iso_2022_jp_with_the_characters_japanese_systems_add(self, declared):
+        text = f"Re: {_JAPANESE} (1/2)\r\n{_PLAIN_JAPANESE}\r\n{_JAPANESE}"
+
+        assert decode_text(_iso_2022_jp(text), declared) == (text, "iso2022_jp")
+
+    def test_text_the_codec_reads_is_read_by_it_as_before(self):
+        for data, declared in ((_PLAIN_JAPANESE.encode("euc_jp"), "euc-jp"), (_PLAIN_JAPANESE.encode("iso2022_jp"), "iso-2022-jp"),
+                               ("\uff8a\uff9d\uff76\uff78 \u6f22\u5b57".encode("euc_jp"), "euc-jp")):
+            assert decode_text(data, declared)[0] == data.decode(declared)
+
+    def test_a_page_and_a_mail_in_those_charsets(self):
+        page = b'<html><head><meta charset="euc-jp"></head><body><p>' + _euc_jp(_JAPANESE) + b"</p></body></html>"
+        mail = (b"Subject: =?ISO-2022-JP?B?" + base64.b64encode(_iso_2022_jp("\u8cc7\u6599\u2460")) + b"?=\r\nFrom: a@example.com\r\n"
+                b"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=iso-2022-jp\r\n\r\n" + _iso_2022_jp(_JAPANESE) + b"\r\n")
+
+        assert convert(page, "a.html").text == _JAPANESE
+        result = convert(mail, "a.eml")
+        assert result.text == f"Subject: \u8cc7\u6599\u2460\nFrom: a@example.com\n\n{_JAPANESE}"
+        assert result.warnings == []
+
+    @pytest.mark.parametrize("data", [
+        _euc_jp(_PLAIN_JAPANESE) + b"\xaf\xa1",          # row 15: empty in the standard and in Windows-31J
+        _euc_jp(_PLAIN_JAPANESE) + b"\xad\xbf",          # a cell of row 13 Windows-31J leaves empty
+        _euc_jp(_PLAIN_JAPANESE) + b"\xad",               # half a pair
+        _euc_jp(_PLAIN_JAPANESE) + b"\xad\x41",          # a second byte that is none of a pair
+    ])
+    def test_bytes_no_japanese_system_writes_are_not_read_as_euc_jp(self, data):
+        from opendockit.extractors._encoding import _as_declared
+
+        assert _as_declared(data, "euc_jp") == (None, "euc_jp")
+
+    @pytest.mark.parametrize("data", [
+        b"\x1b$B-!-\x1b(B",                               # half a pair before the return to ASCII
+        b"\x1b$B/!\x1b(B",                                # row 15
+        b"\x1b$(D-!\x1b(B",                               # JIS X 0212, which has no vendor rows
+        b"\x1b$B-!\n-!\x1b(B",                           # a line break inside the pairs
+        b"abc \x1b$B\xa4\xa2\xa4\xa4\x1b(B def",             # EUC-JP between the designations
+        b"\x1b$B\x0e1\x0e2\x1b(B",                        # shift characters, which would be half-width katakana
+        b"\x1b$B-! \x1b(B",                               # a space among the pairs
+    ])
+    def test_bytes_no_japanese_system_writes_are_not_read_as_iso_2022_jp(self, data):
+        from opendockit.extractors._encoding import _as_declared
+
+        assert _as_declared(data, "iso2022_jp") == (None, "iso2022_jp")
+
+    def test_many_vendor_characters_are_read_in_linear_time(self):
+        data = _euc_jp("\u2460" * 200_000)
+        started = time.perf_counter()
+
+        assert decode_text(data, "euc-jp")[0] == "\u2460" * 200_000
+        assert decode_text(_iso_2022_jp("\u2460" * 200_000), "iso-2022-jp")[0] == "\u2460" * 200_000
+        assert time.perf_counter() - started < 5
+
+    @pytest.mark.parametrize(("declared", "data", "expected"), [
+        ("iso-8859-9", b"Fiyat: 100 \x80 \x93indirim\x94 \xfeimdi ba\xfelad\xfd \x96 ka\xe7\xfdrmay\xfdn\x85",
+         ("Fiyat: 100 \u20ac \u201cindirim\u201d \u015fimdi ba\u015flad\u0131 \u2013 ka\u00e7\u0131rmay\u0131n\u2026", "cp1254")),
+        ("latin5", b"\x80 \xfe", ("\u20ac \u015f", "cp1254")),
+        ("tis-620", b"\xc3\xd2\xa4\xd2 \x93100\x94 \xba\xd2\xb7\x85", ("\u0e23\u0e32\u0e04\u0e32 \u201c100\u201d \u0e1a\u0e32\u0e17\u2026", "cp874")),
+        ("iso-8859-11", b"\xc3\xd2\xa4\xd2 \x80", ("\u0e23\u0e32\u0e04\u0e32 \u20ac", "cp874")),
+    ])
+    def test_the_signs_of_the_windows_page_in_an_iso_page(self, declared, data, expected):
+        assert decode_text(data, declared) == expected
+
+    @pytest.mark.parametrize(("declared", "data"), [("iso-8859-9", b"\xfeimdi \x81 ba\xfelad\xfd"),   # 0x81: no character of Windows-1254
+                                                     ("iso-8859-11", b"\xc3\xd2\xa4\xd2 \x81")])
+    def test_a_byte_the_windows_page_does_not_have_leaves_the_iso_page(self, declared, data):
+        text, encoding = decode_text(data, declared)
+
+        assert (text, encoding) == (data.decode(declared), codecs.lookup(declared).name)
+
+    def test_a_header_word_in_such_a_charset(self):
+        mail = (b"Subject: =?iso-8859-9?Q?100_=80_=FEimdi?=\r\nFrom: a@example.com\r\nMIME-Version: 1.0\r\n"
+                b"Content-Type: text/plain; charset=iso-8859-9\r\n\r\n100 \x80 \x93indirim\x94\r\n")
+
+        assert convert(mail, "a.eml").text == "Subject: 100 \u20ac \u015fimdi\nFrom: a@example.com\n\n100 \u20ac \u201cindirim\u201d"
+
+
 class TestHtmlInlineRendering:
     def test_line_break_inside_a_table_cell_is_kept(self):
         """After a `<br>` inside a cell was turned into a newline character, whitespace cleanup merged it into a space, giving
