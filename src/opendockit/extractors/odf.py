@@ -1260,15 +1260,17 @@ class _Renderer:
     def _numbers_of_levels(self, style: str | None, level: int, spec: _ListLevel, counters: dict[int, int]) -> str:
         """The label of a heading whose level shows the numbers of the levels above it (`text:display-levels`, what
         LibreOffice writes for the 1 / 1.1 / 1.1.1 of Word's headings): those numbers and its own, a full stop between
-        them, each in the shape of its level; a level above that is no number is left out, one not counted yet shows
-        the number it starts at. The heading of section 2.1.1 was labelled '1.', its own number alone, where the DOCX of
+        them, each in the shape of its level; a level above that is no number is left out, one not counted yet is
+        counted from the number it starts at. The heading of section 2.1.1 was labelled '1.', its own number alone, where the DOCX of
         the same document reads '2.1.1' (Pinned by: test_odf.py::TestTextDocument::
         test_a_numbered_heading_shows_the_numbers_of_the_levels_above_it)."""
         numbers = []
         for shown in range(level - spec.display + 1, level + 1):
             above = self.styles.list_level(style, shown)
             if above.kind == "number":
-                numbers.append(format_number(counters.get(shown, above.start), above.shape))
+                # A level passed over (a heading 3 right under a heading 1) is counted from where it starts, and stays
+                # counted, as LibreOffice numbers it: `2.1.1` and then `2.2`, not `2.1` again.
+                numbers.append(format_number(counters.setdefault(shown, above.start), above.shape))
         return _label_text(f"{spec.prefix}{'.'.join(numbers)}{spec.suffix}")
 
     # ---- Tables --------------------------------------------------------------------------------------------------

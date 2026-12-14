@@ -185,6 +185,22 @@ class TestTextDocument:
 
         assert _odt(body, styles=styles) == "### 1.1.1 Alone"
 
+    def test_a_level_passed_over_is_counted_as_libreoffice_counts_it(self):
+        """A heading 3 right under a heading 1: LibreOffice numbers it 2.1.1 and the heading 2 after it 2.2; a
+        document that opens with a heading 3 goes on with 2."""
+        def heading(level: int, text: str) -> str:
+            inner = f'<text:h text:outline-level="{level}">{text}</text:h>'
+            for _ in range(level - 1):
+                inner = f"<text:list><text:list-item>{inner}</text:list-item></text:list>"
+            return f'<text:list text:style-name="WWNum1" text:continue-numbering="true"><text:list-item>{inner}</text:list-item></text:list>'
+
+        styles = self._NUMBERED_HEADINGS.format(third=3, more="")
+        passed = "".join(heading(level, text) for level, text in ((1, "F"), (1, "G"), (3, "H"), (2, "I"), (3, "J")))
+        opening = "".join(heading(level, text) for level, text in ((3, "Alone"), (1, "One"), (3, "Three"), (2, "Two")))
+
+        assert _odt(passed, styles=styles) == "# 1. F\n\n# 2. G\n\n### 2.1.1 H\n\n## 2.2 I\n\n### 2.2.1 J"
+        assert _odt(opening, styles=styles) == "### 1.1.1 Alone\n\n# 2. One\n\n### 2.1.1 Three\n\n## 2.2 Two"
+
     def test_headings_follow_the_outline_level_and_the_title_style(self):
         """`text:h` with outline levels 1, 2 and 9 and a paragraph in the 'Title' style: `#` per level (at most six), and the
         title is a level-1 heading as in the DOCX the document came from."""
