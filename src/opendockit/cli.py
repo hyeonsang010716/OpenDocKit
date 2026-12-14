@@ -16,6 +16,7 @@ from dataclasses import asdict
 import errno
 import io
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -183,6 +184,8 @@ def _limit(minimum: int, kind: type = int) -> Callable[[str], int | float | None
             raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
         if not value >= minimum:  # NaN too
             raise argparse.ArgumentTypeError(f"must be at least {minimum}: {text!r}")
+        if value == math.inf:  # `ConvertOptions` takes finite numbers: the word for no limit is 'none'
+            raise argparse.ArgumentTypeError(f"must be a finite number, or 'none' for no limit: {text!r}")
         return value
     return parse
 

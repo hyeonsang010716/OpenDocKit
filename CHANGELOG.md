@@ -25,6 +25,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- `opendockit.IMAGE_EXTENSIONS` holds `.avif`, `.heif`, `.jpe` and `.jfif` too: pictures of those names were read,
+  but a host admitting uploads by the list refused them.
+- Command line: `--pdf-time-budget inf` is a usage error (exit code 2) like any other value out of range, not a
+  traceback; the word for no limit is `none`.
 - `opendockit-mcp` and `opendockit-open-webui` start the worker of each file in a few ms, as the library alone does:
   every worker imported the server's SDK again (0.21 s a file for the MCP server, 6 ms now, measured on macOS).
 - MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte

@@ -133,8 +133,12 @@ _EXTENSION_CLAIMS = {
     ".ppt": DocumentFormat.PPT,
     ".jpg": DocumentFormat.IMAGE,
     ".jpeg": DocumentFormat.IMAGE,
+    ".jpe": DocumentFormat.IMAGE,
+    ".jfif": DocumentFormat.IMAGE,
     ".png": DocumentFormat.IMAGE,
     ".heic": DocumentFormat.IMAGE,
+    ".heif": DocumentFormat.IMAGE,
+    ".avif": DocumentFormat.IMAGE,
     ".webp": DocumentFormat.IMAGE,
     ".gif": DocumentFormat.IMAGE,
     ".bmp": DocumentFormat.IMAGE,
@@ -145,7 +149,8 @@ _EXTENSION_CLAIMS = {
 # with an `ImageDescriber` (a picture alone is the `[Image]` placeholder). For a host that admits uploads by their name: the
 # format is always decided by the content, so a file named otherwise is read as well, and so is any other text file. Made from
 # the tables above, plus what the content alone tells (the macro and template parts of Office and OpenDocument, mail, single-file
-# web pages, a notebook read as its JSON text, the Excel 2003 XML spreadsheet). A `.heic` picture needs the `heic` extra.
+# web pages, a notebook read as its JSON text, the Excel 2003 XML spreadsheet). A `.heic` or `.heif` picture needs the `heic`
+# extra.
 # Every extension is converted from a sample by the tests (Pinned by: test_supported_extensions.py).
 IMAGE_EXTENSIONS = frozenset(extension for extension, kind in _EXTENSION_CLAIMS.items() if kind is DocumentFormat.IMAGE)
 SUPPORTED_EXTENSIONS = frozenset(
