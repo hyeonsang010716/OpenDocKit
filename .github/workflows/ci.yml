@@ -59,7 +59,12 @@ jobs:
       # for an MCP server started without PROGRAMFILES) is its own and is only proven against the real program.
       - name: Install LibreOffice
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.11'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libreoffice-writer libreoffice-impress
+        # The runner image lists Microsoft's package repository too, which nothing here installs from: when it answers 403,
+        # `apt-get update` fails as a whole and the job with it, so it is taken off the list first.
+        run: |
+          grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libreoffice-writer libreoffice-impress
       - name: Install LibreOffice (Windows)
         if: matrix.os == 'windows-latest' && matrix.python == '3.11'
         run: choco install libreoffice-fresh --no-progress -y
