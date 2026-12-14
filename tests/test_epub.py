@@ -329,7 +329,9 @@ class TestChapterMarkup:
 
         result = convert(_epub({"c1.xhtml": self._xhtml(body)}), "b.epub")
 
-        assert result.text == "[Image: x y \u2242\u0338 z]"
+        # The name nobody knows is not rewritten: the parser leaves nothing of it, or with another libxml2 (the Windows
+        # wheels of lxml) writes it before the picture. Only what the alt text holds is the same everywhere.
+        assert result.text.endswith("[Image: x y \u2242\u0338 z]")
 
     def test_a_chapter_defining_entities_of_its_own_is_read_as_before(self) -> None:
         """A name the chapter defines is never expanded, and with definitions in the chapter the parser keeps the
@@ -345,7 +347,8 @@ class TestChapterMarkup:
 
         result = convert(_epub({"c1.xhtml": self._xhtml(body)}), "b.epub")
 
-        assert result.text == 'write alt="Caf&eacute;" there\n\n[Image: Caf]'
+        assert result.text.startswith('write alt="Caf&eacute;" there\n\n')
+        assert result.text.endswith("[Image: Caf]")  # not rewritten: the alt text is without its letter, as before
 
     def test_a_chapter_in_another_encoding_is_read_as_before(self) -> None:
         """The bytes of another encoding can hold `=`, a quote and `&` inside a character: only UTF-8 is rewritten."""
@@ -354,7 +357,8 @@ class TestChapterMarkup:
 
         result = convert(_epub({"c1.xhtml": chapter}), "b.epub")
 
-        assert result.text == "\uc81c\ubaa9\n\n[Image: Caf]"
+        assert result.text.startswith("\uc81c\ubaa9\n\n")
+        assert result.text.endswith("[Image: Caf]")  # not rewritten: the alt text is without its letter, as before
 
     def test_a_value_shaped_piece_of_text_reads_the_same(self) -> None:
         body = '<p>Write x="&eacute;" or y=\'&nbsp;&amp;\' here.</p>'

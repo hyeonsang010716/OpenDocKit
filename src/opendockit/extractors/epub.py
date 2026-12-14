@@ -426,10 +426,11 @@ def _named_characters_in_attributes_as_numbers(data: bytes) -> bytes:
     """`data` with the named characters of HTML inside attribute values (`alt="Caf&eacute;"`) written as numbers (`&#233;`).
 
     Entities are not expanded (`_chapter_parser`). In text one is kept as a node and written out again by name for the HTML
-    reader, but in an attribute value the parser leaves nothing: under an XHTML DOCTYPE, whose names are declared in a DTD
-    that is not fetched, the alt text of a picture and the address of a link lost every accented letter ('Caf de Flore',
-    a link ending at `/caf`), without an error (Pinned by: test_epub.py::TestChapterMarkup::
-    test_named_characters_in_attribute_values_are_kept). A number means the same in every XML reader.
+    reader, but in an attribute value the parser leaves nothing (the libxml2 of the Windows wheels of lxml writes it before
+    the element instead): under an XHTML DOCTYPE, whose names are declared in a DTD that is not fetched, the alt text of a
+    picture and the address of a link lost every accented letter ('Caf de Flore', a link ending at `/caf`), without an
+    error (Pinned by: test_epub.py::TestChapterMarkup::test_named_characters_in_attribute_values_are_kept). A number
+    means the same in every XML reader.
 
     Deliberate: only a chapter in UTF-8 (the bytes of another encoding can hold these ASCII bytes inside a character), with
     no entity of its own (a name it defines stays unexpanded, as before) and no CDATA section (a reference there is
