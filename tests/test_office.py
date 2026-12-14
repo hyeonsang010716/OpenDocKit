@@ -1717,6 +1717,37 @@ class TestDocxNumbering:
 
         assert result.text == "1. 첫째\n2. 둘째\n\n일반 문단\n\n3. 셋째\n  - 3.1. 하위\n4. 넷째\n1. 새 목록\n2. 새 목록 둘째\n3. 이어서"
 
+    @pytest.mark.parametrize(("number_format", "start", "expected"), [
+        ("chineseCountingThousand", 10, ["十、", "十一、"]),   # what Word for Chinese writes as 一、二、
+        ("taiwaneseCountingThousand", 101, ["一百零一、", "一百零二、"]),
+        ("chineseLegalSimplified", 10, ["壹拾、", "壹拾壹、"]),
+        ("ideographLegalTraditional", 2, ["貳、", "參、"]),
+        ("ideographTraditional", 1, ["甲、", "乙、"]),
+        ("ideographTraditional", 10, ["癸、", "11、"]),
+        ("ideographZodiac", 12, ["亥、", "13、"]),
+        ("koreanLegal", 20, ["스물、", "스물하나、"]),
+        ("koreanLegal", 99, ["아흔아홉、", "100、"]),
+        ("koreanDigital2", 10, ["一零、", "一一、"]),
+        ("aiueoFullWidth", 46, ["ン、", "ア、"]),
+        ("iroha", 1, ["イ、", "ロ、"]),
+        ("ordinal", 2, ["2nd、", "3rd、"]),
+        ("ordinal", 11, ["11th、", "12th、"]),
+        ("ordinal", 112, ["112th、", "113th、"]),
+        ("russianLower", 29, ["я、", "30、"]),
+        ("hebrew1", 15, ["\u05d8\u05d5、", "\u05d8\u05d6、"]),
+        ("hebrew1", 20, ["\u05db、", "\u05db\u05d0、"]),
+        ("arabicAbjad", 1, ["\u0627、", "\u0628、"]),
+        ("japaneseLegal", 1, ["1、", "2、"]),   # Word and LibreOffice write it differently
+    ])
+    def test_numbers_of_other_scripts(self, number_format, start, expected):
+        """These Word formats were not in the table, so a Chinese document's 一、 and 二、 came out as `1、` and `2、`. The numbers
+        are those LibreOffice shows."""
+        level = (f'<w:lvl w:ilvl="0"><w:start w:val="{start}"/><w:numFmt w:val="{number_format}"/><w:lvlText w:val="%1、"/></w:lvl>')
+        data = _docx_with_body(_paragraph("x", 1) + _paragraph("x", 1),
+                               numbering=f'<w:abstractNum w:abstractNumId="0">{level}</w:abstractNum>' + _number_list(1))
+
+        assert [line.split()[0] for line in convert(data, "a.docx").text.split("\n") if line] == expected
+
     @pytest.mark.parametrize(("choice", "fallback", "expected"), [
         ('<w:numFmt w:val="custom" w:format="001, 002, 003, ..."/>', "decimal", ["001. a", "002. b"]),
         ('<w:numFmt w:val="custom" w:format="01, 02, 03, ..."/>', "decimal", ["01. a", "02. b"]),
