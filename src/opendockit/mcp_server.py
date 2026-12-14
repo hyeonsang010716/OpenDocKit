@@ -66,10 +66,12 @@ _INSTRUCTIONS = (
 # What the SDK serves for every server, whether or not anything was registered for it.
 _UNUSED_METHODS = ("prompts/list", "prompts/get", "resources/list", "resources/read", "resources/templates/list")
 # The last conversions kept for the next call (`converted`): an agent reads a long document as document_outline and then
-# convert_document by sections, and each call converted the whole file again. Bounded in count and in the characters one
-# entry may hold, so the cache stays at tens of megabytes at most.
+# convert_document by sections, and each call converted the whole file again. Bounded in count and in the characters all
+# entries hold together, so the cache stays at tens of megabytes at most. Bounded per entry at a quarter of it, a book of
+# 6.4 million characters read on by `start` was converted again (8 seconds) for each of its 65 parts
+# (Pinned by: test_mcp_server.py::TestRepeatedCalls::test_the_kept_results_are_bounded_together).
 _CACHE_ENTRIES = 4
-_CACHE_MAX_CHARS = 4_000_000
+_CACHE_MAX_CHARS = 16_000_000
 _UNIT = {SectionKind.PAGE: "Page", SectionKind.SLIDE: "Slide", SectionKind.SHEET: "Sheet", SectionKind.DOCUMENT: "Document"}
 # The most warnings an answer lists (`_warning_lines`); the rest are counted
 _MAX_WARNINGS = 20
@@ -173,10 +175,12 @@ def create_server(roots: list[Path] | None = None, default_max_chars: int = DEFA
         # A result a wall-clock limit cut short (the PDF time budget on a busy machine) is not kept: the next call may get the
         # full reading. A worker that ran out of time raises and is never kept either
         # (Pinned by: test_mcp_server.py::TestRepeatedCalls::test_result_cut_short_by_the_time_budget_is_not_kept).
-        if not result.time_limited and len(result.text) + sum(len(section.text) for section in result.sections) <= _CACHE_MAX_CHARS:
-            # The pictures are not needed for any answer (they stay placeholders), so they are not kept.
-            cache[key] = replace(result, images=[], fallbacks={})
-            while len(cache) > _CACHE_ENTRIES:
+        # The pictures are not needed for any answer (they stay placeholders), nor is the one section of a document without
+        # pages, slides or sheets, which is its text again, so they are not kept.
+        kept = replace(result, images=[], fallbacks={}, sections=_units(result))
+        if not result.time_limited and _characters(kept) <= _CACHE_MAX_CHARS:
+            cache[key] = kept
+            while len(cache) > _CACHE_ENTRIES or sum(map(_characters, cache.values())) > _CACHE_MAX_CHARS:
                 cache.popitem(last=False)
         return result
 
@@ -468,6 +472,12 @@ def _checked_path(path: str, allowed: list[tuple[int, int] | None]) -> Path:
 
 def _units(result: ConversionResult) -> list[Section]:
     return [section for section in result.sections if section.kind is not SectionKind.DOCUMENT]
+
+
+def _characters(result: ConversionResult) -> int:
+    """The characters a kept result holds: its text, and that of its sections with the templates they were made from."""
+    return len(result.text) + sum(len(section.text) + (0 if section.template is section.text else len(section.template))
+                                  for section in result.sections)
 
 
 def _one_line(text: str, limit: int = 300) -> str:

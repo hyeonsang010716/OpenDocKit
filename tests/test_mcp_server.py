@@ -934,6 +934,17 @@ class TestRepeatedCalls:
         assert converted == ["report.docx", "report.docx", "report.docx"]
         assert answers[0] == answers[2] and "Cut at max_chars" in answers[1]
 
+    def test_the_kept_results_are_bounded_together(self, tmp_path, monkeypatch):
+        """One long document may take all the room: it is the one that is read in many calls."""
+        monkeypatch.setattr(mcp_server, "_CACHE_MAX_CHARS", 1_000)
+        for name, length in (("long.txt", 900), ("short.txt", 200), ("huge.txt", 1_100)):
+            (tmp_path / name).write_text("x" * length, encoding="utf-8")
+        long, short, huge = (("convert_document", {"path": str(tmp_path / name)}) for name in ("long.txt", "short.txt", "huge.txt"))
+
+        _, converted = self._calls(monkeypatch, [long, long, short, huge, short, long])
+
+        assert converted == ["long.txt", "short.txt", "huge.txt", "long.txt"]
+
     def test_only_the_last_few_results_are_kept(self, tmp_path, monkeypatch):
         paths = []
         for index in range(mcp_server._CACHE_ENTRIES + 1):
