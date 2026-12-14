@@ -25,6 +25,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: large light text with a line right under it is kept: the white title of a dark slide over its subtitle, the
+  white figures of dashboard tiles over their captions, a light headline of two lines set tight. Its box reached the
+  line under it, so it was dropped as a watermark over text (`SATURDAY, JULY 17, 2021 11:00 AM START TIME` read
+  `SATURDAY, , 2021 START TIME`). A watermark over the text is dropped as before.
 - MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte
   short, and the whole equation was lost.
 - Packaging: the tests run from the unpacked source distribution again (10 test files failed to load and 12 tests failed
