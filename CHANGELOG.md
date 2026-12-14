@@ -35,6 +35,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   PPTX). Impress writes them in an element of its own, and every one was dropped without a warning.
 - EPUB: a named character in an attribute value of a chapter with an XHTML DOCTYPE (`alt="Caf&eacute;"`) is kept. The
   alt text of a picture lost its accented letters and the address of a link ended before one.
+- `.doc` read without LibreOffice: the mark that ends a section ends its paragraph. The first paragraph of the next
+  section was a second line of the one before it, so a heading that opens a section was no heading. Of 413 real
+  documents 22 changed, and 76 of the 78 blocks that changed are exactly what LibreOffice makes of the same file.
 - MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte
   short, and the whole equation was lost.
 - Packaging: the tests run from the unpacked source distribution again (10 test files failed to load and 12 tests failed

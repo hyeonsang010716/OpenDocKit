@@ -881,6 +881,8 @@ def doc_bytes(paragraphs: list[tuple[str, int, str]], *, styles: tuple[int, ...]
     """A Word 97-2003 document ([MS-DOC]) built in memory: each (text, istd, kind) is one paragraph of the main text in
     the style `istd` (the style of built-in identifier `styles[istd]`: 1 to 9 are the headings), ended by a paragraph
     mark, or for `kind` "cell" by a cell mark, or for "row" by the mark of a row (an empty paragraph with the TTP sprm).
+    For "section" the paragraph is the last of its section: it ends with a section mark (0x0C), which the table of
+    sections (PlcfSed) names; a 0x0C typed into a text is a page break, which that table does not name.
     A kind that ends in a digit is of a table inside a cell, as deep as the digit says ("in2", "cell2", "row2"): its
     marks are paragraph marks with the sprms that say what they are.
     `\\x02` in a text is the reference of the next of `footnotes`. With `word6` a Word 6.0 / 95 file of the text only (in
@@ -904,8 +906,11 @@ def doc_bytes(paragraphs: list[tuple[str, int, str]], *, styles: tuple[int, ...]
     import struct
 
     main = ""
+    section_starts = [0]
     for text, _, kind in paragraphs:
-        main += text + ("\x07" if kind in ("cell", "row") else "\r")
+        main += text + ("\x07" if kind in ("cell", "row") else "\x0c" if kind == "section" else "\r")
+        if kind == "section":
+            section_starts.append(len(main))
     note_marks = note_marks or {}
     if note_marks:
         first, *rest = main.split("\x02")
@@ -1049,6 +1054,8 @@ def doc_bytes(paragraphs: list[tuple[str, int, str]], *, styles: tuple[int, ...]
                 std += bytes(len(std) % 2) + struct.pack("<H", len(upx)) + upx
         stsh += struct.pack("<H", len(std)) + std
     add(1, stsh)
+    if len(section_starts) > 1:  # PlcfSed: where each section starts, the end of the text, and a Sed (12 bytes) for each
+        add(6, struct.pack(f"<{len(section_starts) + 1}I", *section_starts, len(main)) + bytes(12 * len(section_starts)))
     if character_page is not None:
         add(12, struct.pack("<III", character_page[0], character_page[1], character_page[2]))
     if fonts:
