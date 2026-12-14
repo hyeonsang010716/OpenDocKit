@@ -3770,6 +3770,32 @@ class TestLinesDrawnInPieces:
 
         assert "distributed throughout mountainous territories" in lines
 
+    _CAPTION = ["The", "table", "below", "gives", "the", "figures", "of", "all", "regions", "for", "each", "of", "the", "years", "asked", "about"]
+
+    def test_heads_of_columns_as_wide_as_their_text_stay_in_their_table(self):
+        """Columns as wide as their text (LaTeX, HTML) stand evenly apart, and so do their heads where each is wider than what
+        is under it: under a caption that crosses them they were glued into a line, and the table lost its header."""
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+
+        heads = ["Weight", "Minimum", "Amount", "Position", "Duration"]
+        starts = [72.0]
+        for head in heads:
+            starts.append(starts[-1] + stringWidth(head, "Helvetica", 10) + 14)
+        rows = [(72, 3, self._CAPTION), (72, 14, heads)]
+        for cells in (["Busan", "72", "low", "59", "2.7"], ["Seoul", "8", "high", "113", "11"], ["Jeju", "640", "mid", "7", "3.25"]):
+            rows += [(x, 0, [cell]) for x, cell in zip(starts, cells, strict=False)]
+
+        text = convert(self._rows_of_words(rows), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "| Weight | Minimum | Amount | Position | Duration |" in text and "| Busan | 72 | low | 59 | 2.7 |" in text
+
+    def test_rows_of_codes_of_one_length_stay_a_table(self):
+        rows = [(72, 3, self._CAPTION), *((72, 14, [f"KR{k}", "Busan", f"12{k}", "open", f"4{k}%"]) for k in range(4))]
+
+        text = convert(self._rows_of_words(rows), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "| KR0 | Busan | 120 | open | 40% |" in text and "| KR3 | Busan | 123 | open | 43% |" in text
+
     def test_evenly_set_cells_as_wide_as_each_other_stay_a_table(self):
         """Years and numbers of four digits in even columns have even gaps too, under a caption that crosses them."""
         rows = [(72, 3, ["The", "number", "of", "visitors", "in", "each", "of", "these", "years", "by", "region"]),

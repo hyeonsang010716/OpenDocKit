@@ -79,6 +79,11 @@ _JUSTIFIED_WORK = 1_000_000
 _EVEN_GAPS_MIN = 4
 _EVEN_GAP_MAX_RATIO = 2.0
 _EVEN_PARTS_MAX = 64
+# `_RowsBeside`: how far above and below a row the rows beside it are looked for (a padded row of a table is three sizes
+# from the next), and how far a place they leave empty may begin or end inside a gap of the row, in sizes.
+_ROWS_BESIDE_RATIO = 4.0
+_SHARED_GAP_SLACK = 0.15
+_SHARED_GAPS_MIN = 0.75   # of the gaps of the row: a cell may be empty
 
 
 _LIGATURE_MAX = 4  # characters one glyph of right-to-left letters may stand for (`_is_plain_glyph`)
@@ -518,7 +523,7 @@ def _justified_joints(pieces: list[LTTextLineHorizontal], following: dict[int, i
     The last condition leaves out a first line with an indent, a row beside another column, and a row over the short last
     line of its paragraph. A row or a part of one (`_even_parts`: a row is parted at its widest gaps, where the next
     column starts) that holds `_EVEN_GAPS_MIN` word gaps and more, all the same, says by itself that it is one line, if
-    no gap is wider than `_EVEN_GAP_MAX_RATIO`, its pieces are not the cells of a table (`_evenly_pitched`), and a line
+    no gap is wider than `_EVEN_GAP_MAX_RATIO`, its pieces are not the cells of a table (`_evenly_pitched`, `_RowsBeside`), and a line
     of the same size right above or below crosses all the gaps between them
     (Pinned by: test_pdf.py::TestLinesDrawnInPieces::test_a_justified_row_is_told_by_its_even_gaps). A part with two gaps or more
     is one line too when both its edges are those of the line beside it (Pinned by: test_pdf.py::TestLinesDrawnInPieces::
@@ -530,7 +535,7 @@ def _justified_joints(pieces: list[LTTextLineHorizontal], following: dict[int, i
         edge = _edge_chars(piece)
         if edge is not None and _finite_piece(piece, edge):
             edges[index] = edge
-    lines = _JustifiedLines()
+    lines, beside = _JustifiedLines(), _RowsBeside(pieces, edges)
     for index, (start, end) in edges.items():
         lines.add(start, end)
 
@@ -568,11 +573,14 @@ def _justified_joints(pieces: list[LTTextLineHorizontal], following: dict[int, i
         for chain, count, whole in pending:
             first, last = edges[chain[0]][0], edges[chain[-1]][1]
             # Of a part of a row both edges have to be those of the line beside it (0.1 em), as of a row with a single gap
-            if ((whole or count > 1 and not _evenly_pitched(chain, edges)) and lines.spans(first, last, count == 1 or not whole)) or (
-                    count >= _EVEN_GAPS_MIN and not _evenly_pitched(chain, edges)
+            words = not _evenly_pitched(chain, edges)
+            if ((whole or count > 1 and words) and lines.spans(first, last, count == 1 or not whole)
+                    and (whole or not beside.share_the_gaps(chain))) or (
+                    count >= _EVEN_GAPS_MIN and words
                     and lines.crosses(first, edges[chain[0]][1].x1, edges[chain[-1]][0].x0)
                     and all(edges[right][0].x0 - edges[left][1].x1 <= max(first.size, 1.0) * _EVEN_GAP_MAX_RATIO
-                            for left, right in zip(chain, chain[1:], strict=False))):
+                            for left, right in zip(chain, chain[1:], strict=False))
+                    and not beside.share_the_gaps(chain)):
                 found.update(zip(chain, chain[1:], strict=False))
                 lines.add(first, last)
             else:
@@ -595,12 +603,77 @@ def _evenly_pitched(chain: list[int], edges: dict[int, tuple[LTChar, LTChar]]) -
     return any(max(some) - min(some) <= tolerance for some in (widths[1:], widths[:-1]))
 
 
+def _gap_places(piece: LTTextLineHorizontal, size: float) -> list[tuple[float, float]]:
+    """Where the word gaps inside a piece are, left to right."""
+    chars = sorted((obj for obj in piece if isinstance(obj, LTChar) and obj.get_text().strip()), key=lambda char: char.x0)
+    return [(left.x1, right.x0) for left, right in zip(chars, chars[1:], strict=False)
+            if right.x0 - left.x1 > size * _JUSTIFIED_WORD_GAP_RATIO]
+
+
 def _word_gaps(piece: LTTextLineHorizontal, size: float) -> tuple[int, float, float]:
     """The word gaps inside a piece: how many, the narrowest and the widest."""
-    chars = sorted((obj for obj in piece if isinstance(obj, LTChar) and obj.get_text().strip()), key=lambda char: char.x0)
-    gaps = [gap for left, right in zip(chars, chars[1:], strict=False)
-            if (gap := right.x0 - left.x1) > size * _JUSTIFIED_WORD_GAP_RATIO]
+    gaps = [end - start for start, end in _gap_places(piece, size)]
     return len(gaps), min(gaps, default=math.inf), max(gaps, default=-math.inf)
+
+
+class _RowsBeside:
+    """The rows of pieces above and below a row, asked whether they leave the same places empty (`share_the_gaps`)."""
+
+    def __init__(self, pieces: list[LTTextLineHorizontal], edges: dict[int, tuple[LTChar, LTChar]]) -> None:
+        self._pieces, self._edges = pieces, edges
+        self._by_bottom = sorted((edges[index][0].y0, index) for index in edges)
+        self._places: dict[int, list[tuple[float, float]]] = {}
+        self._answers: dict[tuple[int, int], bool] = {}
+        self._work = 0
+
+    def share_the_gaps(self, chain: list[int]) -> bool:
+        """Whether most gaps of a row (`_SHARED_GAPS_MIN`, two at least) are empty in one row above or below it too, with text on
+        both sides: they are the gaps between the columns of a table. The heads of columns as wide as their text have even
+        gaps when each is wider than what stands under it, and so have rows of codes, dates and numbers of one length; the
+        word gaps of a line of text are not those of the next (Pinned by: test_pdf.py::TestLinesDrawnInPieces::
+        test_heads_of_columns_as_wide_as_their_text_stay_in_their_table, test_rows_of_codes_of_one_length_stay_a_table).
+        Past `_JUSTIFIED_WORK` pieces looked at on a page the answer is yes: the row is left as it is."""
+        key = (chain[0], chain[-1])
+        if key not in self._answers:
+            self._answers[key] = self._shared(chain)
+        return self._answers[key]
+
+    def _gaps_of(self, row: list[int]) -> list[tuple[float, float]]:
+        gaps = []
+        for index in row:
+            if index not in self._places:
+                self._places[index] = _gap_places(self._pieces[index], max(self._edges[index][0].size, 1.0))
+            gaps += self._places[index]
+        return sorted(gaps + [(self._edges[left][1].x1, self._edges[right][0].x0) for left, right in zip(row, row[1:], strict=False)])
+
+    def _shared(self, chain: list[int]) -> bool:
+        first, last = self._edges[chain[0]][0], self._edges[chain[-1]][1]
+        size = max(first.size, 1.0)
+        reach, slack = size * _ROWS_BESIDE_RATIO, size * _SHARED_GAP_SLACK
+        near = self._by_bottom[bisect_left(self._by_bottom, (first.y0 - reach, -1)):
+                               bisect_right(self._by_bottom, (first.y0 + reach, math.inf))]
+        self._work += len(near)
+        if self._work > _JUSTIFIED_WORK:
+            return True
+        rows: list[tuple[float, list[int]]] = []
+        for bottom, index in near:
+            start, end = self._edges[index]
+            if abs(bottom - first.y0) < size * 0.5 or end.x1 < first.x0 or start.x0 > last.x1:
+                continue
+            if not rows or bottom - rows[-1][0] > size * _PIECE_BASELINE_RATIO:
+                rows.append((bottom, []))
+            rows[-1][1].append(index)
+        gaps = self._gaps_of(chain)
+        for _, row in rows:
+            others = self._gaps_of(sorted(row, key=lambda index: self._edges[index][0].x0))
+            shared, at = 0, 0
+            for start, end in gaps:
+                while at < len(others) and others[at][1] < end - slack:
+                    at += 1
+                shared += at < len(others) and others[at][0] <= start + slack
+            if shared >= max(2, len(gaps) * _SHARED_GAPS_MIN):
+                return True
+        return False
 
 
 def _even_parts(chain: list[int], edges: dict[int, tuple[LTChar, LTChar]],
