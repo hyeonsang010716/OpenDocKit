@@ -9,7 +9,7 @@ import pytest
 
 from opendockit import ConvertOptions, DocumentFormat, convert
 from opendockit.extractors._encoding import decode_text
-from tests.timing import fastest
+from tests.timing import allowed, fastest
 
 
 class TestDecodeText:
@@ -1220,13 +1220,14 @@ class TestDeclaredCharsetsReadAsBrowsersReadThem:
 
         assert _as_declared(data, "iso2022_jp") == (None, "iso2022_jp")
 
+    @pytest.mark.timing
     def test_many_vendor_characters_are_read_in_linear_time(self):
         data = _euc_jp("\u2460" * 200_000)
         started = time.perf_counter()
 
         assert decode_text(data, "euc-jp")[0] == "\u2460" * 200_000
         assert decode_text(_iso_2022_jp("\u2460" * 200_000), "iso-2022-jp")[0] == "\u2460" * 200_000
-        assert time.perf_counter() - started < 5
+        assert time.perf_counter() - started < allowed(5)  # about a second
 
     @pytest.mark.parametrize(("declared", "data", "expected"), [
         ("iso-8859-9", b"Fiyat: 100 \x80 \x93indirim\x94 \xfeimdi ba\xfelad\xfd \x96 ka\xe7\xfdrmay\xfdn\x85",
