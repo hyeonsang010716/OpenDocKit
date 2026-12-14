@@ -16,11 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from opendockit.converter import convert, convert_file, read_limited
-from opendockit.integrations._documents import Mode, check_mode, pieces
+from opendockit.integrations._documents import Mode, check_mode, pieces, text_options
 from opendockit.models import ConvertOptions
-
-
-_DEFAULT_OPTIONS = ConvertOptions()
 
 
 try:
@@ -50,7 +47,8 @@ class OpenDocKitReader(BaseReader):
     either mode. The metadata also has `source`, `format`, the document's own `title` / `author` / counts, `warnings` and
     `exceeded` (see `opendockit.integrations.langchain.OpenDocKitLoader`); `extra_info` is merged over it, as
     `SimpleDirectoryReader` expects. `warnings` and `exceeded` are left out of the text that is embedded and sent to the
-    LLM, and `source` out of the embedded text. A file that cannot be converted raises `opendockit.ConversionError`.
+    LLM, and `source` out of the embedded text. Without `options` a file is read up to 10,000,000 characters and its
+    pictures are not decoded. A file that cannot be converted raises `opendockit.ConversionError`.
     """
 
     def __init__(self, *, mode: Mode = "single", options: ConvertOptions | None = None) -> None:
@@ -65,12 +63,13 @@ class OpenDocKitReader(BaseReader):
         whole, a file over the limit was held in memory before it was refused
         (Pinned by: test_integrations.py::TestLlamaIndexReader::test_file_from_a_file_system_is_read_only_up_to_the_size_limit)."""
         path = Path(file)
+        options = self.options or text_options(path.name)
         if fs is None:
-            result = convert_file(path, self.options)
+            result = convert_file(path, options)
         else:
             with fs.open(str(file), "rb") as stream:
-                data = read_limited(stream, (self.options or _DEFAULT_OPTIONS).max_file_bytes)
-            result = convert(data, path.name, self.options)
+                data = read_limited(stream, options.max_file_bytes)
+            result = convert(data, path.name, options)
         for text, metadata in pieces(result, str(file), self.mode):
             yield Document(text=text, metadata={**metadata, **(extra_info or {})},
                            excluded_embed_metadata_keys=list(_NOT_EMBEDDED), excluded_llm_metadata_keys=list(_NOT_FOR_THE_LLM))

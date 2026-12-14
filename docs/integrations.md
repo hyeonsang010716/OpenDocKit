@@ -110,7 +110,8 @@ load_third_party_parsers()
 ## Options and errors
 
 The LangChain loader and parser and the LlamaIndex reader take `options=ConvertOptions(...)` ([options.md](options.md)) — `max_chars`, `keep_links`, `include_speaker_notes`
-and the rest work as they do for `convert`. A file that cannot be converted raises the same `ConversionError` subclasses
+and the rest work as they do for `convert`. Without options a file is read up to 10,000,000 characters (a document cut by `max_chars` has
+`exceeded` in its metadata and is logged) and its pictures are not decoded, which no text needs. A file that cannot be converted raises the same `ConversionError` subclasses
 `convert_file` raises; the adapters skip nothing silently. (`SimpleDirectoryReader` itself prints and skips a file that
 fails unless you pass `raise_on_error=True`.) A file that converts but has no text to hand on — a scanned PDF, an empty
 workbook, a picture file, a sheet of pictures only — gives no document, and a warning naming the file is logged on the `opendockit.integrations` logger. Conversion is offline: pictures stay `[Image]` placeholders. To have
@@ -142,13 +143,14 @@ is listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io
 
 | Tool | What it returns |
 | --- | --- |
-| `convert_document(path, sections=None, max_chars=100000)` | The Markdown of the file, or of some of its pages / slides / sheets: `sections="3"` or `"2-5"`, the numbers `document_outline` shows. Warnings follow the text |
+| `convert_document(path, sections=None, max_chars=100000, start=0)` | The Markdown of the file, or of some of its pages / slides / sheets: `sections="3"` or `"2-5"`, the numbers `document_outline` shows. `start` is the character to begin at, to read on where an answer was cut. Warnings follow the text |
 | `document_outline(path)` | Format, title, size, and the list of pages / slides / sheets with their titles and lengths — no text. The list stops at the server's `--max-chars` and counts the rest with their numbers |
 
 - **The answer is bounded.** One call returns at most `max_chars` characters of the document (100,000 unless the agent
   asks for more or the server is started with `--max-chars`), followed by a short note and the converter's warnings when
   there are any (the first 20, the rest counted). A longer document is cut there, and the note tells the agent to read the outline and ask for `sections` — or, for a
-  document without pages, slides or sheets (a DOCX, an HTML page), to raise `max_chars`, as the outline says too.
+  document without pages, slides or sheets (a DOCX, an HTML page) and for a page or sheet that is too long by itself, to
+  call again with the `start` it names. The parts put together are the whole text.
 - **Which files it may read.** Without `--root`, any file the user running the server can read. With `--root DIR`
   (repeatable; or the `OPENDOCKIT_MCP_ROOTS` environment variable, separated like `PATH`) only files under those
   folders; symbolic links are followed before the check, and an empty value is an error rather than "everything". Give it the folders the agent is meant to see.
