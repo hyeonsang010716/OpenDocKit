@@ -217,6 +217,7 @@ This page lists what OpenDocKit does not restore, restores only approximately, o
 - **DOCX automatic numbering** is computed to match the specification and LibreOffice's result, not Word's display. A document with unusual numbering definitions can differ from Word.
 - **DOCX tracked changes** are read as the final version. Deleted text and the original position of moved text are not included.
 - **Word equations** are converted to LaTeX-style text.
+- **Text that Word or PowerPoint only shows in capitals** is written as it was typed (`eXECUTIVE SUMMARY`).
 - **Broken parts in DOCX and PPTX**: when parts such as pictures, numbering definitions, document properties or the thumbnail are missing or are not XML, the body is still converted and `warnings` reports the parts that were dropped. Only a document whose main part (`document.xml`, `presentation.xml`), `[Content_Types].xml` or `_rels/.rels` is broken is rejected as corrupted. PPTX skips unreadable shapes (table cells or positions with invalid attribute values, ink annotations) and slides without a part, with a warning that gives the slide number.
 
 ## HWP and HWPX
