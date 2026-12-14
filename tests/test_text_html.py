@@ -1457,6 +1457,18 @@ class TestHeaderRowsOfThOnlyTables:
     def test_a_header_that_says_something_is_read_as_before(self, header, first):
         assert convert(f"<table>{header}{self._BODY}</table>".encode(), "a.html").text.split("\n")[0] == first
 
+    @pytest.mark.parametrize("header", [
+        "<tr><th></th><th></th></tr><tr><th>Name</th><th>Score</th></tr>",
+        "<thead><tr><th></th><th></th></tr></thead><tr><th>Name</th><th>Score</th></tr>",
+        "<thead><tr><th></th><th></th></tr></thead><thead><tr><th>Name</th><th>Score</th></tr></thead>",
+        "<tr><th></th><th></th></tr><tr><th> </th><th></th></tr><tr><th>Name</th><th>Score</th></tr>",
+        "<tr><th></th><th></th></tr><tr><td><b>Name</b></td><td><strong>Score</strong></td></tr>",
+    ])
+    def test_the_names_under_an_empty_row_are_the_header(self, header):
+        text = convert(f"<table>{header}{self._BODY}</table>".encode(), "a.html").text
+
+        assert text == "| Name | Score |\n| --- | --- |\n| Kim | 90 |\n| Lee | 80 |"
+
     def test_a_header_group_written_after_the_body_goes_first(self):
         """A browser draws the first thead of a table on top wherever it is written. Its row came out as the last row
         of data, and the first row of data as the names of the columns."""

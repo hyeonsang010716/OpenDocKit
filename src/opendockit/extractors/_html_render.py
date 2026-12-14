@@ -863,6 +863,14 @@ def _item_blocks(text: str) -> list[str]:
     return blocks
 
 
+def _is_name_cell(cell: Tag) -> bool:
+    """Whether a cell is written as the name of a column: a th, or a td whose whole text is bold."""
+    if cell.name == "th":
+        return True
+    text = cell.get_text(strip=True)
+    return bool(text) and any(bold.get_text(strip=True) == text for bold in cell.find_all(["b", "strong"], limit=4))
+
+
 def _render_table(table: Tag) -> str:
     caption_text = "\n\n".join(text for caption in _own_captions(table) if (text := _title_text(caption)))
     rows = _table_rows(table)
@@ -884,6 +892,11 @@ def _render_table(table: Tag) -> str:
     # row of links, read as before (a real page: the title stayed a line over its table).
     header_cells = header.rows() if header_count and any(len(_row_cells(row)) > 1 for row in rows[:header_count]) else []
     blank_header = bool(header_cells) and not any(value and value.strip() for row in header_cells for value in row)
+    if blank_header:
+        # The names of the columns may stand in the row under an empty one (a row of empty th for the widths, an empty
+        # thead, then the names as th or in bold): that row is the header, as before.
+        below = next((row for row in rows[header_count:] if any(cell.get_text(strip=True) for cell in _row_cells(row))), None)
+        blank_header = below is None or not all(_is_name_cell(cell) for cell in _row_cells(below))
     if blank_header:
         header_count = 0
     titles = _header_titles(grid.rows(), rows, header_count, placed_rows) if header_count > 1 else []
