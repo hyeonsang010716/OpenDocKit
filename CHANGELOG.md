@@ -33,6 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: text in a table cell drawn over by a smaller box is written once, not in both cells (26 of 1,780 sampled PDFs).
 - PDF: text set with a character spacing of a tenth of its size no longer has spaces inside its words (`Mig rat io n`).
 - PDF: a justified line with wide word gaps is one line also where it is indented, stands beside another column or closes
   a paragraph: its words were lines of their own, some far from their place.
