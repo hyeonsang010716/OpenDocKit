@@ -565,7 +565,10 @@ def split_tiff_pages(data: bytes, max_bytes: int | None = None) -> TiffPages:
                     return TiffPages([])
                 for index in range(MAX_TIFF_PAGES):
                     if not _has_frame(opened, index):
-                        return TiffPages(pages)
+                        # Pages and their small copies: one page is the TIFF as it is (the caller reads its first frame)
+                        return TiffPages(pages if len(pages) > 1 or index == len(pages) else [])
+                    if index and _is_reduced_copy(opened):
+                        continue
                     if opened.width * opened.height > _MAX_DECODE_PIXELS:
                         raise ImageUnreadable("page too large")
                     pixels += opened.width * opened.height
@@ -584,6 +587,16 @@ def split_tiff_pages(data: bytes, max_bytes: int | None = None) -> TiffPages:
         return TiffPages(pages, len(pages) + 1, unreadable=True) if pages else TiffPages([])
 
     return TiffPages(pages, MAX_TIFF_PAGES + 1 if more else None)
+
+
+def _is_reduced_copy(opened: Image.Image) -> bool:
+    """Whether the frame is a reduced-resolution copy of a page (bit 0 of NewSubfileType, tag 254): the thumbnail a scanner or a
+    camera stores after a page. It was a page of its own, a second picture of the page sent to the describer
+    (Pinned by: test_image.py::TestMultiPageTiff::test_reduced_copy_of_a_page_is_no_page)."""
+    try:
+        return bool(int(opened.tag_v2.get(254, 0)) & 1)
+    except (TypeError, ValueError):
+        return False
 
 
 def _has_frame(opened: Image.Image, index: int) -> bool:

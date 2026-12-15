@@ -1558,6 +1558,14 @@ class TestChartAxes:
 
         assert text == f"[Chart]\n\n| Category | 값 |\n| --- | --- |\n| {expected} | 1 |"
 
+    @pytest.mark.parametrize(("format_code", "expected"), [("[h]:mm", "36:00"), ("[mm]:ss", "2160:00"), ("h:mm", "12:00")])
+    def test_elapsed_time_values_add_up_past_a_day(self, format_code, expected):
+        """Elapsed time (`[h]`, `[mm]`) adds up past a day, as it does in a cell (spreadsheet.md): 1.5 days under `[h]:mm` came
+        out as the time of day, `12:00`. A clock format (`h:mm`) still shows the time of day."""
+        chart = _chart_xml(f"<c:lineChart>{self._numeric_categories(format_code, ['1.5'])}</c:lineChart>")
+
+        assert _convert_chart(chart) == f"[Chart]\n\n| Category | 값 |\n| --- | --- |\n| {expected} | 1 |"
+
     def test_date_categories_follow_the_1904_date_system(self):
         chart = _chart_xml(f"<c:lineChart>{self._numeric_categories('m/d/yyyy', ['44561'])}</c:lineChart>").replace(
             "<c:chart>", '<c:date1904 val="1"/><c:chart>')
