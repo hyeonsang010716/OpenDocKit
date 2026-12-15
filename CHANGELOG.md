@@ -19,7 +19,8 @@ widest gaps is read as one line, and text set with wide character spacing has no
 same documents gives different text in the places named above: most visibly, an item under a numbered item is indented
 three spaces (it was two), two tilde ranges in a sentence are written `\~`, and more lines are headings; over 6,508
 documents of the corpora none that was read is refused and no warning changed. LangChain and LlamaIndex without
-`options` read a file up to 10,000,000 characters (it was 500,000); no other default changed, and no dependency of a
+`options` read a file up to 10,000,000 characters (it was 500,000), and they and the MCP server no longer decode
+pictures a file's text does not need; no other default changed, and no dependency of a
 plain install was added.
 
 ### Added
@@ -30,11 +31,12 @@ plain install was added.
   of its own, with one row per file or per page, slide or sheet (docs/integrations.md, Langflow). Install it without the
   `mcp` extra: Langflow holds MCP below 2.0.
 
-- MCP server: `convert_document` takes `start`, the character to begin at, and the note under a cut answer of a
-  document without pages, slides or sheets names the next one. Such a document could only be read from its beginning.
+- MCP server: `convert_document` takes `start`, the character to begin at, and the note under an answer cut at
+  `max_chars` (of a document without pages, slides or sheets, or of the chosen `sections`) names the next one. A
+  document without pages, slides or sheets could only be read from its beginning.
 
-- The `--json` output starts with `schema_version` (1): raised when a key is removed or renamed, or what it holds changes
-  meaning or type. Its keys are documented in docs/options.md (JSON output).
+- The `--json` output starts with `schema_version` (1): raised when a key is removed or renamed, or what it holds
+  changes meaning or type. Its keys are documented in docs/options.md (JSON output).
 
 - `convert_isolated` and `convert_file_isolated`: the isolated conversion of `IsolatedConverter` for a program without
   an event loop (a worker thread, a task queue, a script), one worker per call, safe from several threads at once.
@@ -47,10 +49,11 @@ plain install was added.
 
 - `IsolatedConverter`: a worker no longer runs the main module of the program that started it. Each worker ran it once
   more, as multiprocessing does, and under `langflow run` imported all of Langflow: 8 files took 10.65 s, now 0.31 s.
-  What the main module does when imported (a patch, a logging setup) no longer reaches a worker. The file name and the options are sent as plain values: a `str`
-  subclass, an `IntEnum` limit or a `ConvertOptions` subclass defined in the main module no longer ends the worker
-  (the file was reported as too large), and a `ConvertOptions` subclass comes back in `result.options` as a plain
-  `ConvertOptions` holding its `ConvertOptions` fields (fields the subclass adds are not sent).
+  What the main module does when imported (a patch, a logging setup) no longer reaches a worker. The file name and the
+  options are sent as plain values: a `str` subclass, an `IntEnum` limit or a `ConvertOptions` subclass defined in the
+  main module no longer ends the worker (the file was reported as too large), and a `ConvertOptions` subclass comes back
+  in `result.options` as a plain `ConvertOptions` holding its `ConvertOptions` fields (fields the subclass adds are not
+  sent).
 
 - `opendockit-mcp` and `opendockit-open-webui` start the worker of each file in a few ms, as the library alone does:
   every worker imported the server's SDK again (0.21 s a file for the MCP server, 6 ms now, measured on macOS).
@@ -77,11 +80,11 @@ plain install was added.
   rose from 0.644 to 0.652 on the half the rule was found on, and the holdout did not fall.
 
 - PPTX: a slide without a title placeholder takes its title from the box at its top when that box is short and set
-  larger than the rest of the slide (a `.ppt` converted by LibreOffice too). Such titles came out as body lines under `## Slide 4`; 80 slides of 266 sampled
-  decks take a title, and no word moved.
+  larger than the rest of the slide (a `.ppt` converted by LibreOffice too). Such titles came out as body lines under
+  `## Slide 4`; 80 slides of 266 sampled decks take a title, and no word moved.
 
-- Markdown: a bullet or a lower number under a numbered item is indented to the item's text (`1. First` then
-  `   - sub`), so GitHub and chat hosts draw it nested; with two spaces it was drawn as a separate list at the top level.
+- Markdown: a bullet or a lower number under a numbered item is indented to the item's text (`1. First` then `   -
+  sub`), so GitHub and chat hosts draw it nested; with two spaces it was drawn as a separate list at the top level.
 
 - Markdown: two ranges with a tilde in one sentence (`40~60대에서 … 10~20대`, common in Korean documents) are no longer
   shown struck through by GitHub and chat hosts: such tildes are written `\~`. A single range, `~~` and code are left as
@@ -136,8 +139,8 @@ plain install was added.
   and 92 MB). A PDF page of 700 short lines in a column keeps all of them: it was read without structure and lost
   a quarter.
 
-- RTF: the text boxes of a group of shapes are read. Word writes each shape of a group with an instance of its own, which
-  was skipped whole, without a warning (`foo`, a table and `bar` in one test file of LibreOffice's).
+- RTF: the text boxes of a group of shapes are read. Word writes each shape of a group with an instance of its own,
+  which was skipped whole, without a warning (`foo`, a table and `bar` in one test file of LibreOffice's).
 
 - PPTX, DOCX, XLSX: a treemap or sunburst chart names each category with the levels above it (`North Delhi`, `Mobile app
   Network issues`): only the innermost level was read, so the same name under three branches came out three times.
@@ -153,16 +156,16 @@ plain install was added.
 
 - XLSX: 5 under the format `0#` is `05`.
 
-- DOCX, DOC: the numbers of Chinese, Japanese, Korean, Russian, Hebrew and Arabic lists are written as the document shows
-  them (`一、`, `甲、`, `壹、`, `ア、`), and ordinals as `1st`: they came out as `1`.
+- DOCX, DOC: the numbers of Chinese, Japanese, Korean, Russian, Hebrew and Arabic lists are written as the document
+  shows them (`一、`, `甲、`, `壹、`, `ア、`), and ordinals as `1st`: they came out as `1`.
 
 - `.doc` read without LibreOffice: the mark that ends a section ends its paragraph. The first paragraph of the next
   section was a second line of the one before it, so a heading that opens a section was no heading. Of 413 real
   documents 22 changed, and 76 of the 78 blocks that changed are exactly what LibreOffice makes of the same file.
 
-- HTML: a page is no longer lost with an `<embed>` it opens near its top, or with a `<nav>` or `<aside>` left open around
-  its article. Of 2,300 saved pages, 8 lost text to an `<embed>` (2 of them all of it) and 7 lost their article to an
-  open menu.
+- HTML: a page is no longer lost with an `<embed>` it opens near its top, or with a `<nav>` or `<aside>` left open
+  around its article. Of 2,300 saved pages, 8 lost text to an `<embed>` (2 of them all of it) and 7 lost their article
+  to an open menu.
 
 - HTML: a table whose header row has no text (an icon in each cell, empty cells kept for the widths) is written
   without a header: its first row of data was written as the names of the columns.

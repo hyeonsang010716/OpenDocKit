@@ -150,7 +150,7 @@ async with IsolatedConverter(workers=2) as converter:      # 2 GB and 2 minutes 
 ```
 
 One bad file ends one worker; your server and the next upload carry on. A worker does not run your script's main
-module; on Windows, `if __name__ == "__main__":` around this code is still the safe habit. See [docs/server.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md).
+module; `if __name__ == "__main__":` around this code is still the safe habit. See [docs/server.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md).
 
 ### Command line
 

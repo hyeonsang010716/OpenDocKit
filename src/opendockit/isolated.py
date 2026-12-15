@@ -82,7 +82,7 @@ class IsolatedConverter:
     its format needs; a few ms where the forkserver is preloaded). It is the price of a fresh worker per file there, and
     `timeout` counts it. A worker is prepared without the main module of the program (`_popen_without_the_main`); where a
     Python does not let that be done, it runs that module again, as every process multiprocessing starts does. A program
-    that builds an `IsolatedConverter` on a spawn platform is safe from that only under `if __name__ == "__main__":`.
+    that builds an `IsolatedConverter` is safe from that only under `if __name__ == "__main__":`.
     """
 
     def __init__(self, *, workers: int = 1, memory_limit: int | None = _DEFAULT_MEMORY_LIMIT,
@@ -247,8 +247,8 @@ def convert_isolated(data: bytes | bytearray | memoryview, filename: str | None 
     it, as the converter does for every file, so calls from several threads at once share nothing (a host bounds how many it
     makes). In a running event loop it raises `RuntimeError`: a blocking call there would hold every other request, and
     `IsolatedConverter.convert` is the one to await. As for the converter, a worker does not run the program's main
-    module; only on a Python where that cannot be done must a program on a spawn platform (Windows) make its calls under
-    `if __name__ == "__main__":`.
+    module; only on a Python where that cannot be done must a program make its calls under `if __name__ == "__main__":`
+    (on any platform: forkserver then prepares its workers as spawn does).
 
     A sync host had to build an event loop around `IsolatedConverter` itself (an engine of DeepTutor, whose parsers are
     plain functions run in threads) (Pinned by: test_isolated.py::TestConvertIsolated)."""

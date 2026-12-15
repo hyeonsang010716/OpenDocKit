@@ -149,7 +149,7 @@ async with IsolatedConverter(workers=2) as converter:      # 기본값: 파일�
 ```
 
 문제 있는 파일 하나는 워커 하나만 끝낼 뿐, 서버와 다음 업로드는 계속 동작합니다. 워커는 스크립트의 메인 모듈을
-실행하지 않습니다. 다만 Windows에서는 이 코드를 `if __name__ == "__main__":` 아래에 두는 것이 여전히 안전합니다.
+실행하지 않습니다. 그래도 이 코드를 `if __name__ == "__main__":` 아래에 두는 것이 여전히 안전한 습관입니다.
 [docs/server.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md)를 참고하세요.
 
 ### 명령줄

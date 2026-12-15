@@ -42,11 +42,12 @@ This page lists what OpenDocKit does not restore, restores only approximately, o
   0.1 s more). macOS and the BSDs under gevent or eventlet spawn each worker too, about 0.1 s a file
   ([server.md](server.md)). It is the price of a fresh worker per file there, and it does not apply to `convert` itself. The time
   limit counts it, so a `timeout` of a few seconds leaves that much less for the conversion.
-- **On Windows, build an `IsolatedConverter` under a `__main__` guard.** A worker is started without the program's main
-  module, so a converter made at module level is safe on the Pythons OpenDocKit is tested on. On a Python whose
-  multiprocessing it cannot adapt, a worker runs the main module once more, as multiprocessing does, and a converter made
-  at module level there builds converters without end. Make it inside `if __name__ == "__main__":`, or in a function a
-  server calls; a program that uses `multiprocessing` itself needs the guard in any case.
+- **Build an `IsolatedConverter` under a `__main__` guard where you can.** A worker is started without the program's
+  main module, so a converter made at module level is safe on the Pythons OpenDocKit is tested on (3.11 to 3.14). On a
+  Python whose multiprocessing it cannot adapt, a worker runs the main module once more, as multiprocessing does, on
+  every platform, and a conversion started at module level there fails in the worker. Make it inside
+  `if __name__ == "__main__":`, or in a function a server calls; a program that uses `multiprocessing` itself needs the
+  guard in any case.
 - **Windows PowerShell 5.1 re-encodes what the command line prints.** The command line writes UTF-8 with LF line ends
   on every platform, and `cmd.exe` and other programs get those bytes. PowerShell 5.1 does not pass them on: a
   redirect (`opendockit report.hwp > report.md`), a pipe and a variable (`$text = opendockit report.hwp`) decode the
