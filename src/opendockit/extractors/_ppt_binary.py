@@ -126,7 +126,10 @@ def read_ppt(document: bytes, current_user: bytes) -> list[Slide]:
         for kind, text in texts:
             if isinstance(text, Table):
                 slide.texts.append(("table", text))
-            elif kind in _TITLE_TYPES and slide.title is None:
+            elif kind in _TITLE_TYPES and slide.title is None and text.split():
+                # A title box holding only spaces is no title: it took the place of the title typed in the next one, which
+                # then came out as a paragraph
+                # (Pinned by: test_legacy_native_ppt.py::TestPresentations::test_blank_title_box_leaves_the_title_to_the_next)
                 slide.title = " ".join(text.split())
             elif _plain(text).strip():
                 slide.texts.append(("equation" if kind == _EQUATION else "body" if kind in _BODY_TYPES else "text", text))

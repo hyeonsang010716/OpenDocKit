@@ -190,8 +190,8 @@ def render_chartex(chart_space: etree._Element, table: Callable[[list[list[str]]
     (`table`, `room` and `warnings`, same as in `render_chart`).
 
     The category names (cx:strDim) and first numeric dimension (cx:numDim) of the data (cx:data) a series (cx:series) points to go
-    one row per category. Multi-level categories use only the innermost level (the first cx:lvl; unlike `_points`, outer levels are
-    not joined). If no value is found at all the result is an empty string — the caller uses the fallback picture (mc:Fallback)
+    one row per category, the levels of multi-level categories joined as in `_points`. If no value is found at all the result
+    is an empty string — the caller uses the fallback picture (mc:Fallback)
     (Pinned by: test_office.py::TestPptxLayoutAndEmbeddedObjects).
     """
     data = {element.get("id", ""): element for element in chart_space.iter(f"{{{_CX}}}data")}
@@ -205,7 +205,7 @@ def render_chartex(chart_space: etree._Element, table: Callable[[list[list[str]]
             continue
         names.append(_chartex_text(series.find(f"{{{_CX}}}tx")) or f"Series {len(names) + 1}")
         values.append(column)
-        for index, label in _chartex_points(source.find(f"{{{_CX}}}strDim")).items():
+        for index, label in _chartex_categories(source.find(f"{{{_CX}}}strDim")).items():
             categories.setdefault(index, label)
 
     if not values:
@@ -221,6 +221,21 @@ def _chartex_points(dimension: etree._Element | None) -> dict[int, str]:
         return {}
     return {index: point.text or "" for point in level.iterchildren(f"{{{_CX}}}pt")
             if (index := _point_index(point.get("idx"))) is not None}
+
+
+def _chartex_categories(dimension: etree._Element | None) -> dict[int, str]:
+    """Category names of cx:strDim as {point index: text}, the levels (cx:lvl, innermost first, as many as `_points` reads)
+    joined outer → inner as for c:multiLvlStrRef: a treemap's 'North Delhi', a sunburst's 'App Network issues'. With the
+    innermost level only, the same reason under three channels came out three times with nothing to tell them apart
+    (Pinned by: test_office.py::TestPptxLayoutAndEmbeddedObjects::test_chartex_categories_of_several_levels_are_joined)."""
+    if dimension is None:
+        return {}
+    levels = [{index: point.text or "" for point in level.iterchildren(f"{{{_CX}}}pt")
+               if (index := _point_index(point.get("idx"))) is not None}
+              for level in islice(dimension.iterchildren(f"{{{_CX}}}lvl"), _MAX_CATEGORY_LEVELS)]
+    if len(levels) < 2:
+        return levels[0] if levels else {}
+    return _joined_levels(levels)
 
 
 def _chartex_text(text: etree._Element | None) -> str:
@@ -432,7 +447,12 @@ def _points(element: etree._Element | None) -> dict[int, str]:
     levels = [_level_points(level) for level in islice(element.iter(f"{{{_C}}}lvl"), _MAX_CATEGORY_LEVELS)]
     if len(levels) < 2:
         return levels[0] if levels else _level_points(element)
+    return _joined_levels(levels)
 
+
+def _joined_levels(levels: list[dict[int, str]]) -> dict[int, str]:
+    """The labels of multi-level categories, innermost level first, joined outer → inner with spaces; an outer level's value
+    carries on until its next one (`_points`, `_chartex_categories`)."""
     points = {}
     outer_levels = [(sorted(level), level) for level in reversed(levels[1:])]
     for index in sorted(set().union(*levels)):

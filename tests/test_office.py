@@ -1478,6 +1478,20 @@ class TestPptxLayoutAndEmbeddedObjects:
 
         assert result.text == ("## Slide 1: 구성도\n\n[Chart] 손익 분석\n\n| Category | 금액 |\n| --- | --- |\n| 매출 | 100 |\n"
                                "| 원가 | -60 |")
+
+    def test_chartex_categories_of_several_levels_are_joined(self):
+        """A treemap or sunburst lists its levels innermost first, each with a name at every point. Only the innermost was
+        read, so a reason counted under three channels came out three times with nothing to tell them apart (a real deck of
+        a Docling issue). The levels are joined outer to inner, as those of an ordinary chart are."""
+        inner = "".join(f'<cx:pt idx="{index}">{name}</cx:pt>' for index, name in enumerate(["요금", "통화 품질", "통화 품질"]))
+        outer = "".join(f'<cx:pt idx="{index}">{name}</cx:pt>' for index, name in enumerate(["앱", "앱", "매장"]))
+        chart = _chartex_xml("문의", ["x"], ["71", "45", "41"]).replace(
+            '<cx:lvl ptCount="1"><cx:pt idx="0">x</cx:pt></cx:lvl>',
+            f'<cx:lvl ptCount="3">{inner}</cx:lvl><cx:lvl ptCount="3">{outer}</cx:lvl>')
+
+        result = convert(_pptx_with_chartex(fallback=True, chart_part=chart), "a.pptx")
+
+        assert result.text.endswith("| 앱 요금 | 71 |\n| 앱 통화 품질 | 45 |\n| 매장 통화 품질 | 41 |")
         assert not result.images
 
     def test_ole_object_preview_picture_is_registered(self):
