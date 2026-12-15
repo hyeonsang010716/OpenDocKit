@@ -457,9 +457,13 @@ class TestIsolatedConverter:
         own. The workers of such a server are started with CREATE_NO_WINDOW and get a console without a window. A
         server with a console is not asked: its workers share it, as before. The probe runs in the converter's own pool,
         so it is a worker as the converter starts it: with its job and its watch on the server."""
-        script = tmp_path / "server.py"   # a file, not `-c`: a spawned worker imports the main module to find the probe
-        script.write_text(CONSOLE_PROBE + (
+        # The probe is a module of its own: a worker does not run the main module of its program, and finds the probe by its
+        # name on the program's path (`isolated._popen_without_the_main`)
+        (tmp_path / "console_probe.py").write_text(CONSOLE_PROBE, encoding="utf-8")
+        script = tmp_path / "server.py"
+        script.write_text((
             "import asyncio, json, sys\n"
+            "from console_probe import console_state\n"
             "from opendockit import IsolatedConverter\n"
             "async def main(report):\n"
             "    async with IsolatedConverter(workers=1) as converter:\n"
