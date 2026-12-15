@@ -1,7 +1,8 @@
 # Integrations
 
-OpenDocKit's result can be handed straight to LangChain, to LlamaIndex, to LightRAG, to Dify, to Open WebUI, or to an agent through the Model Context Protocol.
-Each integration is an optional extra: none of them is installed, or imported, unless you ask for it.
+OpenDocKit's result can be handed straight to LangChain, to LlamaIndex, to LightRAG, to Langflow, to Dify, to Open WebUI, or to an agent through the Model Context Protocol.
+Each integration is an optional extra: none of them is installed, or imported, unless you ask for it. The Langflow
+component needs no extra: Langflow finds it in any OpenDocKit installed next to it.
 
 ```bash
 pip install "opendockit[langchain]"     # OpenDocKitLoader, OpenDocKitParser
@@ -11,8 +12,8 @@ pip install "opendockit[mcp]"           # the opendockit-mcp server
 pip install "opendockit[open-webui]"    # the opendockit-open-webui document loader
 ```
 
-The loaders of LangChain and LlamaIndex, the Dify plugin and the Open WebUI loader cut a document the same way and use
-the same metadata, so an index built with one cites the same pages as an index built with another. LightRAG is given
+The loaders of LangChain and LlamaIndex, the Langflow component, the Dify plugin and the Open WebUI loader cut a document
+the same way and use the same metadata, so an index built with one cites the same pages as an index built with another. LightRAG is given
 the whole document and cuts it itself.
 
 ## One piece per file, or per page / slide / sheet
@@ -106,6 +107,42 @@ from lightrag.parser.plugins import load_third_party_parsers
 
 load_third_party_parsers()
 ```
+
+## Langflow
+
+[Langflow](https://github.com/langflow-ai/langflow) 1.13 and later find extensions in the packages installed next to
+them. Installed into the environment Langflow runs in, OpenDocKit adds an **OpenDocKit** component to the palette, in a
+bundle of its own; no extra and no code are needed:
+
+```bash
+pip install opendockit        # in Langflow's environment, then restart Langflow
+```
+
+Install it plain: the `mcp` extra needs MCP 2, and Langflow holds MCP below 2.
+
+Langflow's own File component reads DOCX without Docling but needs Docling for PPTX and XLSX, and takes no HWP, HWPX,
+DOC, PPT, ODT, RTF, EPUB or mail at all. The OpenDocKit component takes all of them, with PDF, HTML, CSV and text, and
+needs no model and no outside service. It has Langflow's file inputs (upload, a server file path from another
+component, archives of files) and one more, **Rows**: one row per file, or one per page, slide or sheet with the
+metadata above (`source` is the file's name, and `file_path` the path Langflow gave). Its outputs are **Raw Content**,
+the Markdown of all the files as one message, and **Files**, a table with a row per file or per section for a vector
+store. Every row of a run has the same keys: where a document has no value for one (a DOCX among slides has no
+`section_index`), it is empty — `""`, `0` or `False`, by the type the key has in the other rows.
+
+Each file is converted in a worker process of its own (`IsolatedConverter`, [server.md](server.md)): a file built to
+expand to gigabytes or to run for minutes ends its worker, not Langflow. The first file starts the process that starts
+the workers, and it stays with Langflow (about 100 MB on macOS). A file is read up to 10,000,000 characters (a longer
+one is cut, logged and marked `exceeded`); its pictures keep their placeholders and alt text. A file that cannot be
+read or converted, or holds no text (a scan), fails the component with a fixed sentence after the file's name, which
+never quotes the document or names a path on the server; with **Silent Errors** on, it is left out and the other files
+go on. Which files may be read is Langflow's to decide: the component reads only what Langflow's own checks let through,
+from its local storage or S3.
+
+Each run that converts at the same time has a worker of its own, of at most 2 GB: plan the memory of a server for as
+many as run at once. Langflow keeps loading files when a run is cancelled, so the files of a cancelled run are still
+converted, as its own File component still reads them.
+
+Langflow 1.12 reports the bundle as failing to import (it lacks an API the component uses) and runs without it.
 
 ## Options and errors
 

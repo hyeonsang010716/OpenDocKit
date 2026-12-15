@@ -136,6 +136,27 @@ jobs:
       - run: uv run --no-sync pytest -n auto -m "not timing"
       - run: uv run --no-sync pytest -m timing
 
+  langflow:
+    timeout-minutes: 20
+    # The Langflow extension, loaded by Langflow's own discovery and loader, in an environment of its own: Langflow holds
+    # MCP below 2.0 and the `mcp` extra needs 2.0 or later (the `langflow` dependency group). Run on the locked Langflow and
+    # on the oldest release the extension supports (1.13.0: 1.12 has no `delegates_to`).
+    name: Langflow extension (lfx ${{ matrix.lfx }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        lfx: ["locked", "1.13.0"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+      - run: uv sync --locked --python 3.12 --no-default-groups --group langflow
+      - if: matrix.lfx != 'locked'
+        run: uv pip install "lfx==${{ matrix.lfx }}"
+      - run: uv run --no-sync pytest tests/test_langflow.py
+
   build:
     timeout-minutes: 20
     runs-on: ubuntu-latest
