@@ -908,6 +908,8 @@ def extract_doc_natively(data: bytes, options: ConvertOptions) -> Extraction:
     # from streams of 2.7 MB
     # (Pinned by: test_legacy_native.py::TestHostileLists::test_the_marks_are_no_more_than_the_stream_allows)
     marks_left = len(word)
+    # the text as read, with its marks, of the titles by their look
+    typed = {place: paragraph.text for place, paragraph in enumerate(content.paragraphs) if paragraph.title}
     for paragraph in content.paragraphs:
         # every item counts, also one of no text
         number = numbers.next(paragraph.item) if paragraph.item is not None and marks_left >= 0 else None
@@ -943,6 +945,7 @@ def extract_doc_natively(data: bytes, options: ConvertOptions) -> Extraction:
         marks_left -= len(mark)
         if marks_left >= 0:  # (the first mark that does not fit is the end of the marks, and of the counting)
             paragraph.mark = mark
+    _headings_by_look(content.paragraphs, typed, inline)
     blocks = []
     extraction = Extraction()
     for block in doc_blocks(content.paragraphs):
@@ -956,6 +959,17 @@ def extract_doc_natively(data: bytes, options: ConvertOptions) -> Extraction:
     extraction.sections.append(Section(SectionKind.DOCUMENT, 1, join_blocks(blocks)))
     extraction.warnings.append(NATIVE_WARNING)
     return extraction
+
+
+def _headings_by_look(paragraphs: list, typed: dict[int, str], inline: Callable[[str, bool], str]) -> None:
+    """In a document with no heading style, the titles told by their look (`_look_headings`, found as the paragraphs are
+    read: `_doc_binary._TitleLooks`) are headings of the second level. `typed` holds the text of each of them as it was
+    read, with its marks."""
+    if any(paragraph.level and not paragraph.in_table for paragraph in paragraphs):
+        return
+    for place, text in typed.items():
+        paragraphs[place].level = 2
+        paragraphs[place].text = " ".join(inline(text, False).split())
 
 
 def _ppt97_copy(streams: OleStreams) -> "list | None":
