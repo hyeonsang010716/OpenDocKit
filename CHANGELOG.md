@@ -6,136 +6,206 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-15
+
+This release adds a Langflow component: installed next to Langflow 1.13 or later, OpenDocKit is in its palette with no
+other step. A worker of `IsolatedConverter` no longer runs the main module of the program that started it, so a server
+started by a console script (`langflow run`) converts in a fraction of the time it took (8 files: 10.65 s to 0.31 s). A
+host can admit uploads by `SUPPORTED_EXTENSIONS`, convert in a worker without an event loop (`convert_isolated`) and
+read a long document through the MCP server part by part (`start`), and the `--json` output carries `schema_version`.
+More titles are headings: a bold line in a DOCX or DOC without heading styles, a Korean section title with its mark in
+PDF, HWP and HWPX, and the top box of a PPTX slide without a title placeholder. In PDF, a justified line split at its
+widest gaps is read as one line, and text set with wide character spacing has no spaces inside its words. Converting the
+same documents gives different text in the places named above: most visibly, an item under a numbered item is indented
+three spaces (it was two), two tilde ranges in a sentence are written `\~`, and more lines are headings; over 6,508
+documents of the corpora none that was read is refused and no warning changed. LangChain and LlamaIndex without
+`options` read a file up to 10,000,000 characters (it was 500,000); no other default changed, and no dependency of a
+plain install was added.
+
 ### Added
 
-- DOCX, DOC: in a document that uses no heading style, a short line in bold over running text is a heading (`## `).
-  Such titles came out as plain lines; checked on public documents the rule was not written from, 86 in 100 of the
-  lines it makes headings are headings two readers agreed on.
-- Langflow: installed next to Langflow 1.13 or later, OpenDocKit adds an **OpenDocKit** component to its palette (an
+- **Langflow.** Installed next to Langflow 1.13 or later, OpenDocKit adds an **OpenDocKit** component to its palette (an
   extension found by the `langflow.extensions` entry point; no extra). It reads HWP, HWPX, DOC, PPT, ODT, RTF, EPUB and
   mail, which Langflow's File component does not take, and PPTX and XLSX without Docling, each file in a worker process
-  of its own, with one row per file or per page, slide or sheet (docs/integrations.md, Langflow).
-- MCP server: `convert_document` takes `start`, the character to begin at, and the note under a cut answer names the next
-  one. A long document without pages, slides or sheets could only be read from its beginning.
+  of its own, with one row per file or per page, slide or sheet (docs/integrations.md, Langflow). Install it without the
+  `mcp` extra: Langflow holds MCP below 2.0.
+
+- MCP server: `convert_document` takes `start`, the character to begin at, and the note under a cut answer of a
+  document without pages, slides or sheets names the next one. Such a document could only be read from its beginning.
+
 - The `--json` output starts with `schema_version` (1): raised when a key is removed or renamed, or what it holds changes
   meaning or type. Its keys are documented in docs/options.md (JSON output).
+
 - `convert_isolated` and `convert_file_isolated`: the isolated conversion of `IsolatedConverter` for a program without
   an event loop (a worker thread, a task queue, a script), one worker per call, safe from several threads at once.
+
 - `opendockit.SUPPORTED_EXTENSIONS` and `opendockit.IMAGE_EXTENSIONS`: the file extensions read into text without a
-  vision model (77, `.doc` and `.ppt` included, with no LibreOffice), and those of pictures, which need an
-  `ImageDescriber`. For a host that admits uploads by their name; each is converted from a sample by the tests.
+  vision model (77, `.doc` and `.ppt` included, with no LibreOffice), and those of pictures (13, `.heic`, `.heif`,
+  `.avif`, `.jfif` and `.jpe` among them), which need an `ImageDescriber`. For a host that admits uploads by their name.
 
 ### Changed
 
 - `IsolatedConverter`: a worker no longer runs the main module of the program that started it. Each worker ran it once
   more, as multiprocessing does, and under `langflow run` imported all of Langflow: 8 files took 10.65 s, now 0.31 s.
-  What the main module does when imported (a patch, a logging setup) no longer reaches a worker. The file name and the
-  options are sent as plain values: a `ConvertOptions` subclass comes back in `result.options` as a `ConvertOptions`
-  with the same values.
+  What the main module does when imported (a patch, a logging setup) no longer reaches a worker. The file name and the options are sent as plain values: a `str`
+  subclass, an `IntEnum` limit or a `ConvertOptions` subclass defined in the main module no longer ends the worker
+  (the file was reported as too large), and a `ConvertOptions` subclass comes back in `result.options` as a plain
+  `ConvertOptions` holding its `ConvertOptions` fields (fields the subclass adds are not sent).
+
+- `opendockit-mcp` and `opendockit-open-webui` start the worker of each file in a few ms, as the library alone does:
+  every worker imported the server's SDK again (0.21 s a file for the MCP server, 6 ms now, measured on macOS).
+
 - LangChain and LlamaIndex: without `options` a file is read up to 10,000,000 characters (it was cut at 500,000), and a
   document cut by `max_chars` is logged.
-- LangChain, LlamaIndex, MCP server: the pictures of a file are no longer decoded where its text does not need it (PDF and
-  picture files do). A HWPX or HWP with many pictures is read several times faster.
-- HTML: relative links are written with their address when the page has a `<base href>`.
-- HTML: 'Skip to content' links and empty bullet items are left out.
-- PDF, HWP and HWPX: a Korean section title with its mark ('Ⅰ. 개요', '제1조 목적', '1. 주요 내용', a circled number) set a little larger than the text is a heading of level 3. On the Korean documents judged twice, heading F1 rose from 0.754 to 0.806 on the half the rule was found on and from 0.631 to 0.713 on the holdout.
+
+- LangChain and LlamaIndex without `options`, and the MCP server: the pictures of a file are no longer decoded where its
+  text does not need it (PDF and picture files still are). A HWPX or HWP with many pictures is read several times
+  faster; the warning that a picture is in a format that cannot be read is no longer given there (the command line
+  still gives it).
+
+- DOCX, DOC: in a document that uses no heading style, a short line in bold over running text is a heading (`## `).
+  Such titles came out as plain lines; checked on public documents the rule was not written from, 86 in 100 of the
+  lines it makes headings are headings two readers agreed on.
+
+- PDF, HWP and HWPX: a Korean section title with its mark ('Ⅰ. 개요', '제1조 목적', '1. 주요 내용', a circled number)
+  set a little larger than the text is a heading of level 3, or of the level its number gives. On the Korean documents
+  judged twice, heading F1 rose from 0.754 to 0.806 on the half the rule was found on and from 0.631 to 0.713 on the
+  holdout.
+
 - PDF: a line that ends in a semicolon, is a piece of a formula ('2𝑚', 'Δ𝑣 = 𝑣_{𝑒𝑥} 𝑙𝑛') or holds the number of a
   page among the pages ('Page 2 of 9', 'Seite 1 von 4') is no heading. On the web PDFs judged twice, heading precision
   rose from 0.644 to 0.652 on the half the rule was found on, and the holdout did not fall.
 
+- PPTX: a slide without a title placeholder takes its title from the box at its top when that box is short and set
+  larger than the rest of the slide (a `.ppt` converted by LibreOffice too). Such titles came out as body lines under `## Slide 4`; 80 slides of 266 sampled
+  decks take a title, and no word moved.
+
+- Markdown: a bullet or a lower number under a numbered item is indented to the item's text (`1. First` then
+  `   - sub`), so GitHub and chat hosts draw it nested; with two spaces it was drawn as a separate list at the top level.
+
+- Markdown: two ranges with a tilde in one sentence (`40~60대에서 … 10~20대`, common in Korean documents) are no longer
+  shown struck through by GitHub and chat hosts: such tildes are written `\~`. A single range, `~~` and code are left as
+  they are.
+
+- HTML: relative links are written with their address when the page has a `<base href>` (an `http` or `https` one that
+  names a host). Without one they keep only their text, as before.
+
+- HTML: 'Skip to content' links and empty bullet items are left out.
+
 ### Fixed
 
-- PPTX: a slide without a title placeholder takes its title from the box at its top when that box is short and set larger
-  than the rest of the slide (80 of 313 untitled slides in sampled decks).
-- PDF: a justified line with uneven word gaps that pdfminer split where they were widest is read as one line, in
-  order; its words had come out as lines of their own anywhere in the paragraph.
-- RTF: the text boxes of a group of shapes are read. Word writes each shape of a group with an instance of its own, which
-  was skipped whole, without a warning (`foo`, a table and `bar` in one test file of LibreOffice's).
-- PPTX, DOCX, XLSX: a treemap or sunburst chart names each category with the levels above it (`North Delhi`, `Mobile app
-  Network issues`): only the innermost level was read, so the same name under three branches came out three times.
-- `.ppt` read without LibreOffice: a title box holding only spaces no longer takes the place of the slide's title.
-- A multi-page TIFF no longer gives the reduced copy of a page (a scanner's thumbnail) as a page of its own.
-- Charts: a value under an elapsed-time format adds up past a day, as in a cell: 1.5 under `[h]:mm` is `36:00`, not
-  `12:00`.
-- XLSX: the kana reading of Japanese text in a comment is left out, as in a cell (`東京トウキョウ` was written).
-- PDF: text in a table cell drawn over by a smaller box is written once, not in both cells (26 of 1,780 sampled PDFs).
-- A bullet or a lower number under a numbered item is indented to the item's text (`1. First` then `   - sub`), so GitHub
-  and chat hosts draw it nested; with two spaces it was drawn as a separate list at the top level.
-- Two ranges with a tilde in one sentence (`40~60대에서 … 10~20대`, common in Korean documents) are no longer shown struck
-  through by GitHub and chat hosts: such tildes are written `\~`. A single range, `~~` and code are left as they are.
+- PDF: a justified line that pdfminer split where its word gaps were widest is read as one line, in order, also where
+  its gaps are uneven, it is indented, stands beside another column or closes a paragraph: its words had come out as
+  lines of their own, some far from their place.
+
 - PDF: text set with a character spacing of a tenth of its size no longer has spaces inside its words (`Mig rat io n`).
-- PDF: a justified line with wide word gaps is one line also where it is indented, stands beside another column or closes
-  a paragraph: its words were lines of their own, some far from their place.
+
 - PDF: a footnote mark raised high above its line is written at the end of its sentence, not as a paragraph of its own.
-- DOCX, DOC: the numbers of Chinese, Japanese, Korean, Russian, Hebrew and Arabic lists are written as the document shows
-  them (`一、`, `甲、`, `壹、`, `ア、`), and ordinals as `1st`: they came out as `1`.
-- XLSX: 5 under the format `0#` is `05`.
-- HTML: a page is no longer lost with an `<embed>` it opens near its top, or with a `<nav>` or `<aside>` left open around
-  its article. 12 of 2,300 saved pages lost their article or part of it so, two of them everything.
-- EPUB: the numbers of the printed pages (`epub:type="pagebreak"`) no longer stand in the middle of sentences.
-- ODS: a date whose format ends in `;@` (every date of Excel's own list of formats) is written from its value,
-  `2006-09-11`, as in the XLSX of the same workbook: it kept the text the sheet shows, `09/11/06`.
-- ODT, ODP: a character of the Symbol font (what LibreOffice writes for a symbol Word inserts) is read: `angle α ≥ 30`
-  came out `angle 30`.
-- ODT: a numbered heading shows the numbers of the levels above it where its style says so: `2.1.1 Acronyms` was
-  `1. Acronyms`.
-- ODF: a point of a chart without a value is an empty cell, not the word `NaN`; the lines and the list items of a
-  comment no longer run together (`its sourceplease`).
-- HTML: a table whose header row has no text (an icon in each cell, empty cells kept for the widths) is written
-  without a header: its first row of data was written as the names of the columns.
-- HTML: the header group of a table (`<thead>`) written after its body is read first, as a browser draws it: its
-  row came out as the last row of data.
-- Two crafted documents no longer take long: a PDF page of labels drawn at an angle over each other (31 s to 1.4 s)
-  and a `.doc` whose table names one page of paragraph properties 100,000 times (2.5 s and 561 MB to under 0.1 s
-  and 92 MB). A PDF page of 700 short lines in a column keeps all of them: it was read without structure and lost
-  a quarter.
-- `opendockit.IMAGE_EXTENSIONS` holds `.avif`, `.heif`, `.jpe` and `.jfif` too: pictures of those names were read,
-  but a host admitting uploads by the list refused them.
-- Command line: `--pdf-time-budget inf` is a usage error (exit code 2) like any other value out of range, not a
-  traceback; the word for no limit is `none`.
-- `opendockit-mcp` and `opendockit-open-webui` start the worker of each file in a few ms, as the library alone does:
-  every worker imported the server's SDK again (0.21 s a file for the MCP server, 6 ms now, measured on macOS).
-- ODP: the comments of a presentation saved by LibreOffice are read (`> Comment(author): text` after the slide, as in
-  PPTX). Impress writes them in an element of its own, and every one was dropped without a warning.
-- EPUB: a named character in an attribute value of a chapter with an XHTML DOCTYPE (`alt="Caf&eacute;"`) is kept. The
-  alt text of a picture lost its accented letters and the address of a link ended before one.
-- `.doc` read without LibreOffice: the mark that ends a section ends its paragraph. The first paragraph of the next
-  section was a second line of the one before it, so a heading that opens a section was no heading. Of 413 real
-  documents 22 changed, and 76 of the 78 blocks that changed are exactly what LibreOffice makes of the same file.
-- A page or a mail declared EUC-JP or ISO-2022-JP that holds a character Japanese systems add to the standard (a
-  circled number, a Roman numeral, `㈱`, some kanji of names) is read: one such character garbled the whole text
-  (`$B$*@$OC…` in a mail, replacement characters in a page).
-- A page or a mail declared ISO-8859-9, TIS-620 or ISO-8859-11 keeps the quotes, the dashes and the euro sign of the
-  Windows code page of its alphabet, as one declared ISO-8859-1 does: they were dropped.
+
+- PDF: text in a table cell drawn over by a smaller box is written once, not in both cells (26 of 1,780 sampled PDFs).
+
 - PDF: large light text with a line right under it is kept: the white title of a dark slide over its subtitle, the
   white figures of dashboard tiles over their captions, a light headline of two lines set tight. Its box reached the
-  line under it, so it was dropped as a watermark over text (`SATURDAY, JULY 17, 2021 11:00 AM START TIME` read
-  `SATURDAY, , 2021 START TIME`). A watermark over the text is dropped as before.
-- MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte
-  short, and the whole equation was lost.
-- Packaging: the tests run from the unpacked source distribution again (10 test files failed to load and 12 tests failed
-  there: it lacked the files of the repository they read). It no longer carries the README pictures (5.5 MB to 4.0 MB),
-  and CI runs the suite from it.
+  line under it, so it was dropped as a watermark over text (a date line lost its month and its time). A
+  watermark over the text is dropped as before.
+
 - PDF: a two-column table without borders whose rows are out of step (a label centred beside a value of two lines, a
   label of two lines beside a value of one, a label over two rows beside two values) comes out row by row, each label
   with its values on one line, and its header row is a row, not two headings. Every label came before every value
   (txtai's `document.pdf`, written by Word). Over 4,710 PDFs of the corpora only that document and one other changed,
-  and no scorecard moved.
-- PDF: in such a table, a label centred over three rows or more no longer gives its first value to the label above it
-  (a row the document does not have); the table is read as in 0.4.2, every word kept. Its lines are the same as those
-  of a label over fewer rows with empty label cells around it, so a few tables of that other kind that were read row
-  by row are read as in 0.4.2 too. No text changed over 4,710 PDFs of the corpora.
-- PDF: a page holding a long borderless table whose labels stand on rows of their own (centred between two lines of
-  their values) is read in time that grows with its rows, not with their cube: 1,000 entries took 70 seconds and now
-  take 0.05. The text is the same.
+  and no scorecard moved. A label centred over three rows or more, and a few tables whose lines are the same as such a
+  label's, are read as in 0.4.2, every word kept.
+
 - PDF: a borderless two-column table whose cells are set at the top, with a label over two rows ('Client Port' beside
   its text and a tip under it), comes out row by row. With no row out of step such a table was left to the ordinary
   pairs, which give a second value to a short label only: every label came before every value, or the second line of a
   label became a heading. Two of 4,710 PDFs changed (a FrameMaker manual and a Word unit plan), and no scorecard moved.
+
 - PDF: in a borderless two-column table, a label of two lines beside a value of one comes whole before its value
-  ('Responsible for / the content: Uwe Knieß'). With every row in step its second line was read as a label with no
-  value, and the value stood between the two lines. Seven of 4,710 PDFs changed, and no scorecard moved. Such a label
-  in the last row only is read as before: a note under the last field has the same lines.
+  ('Responsible for / the content:' and a name). With every row in step its second line was read as a label with no
+  value, and the value stood between the two lines. Seven of 4,710 PDFs changed, and no scorecard moved; a list of
+  names and towns beside e-mail addresses keeps each person together but lost the empty line between people. Such a
+  label in the last row only is read as before: a note under the last field has the same lines.
+
+- PDF: a page holding a long borderless table whose labels stand on rows of their own (centred between two lines of
+  their values) is read in time that grows with its rows, not with their cube: 1,000 entries took 70 seconds and now
+  take 0.05. The text is the same.
+
+- Two crafted documents no longer take long: a PDF page of labels drawn at an angle over each other (31 s to 1.4 s)
+  and a `.doc` whose table names one page of paragraph properties 100,000 times (2.5 s and 561 MB to under 0.1 s
+  and 92 MB). A PDF page of 700 short lines in a column keeps all of them: it was read without structure and lost
+  a quarter.
+
+- RTF: the text boxes of a group of shapes are read. Word writes each shape of a group with an instance of its own, which
+  was skipped whole, without a warning (`foo`, a table and `bar` in one test file of LibreOffice's).
+
+- PPTX, DOCX, XLSX: a treemap or sunburst chart names each category with the levels above it (`North Delhi`, `Mobile app
+  Network issues`): only the innermost level was read, so the same name under three branches came out three times.
+
+- `.ppt` read without LibreOffice: a title box holding only spaces no longer takes the place of the slide's title.
+
+- A multi-page TIFF no longer gives the reduced copy of a page (a scanner's thumbnail) as a page of its own.
+
+- Charts: a value under an elapsed-time format adds up past a day, as in a cell: 1.5 under `[h]:mm` is `36:00`, not
+  `12:00`.
+
+- XLSX: the kana reading of Japanese text in a comment is left out, as in a cell (`東京トウキョウ` was written).
+
+- XLSX: 5 under the format `0#` is `05`.
+
+- DOCX, DOC: the numbers of Chinese, Japanese, Korean, Russian, Hebrew and Arabic lists are written as the document shows
+  them (`一、`, `甲、`, `壹、`, `ア、`), and ordinals as `1st`: they came out as `1`.
+
+- `.doc` read without LibreOffice: the mark that ends a section ends its paragraph. The first paragraph of the next
+  section was a second line of the one before it, so a heading that opens a section was no heading. Of 413 real
+  documents 22 changed, and 76 of the 78 blocks that changed are exactly what LibreOffice makes of the same file.
+
+- HTML: a page is no longer lost with an `<embed>` it opens near its top, or with a `<nav>` or `<aside>` left open around
+  its article. Of 2,300 saved pages, 8 lost text to an `<embed>` (2 of them all of it) and 7 lost their article to an
+  open menu.
+
+- HTML: a table whose header row has no text (an icon in each cell, empty cells kept for the widths) is written
+  without a header: its first row of data was written as the names of the columns.
+
+- HTML: the header group of a table (`<thead>`) written after its body is read first, as a browser draws it: its
+  row came out as the last row of data.
+
+- EPUB: the numbers of the printed pages (`epub:type="pagebreak"`) no longer stand in the middle of sentences.
+
+- EPUB: a named character in an attribute value of a chapter with an XHTML DOCTYPE (`alt="Caf&eacute;"`) is kept. The
+  alt text of a picture lost its accented letters and the address of a link ended before one.
+
+- ODS: a date whose format ends in `;@` (every date of Excel's own list of formats) is written from its value,
+  `2006-09-11`, as in the XLSX of the same workbook: it kept the text the sheet shows, `09/11/06`.
+
+- ODT, ODP: a character of the Symbol font (what LibreOffice writes for a symbol Word inserts) is read: `angle α ≥ 30`
+  came out `angle 30`.
+
+- ODT: a numbered heading shows the numbers of the levels above it where its style says so: `2.1.1 Acronyms` was
+  `1. Acronyms`.
+
+- ODF: a point of a chart without a value is an empty cell, not the word `NaN`; the lines and the list items of a
+  comment no longer run together (`its sourceplease`).
+
+- ODP: the comments of a presentation saved by LibreOffice are read (`> Comment(author): text` after the slide, as in
+  PPTX). Impress writes them in an element of its own, and every one was dropped without a warning.
+
+- A page or a mail declared EUC-JP or ISO-2022-JP that holds a character Japanese systems add to the standard (a
+  circled number, a Roman numeral, `㈱`, some kanji of names) is read: one such character garbled the whole text
+  (`$B$*@$OC…` in a mail, replacement characters in a page).
+
+- A page or a mail declared ISO-8859-9, TIS-620 or ISO-8859-11 keeps the quotes, the dashes and the euro sign of the
+  Windows code page of its alphabet, as one declared ISO-8859-1 does: they were dropped.
+
+- MathType equations (MTEF 5) holding a record of a later version are read: the record's length was skipped one byte
+  short, and the whole equation was lost.
+
+- Command line: `--pdf-time-budget inf` is a usage error (exit code 2) like any other value out of range, not a
+  traceback; the word for no limit is `none`.
+
+- Packaging: the tests run from the unpacked source distribution (10 test files failed to load and 12 tests failed
+  there: it lacked the files of the repository they read). It no longer carries the README pictures (5.5 MB to 4.0 MB),
+  and CI runs the suite from it.
 
 ## [0.4.2] - 2026-12-12
 
@@ -2161,7 +2231,8 @@ First public release.
 - `examples/`: sample documents for every format with their converted output.
 - Optional `heic` extra for HEIC/HEIF images (kept out of the default install because its wheels bundle GPL/LGPL codecs).
 
-[Unreleased]: https://github.com/hyeonsang010716/OpenDocKit/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/hyeonsang010716/OpenDocKit/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.3
 [0.4.2]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.2
 [0.4.1]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.1
 [0.4.0]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.0

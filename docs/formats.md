@@ -78,7 +78,7 @@ Pictures:
 
 Section unit: the whole document. Macro-enabled documents (.docm) and templates (.dotx) are read too. Design notes: [decisions/office.md](decisions/office.md), [decisions/office-lists.md](decisions/office-lists.md), [decisions/office-charts.md](decisions/office-charts.md), [decisions/office-math.md](decisions/office-math.md).
 
-- Heading styles.
+- Heading styles; in a document that uses none, a short bold line over running text is a heading.
 - Bulleted and numbered lists: start number, number formats such as `제%1조`, and legal-style `1.1.` numbering.
 - Tables with merged cells.
 - **Charts → data tables**, including the unit given in a text box inside the chart and the unit in the value number format.
@@ -396,7 +396,8 @@ In DOCX, PPTX, HTML, email, ODT, ODP, RTF, EPUB, HWP and HWPX, and in `.doc` / `
 emphasis but not its links). PDF carries links but no emphasis; spreadsheet cells carry neither:
 
 - Hyperlinks are kept as `[text](url)`. Only `http`, `https` and `mailto` targets become links; a link whose text is its
-  own address stays the bare address. Nothing is resolved or fetched.
+  own address stays the bare address. A relative link of an HTML page is completed from the page's own `<base href>`;
+  otherwise nothing is resolved. Nothing is fetched.
 - Bold and italic are kept as `**bold**`, `*italic*` and `***both***`.
 - Headings, captions and code are not emphasized, and bold that covers a whole paragraph, list item or table cell is not
   marked (in real documents that is styling, and marking it buries the emphasis that means something).

@@ -201,7 +201,7 @@ OpenDocument spreadsheets (`.ods`) follow the same rules for sheets, several tab
 
 ### What is read
 
-- Heading styles → `#` headings (an automatically numbered heading comes with its number, like `# 1. 개요`).
+- Heading styles → `#` headings (an automatically numbered heading comes with its number, like `# 1. 개요`). In a document that uses no heading style, a short bold line over running text is a `##` heading.
 - Bulleted and numbered lists (including start numbers, number strings such as `제1조`, and numbering inherited from a style).
 - Tables (including merged cells, and rows and cells inside content controls).
 - Text boxes.
@@ -305,7 +305,7 @@ OpenDocument spreadsheets (`.ods`) follow the same rules for sheets, several tab
 
 - Scripts, styles, hidden elements (menus, modals, tooltips and so on), menus (`nav`), advertisements (`aside`) and comments are removed.
 - **External image addresses are not fetched** (security). Only the alt text remains.
-- Links come out as `[text](url)` for `http`, `https` and `mailto` addresses, in mail too; relative, `#fragment`, `javascript:` and other links keep only their text. Bold and italic come out as `**bold**` / `*italic*`. Input fields and select boxes give the value that was shown (the suggestions of a `<datalist>` are left out), check boxes and radio buttons come out as ☒ / ☐, and buttons other than expand buttons are not included.
+- Links come out as `[text](url)` for `http`, `https` and `mailto` addresses, in mail too; relative links keep only their text unless the page states a `<base href>`, from which they are completed; `#fragment`, `javascript:` and other links keep only their text. Bold and italic come out as `**bold**` / `*italic*`. Input fields and select boxes give the value that was shown (the suggestions of a `<datalist>` are left out), check boxes and radio buttons come out as ☒ / ☐, and buttons other than expand buttons are not included.
 - Tables and headings with missing closing tags, and text placed outside table cells (subtotals and the like), are read the way a browser reads them. Block-quote marks (`>`) go down to 20 levels.
 - A large HTML stops as soon as its leading part alone exceeds 500,000 characters. An HTML of tens of MB that is mostly markup and stays within the limit can take tens of seconds.
 - Inside a code block (`<pre>`), a line starting with ``` gets a `\` in front (so the code block is not closed midway).

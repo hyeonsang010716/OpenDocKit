@@ -42,9 +42,11 @@ This page lists what OpenDocKit does not restore, restores only approximately, o
   0.1 s more). macOS and the BSDs under gevent or eventlet spawn each worker too, about 0.1 s a file
   ([server.md](server.md)). It is the price of a fresh worker per file there, and it does not apply to `convert` itself. The time
   limit counts it, so a `timeout` of a few seconds leaves that much less for the conversion.
-- **Building an `IsolatedConverter` on Windows needs a `__main__` guard.** Workers are started by spawning a new interpreter
-  that re-imports the program, so a converter made at module level builds converters without end. Make it inside
-  `if __name__ == "__main__":`, or in a function a server calls.
+- **On Windows, build an `IsolatedConverter` under a `__main__` guard.** A worker is started without the program's main
+  module, so a converter made at module level is safe on the Pythons OpenDocKit is tested on. On a Python whose
+  multiprocessing it cannot adapt, a worker runs the main module once more, as multiprocessing does, and a converter made
+  at module level there builds converters without end. Make it inside `if __name__ == "__main__":`, or in a function a
+  server calls; a program that uses `multiprocessing` itself needs the guard in any case.
 - **Windows PowerShell 5.1 re-encodes what the command line prints.** The command line writes UTF-8 with LF line ends
   on every platform, and `cmd.exe` and other programs get those bytes. PowerShell 5.1 does not pass them on: a
   redirect (`opendockit report.hwp > report.md`), a pipe and a variable (`$text = opendockit report.hwp`) decode the
@@ -55,7 +57,7 @@ This page lists what OpenDocKit does not restore, restores only approximately, o
 
 ## Integrations
 
-- **Every integration converts offline** (LangChain, LlamaIndex, LightRAG, the MCP server, Dify, Open WebUI). Pictures and scanned pages stay placeholders; to have them
+- **Every integration converts offline** (LangChain, LlamaIndex, LightRAG, the MCP server, Dify, Open WebUI, Langflow). Pictures and scanned pages stay placeholders; to have them
   described, convert with a describer yourself ([integrations.md](integrations.md)).
 - **The MCP server** speaks stdio only. Without `--root` it reads any file its user can read, and where `--root` is given,
   the folder is checked again as the file is opened on POSIX but only around the open on Windows, which narrows the moment
@@ -285,7 +287,8 @@ The rest of this section is about the route through LibreOffice.
 
 ## Links and emphasis
 
-- Relative addresses, `#fragment`, `javascript:` and other schemes stay plain text. The address of a link that wraps
+- Relative addresses stay plain text unless an HTML page names its own `<base href>` (an `http` or `https` one with a
+  host), from which they are completed; `#fragment`, `javascript:` and other schemes always stay plain text. The address of a link that wraps
   only a picture, or several blocks, is not kept. PPTX slide titles and speaker notes, DOCX comments and WordArt are read
   as plain text.
 - Emphasis is read from direct run formatting and the Strong / Emphasis character styles (DOCX), run `b` / `i` (PPTX),

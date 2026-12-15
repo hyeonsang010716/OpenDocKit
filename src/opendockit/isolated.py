@@ -246,8 +246,9 @@ def convert_isolated(data: bytes | bytearray | memoryview, filename: str | None 
     queue. The limits and errors are those of `IsolatedConverter.convert`; each call starts one worker for its file and ends
     it, as the converter does for every file, so calls from several threads at once share nothing (a host bounds how many it
     makes). In a running event loop it raises `RuntimeError`: a blocking call there would hold every other request, and
-    `IsolatedConverter.convert` is the one to await. On a spawn platform (Windows) the calling program must make its calls
-    under `if __name__ == "__main__":`, as for the converter.
+    `IsolatedConverter.convert` is the one to await. As for the converter, a worker does not run the program's main
+    module; only on a Python where that cannot be done must a program on a spawn platform (Windows) make its calls under
+    `if __name__ == "__main__":`.
 
     A sync host had to build an event loop around `IsolatedConverter` itself (an engine of DeepTutor, whose parsers are
     plain functions run in threads) (Pinned by: test_isolated.py::TestConvertIsolated)."""
