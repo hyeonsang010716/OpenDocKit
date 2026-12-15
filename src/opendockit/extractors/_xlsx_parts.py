@@ -42,6 +42,7 @@ _DETACHED_PARTS_WARNING = "Pictures and charts of a sheet that have no relations
 
 
 _SPREADSHEET_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_PHONETIC_RUN = f"{{{_SPREADSHEET_MAIN}}}rPh"
 _STRICT_SPREADSHEET_MAIN = "http://purl.oclc.org/ooxml/spreadsheetml/main"
 _RELATIONSHIP_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 
@@ -220,7 +221,11 @@ def _xlsx_comments(archive: zipfile.ZipFile, names: set[str], sheet_path: str,
             if cell is None or cell in threaded_cells or author.startswith("tc="):
                 continue
             body = comment.find(f"{{{_SPREADSHEET_MAIN}}}text")
-            text = "".join(node.text or "" for node in body.iter(f"{{{_SPREADSHEET_MAIN}}}t")) if body is not None else ""
+            # The reading of a run (rPh: the kana of Japanese text) is not text of the comment, as in a cell; it was written after
+            # the word (`東京トウキョウ`) (Pinned by:
+            # test_spreadsheet_notes_pictures_and_times.py::TestXlsxCellComments::test_phonetic_reading_of_a_comment_is_left_out).
+            text = "".join(node.text or "" for node in body.iter(f"{{{_SPREADSHEET_MAIN}}}t")
+                           if node.getparent().tag != _PHONETIC_RUN) if body is not None else ""
             found.append((*cell, author, text, []))
 
     return found, damaged, left_out
