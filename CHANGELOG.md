@@ -33,6 +33,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: a justified line with uneven word gaps that pdfminer split where they were widest is read as one line, in
+  order; its words had come out as lines of their own anywhere in the paragraph.
 - RTF: the text boxes of a group of shapes are read. Word writes each shape of a group with an instance of its own, which
   was skipped whole, without a warning (`foo`, a table and `bar` in one test file of LibreOffice's).
 - PPTX, DOCX, XLSX: a treemap or sunburst chart names each category with the levels above it (`North Delhi`, `Mobile app
