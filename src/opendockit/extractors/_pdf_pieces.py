@@ -40,6 +40,15 @@ _PIECE_BAND = 8.0  # height band (pt) for finding pieces to join. One band above
 # raised digit character, `_edge_chars`).
 _PIECE_SYMBOL = re.compile(r"^[₩$€£¥¢%‰¹²³⁰⁴-⁹₀-₉°※†‡]$")
 _PIECE_BASELINE_RATIO = 0.1
+# A clause number in the gutter and its text (`_clause_number_joints`): '5.', '5.4.', '2.6.5', '13.1'; how far its text may
+# start, in sizes; how many numbers of a page must start at one place, their texts at another
+_CLAUSE_NUMBER = re.compile(r"[1-9]\d{0,2}(?:\.\d{1,3})*\.|[1-9]\d{0,2}(?:\.\d{1,3})+")
+_CLAUSE_GAP_MIN_RATIO = 1.0  # a gutter: a number a space or two before its text is a title's (`_pdf_headings`)
+_CLAUSE_GAP_MAX_RATIO = 8.0
+# A number set larger than the numbers of the place it shares ('1.0' at 16pt before 'Introduction', the place of '1.1' at
+# 13pt): its gap is nearer than a size. It is joined only with the place shown by two numbers of a gutter or more.
+_CLAUSE_GAP_ALIGNED_MIN_RATIO = 0.5
+_CLAUSE_NUMBERS_MIN = 2
 # A subscript split off as a line of its own (`_lowered_script_piece`): at most this many characters, lowered by less than this
 # share of the line's character size. pdfminer splits it off from about 0.42 em; the next line is a full line height (1.2 em or
 # more) below.
@@ -142,6 +151,7 @@ def _rejoined_lines(page: object, lines: list[dict], owners: list[int | None]) -
     following = _piece_joints(pieces)
     following.update(_justified_joints(pieces, following))
     following.update(_right_to_left_joints(pieces, following))
+    following.update(_clause_number_joints(pieces, following))
     if not following and not merged and not any(placed):
         return lines, owners
 
@@ -441,6 +451,54 @@ def _piece_joints(pieces: list[LTTextLineHorizontal]) -> dict[int, int]:
             following[index] = other
             taken.add(other)
     return following
+
+
+def _clause_number_joints(pieces: list[LTTextLineHorizontal], following: dict[int, int]) -> dict[int, int]:
+    """Clause number piece → the piece of text it numbers, on the same baseline across a gutter ('5.4.' at the left
+    margin, its text an inch to the right: pdfminer makes them two lines, and the numbers of a page came out as a
+    column of their own before their text). Joined only when all of the following hold (Deliberate, narrow):
+    - the piece is a number with a dot ('5.', '5.4.', '2.6.5', '13.1') and nothing else, not starting with 0 (a
+      measure: '0.5', '0.75' in a formula or a drawing), and is joined to nothing;
+    - on its baseline there is one other piece, to its right, from `_CLAUSE_GAP_MIN_RATIO` to `_CLAUSE_GAP_MAX_RATIO` of the size away, of the same
+      size, and it continues no piece: a row of a table has more cells than two;
+    - at least `_CLAUSE_NUMBERS_MIN` such numbers of the page start at one place and their texts at one place, and
+      no number is there twice (a value repeated down a column is not a numbering) (Pinned by:
+      test_pdf_clause_numbers.py::TestClauseNumbersInTheGutter).
+    A number of that place set larger than the others ('1.0' of a chapter at 16pt, its sections at 13pt) is nearer its
+    text than a size; it is joined from `_CLAUSE_GAP_ALIGNED_MIN_RATIO` of a size, but never counts towards the
+    place: the gutter of a table row read as two lines joined it on its own before, and lost it once its neighbours
+    were taken here (Pinned by: test_pdf_clause_numbers.py::TestClauseNumbersInTheGutter::test_a_larger_number_of_the_place_is_joined)."""
+    numbers = [index for index, piece in enumerate(pieces) if _CLAUSE_NUMBER.fullmatch(piece.get_text().strip())]
+    if len(numbers) < _CLAUSE_NUMBERS_MIN:  # (most pages: no place to look up)
+        return {}
+    joined = set(following) | set(following.values())
+    rows: dict[int, list[int]] = {}
+    edges: dict[int, tuple[LTChar, LTChar]] = {}
+    for index, piece in enumerate(pieces):
+        edge = _edge_chars(piece)
+        if edge is not None and _finite_piece(piece, edge):
+            edges[index] = edge
+            rows.setdefault(math.floor(edge[0].y0 / _PIECE_BAND), []).append(index)
+    found: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for index in numbers:
+        if index in joined or index not in edges:
+            continue
+        first, last = edges[index]
+        size = max(first.size, 1.0)
+        band = math.floor(first.y0 / _PIECE_BAND)
+        row = [other for near in (band - 1, band, band + 1) for other in rows.get(near, ())
+               if other != index and abs(edges[other][0].y0 - first.y0) <= size * _PIECE_BASELINE_RATIO]
+        if len(row) != 1:
+            continue
+        text = row[0]
+        start = edges[text][0]
+        gap = start.x0 - last.x1
+        if (text in set(following.values()) or not size * _CLAUSE_GAP_ALIGNED_MIN_RATIO <= gap <= size * _CLAUSE_GAP_MAX_RATIO
+                or abs(start.size - first.size) > size * _PIECE_BASELINE_RATIO):
+            continue
+        found.setdefault((round(first.x0), round(start.x0)), []).append((index, text, gap >= size * _CLAUSE_GAP_MIN_RATIO))
+    return {number: text for pairs in found.values() if sum(wide for _, _, wide in pairs) >= _CLAUSE_NUMBERS_MIN
+            and len({pieces[number].get_text().strip() for number, _, _ in pairs}) == len(pairs) for number, text, _ in pairs}
 
 
 def _right_to_left_joints(pieces: list[LTTextLineHorizontal], following: dict[int, int]) -> dict[int, int]:

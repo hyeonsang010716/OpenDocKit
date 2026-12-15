@@ -101,6 +101,9 @@ plain install was added.
   its gaps are uneven, it is indented, stands beside another column or closes a paragraph: its words had come out as
   lines of their own, some far from their place.
 
+- PDF: a clause number set alone in the gutter ('2.6.1', '5.4.') is read in front of its text; when a paragraph stood
+  above at the margin, the numbers of a page came out as a column of their own before their texts.
+
 - PDF: text set with a character spacing of a tenth of its size no longer has spaces inside its words (`Mig rat io n`).
 
 - PDF: a footnote mark raised high above its line is written at the end of its sentence, not as a paragraph of its own.
