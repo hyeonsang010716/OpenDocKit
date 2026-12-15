@@ -1485,6 +1485,15 @@ class TestTildesThatWouldStrike:
     def test_markdown_and_text_files_are_written_as_they_are(self):
         assert clean_text("40~60 and 10~20", collapse_spaces=False) == "40~60 and 10~20"
 
+    @pytest.mark.parametrize("text", [
+        "> ```\n> range 1~2 and 3~4\n> ```",  # a fence in a quote
+        "> <table><tr><td>1~2 3~4</td></tr></table>",  # an HTML table in a quote
+        "x\n<table><tr><td>1~2 3~4</td></tr></table>",  # an HTML table right under a paragraph
+        "x~y `code\nspan~z` w",  # a code span over a line break
+    ])
+    def test_code_and_html_inside_quotes_and_paragraphs_are_left_as_they_are(self, text):
+        assert clean_text(text) == text
+
     @pytest.mark.timing
     @pytest.mark.parametrize("piece", ["](", "<a:", "`", "$", "1~2 "])
     def test_spans_that_never_close_take_linear_time(self, piece):
@@ -1544,6 +1553,18 @@ class TestListsNestedUnderNumbers:
     ])
     def test_what_is_not_under_a_number_is_left_as_it_is(self, text):
         assert clean_text(text) == text
+
+    @pytest.mark.parametrize("text", [
+        "10. a\n\n> quoted\n\n  - b",  # a quote ends the list: moved, `- b` became a code block
+        "10. a\n\n```\ncode\n```\n\n  - b",  # so does a fence
+        "발표\n2024. 12. 15. 보도자료\n\n  - 내용",  # a number under a line of text is text, not a list
+        "Intro\n10. x\n  - b",
+    ])
+    def test_what_does_not_open_a_list_moves_nothing(self, text):
+        assert clean_text(text) == text
+
+    def test_bare_markers_with_a_tab_keep_their_nesting(self):
+        assert clean_text("-\n  -\t\n    -\t") == "-\n  -\n-"
 
     def test_quotes_fences_and_markdown_files_are_left_as_they_are(self):
         text = "> 1. a\n>   - b\n\n```\n1. a\n  - b\n```"

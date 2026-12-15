@@ -269,6 +269,8 @@ def clean_text(text: str, *, collapse_spaces: bool = True, line_separators: bool
     for index, line in enumerate(source):
         kind = kinds[index] if kinds is not None else 0
         if kind == _FENCE:
+            if nesting is not None:
+                nesting.open.clear()  # a fence at the start of a line ends a list
             lines.append(line.rstrip())
             continue
         # Blank lines inside paired fences are not reduced — consecutive blank lines in a code block (two lines between functions)
@@ -280,6 +282,8 @@ def clean_text(text: str, *, collapse_spaces: bool = True, line_separators: bool
         else:
             content = line.strip()
             if quoted and content.startswith(">"):
+                if nesting is not None:
+                    nesting.open.clear()  # so does a quote
                 line = _clean_quoted_line(line, kind == _UNPAIRED, tildes)
             else:
                 if kind == _UNPAIRED:
@@ -289,11 +293,11 @@ def clean_text(text: str, *, collapse_spaces: bool = True, line_separators: bool
                 list_match = _LIST_LINE.match(line) or _empty_item_holding_a_list(source, index, lines[-1] if lines else "")
                 content = _INNER_SPACES.sub(" ", content)
                 # Only a line that can be an item, or the first after a blank line while a list is open, is looked at
+                written = len(list_match.group(1)) if list_match else 0
                 if nesting is not None and (list_match is not None or (content and content[0] in _ITEM_FIRST)
                                             or (nesting.open and lines and not lines[-1])):
-                    content = " " * nesting.indent(len(list_match.group(1)) if list_match else 0, content,
-                                                   bool(lines and not lines[-1])) + content
-                line = content
+                    written = nesting.indent(written, content, lines[-1] if lines else "")
+                line = " " * written + content
         if line or in_fence or (lines and lines[-1]):
             lines.append(line)
 
@@ -308,12 +312,13 @@ _LONE_TILDE = re.compile(r"(?<![~\\])~(?!~)")
 # What no tilde inside is struck in: code spans, the address of a link, autolinks and bare addresses, equations (`$…$`, where
 # `~` is a space of LaTeX). Every part stops at the first character it could not hold (possessive runs, no `(` inside a link
 # address), so a line of 30,000 `](` or backticks is searched in one pass.
-_NO_STRIKE_INSIDE = re.compile(r"(?<!`)(`++)[^`\n]*+(?<!`)\1(?!`)|\]\([^()\n]*+\)|<[A-Za-z][A-Za-z0-9+.-]*+:[^<>\s]*+>|(?:https?|ftp)://\S+|www\.\S+"
+_NO_STRIKE_INSIDE = re.compile(r"(?<!`)(`++)[^`]*+(?<!`)\1(?!`)|\]\([^()\n]*+\)|<[A-Za-z][A-Za-z0-9+.-]*+:[^<>\s]*+>|(?:https?|ftp)://\S+|www\.\S+"
                                r"|\$[^$\n]+\$")
 # The first line of an HTML block a table is written as (`render_table` for merged cells): its text is not Markdown.
 _HTML_TABLE_LINE = re.compile(r"</?(?:table|thead|tbody|tfoot|tr|td|th)\b", re.IGNORECASE)
 _UNIT_START = re.compile(r"(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)")
 _UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
+_QUOTE_MARKS = re.compile(r"^[ \t]*(?:>[ \t]*)*")
 
 
 def _guard_lone_tildes(lines: list[str]) -> None:
@@ -349,7 +354,7 @@ def _guard_range(lines: list[str], start: int, end: int) -> None:
     fence = None
     for index in range(start, end):
         line = lines[index]
-        stripped = line.lstrip()
+        stripped = _QUOTE_MARKS.sub("", line, count=1)  # a fence or a table in a quote is one too
         if fence is not None:
             if stripped.startswith(fence):
                 fence = None
@@ -362,8 +367,9 @@ def _guard_range(lines: list[str], start: int, end: int) -> None:
             _guard_unit(lines, unit)
             unit, skipping = [], False
             continue
-        if skipping or (not unit and _HTML_TABLE_LINE.match(stripped)):
-            skipping = True
+        if skipping or _HTML_TABLE_LINE.match(stripped):  # an HTML block can break into a paragraph
+            _guard_unit(lines, unit)
+            unit, skipping = [], True
             continue
         if stripped.startswith("|"):
             _guard_unit(lines, unit)
@@ -414,7 +420,7 @@ def _guarded(text: str) -> str:
 
 
 _ITEM_FIRST = frozenset("-*+0123456789")
-_INDENTED_ITEM = re.compile(r"^ +(?:[-*]|[0-9]+\.)(?: |$)", re.MULTILINE)
+_INDENTED_ITEM = re.compile(r"^ +(?:[-*]|[0-9]+\.)(?:[ \t]|$)", re.MULTILINE)
 
 
 class _ListNesting:
@@ -428,17 +434,29 @@ class _ListNesting:
     def __init__(self) -> None:
         self.open: list[tuple[int, int]] = []  # (indentation as written by the extractor, content column) of each item level
 
-    def indent(self, written: int, content: str, after_blank: bool) -> int:
+    def indent(self, written: int, content: str, previous: str) -> int:
+        """The indentation of the line `content`, written with `written` spaces after the cleaned line `previous`."""
         marker = _LIST_ITEM_START.match(content)
         if marker is None:
-            if after_blank and content:
+            if not previous and content:
                 self.open.clear()
             return written
+        if not self.open and _continues_a_paragraph(marker.group(0), previous):
+            return written  # `2024. 12. 15.` under a line of text: no list starts there
         while self.open and self.open[-1][0] >= written:
             self.open.pop()
         place = self.open[-1][1] if self.open and written else written
         self.open.append((written, place + len(marker.group(0).rstrip()) + 1))
         return place
+
+
+def _continues_a_paragraph(marker: str, previous: str) -> bool:
+    """Whether an item marker right under the line `previous` continues its paragraph: only a bullet or `1.`/`1)` starts a
+    list inside a paragraph (CommonMark 5.2), so a number such as `2024.` under a line of text is text."""
+    if not previous or not marker[0].isdigit() or marker.rstrip()[:-1].lstrip("0") == "1":
+        return False
+    head = previous.lstrip()
+    return not (head.startswith(("#", ">", "|", "```", "<")) or _LIST_ITEM_START.match(head))
 
 
 def clean_characters(text: str) -> str:
