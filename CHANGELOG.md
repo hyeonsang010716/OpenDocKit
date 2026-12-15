@@ -33,6 +33,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- RTF: the text boxes of a group of shapes are read. Word writes each shape of a group with an instance of its own, which
+  was skipped whole, without a warning (`foo`, a table and `bar` in one test file of LibreOffice's).
+- PPTX, DOCX, XLSX: a treemap or sunburst chart names each category with the levels above it (`North Delhi`, `Mobile app
+  Network issues`): only the innermost level was read, so the same name under three branches came out three times.
+- `.ppt` read without LibreOffice: a title box holding only spaces no longer takes the place of the slide's title.
 - A multi-page TIFF no longer gives the reduced copy of a page (a scanner's thumbnail) as a page of its own.
 - Charts: a value under an elapsed-time format adds up past a day, as in a cell: 1.5 under `[h]:mm` is `36:00`, not
   `12:00`.
