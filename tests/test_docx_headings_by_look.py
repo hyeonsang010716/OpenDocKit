@@ -148,6 +148,74 @@ class TestDocx:
         assert "A plain note in a box" in text and "#" not in text
 
 
+class TestWhatTheTitleIsJudgedOn:
+    """The same title is told alike whatever is kept of links and emphasis, and only by the text that is shown."""
+
+    _DELETED_MARK = '<w:pPr><w:rPr><w:del w:id="1" w:author="a" w:date="2020-01-01T00:00:00Z"/></w:rPr></w:pPr>'
+
+    @staticmethod
+    def _run(text: str, bold: bool = False, extra: str = "") -> str:
+        properties = ("<w:b/>" if bold else "") + extra
+        return f'<w:r>{f"<w:rPr>{properties}</w:rPr>" if properties else ""}<w:t xml:space="preserve">{text}</w:t></w:r>'
+
+    def _body(self, *paragraphs: str) -> bytes:
+        data = _docx(("plain", "PLACEHOLDER"))
+        return _with_document_xml(data, lambda xml: xml.replace(
+            xml[xml.index("<w:p>"):xml.index("</w:p>", xml.index("<w:p>")) + 6], "".join(paragraphs), 1))
+
+    def test_a_line_joined_over_a_deleted_mark_is_no_title(self):
+        # in the final version one line, only its second half bold
+        data = self._body(f"<w:p>{self._DELETED_MARK}{self._run('Background of ')}</w:p>",
+                          f"<w:p>{self._run('the Study', True)}</w:p>", f"<w:p>{self._run(BODY)}</w:p>")
+
+        assert "#" not in _text(data)
+
+    def test_text_that_is_not_shown_is_not_looked_at(self):
+        hidden = self._run(" a hidden note", extra="<w:vanish/>")
+        moved = ('<w:moveFrom w:id="5" w:author="a" w:date="2020-01-01T00:00:00Z">' + self._run(" moved away")
+                 + "</w:moveFrom>")
+        for rest in (hidden, moved):
+            data = self._body(f"<w:p>{self._run('Background of the Study', True)}{rest}</w:p>", f"<w:p>{self._run(BODY)}</w:p>")
+            assert _text(data).startswith("## Background of the Study\n\n")
+        # bold running text with a plain hidden run is still bold running text
+        data = self._body(f"<w:p>{self._run('Background of the Study', True)}</w:p>",
+                          f"<w:p>{self._run(BODY, True)}{hidden}</w:p>")
+        assert "#" not in _text(data)
+
+    @pytest.mark.parametrize("keep", [True, False])
+    def test_links_and_emphasis_kept_or_not_tell_the_same_titles(self, keep):
+        italic = self._run("In vitro", True, "<w:i/>") + self._run(" studies of the cells", True)
+        document = docx.Document()
+        paragraph = document.add_paragraph()
+        paragraph.add_run("Background of the ").bold = True
+        link = paragraph._p.makeelement("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}hyperlink")
+        relation = document.part.relate_to("https://example.org", docx.opc.constants.RELATIONSHIP_TYPE.HYPERLINK,
+                                           is_external=True)
+        link.set("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id", relation)
+        run = paragraph.add_run("Study")
+        run.bold = True
+        link.append(run._r)
+        paragraph._p.append(link)
+        document.add_paragraph(BODY)
+        buffer = io.BytesIO()
+        document.save(buffer)
+        options = ConvertOptions(keep_emphasis=keep, keep_links=keep)
+
+        assert _text(self._body(f"<w:p>{italic}</w:p>", f"<w:p>{self._run(BODY)}</w:p>"), options=options).startswith(
+            "## In vitro studies of the cells\n\n")
+        assert _text(buffer.getvalue(), options=options).startswith(
+            "## Background of the [Study](https://example.org)\n\n" if keep else "## Background of the Study\n\n")
+
+    def test_a_heading_style_in_a_text_box_is_not_the_documents(self):
+        box = ('<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" style="width:100pt;height:50pt"><v:textbox>'
+               '<w:txbxContent><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Sidebar</w:t></w:r></w:p>'
+               '</w:txbxContent></v:textbox></v:shape></w:pict></w:r>')
+        data = self._body(f"<w:p>{self._run('Background of the Study', True)}</w:p>", f"<w:p>{self._run(BODY)}</w:p>",
+                          f"<w:p>{self._run('Another note here')}{box}</w:p>")
+
+        assert _text(data).startswith("## Background of the Study\n\n")
+
+
 def _with_document_xml(data: bytes, change) -> bytes:
     import zipfile
 
@@ -219,6 +287,29 @@ class TestDocReadWithoutLibreOffice:
 
         assert convert(data, "a.doc").text == f"Background of the Study\n\n{BODY}\n\n# Scope"
 
+    def test_a_line_joined_over_a_deleted_mark_is_no_title(self):
+        first, second = "Background of ", "the Study"
+        data = doc_bytes([(first, 0, "para"), (second, 0, "para"), (BODY, 0, "para")],
+                         looks=((len(first), len(first) + 1, struct.pack("<HB", 0x0800, 1)),
+                                (len(first) + 1, len(first) + 1 + len(second), _BOLD)))
+
+        assert "#" not in convert(data, "a.doc").text
+
+    def test_a_note_mark_in_the_title_is_no_text_of_it(self):
+        title = "Background of the Study\x02"
+        data = doc_bytes([(title, 0, "para"), (BODY, 0, "para")], footnotes=("A note.",),
+                         looks=((0, len(title) - 1, _BOLD),))
+
+        assert convert(data, "a.doc").text.startswith("## Background of the Study[^1]\n\n")
+
+    def test_a_heading_style_that_writes_no_heading_leaves_the_titles_to_their_look(self):
+        # an empty paragraph and one too long for a heading in a heading style: no heading is written
+        long = "x " * 70
+        for first in ("", long):
+            data = doc_bytes([(first, 1, "para"), ("Background of the Study", 0, "para"), (BODY, 0, "para")],
+                             looks=((len(first) + 1, len(first) + 1 + len("Background of the Study"), _BOLD),))
+            assert "## Background of the Study\n\n" in convert(data, "a.doc").text
+
     def test_bold_given_by_the_paragraph_style_counts(self):
         # every paragraph in a bold style; the running text switches it off
         styles = {1: (1, _NO_BASE, _BOLD, 0)}
@@ -247,3 +338,10 @@ class TestDocReadWithoutLibreOffice:
 ])
 def test_what_reads_as_a_title(text, title):
     assert is_title_text(text) is title
+
+
+def test_a_doc_writes_headings_as_long_as_docx_does():
+    from opendockit.extractors import _doc_binary
+    from opendockit.extractors import docx as docx_reader
+
+    assert _doc_binary.HEADING_MAX_CHARS == docx_reader._HEADING_MAX_CHARS

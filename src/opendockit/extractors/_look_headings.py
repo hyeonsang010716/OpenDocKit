@@ -29,6 +29,9 @@ TITLE_WORDS = 12
 # the text under a title: a line of running text, not another label or a line of a form
 BODY_WORDS = 12
 # What reads as a value or a date and not as a title: 'Total: 3', 'Adopted: August 24, 2005', 'May 1, 2008'
+# the temporary marks of strikes and scripts, and the other control characters a reader leaves in its text, but a tab
+# and a line break (`_inline`)
+_MARKS = dict.fromkeys(code for code in range(32) if code not in (9, 10))
 _LABEL_VALUE = re.compile(r":\s*\S")
 _DATE = re.compile(r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d", re.IGNORECASE)
 
@@ -41,8 +44,10 @@ class TitlesByLook(Generic[_Paragraph]):
     paragraph of running text that is not bold as a whole. Only the paragraph before is kept: a long document is
     not held a second time."""
 
-    def __init__(self, wholly_bold: Callable[[_Paragraph], bool]) -> None:
+    def __init__(self, wholly_bold: Callable[[_Paragraph], bool], plain: Callable[[str], str] | None = None) -> None:
+        """`plain` gives the text a title is read from when `add` is given the text with its temporary marks."""
         self._wholly_bold = wholly_bold
+        self._plain = plain
         self._before: tuple[int, _Paragraph, str] | None = None  # the paragraph before, its block and its text
         self.titles: list[_Paragraph] = []
 
@@ -51,7 +56,7 @@ class TitlesByLook(Generic[_Paragraph]):
         before, self._before = self._before, None if item else (index, paragraph, text)
         # (the cheap questions first: most paragraphs are not running text right after another paragraph)
         if (before is not None and not item and before[0] == index - 1
-                and len(text.split(None, BODY_WORDS - 1)) >= BODY_WORDS and is_title_text(before[2])
+                and len(text.split(None, BODY_WORDS - 1)) >= BODY_WORDS and is_title_text(self._plain(before[2]) if self._plain else before[2])
                 and self._wholly_bold(before[1]) and not self._wholly_bold(paragraph)):
             self.titles.append(before[1])
 
@@ -59,11 +64,12 @@ class TitlesByLook(Generic[_Paragraph]):
 def is_title_text(text: str) -> bool:
     """Whether a line of text reads as a title: one line of at most twelve words that starts with a letter or a digit,
     ends without a full stop, a comma or a semicolon, is no label with its value and no date, holds at least three
-    letters and digits in less than a third of it, and holds no link."""
-    text = text.strip()
+    and letters and digits in less than a third of it. It is the text without the marks of links and emphasis: whether a
+    paragraph is a title does not depend on what is kept of them."""
+    text = text.translate(_MARKS).strip()
     if not text or "\n" in text or not text[0].isalnum() or text.endswith((".", ",", ";")):
         return False
-    if len(text.split(None, TITLE_WORDS)) > TITLE_WORDS or "](" in text:
+    if len(text.split(None, TITLE_WORDS)) > TITLE_WORDS:
         return False
     if _LABEL_VALUE.search(text) or _DATE.search(text):
         return False

@@ -247,7 +247,10 @@ class _DocxRenderer:
         # For the headings told by their look (`_look_headings`): whether the body uses a heading style anywhere, and the last
         # paragraph of the body written as a block of its own outside any table, with whether it is a list item
         self.styled_heading = False
-        self.last_paragraph: tuple[etree._Element, bool, str] | None = None  # (paragraph, list item, its text with its marks)
+        # (paragraph, no title for what it is — a list item, paragraphs joined over a deleted mark or under a drop cap —, its
+        # text with its marks, its text without them)
+        self.last_paragraph: tuple[etree._Element, bool, str, str] | None = None
+        self._in_text_box = 0  # text boxes being read: their headings are not the document's (`styled_heading`)
         self._bold_styles: dict[str, bool | None] = {}  # style id → bold as the style gives it (`_style_bold`)
         # Links and emphasis to keep. None when both options are off — the paragraph text is then read exactly as before
         self.inline: _Inline | None = None
@@ -493,7 +496,8 @@ class _DocxRenderer:
         joined, self._joined = self._joined, None
         if joined is None or _neighbour_block(paragraph, after=False) is not joined.paragraph:
             joined = _Joined(paragraph, [], False, [])
-        if self._drop_cap is not None:  # joined once per drop cap
+        dropped = self._drop_cap is not None
+        if dropped:  # joined once per drop cap
             raw = self._after_drop_cap(paragraph, "".join([*joined.pieces, raw]).lstrip())
             joined.pieces.clear()
             joined.text_chars = 0
@@ -520,13 +524,17 @@ class _DocxRenderer:
         # The lists of the body are set aside only when there is a text box to read: setting them aside and putting them
         # back for every paragraph, almost none of which holds one, was a fiftieth of the time of a paragraph
         if found[_TEXT_BOX]:
-            with self._own_lists():
-                after.extend(
-                    block
-                    for box in found[_TEXT_BOX]
-                    if _is_read_box(box, paragraph)
-                    for block in self.render_container(box)
-                )
+            self._in_text_box += 1
+            try:
+                with self._own_lists():
+                    after.extend(
+                        block
+                        for box in found[_TEXT_BOX]
+                        if _is_read_box(box, paragraph)
+                        for block in self.render_container(box)
+                    )
+            finally:
+                self._in_text_box -= 1
         # The text of a shape pasted from PowerPoint (lc:lockedCanvas) is not w:t but the a:t of a:txBody. It goes after the paragraph
         # like a text box (Pinned by: test_office.py::TestDocxFieldsAndRuns::test_text_of_a_pasted_drawing_shape_is_kept).
         after.extend(
@@ -567,6 +575,7 @@ class _DocxRenderer:
         # `marked` still holds the temporary link and emphasis marks. Everything that decides what the paragraph is (empty, a
         # heading, too long for a heading) looks at the text without them, so those decisions are the same with the options off.
         text = plain_inline(marked).strip() if self.inline is not None else marked
+        plain = text
         if _is_drop_cap(paragraph) and _next_is_paragraph(paragraph):
             self._drop_cap = (paragraph, marked)
             return after
@@ -598,7 +607,7 @@ class _DocxRenderer:
             # paragraph is styled and is left unmarked (`_inline.resolve_inline`. Pinned by:
             # test_inline_formatting.py::TestDocxEmphasis::test_heading_is_not_emphasized, TestWholeBlocks).
             text = resolve_inline(marked, emphasis=not heading).strip()
-        if (heading or box_heading) and self._part is self._main_part:
+        if (heading or box_heading) and self._part is self._main_part and not self._in_text_box:
             self.styled_heading = True
         if picture_only:
             self._list_items.clear()
@@ -626,8 +635,8 @@ class _DocxRenderer:
             number = "" if number == "-" else number.removeprefix("- ")
             return CellHeading.of(block, box_heading, f"{number + ' ' if number else ''}{' '.join(title.split())}")
 
-        if not self._grids and self._box_cells is None and self._part is self._main_part:
-            self.last_paragraph = (paragraph, bool(list_prefix), marked)
+        if not self._grids and self._box_cells is None and self._part is self._main_part and not self._in_text_box:
+            self.last_paragraph = (paragraph, bool(list_prefix) or dropped or len(joined.pieces) > 1, marked, plain)
         if list_prefix:
             return [written(self._list_item_lines(list_prefix, text)), *after]
 
@@ -1093,12 +1102,16 @@ class _DocxRenderer:
         its own made bold is how a document without heading styles marks its titles. Text boxes are not its text."""
         element = paragraph[1]
         style_bold = self._style_bold(self._paragraph_style(element) or self._default_style) or False
-        boxed = next(element.iter(_TEXT_BOX), None) is not None
+        # what is not shown is not its text: a text box, tracked deletions, the place moved text came from, hidden runs
+        wrapped = next(element.iter(_TEXT_BOX, *_UNSHOWN_WRAPPERS), None) is not None
         shown = False
         for text in element.iter(_W_T):
-            if not (text.text or "").strip() or (boxed and any(ancestor.tag == _TEXT_BOX for ancestor in _ancestors_below(text, element))):
+            if not (text.text or "").strip() or (wrapped and any(ancestor.tag == _TEXT_BOX or ancestor.tag in _UNSHOWN_WRAPPERS
+                                                                 for ancestor in _ancestors_below(text, element))):
                 continue
             properties = text.getparent().find(_w("rPr"))
+            if properties is not None and _is_on(properties.find(_w("vanish"))):
+                continue
             direct = properties.find(_w("b")) if properties is not None else None
             if direct is not None:
                 bold = _is_on(direct)
@@ -1435,8 +1448,9 @@ def extract_docx(data: bytes, options: ConvertOptions) -> Extraction:
         held = renderer.held_chars()
         rendered = renderer.render_top_block(element)
         last = renderer.last_paragraph
-        if rendered and last is not None and last[0] is element:
-            titles.add(len(body), (len(body), element, last[2]), rendered[0], last[1])
+        # (none once a heading style is seen: they would not be written)
+        if rendered and last is not None and last[0] is element and not renderer.styled_heading:
+            titles.add(len(body), (len(body), element, last[2]), last[3], last[1])
         body.extend(rendered)
         exceeded = extraction.count(sum(solid_length(block) for block in rendered) + renderer.held_chars() - held, options)
         if renderer.holds_chain():
