@@ -37,7 +37,17 @@ from opendockit.image import (
     needs_heif_plugin,
     prepare_image,
 )
-from opendockit.markdown import _split_quote, clean_characters, clean_line, clean_text, code_fences, neutralize_table_tags, solid_length, span_budget
+from opendockit.markdown import (
+    _split_quote,
+    clean_characters,
+    clean_line,
+    clean_text,
+    code_fences,
+    escape_strike_tildes,
+    neutralize_table_tags,
+    solid_length,
+    span_budget,
+)
 from opendockit.models import (
     ConversionResult,
     ConvertOptions,
@@ -1070,7 +1080,9 @@ def _image_fallback(alt: str | None) -> str:
 def _block_text(images: dict[int, DocumentImage], fallbacks: dict[int, str], image_id: int) -> str:
     image = images.get(image_id)
     if image is None or not image.description:
-        return "" if _erased(image) else fallbacks.get(image_id, "")
+        # The alt text is put in after the text was cleaned: its tildes are escaped as the text's are (`markdown._guard_lone_tildes`)
+        # (Pinned by: test_markdown.py::TestTildesThatWouldStrike::test_alt_text_of_a_picture_is_guarded_too)
+        return "" if _erased(image) else escape_strike_tildes(fallbacks.get(image_id, ""))
     if image.kind is ImageKind.PAGE:
         return f"<!-- Text read from image -->\n{image.description}"
     lines = image.description.split("\n")
@@ -1090,7 +1102,7 @@ def _cell_text(images: dict[int, DocumentImage], fallbacks: dict[int, str], imag
         lines[0] = f"[Image] {lines[0]}"
     if html:
         return "<br>".join(neutralize_table_tags(line) for line in lines)
-    return "<br>".join(lines).replace("|", "\\|")
+    return escape_strike_tildes("<br>".join(lines).replace("|", "\\|"))
 
 
 def _guard_zip(data: bytes, options: ConvertOptions) -> None:

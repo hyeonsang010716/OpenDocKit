@@ -533,7 +533,7 @@ class TestStrictOpenXmlOfficeDocuments:
 
         result, expected = convert(strict, "a.docx"), convert(data, "a.docx")
 
-        assert expected.text == "1. 개요\n  - 세부 항목\n2. 결론\n\nH_2O"
+        assert expected.text == "1. 개요\n   - 세부 항목\n2. 결론\n\nH_2O"
         assert result.text == expected.text
 
     def test_strict_part_stored_in_utf16_is_renamed_too(self):

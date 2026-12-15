@@ -293,7 +293,8 @@ The rest of this section is about the route through LibreOffice.
   Bold from other styles or CSS is not marked. Bold over a whole paragraph or cell,
   emphasis that starts inside a word, and a single emphasized character glued to its word are not marked.
 - A span that ends in punctuation directly followed by a letter (`**…)**에`) is shown literally by strict CommonMark
-  renderers. `*` and `_` typed elsewhere in the document text are not escaped.
+  renderers. `*` and `_` typed elsewhere in the document text are not escaped (form blanks `____/____` can show as
+  emphasis). A `~` is escaped (`\~`) only where two would strike through the text between them (`40~60 … 10~20`).
 - A `#` or a `>` typed at the start of a line is escaped (`\#`, `\>`) in the body text of PDF, HWP, HWPX, PPTX and
   DOCX. In ODT, RTF, HTML and EPUB, and in a table cell, it is written as typed, so a line that starts with `# ` reads
   as a heading: about half of the ODT and RTF files found with such a line were typed as Markdown on purpose.

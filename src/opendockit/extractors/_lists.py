@@ -291,6 +291,8 @@ def list_item_prefix(number: str, depth: int) -> str:
     (Pinned by: test_office.py::TestDocxNumbering::test_sub_items_with_numbers_other_than_digit_period_keep_their_level).
     The '1.' form is ASCII digits only, as in CommonMark: full-width '１.' (decimalFullWidth) matched `\\d` and ran into the item
     above (Pinned by: test_office.py::TestDocxNumbering::test_sub_items_with_full_width_digits_take_a_bullet).
+    Two spaces per level is the depth; `markdown.clean_text` moves a nested item to the content column of its parent, which
+    under a number is wider than two (`markdown._ListNesting`).
     """
     indent = "  " * depth
     return f"{indent}{number} " if depth == 0 or re.fullmatch(r"[0-9]+\.", number) else f"{indent}- {number} "

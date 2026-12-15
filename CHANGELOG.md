@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- DOCX, DOC: in a document that uses no heading style, a short line in bold over running text is a heading (`## `).
+  Such titles came out as plain lines; checked on public documents the rule was not written from, 86 in 100 of the
+  lines it makes headings are headings two readers agreed on.
 - MCP server: `convert_document` takes `start`, the character to begin at, and the note under a cut answer names the next
   one. A long document without pages, slides or sheets could only be read from its beginning.
 - The `--json` output starts with `schema_version` (1): raised when a key is removed or renamed, or what it holds changes
@@ -33,6 +36,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PPTX: a slide without a title placeholder takes its title from the box at its top when that box is short and set larger
+  than the rest of the slide (80 of 313 untitled slides in sampled decks).
 - PDF: a justified line with uneven word gaps that pdfminer split where they were widest is read as one line, in
   order; its words had come out as lines of their own anywhere in the paragraph.
 - RTF: the text boxes of a group of shapes are read. Word writes each shape of a group with an instance of its own, which
@@ -45,6 +50,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `12:00`.
 - XLSX: the kana reading of Japanese text in a comment is left out, as in a cell (`東京トウキョウ` was written).
 - PDF: text in a table cell drawn over by a smaller box is written once, not in both cells (26 of 1,780 sampled PDFs).
+- A bullet or a lower number under a numbered item is indented to the item's text (`1. First` then `   - sub`), so GitHub
+  and chat hosts draw it nested; with two spaces it was drawn as a separate list at the top level.
+- Two ranges with a tilde in one sentence (`40~60대에서 … 10~20대`, common in Korean documents) are no longer shown struck
+  through by GitHub and chat hosts: such tildes are written `\~`. A single range, `~~` and code are left as they are.
 - PDF: text set with a character spacing of a tenth of its size no longer has spaces inside its words (`Mig rat io n`).
 - PDF: a justified line with wide word gaps is one line also where it is indented, stands beside another column or closes
   a paragraph: its words were lines of their own, some far from their place.
