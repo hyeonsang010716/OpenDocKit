@@ -183,8 +183,8 @@ class TestLowerLevelNumbers:
     `1.`) and got a blank line per item, so there was no telling they were sub-items. They take the same `_lists.list_item_prefix`
     form as DOCX and PPTX (`  - 가. `). The top level stays as it is."""
 
-    _EXPECTED = ("1. 추진 목적\n  - 가. 현황 분석\n    - 1) 매출 감소 10%\n    - 2) 원가 상승 5%\n  - 나. 개선 방향\n"
-                 "    - 1) 공정 자동화\n2. 추진 일정")
+    _EXPECTED = ("1. 추진 목적\n   - 가. 현황 분석\n     - 1) 매출 감소 10%\n     - 2) 원가 상승 5%\n   - 나. 개선 방향\n"
+                 "     - 1) 공정 자동화\n2. 추진 일정")
     _ITEMS = [(1, "추진 목적"), (2, "현황 분석"), (3, "매출 감소 10%"), (3, "원가 상승 5%"), (2, "개선 방향"), (3, "공정 자동화"),
               (1, "추진 일정")]
 

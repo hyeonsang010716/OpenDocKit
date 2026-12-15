@@ -237,7 +237,7 @@ class TestTextDocument:
                     '<text:list-item><text:p>자료</text:p></text:list-item>'
                     '<text:list-item><text:p>인원</text:p></text:list-item></text:list></text:list-item>'
                     '<text:list-item><text:p>실행</text:p></text:list-item></text:list>', styles=_LIST_STYLES)
-        assert text == "1. 준비\n  - 가. 자료\n  - 나. 인원\n2. 실행"
+        assert text == "1. 준비\n   - 가. 자료\n   - 나. 인원\n2. 실행"
 
     def test_numbering_continues_across_lists_only_when_the_file_says_so(self):
         """Three lists with the same style separated by paragraphs: the second continues (`text:continue-numbering`), the third
@@ -265,7 +265,7 @@ class TestTextDocument:
 
         text = _odt(f'<text:list text:style-name="L1">{item("가", "a1", "a2")}{item("나", "b1")}</text:list>'
                     f'<text:p>사이</text:p><text:list text:style-name="L1">{item("다", "x1")}</text:list>', styles=styles)
-        assert text == "1. 가\n  - a) a1\n  - b) a2\n2. 나\n  - a) b1\n\n사이\n\n1. 다\n  - a) x1"
+        assert text == "1. 가\n   - a) a1\n   - b) a2\n2. 나\n   - a) b1\n\n사이\n\n1. 다\n   - a) x1"
 
     def test_empty_list_item_still_takes_its_number(self):
         """LibreOffice draws the number of an item whose paragraph is empty, as Word does in DOCX. It was not counted, so '3.
@@ -282,7 +282,7 @@ class TestTextDocument:
                 + item(hidden) + item("<text:p>셋</text:p>") + item("<text:p/>", nested) + item("<text:p> </text:p>", "<text:p>다섯</text:p>")
                 + "</text:list>" + '<text:numbered-paragraph text:style-name="Numbers"><text:p/></text:numbered-paragraph>'
                 + '<text:numbered-paragraph text:style-name="Numbers"><text:p>일곱</text:p></text:numbered-paragraph>')
-        assert _odt(body, styles=_LIST_STYLES) == "1. 하나\n  - 가. a1\n3. 셋\n  - 가. a1\n5. 다섯\n7. 일곱"
+        assert _odt(body, styles=_LIST_STYLES) == "1. 하나\n   - 가. a1\n3. 셋\n   - 가. a1\n5. 다섯\n7. 일곱"
 
     def test_continue_list_continues_the_list_it_names(self):
         """`text:continue-list` names the list it continues by `xml:id`: across a list of the same style that started again in
@@ -323,7 +323,7 @@ class TestTextDocument:
                     "</text:list>" + numbered("넷", "5.", 'text:list-id="list7"') + numbered("다섯", attributes='text:list-id="list7"'),
                     styles=_LIST_STYLES)
 
-        assert text == "1. 하나\n2. 둘\n  - (다) 세부\n1. 셋\n5. 넷\n6. 다섯"
+        assert text == "1. 하나\n2. 둘\n   - (다) 세부\n1. 셋\n5. 넷\n6. 다섯"
         # An Arabic level is written '3.' whatever the label holds around the number, as a list of that style is
         assert _odt(numbered("a", "Step 3:") + numbered("b"), styles=_LIST_STYLES) == "3. a\n4. b"
 
@@ -361,7 +361,8 @@ class TestTextDocument:
 
     def test_numbered_paragraph_level_is_kept_within_the_ten_levels(self):
         """`text:level` is 1 to 10. Level 0 read the level before the first (no such level: a bullet), and a level past the
-        tenth one no style defines."""
+        tenth one no style defines. A level written under the first nests one step under it, as deep as Markdown can show
+        (deeper, the line joined the item above)."""
         styles = ('<office:styles><text:list-style style:name="Ten">'
                   + "".join(f'<text:list-level-style-number text:level="{level}" style:num-format="1" style:num-suffix="."/>'
                             for level in range(1, 11)) + "</text:list-style></office:styles>")
@@ -372,7 +373,7 @@ class TestTextDocument:
 
         text = _odt(numbered("a", "0") + numbered("b", "12") + numbered("c", "10"), styles=styles)
 
-        assert text == "1. a\n" + " " * 18 + "1. b\n" + " " * 18 + "2. c"
+        assert text == "1. a\n   1. b\n   2. c"
 
     def test_numbered_paragraphs_nested_past_the_depth_limit(self):
         """Deeper than the depth limit of blocks only the characters are read, as for every other block that holds blocks."""
@@ -1151,7 +1152,7 @@ class TestPresentation:
                + self._items("P1", "Other suffix", "Counts") + self._items("L2", "Back"))
 
         assert self._slide_text(box, self._items("L2", "Other box")) == (
-            "1. Prepare\n  - a) Collect\n  - b) Clean\n2. Execute\n3. Review\n\nPlain\n\n4. Again\n- Bullet\n1. After the bullet\n"
+            "1. Prepare\n   - a) Collect\n   - b) Clean\n2. Execute\n3. Review\n\nPlain\n\n4. Again\n- Bullet\n1. After the bullet\n"
             "1. Other suffix\n2. Counts\n1. Back\n1. Other box")
 
     def test_a_level_that_starts_higher_counts_from_its_start(self):
@@ -1169,7 +1170,7 @@ class TestPresentation:
                      + self._items("L2", "b", attributes='text:continue-list="first"'))
 
         assert self._slide_text(restarted) == "1. a\n1. b"
-        assert self._slide_text(nested + self._items("L3", "b")) == "1. a\n  - a) x\n2. b"
+        assert self._slide_text(nested + self._items("L3", "b")) == "1. a\n   - a) x\n2. b"
         assert self._slide_text(continued) == "1. a\n- bullet\n1. b"
 
     def test_text_documents_keep_one_counter_per_list(self):

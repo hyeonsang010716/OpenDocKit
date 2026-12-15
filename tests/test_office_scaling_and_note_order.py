@@ -325,5 +325,5 @@ class TestDocxNumberingLevelsPastEight:
 
         result = convert(data, "a.docx")
 
-        deepest = "  " * 8
-        assert result.text == f"1. top\n{deepest}- (1) deep\n{deepest}- (2) styled\n{deepest}- (3) nine"
+        # Level 8 right under level 0 nests one step under it, as deep as Markdown can show (`markdown._ListNesting`)
+        assert result.text == "1. top\n   - (1) deep\n   - (2) styled\n   - (3) nine"

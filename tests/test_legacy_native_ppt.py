@@ -555,7 +555,7 @@ class TestLevelsOfBodyParagraphs:
         assert self._text("Fruit\rApple\x0bor pear", [0, 1]) == "## Slide 1: T\n\n- Fruit\n  - Apple\n  - or pear"
 
     def test_level_past_the_fifth_is_the_fifth(self):
-        assert self._text("a\rb", [0, 9]) == "## Slide 1: T\n\n- a\n        - b"
+        assert self._text("a\rb", [0, 9]) == "## Slide 1: T\n\n- a\n  - b"
 
     def test_emphasis_of_a_nested_paragraph_is_kept(self):
         # a line bold throughout is left unmarked, as in PPTX: part of this one is

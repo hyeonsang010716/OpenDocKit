@@ -525,7 +525,7 @@ class TestPptxHandTypedLinesInsideAnItem:
 
         body = _slide_body(data)
 
-        assert body == "- 1단계 착수\n12. 31. 기준 완료\n  3. 2.5% 증가"
+        assert body == "- 1단계 착수\n12. 31. 기준 완료\n    3. 2.5% 증가"
 
     def test_parenthesized_number_line_is_a_sub_item_with_a_list_mark(self):
         """A '3) ' line is a sub-item, but only indentation was added and `clean_text` removed it (list lines are only '-', '*',

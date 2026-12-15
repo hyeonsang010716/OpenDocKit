@@ -366,7 +366,7 @@ class TestOutlineHeads:
         assert lines[0] == "# 용역 계약서"
         assert not any(line.startswith("#") for line in lines[1:])
         assert lines[1].startswith("1. 갑은 을에게 계약금을 계약 체결일로부터 7일 이내에 지급한다.\n"
-                                   "  - 가. 다만, 천재지변의 경우에는 그러하지 아니하다.")
+                                   "   - 가. 다만, 천재지변의 경우에는 그러하지 아니하다.")
 
     # Clause endings without a full stop: the ㄴ다 of the plain style after any syllable, and the stems of `…하다`, `…같다`
     _CLAUSES = ("그 밖의 사항은 관계 법령에 따른다", "기한 내 제출하지 아니한 경우 포기한 것으로 본다", "을은 비밀 유지 의무를 진다",

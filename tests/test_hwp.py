@@ -219,7 +219,7 @@ class TestHwpxObjects:
 
         result = convert(data, "a.hwpx")
 
-        assert result.text == "1. 목적\n2. 정의\n  - 가. 세부\n3. 범위\n- 항목\n\n# 1. 추진 계획\n\n본문"
+        assert result.text == "1. 목적\n2. 정의\n   - 가. 세부\n3. 범위\n- 항목\n\n# 1. 추진 계획\n\n본문"
 
 
 _CHART_XML = (
@@ -558,7 +558,7 @@ class TestParagraphNumbering:
 
         result = convert(data, "a.hwp")
 
-        assert result.text == "1. 목적\n2. 정의\n  - 가. 세부\n3. 범위\n- 항목\n\n# 1. 추진 계획\n\n본문"
+        assert result.text == "1. 목적\n2. 정의\n   - 가. 세부\n3. 범위\n- 항목\n\n# 1. 추진 계획\n\n본문"
 
     def test_broken_numbering_records_fall_back_to_plain_paragraphs(self, monkeypatch):
         record = builder.hwp_record
