@@ -8,7 +8,7 @@ from io import BytesIO
 import pytest
 
 from opendockit import convert
-from opendockit.extractors._pdf_pieces import _CLAUSE_NUMBER
+from opendockit.extractors._pdf_pieces import _CLAUSE_NUMBER, _clause_number_joints
 
 
 _CLAUSES = [("5.3.", "Warning signals for the first race of each day are made at eleven."),
@@ -47,6 +47,34 @@ def _text(draw) -> str:
     return convert(_pdf(draw), "a.pdf").text
 
 
+def _chapter(pdf, rows=_CLAUSES) -> None:
+    """'1.0 Introduction' at 16pt over clauses at 11pt, all on the same two places: '1.0' ends nearer its text than
+    16pt, the clause numbers farther than 11pt. The space drawn after '1.0' (as Word writes it) is what makes pdfminer
+    split the two."""
+    pdf.setFont("Helvetica", 16)
+    pdf.drawString(71, 700, "1.0 ")
+    pdf.drawString(107, 700, "Introduction")
+    pdf.setFont("Helvetica", 11)
+    _clauses(pdf, rows, top=690)
+
+
+def _pieces(pdf_bytes: bytes) -> list:
+    from pdfminer.high_level import extract_pages
+    from pdfminer.layout import LAParams, LTTextLineHorizontal
+
+    found = []
+
+    def walk(item) -> None:
+        if isinstance(item, LTTextLineHorizontal):
+            found.append(item)
+        for child in getattr(item, "_objs", ()):
+            walk(child)
+
+    for page in extract_pages(BytesIO(pdf_bytes), laparams=LAParams()):
+        walk(page)
+    return found
+
+
 class TestClauseNumbersInTheGutter:
     def test_each_number_is_read_in_front_of_its_text(self):
         lines = _text(_clauses).split("\n")
@@ -76,6 +104,22 @@ class TestClauseNumbersInTheGutter:
         # (the first row is one line already: pdfminer draws it with the line above)
         assert not any(f"5.3. {line}" in lines for _, line in rows[1:])
         assert all(line in lines for _, line in rows[1:])
+
+    def test_a_larger_number_of_the_place_is_joined(self):
+        lines = _text(_chapter).split("\n")
+
+        assert any(line.endswith("1.0 Introduction") for line in lines)
+        assert "1.0" not in lines
+
+    def test_a_larger_number_does_not_show_the_place(self):
+        # one clause number a size from its text ('5.3.' is one line with its text already) and '1.0' nearer: one
+        # number shows no gutter
+        pieces = _pieces(_pdf(lambda pdf: _chapter(pdf, _CLAUSES[:2])))
+
+        joined = _clause_number_joints(pieces, {})
+
+        assert not any(pieces[number].get_text().strip() == "1.0" for number in joined)
+        assert joined == {}
 
 @pytest.mark.parametrize(("text", "number"), [
     ("5.", True), ("5.4.", True), ("2.6.5", True), ("13.1", True), ("100.2.3.", True),
