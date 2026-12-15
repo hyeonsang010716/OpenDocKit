@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [0.4.3] - 2026-12-15
+## [0.4.3] - 2026-12-16
 
 This release adds a Langflow component: installed next to Langflow 1.13 or later, OpenDocKit is in its palette with no
 other step. A worker of `IsolatedConverter` no longer runs the main module of the program that started it, so a server
@@ -15,13 +15,13 @@ host can admit uploads by `SUPPORTED_EXTENSIONS`, convert in a worker without an
 read a long document through the MCP server part by part (`start`), and the `--json` output carries `schema_version`.
 More titles are headings: a bold line in a DOCX or DOC without heading styles, a Korean section title with its mark in
 PDF, HWP and HWPX, and the top box of a PPTX slide without a title placeholder. In PDF, a justified line split at its
-widest gaps is read as one line, and text set with wide character spacing has no spaces inside its words. Converting the
-same documents gives different text in the places named above: most visibly, an item under a numbered item is indented
-three spaces (it was two), two tilde ranges in a sentence are written `\~`, and more lines are headings; over 6,508
-documents of the corpora none that was read is refused and no warning changed. LangChain and LlamaIndex without
-`options` read a file up to 10,000,000 characters (it was 500,000), and they and the MCP server no longer decode
-pictures a file's text does not need; no other default changed, and no dependency of a
-plain install was added.
+widest gaps is read as one line, a clause number set alone in the gutter is read in front of its text, and text set with
+wide character spacing has no spaces inside its words. Converting the same documents gives different text in the places
+named above: most visibly, an item under a numbered item is indented three spaces (it was two), two tilde ranges in a
+sentence are written `\~`, and more lines are headings; over 6,508 documents of the corpora none that was read is
+refused and no warning changed. LangChain and LlamaIndex without `options` read a file up to 10,000,000 characters (it
+was 500,000), and they and the MCP server no longer decode pictures a file's text does not need; no other default
+changed, and no dependency of a plain install was added.
 
 ### Added
 
