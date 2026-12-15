@@ -38,6 +38,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PPTX, DOCX, XLSX: a treemap or sunburst chart names each category with the levels above it (`North Delhi`, `Mobile app
   Network issues`): only the innermost level was read, so the same name under three branches came out three times.
 - `.ppt` read without LibreOffice: a title box holding only spaces no longer takes the place of the slide's title.
+- A multi-page TIFF no longer gives the reduced copy of a page (a scanner's thumbnail) as a page of its own.
+- Charts: a value under an elapsed-time format adds up past a day, as in a cell: 1.5 under `[h]:mm` is `36:00`, not
+  `12:00`.
+- XLSX: the kana reading of Japanese text in a comment is left out, as in a cell (`東京トウキョウ` was written).
 - PDF: text set with a character spacing of a tenth of its size no longer has spaces inside its words (`Mig rat io n`).
 - PDF: a justified line with wide word gaps is one line also where it is indented, stands beside another column or closes
   a paragraph: its words were lines of their own, some far from their place.

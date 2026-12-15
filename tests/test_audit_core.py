@@ -306,7 +306,8 @@ class TestChartFormatWithManyOpenBrackets:
 
     def test_bracketed_sections_of_a_date_format_are_read_as_before(self):
         assert _charts._format_date("46023", "[$-412]yyyy-mm-dd", False) == "2026-01-01"
-        assert _charts._format_date("1.5", "[h]:mm", False) == "12:00"
+        assert _charts._format_date("1.5", "h:mm", False) == "12:00"
+        assert _charts._format_date("1.5", "[h]:mm", False) == "36:00"  # elapsed time adds up, as in a cell
         assert _charts._format_date("46023", "[Red]0", False) is None
 
 

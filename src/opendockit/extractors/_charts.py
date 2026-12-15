@@ -13,6 +13,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, Overflow
 from itertools import islice
 import posixpath
 import re
+from types import ModuleType
 
 from lxml import etree
 
@@ -377,6 +378,14 @@ def _category_labels(element: etree._Element | None, date1904: bool, axis_format
                    or _number(value))
 
 
+def _sheet_format() -> ModuleType:
+    """`_sheet_format`, imported when a chart needs it: it loads the readers of spreadsheets, which a DOCX or a PPTX does not
+    otherwise need (Pinned by: test_converter.py::TestExtractorsImportedOnFirstUse)."""
+    from opendockit.extractors import _sheet_format
+
+    return _sheet_format
+
+
 def _format_date(value: str, format_code: str, date1904: bool) -> str | None:
     """Excel serial number → `2026-01-01` (`2026-01-01 09:30` when the format shows a time, `09:30` when it shows only a time). None
     if the format is not a date format or the value cannot be a date. A format without a day gives `2026-01`, year only `2026`. The
@@ -399,6 +408,10 @@ def _format_date(value: str, format_code: str, date1904: bool) -> str | None:
 
     # The base date of the 1900 system is 1899-12-30 (Excel counts the nonexistent 1900-02-29, so dates before it are one day late).
     epoch = datetime(1904, 1, 1) if date1904 else datetime(1899, 12, 30 if serial >= 60 else 31)
+    if not has_date and "[" in format_code and _sheet_format()._is_elapsed_format(format_code):
+        # Elapsed time adds up past a day, as in a cell (`_sheet_format._elapsed_text`): 1.5 under `[h]:mm` is `36:00`. It came
+        # out as the time of day, `12:00` (Pinned by: test_office.py::TestChartAxes::test_elapsed_time_values_add_up_past_a_day).
+        return _sheet_format()._elapsed_text(timedelta(days=serial), format_code)
     moment = epoch + timedelta(seconds=round(serial * 86_400))
     time = moment.strftime("%H:%M:%S" if moment.second else "%H:%M")
     if not has_date:
