@@ -3830,3 +3830,64 @@ class TestMergeFlagsWithoutAStartingCell:
         text = convert(data, "a.pptx").text
 
         assert "| 가 | 나 |\n| --- | --- |\n| 가 | 라 |" in text and "stale" not in text
+
+
+class TestPptxTitleBox:
+    """A slide without a title placeholder takes the text of its topmost box as its title when that box is short and set
+    larger than every other text of the slide: a third of the slides of sampled decks have no title placeholder, and their
+    typed title was a line of the body under `## Slide 4`."""
+
+    @staticmethod
+    def _deck(*boxes: tuple[int, str, int | None], footer: bool = False) -> bytes:
+        from pptx import Presentation
+        from pptx.util import Emu, Pt
+
+        presentation = Presentation()
+        slide = presentation.slides.add_slide(presentation.slide_layouts[6])  # blank: no title placeholder
+        for top, text, size in boxes:
+            box = slide.shapes.add_textbox(Emu(457200), Emu(top), Emu(8000000), Emu(600000))
+            for number, line in enumerate(text.split("\n")):
+                paragraph = box.text_frame.paragraphs[0] if number == 0 else box.text_frame.add_paragraph()
+                run = paragraph.add_run()
+                run.text = line
+                if size is not None:
+                    run.font.size = Pt(size)
+        if footer:  # a footer placeholder above everything is the frame of the slide, not its title
+            from pptx.oxml import parse_xml
+            slide.shapes._spTree.append(parse_xml(
+                '<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:nvSpPr><p:cNvPr id="90" name="Footer"/>'
+                '<p:cNvSpPr/><p:nvPr><p:ph type="ftr"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/>'
+                '<a:ext cx="100" cy="100"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:rPr sz="4000"/>'
+                "<a:t>Company name</a:t></a:r></a:p></p:txBody></p:sp>"))
+        buffer = BytesIO()
+        presentation.save(buffer)
+        return buffer.getvalue()
+
+    def test_large_top_box_is_the_title(self):
+        data = self._deck((400000, "Quarterly results", 32), (1500000, "Revenue rose by a tenth.", 18), footer=True)
+
+        result = convert(data, "a.pptx")
+
+        assert result.text == "## Slide 1: Quarterly results\n\nRevenue rose by a tenth."
+        assert result.sections[0].title == "Quarterly results"
+
+    def test_a_box_alone_on_its_slide_is_the_title(self):
+        assert convert(self._deck((400000, "Questions?", 40)), "a.pptx").text == "## Slide 1: Questions?"
+
+    @pytest.mark.parametrize("boxes", [
+        [(400000, "Quarterly results", 18), (1500000, "Revenue rose by a tenth.", 18)],  # no larger than the body
+        [(400000, "01", 40), (1500000, "Review of the work", 18)],  # a section number
+        [(400000, "X2", 40), (1500000, "X1", 18)],  # an axis label
+        [(400000, "Quarterly results", None), (1500000, "Revenue rose by a tenth.", 18)],  # size not set on the box
+        [(400000, "One\nTwo\nThree", 32), (1500000, "Body", 18)],  # three paragraphs
+        [(400000, "word " * 20, 32), (1500000, "Body", 18)],  # longer than 80 characters
+        [(1500000, "Quarterly results", 32), (400000, "Revenue rose by a tenth.", 18)],  # the large box is not on top
+    ])
+    def test_other_top_boxes_leave_the_slide_untitled(self, boxes):
+        assert convert(self._deck(*boxes), "a.pptx").text.startswith("## Slide 1\n\n")
+
+    def test_slide_of_more_than_five_hundred_boxes_is_left_untitled(self):
+        boxes = [(400000, "Diagram", 32)] + [(1500000 + number, f"node {number}", 10) for number in range(500)]
+
+        assert convert(self._deck(*boxes), "a.pptx").text.startswith("## Slide 1\n\n")
