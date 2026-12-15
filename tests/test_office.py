@@ -1715,7 +1715,7 @@ class TestDocxNumbering:
 
         result = convert(data, "a.docx")
 
-        assert result.text == "1. 첫째\n2. 둘째\n\n일반 문단\n\n3. 셋째\n  - 3.1. 하위\n4. 넷째\n1. 새 목록\n2. 새 목록 둘째\n3. 이어서"
+        assert result.text == "1. 첫째\n2. 둘째\n\n일반 문단\n\n3. 셋째\n   - 3.1. 하위\n4. 넷째\n1. 새 목록\n2. 새 목록 둘째\n3. 이어서"
 
     @pytest.mark.parametrize(("number_format", "start", "expected"), [
         ("chineseCountingThousand", 10, ["十、", "十一、"]),   # what Word for Chinese writes as 一、二、
@@ -1995,7 +1995,7 @@ class TestDocxNumbering:
 
         result = convert(_docx_with_body(body, numbering=numbering), "a.docx")
 
-        assert result.text == "1) 개요\n\n  - a. 배경\n    1. 첫째\n      - 1.1. 세부\n  - b. 목적\n\n2) 범위"
+        assert result.text == "1) 개요\n\n   - a. 배경\n     1. 첫째\n        - 1.1. 세부\n   - b. 목적\n\n2) 범위"
 
     def test_sub_items_with_full_width_digits_take_a_bullet(self):
         """A lower level in full-width digits (decimalFullWidth, '１.') was taken for the Markdown '1.' form, because `\\d` matches
@@ -2006,7 +2006,7 @@ class TestDocxNumbering:
 
         result = convert(_docx_with_body(body, numbering=numbering), "a.docx")
 
-        assert result.text == "1. 개요\n  - １. 배경\n  - ２. 목적\n2. 범위"
+        assert result.text == "1. 개요\n   - １. 배경\n   - ２. 목적\n2. 범위"
 
     def test_list_level_without_a_list_id_takes_the_list_of_the_paragraph_style(self):
         """When w:numPr has only a level (ilvl) and no numId, the numbered list is that of the paragraph style. The number was dropped
@@ -2019,7 +2019,7 @@ class TestDocxNumbering:
 
         result = convert(_docx_with_body(body, numbering=self._ABSTRACT + _number_list(1), styles=styles), "a.docx")
 
-        assert result.text == "1. 준비\n2. 확인\n  - 2.1. 세부 확인"
+        assert result.text == "1. 준비\n2. 확인\n   - 2.1. 세부 확인"
 
     def test_level_without_a_number_format_is_a_plain_paragraph(self):
         """A level with no number format (numFmt none, an explanatory paragraph under a number) became a `- ` bullet item, so the
@@ -2066,8 +2066,8 @@ class TestDocxListDepthCheckBoxesAndLongHeadings:
 
         result = convert(_docx_with_body(body, numbering=numbering), "a.docx")
 
-        assert result.text == ("1. 지표 개요\n  - 1.1 지표명\n    - 온실가스 배출 저감\n  - 1.2 사회문제\n    - 기후위기 심화\n"
-                               "      - 평균 기온 상승\n      - 해수면 상승\n\n이어지는 설명\n\n    - 기술 개발 지연\n2. SV성과 정의")
+        assert result.text == ("1. 지표 개요\n   - 1.1 지표명\n     - 온실가스 배출 저감\n   - 1.2 사회문제\n     - 기후위기 심화\n"
+                               "       - 평균 기온 상승\n       - 해수면 상승\n\n이어지는 설명\n\n    - 기술 개발 지연\n2. SV성과 정의")
 
     def test_indentation_counts_the_paragraph_and_style_indents_and_body_text_ends_the_nesting(self):
         """The paragraph's w:ind comes before that of the numbering level (leftChars="0" turns off the style's character-unit indent).
@@ -2084,7 +2084,7 @@ class TestDocxListDepthCheckBoxesAndLongHeadings:
 
         result = convert(_docx_with_body(body, numbering=numbering, styles=styles), "a.docx")
 
-        assert result.text == "1. 현황\n  - 세부\n- 나란한 항목\n\n본문 설명\n\n- 새 글머리"
+        assert result.text == "1. 현황\n   - 세부\n- 나란한 항목\n\n본문 설명\n\n- 새 글머리"
 
     def test_hand_typed_dash_paragraph_continuing_an_item_is_indented_under_it(self):
         """A paragraph with a hand-typed '- ' and no numbering, even when indented to the text position of the previous item
@@ -2106,8 +2106,8 @@ class TestDocxListDepthCheckBoxesAndLongHeadings:
 
         result = convert(_docx_with_body(body, numbering=numbering), "a.docx")
 
-        assert result.text == ("1. 지표 개요\n  - 1.1 지표명\n    - 업무 영역\n      - 엘디카본 : 열분해\n    - 폐타이어 감축\n"
-                               "    - 실시간 측정\n    - 이상 감지 시 관리자,\n관제실에 알림\n\n본문\n\n- 여백 메모")
+        assert result.text == ("1. 지표 개요\n   - 1.1 지표명\n     - 업무 영역\n       - 엘디카본 : 열분해\n     - 폐타이어 감축\n"
+                               "     - 실시간 측정\n     - 이상 감지 시 관리자,\n관제실에 알림\n\n본문\n\n- 여백 메모")
 
     def test_line_breaks_inside_a_list_item_keep_their_lines(self):
         """Hand-typed bullet lines joined by line breaks (w:br) inside a numbered or bulleted item paragraph were merged with spaces
@@ -2125,8 +2125,8 @@ class TestDocxListDepthCheckBoxesAndLongHeadings:
 
         result = convert(_docx_with_body(body, numbering=numbering), "a.docx")
 
-        assert result.text == ("1. Impact pathway\n  - Activity\n    - (SKI) 신규 발굴\n: 플랫폼 협업\n    - · 투자 유치\n"
-                               "    - ○ 네트워크\n    * 주석\n  - Output\n\n"
+        assert result.text == ("1. Impact pathway\n   - Activity\n     - (SKI) 신규 발굴\n: 플랫폼 협업\n     - · 투자 유치\n"
+                               "     - ○ 네트워크\n     * 주석\n   - Output\n\n"
                                "| 활동 | └ - Activity<br>└─ - (SKI) 신규 발굴<br>: 플랫폼 협업<br>└─ - · 투자 유치<br>└─ - ○ 네트워크<br>└─ * 주석 |\n"
                                "| --- | --- |")
 
@@ -2142,8 +2142,8 @@ class TestDocxListDepthCheckBoxesAndLongHeadings:
 
         result = convert(_docx_with_body(body, numbering=numbering), "a.docx")
 
-        assert result.text == ("1. 장1\n  - 1.1 소절1\n  - 글머리\n2. 장2\n  - 2.1 소절2\n  - 글머리\n"
-                               "3. 장3\n  - 3.1 소절3\n  - 글머리")
+        assert result.text == ("1. 장1\n   - 1.1 소절1\n   - 글머리\n2. 장2\n   - 2.1 소절2\n   - 글머리\n"
+                               "3. 장3\n   - 3.1 소절3\n   - 글머리")
 
     def test_margin_dash_paragraph_after_a_list_without_indent_stays_at_column_0(self):
         """A hand-typed '- ' paragraph at the margin after a list with indent 0 could not close the previous item and was indented as
@@ -2170,7 +2170,7 @@ class TestDocxListDepthCheckBoxesAndLongHeadings:
 
         result = convert(_docx_with_body(body, numbering=numbering), "a.docx")
 
-        assert result.text == "1. 개요\n  - 세부\n\n상자 글\n\n  - 다음 세부"
+        assert result.text == "1. 개요\n   - 세부\n\n상자 글\n\n  - 다음 세부"
 
     def test_list_levels_inside_a_table_cell_are_marked_like_hwp(self):
         """The indent of a list inside a cell is erased when the table is built (`markdown._clean_cell`), so sub-items were flattened.
@@ -2750,7 +2750,7 @@ class TestPptxAutoNumbering:
 
         body = _slide_body(data)
 
-        assert body == "1. 준비\n  - a) 요구 분석\n  - b) 인터뷰\n2. 설계\n  - a) 검토\n3. 구축"
+        assert body == "1. 준비\n   - a) 요구 분석\n   - b) 인터뷰\n2. 설계\n   - a) 검토\n3. 구축"
 
     def test_unnumbered_paragraph_restarts_the_count_but_empty_numbered_one_is_skipped(self):
         data = _pptx_with_paragraphs([("가", 0, _AUTO_NUMBER), ("", 0, _AUTO_NUMBER), ("나", 0, _AUTO_NUMBER),
@@ -2807,7 +2807,7 @@ class TestPptxAutoNumbering:
 
         body = _slide_body(data)
 
-        assert body == "1. 조회\n  - ① 기간 선택\n  - ② 검색\n2. 출력"
+        assert body == "1. 조회\n   - ① 기간 선택\n   - ② 검색\n2. 출력"
 
 
 _ALT_CHUNK_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk"

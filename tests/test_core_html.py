@@ -145,7 +145,7 @@ class TestItemTextStartingLikeABlock:
 
         assert convert(f"<ul><li>a<ul><li>{table}</li><li>c</li></ul></li><li>d</li></ul>".encode(), "a.html").text == (
             f"- a\n  - {drawn}\n  - c\n- d")
-        assert convert(f"<ol><li>a<ol><li>{table}</li></ol></li></ol>".encode(), "a.html").text == f"1. a\n  1. {drawn}"
+        assert convert(f"<ol><li>a<ol><li>{table}</li></ol></li></ol>".encode(), "a.html").text == f"1. a\n   1. {drawn}"
 
     @pytest.mark.parametrize(("html", "expected"), [
         ("<ul><li><code>&lt;table&gt;</code> starts a table<br>second line</li></ul>", "- <table> starts a table second line"),
@@ -635,7 +635,7 @@ class TestNestedListInsideATableCell:
     def test_list_outside_a_cell_keeps_its_indentation(self):
         result = convert("<ol><li>설계<ol><li>스키마 검토</li></ol></li></ol>".encode(), "a.html")
 
-        assert result.text == "1. 설계\n  1. 스키마 검토"
+        assert result.text == "1. 설계\n   1. 스키마 검토"
 
 
 _DATASET_XML = ('<?xml version="1.0" standalone="yes"?>\n<NewDataSet>\n  <Table>\n    <EMP_NO>1001</EMP_NO>\n'

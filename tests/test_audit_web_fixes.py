@@ -755,10 +755,10 @@ class TestEmptyListItemHoldingANestedList:
 
     @pytest.mark.parametrize(("html", "expected"), [
         # Right under an item line with text `  -` would be a setext underline that makes the text a heading
-        ("<ul><li>a<ul><li><ul><li>b</li></ul></li></ul></li></ul>", "- a\n-\n    - b"),
+        ("<ul><li>a<ul><li><ul><li>b</li></ul></li></ul></li></ul>", "- a\n-\n  - b"),
         # Under `1.` (content column 3) a two-space `  1.` does not nest, and `    1. x` would become an indented code block
-        ("<ol><li><ol><li><ol><li>x</li></ol></li></ol></li></ol>", "1.\n1.\n    1. x"),
-        ("<ul><li><ol><li><ul><li>x</li></ul></li></ol></li></ul>", "-\n1.\n    - x"),
+        ("<ol><li><ol><li><ol><li>x</li></ol></li></ol></li></ol>", "1.\n1.\n   1. x"),
+        ("<ul><li><ol><li><ul><li>x</li></ul></li></ol></li></ul>", "-\n1.\n   - x"),
     ])
     def test_shapes_that_cannot_nest_keep_the_old_form(self, html, expected):
         assert convert(html.encode(), "a.html").text == expected
@@ -771,8 +771,8 @@ class TestEmptyListItemHoldingANestedList:
         ("Amount\n\n   -\n\n   2025.", "Amount\n\n-\n\n2025."),
         ("  -\nplain", "-\nplain"),
         ("  -\n  - same depth", "-\n  - same depth"),
-        ("- a\n  -\n    - b", "- a\n-\n    - b"),
-        ("-\n   -\n    - b", "-\n-\n    - b"),
+        ("- a\n  -\n  - b", "- a\n-\n  - b"),
+        ("-\n   -\n  - b", "-\n-\n  - b"),
     ])
     def test_a_bare_marker_not_holding_a_deeper_list_is_stripped(self, text, expected):
         assert clean_text(text) == expected

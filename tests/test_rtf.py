@@ -529,7 +529,7 @@ class TestLists:
         body = (_LISTS + item(1, 0, "apple") + item(1, 1, "red") + item(1, 0, "pear") + r"\pard Between\par"
                 + item(2, 0, "first") + item(2, 1, "sub a") + item(2, 1, "sub b") + item(2, 0, "second") + item(2, 1, "sub c"))
         assert _text(body) == ("- apple\n  - red\n- pear\n\nBetween\n\n"
-                               "1. first\n  1. sub a\n  2. sub b\n2. second\n  1. sub c")
+                               "1. first\n   1. sub a\n   2. sub b\n2. second\n   1. sub c")
 
     def test_start_at_of_a_list_override_sets_the_first_number(self):
         """Word's 'Set numbering value' writes an override of the list with a start-at for the level
@@ -542,7 +542,7 @@ class TestLists:
         body = (_LISTS + overrides + r"\pard\ls2 one\par\pard\ls2 two\par\pard Between\par\pard\ls4 five\par"
                 r"\pard\ls4\ilvl1 sub\par\pard\ls4\ilvl1 sub2\par\pard\ls4\ilvl0 six\par\pard\ls4\ilvl1 again\par"
                 r"\pard Other\par\pard\ls5 first\par")
-        assert _text(body) == ("1. one\n2. two\n\nBetween\n\n5. five\n  3. sub\n  4. sub2\n6. six\n  3. again\n\nOther\n\n"
+        assert _text(body) == ("1. one\n2. two\n\nBetween\n\n5. five\n   3. sub\n   4. sub2\n6. six\n   3. again\n\nOther\n\n"
                                "1. first")
 
     def test_empty_numbered_paragraph_still_takes_its_number(self):

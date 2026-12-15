@@ -505,7 +505,7 @@ class TestListContentOutsideItems:
 
         result = convert(html.encode(), "a.html")
 
-        assert result.text == "1. 첫째\n  - 하위\n2. 둘째"
+        assert result.text == "1. 첫째\n   - 하위\n2. 둘째"
 
 
 def test_html_superscript_and_subscript_are_marked():

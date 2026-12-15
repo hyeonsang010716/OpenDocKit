@@ -33,6 +33,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- A bullet or a lower number under a numbered item is indented to the item's text (`1. First` then `   - sub`), so GitHub
+  and chat hosts draw it nested; with two spaces it was drawn as a separate list at the top level.
+- Two ranges with a tilde in one sentence (`40~60대에서 … 10~20대`, common in Korean documents) are no longer shown struck
+  through by GitHub and chat hosts: such tildes are written `\~`. A single range, `~~` and code are left as they are.
 - PDF: text set with a character spacing of a tenth of its size no longer has spaces inside its words (`Mig rat io n`).
 - PDF: a justified line with wide word gaps is one line also where it is indented, stands beside another column or closes
   a paragraph: its words were lines of their own, some far from their place.

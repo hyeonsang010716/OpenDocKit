@@ -940,7 +940,7 @@ class TestLists:
         text = _listed(["First", "Sub one", "Sub two", "Deep", "Second", "A point", "Another", "Plain", "Third"],
                        {0: (1, 0), 1: (1, 1), 2: (1, 1), 3: (1, 2), 4: (1, 0), 5: (2, 0), 6: (2, 0), 8: (1, 0)})
 
-        assert text == ("1. First\n  - a) Sub one\n  - b) Sub two\n    - 1.b.1 Deep\n2. Second\n- A point\n- Another\n\n"
+        assert text == ("1. First\n   - a) Sub one\n   - b) Sub two\n     - 1.b.1 Deep\n2. Second\n- A point\n- Another\n\n"
                         "Plain\n\n3. Third")
 
     def test_the_formats_of_the_numbers(self):
@@ -964,7 +964,7 @@ class TestLists:
         text = _listed([("Item", 3, "para"), ("Under it", 3, "para")], {1: (None, 1)}, styles=(0, 0, 0, 0),
                        style_items={3: (1, 0)})
 
-        assert text == "1. Item\n  - a) Under it"
+        assert text == "1. Item\n   - a) Under it"
 
     def test_the_list_of_a_style_comes_from_the_style_it_is_based_on(self):
         text = _listed([("Item", 2, "para"), ("Next", 2, "para")], {}, styles=(0, 0, 0),
@@ -1000,20 +1000,20 @@ class TestLists:
     def test_the_sprms_of_a_level_stand_before_its_number_text(self):
         definitions = (_nine((_DECIMAL, "%1.", 3, 0, 0, b"\x0a\x26\x00", b"\x35\x08\x01\x36\x08\x01"), (_LOWER_LETTER, "%2)", 1)),)
 
-        assert _listed(["One", "Two"], {0: (1, 0), 1: (1, 1)}, definitions) == "3. One\n  - a) Two"
+        assert _listed(["One", "Two"], {0: (1, 0), 1: (1, 1)}, definitions) == "3. One\n   - a) Two"
 
     def test_a_level_that_starts_again_only_after_a_level_above_the_one_over_it(self):
         definitions = (_nine((_DECIMAL, "%1.", 1), (_DECIMAL, "%2.", 1), (_DECIMAL, "%3.", 1, 0x08, 1)),)
         items = dict(enumerate([(1, 0), (1, 1), (1, 2), (1, 1), (1, 2), (1, 0), (1, 1), (1, 2)]))
         text = _listed(list("ABCDEFGH"), items, definitions)
 
-        assert text == "1. A\n  1. B\n    1. C\n  2. D\n    2. E\n2. F\n  1. G\n    1. H"
+        assert text == "1. A\n   1. B\n      1. C\n   2. D\n      2. E\n2. F\n   1. G\n      1. H"
 
     def test_a_list_that_starts_a_deeper_level_again_leaves_the_levels_above(self):
         lists = ((1, ()), (1, ((1, 5),)))
         text = _listed(list("ABCD"), {0: (1, 0), 1: (1, 1), 2: (2, 1), 3: (2, 0)}, lists=lists)
 
-        assert text == "1. A\n  - a) B\n  - e) C\n2. D"
+        assert text == "1. A\n   - a) B\n   - e) C\n2. D"
 
     def test_a_level_a_list_writes_anew_starts_where_the_definition_does_unless_it_says(self):
         anew = (_DECIMAL, "%1-", 5)
@@ -1056,7 +1056,7 @@ class TestLists:
         long = "word " * 60
         text = _listed([(long, 1, "para"), (long, 2, "para"), (long, 1, "para")], {0: (1, 0), 1: (1, 1), 2: (2, 0)})
 
-        assert text == f"1. {long.strip()}\n  - a) {long.strip()}\n- {long.strip()}"
+        assert text == f"1. {long.strip()}\n   - a) {long.strip()}\n- {long.strip()}"
 
     def test_lists_of_one_definition_count_on_and_a_list_that_starts_again_does(self):
         lists = ((1, ()), (1, ()), (1, ((0, 7),)))
@@ -1085,7 +1085,7 @@ class TestLists:
         items = {0: (1, 0), 1: (1, 1), 2: (1, 0), 3: (1, 1), 4: (2, 0), 5: (2, 1), 6: (2, 0), 7: (2, 1)}
         text = _listed(["A", "B", "C", "D", "E", "F", "G", "H"], items, definitions)
 
-        assert text == ("1. A\n  - 1.1. B\n2. C\n  - 2.1. D\n\nChapter 1 E\n\n  - Article 1 F\n\nChapter 2 G\n\n  - Article 2 H")
+        assert text == ("1. A\n   - 1.1. B\n2. C\n   - 2.1. D\n\nChapter 1 E\n\n  - Article 1 F\n\nChapter 2 G\n\n  - Article 2 H")
 
     def test_the_numbers_above_in_digits(self):
         definitions = (_nine((_UPPER_ROMAN, "%1.", 1), (_DECIMAL, "%1.%2", 1, 0x04)),)
