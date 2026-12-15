@@ -1,6 +1,8 @@
 """Tables inside PDF tables: an inner table in an outer cell detected as one table with the outer table, or separately."""
 
 
+import pytest
+
 from opendockit import ConvertOptions, convert
 from tests.test_pdf import _FONT, _korean_pdf
 
@@ -216,3 +218,15 @@ class TestOverlappingCells:
         text = convert(_korean_pdf(draw), "a.pdf").text
 
         assert "cultural" in text
+
+    @pytest.mark.parametrize(("boxes", "expected"), [
+        ([(0, 0, 10, 10), (10, 0, 20, 10), (0, 10, 10, 20), (10, 10, 20, 20)], False),  # a grid: the cells touch
+        ([(0, 0, 30, 30), (5, 5, 30, 30), (30, 0, 40, 30)], True),  # a box inside a cell, sharing two edges
+        ([(0, 0, 10, 100), (5, 40, 15, 50), (0, 100, 10, 110)], True),  # across a column, under the cell above it
+        ([(0, 0, 10, 10), (9.5, 0, 20, 10)], False),  # half a point: rules that do not quite meet
+    ])
+    def test_cells_that_overlap_are_found(self, boxes, expected):
+        from opendockit.extractors._pdf_cell_text import _any_overlap
+
+        assert _any_overlap(boxes) is expected
+        assert _any_overlap(list(reversed(boxes))) is expected
