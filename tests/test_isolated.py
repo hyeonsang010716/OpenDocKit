@@ -779,3 +779,115 @@ class TestOwnServersPreloaded:
 
         assert isolated._own_servers_running() == []
 
+
+
+# A host program: its main module imports a module of its own (`host_marker`, which notes the process that imported it),
+# defines a ConvertOptions of its own, and converts three files through the worker processes.
+_HOST_MARKER = """
+import os
+with open(os.environ["HOST_MARKER_LOG"], "a", encoding="utf-8") as log:
+    log.write(f"{os.getpid()}\\n")
+"""
+
+_HOST_MAIN = """
+import asyncio, dataclasses, enum, json, os, sys
+import host_marker
+from opendockit import ConvertOptions, IsolatedConverter, isolated
+
+
+@dataclasses.dataclass(frozen=True)
+class HostOptions(ConvertOptions):
+    pass
+
+
+class Limit(enum.IntEnum):
+    SMALL = 100
+
+
+class Name(str):
+    pass
+
+
+async def run():
+    if os.environ.get("HOST_SPAWN"):
+        isolated._forkserver_can_die = lambda: True   # what gevent on macOS makes it: every worker spawned
+    # Values of classes only this module defines: the options, a limit, the name
+    asked = [("a.txt", HostOptions(max_chars=100)), ("a.txt", ConvertOptions(max_chars=Limit.SMALL)), (Name("a.txt"), None)]
+    async with IsolatedConverter(workers=1) as converter:
+        texts = [(await converter.convert(f"file {index}".encode(), name, options)).text
+                 for index, (name, options) in enumerate(asked)]
+        return texts, isolated._worker_context().get_start_method()
+
+
+if __name__ == "__main__":
+    texts, method = asyncio.run(run())
+    print(json.dumps({"texts": texts, "method": method, "pid": os.getpid()}))
+"""
+
+
+class TestTheHostsMainModuleStaysWithTheHost:
+    """A worker needs the package and the file, never the program that asked for it. Started as multiprocessing starts a
+    process, every worker ran the main module of its host once more: under `langflow run`, the script Langflow's Docker
+    image starts, each worker imported Langflow before the worker's memory limit was set, and 8 sample files took 10.65 s
+    where they take 0.31 s. The workers are prepared without the main module (`_popen_without_the_main`)."""
+
+    @staticmethod
+    def _host(tmp_path, *, as_module: bool, spawn: bool) -> tuple[dict, list[str]]:
+        import subprocess
+
+        (tmp_path / "host_marker.py").write_text(_HOST_MARKER, encoding="utf-8")
+        (tmp_path / "hostapp.py").write_text(_HOST_MAIN, encoding="utf-8")
+        log = tmp_path / "imports.log"
+        env = {**os.environ, "HOST_MARKER_LOG": str(log), "PYTHONPATH": os.pathsep.join([str(tmp_path), *sys.path])}
+        env.pop("HOST_SPAWN", None)
+        if spawn:
+            env["HOST_SPAWN"] = "1"
+        command = [sys.executable, "-B", *(["-m", "hostapp"] if as_module else [str(tmp_path / "hostapp.py")])]
+        finished = subprocess.run(command, capture_output=True, text=True, timeout=180, cwd=tmp_path, env=env,
+                                  stdin=subprocess.DEVNULL)
+        assert finished.returncode == 0, finished.stderr[-3000:]
+        return json.loads(finished.stdout.strip().splitlines()[-1]), log.read_text(encoding="utf-8").split()
+
+    @pytest.mark.parametrize("as_module", [False, True], ids=["script", "module"])
+    @pytest.mark.parametrize("spawn", [False, True], ids=["default", "spawned"])
+    def test_a_worker_does_not_run_the_host_s_main_module(self, tmp_path, as_module, spawn):
+        result, importers = self._host(tmp_path, as_module=as_module, spawn=spawn)
+
+        assert result["texts"] == ["file 0", "file 1", "file 2"]
+        if spawn:
+            assert result["method"] == "spawn"
+        assert importers == [str(result["pid"])]
+
+    def test_values_of_classes_the_host_s_main_module_defines(self):
+        """The worker cannot find a class of a main module it does not run: a `str` subclass as the name, an `IntEnum` as a
+        limit and a subclass of `ConvertOptions` killed it, and the file was reported too large. They go as plain values;
+        what is plain already goes as it is."""
+        import enum
+
+        class Limit(enum.IntEnum):
+            SMALL = 100
+
+        class Name(str):
+            pass
+
+        options = ConvertOptions(max_chars=Limit.SMALL)
+        name, plain = isolated._plain(Name("a.txt"), options)
+
+        assert (type(name), name) == (str, "a.txt")
+        assert type(plain) is ConvertOptions and type(plain.max_chars) is int and plain == ConvertOptions(max_chars=100)
+        same = ConvertOptions(max_chars=100)
+        assert isolated._plain("a.txt", same)[1] is same
+
+    def test_every_python_prepares_its_workers_without_the_main_module(self):
+        """Where CPython's code is not shaped as expected the workers silently run the main module again: every Python
+        the suite runs on must take the rebuilt one."""
+        context = isolated._worker_context()
+
+        assert type(context).__module__ == "opendockit.isolated", type(context)
+
+    @pytest.mark.skipif(os.name != "nt", reason="the windowless workers of a server without a console are Windows'")
+    def test_the_windowless_workers_are_prepared_without_the_main_module(self):
+        popen = isolated._windowless_popen()
+
+        assert isinstance(popen.__init__.__globals__["spawn"], isolated._SpawnWithoutTheMain)
+        assert isinstance(popen.__init__.__globals__["_winapi"], isolated._WithoutAWindow)
