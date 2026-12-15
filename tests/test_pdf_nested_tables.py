@@ -1,6 +1,8 @@
 """Tables inside PDF tables: an inner table in an outer cell detected as one table with the outer table, or separately."""
 
 
+import pytest
+
 from opendockit import ConvertOptions, convert
 from tests.test_pdf import _FONT, _korean_pdf
 
@@ -175,3 +177,56 @@ class TestNestedTables:
                         "| 학력 | 학교 | 전공 | 학위 | 4년 | 비고2 |\n| 학력 | 한국대 | 컴공 | 학사 | 4년 | 비고2 |\n"
                         "| 경력 | 회사 | 직위 | 업무 | 연도 | 비고3 |\n| 경력 | 가나다 | 선임 | 검색 | 2020 | 비고3 |\n"
                         "| 연락처 | 010-1234 | | | 상시 | 비고4 |")
+
+
+class TestOverlappingCells:
+    """Two ruled cells that overlap (a box drawn inside a cell, sharing two of its edges) both took every character in their
+    overlap, so the text in the box was written twice (a block of 1,355 characters in a web PDF; 26 of 1,780 sampled PDFs
+    repeated text so). The smaller cell keeps it."""
+
+    def test_text_of_a_box_inside_a_cell_is_written_once(self):
+        def draw(pdf, index):
+            pdf.setLineWidth(0.6)
+            pdf.rect(50, 500, 200, 200)
+            pdf.rect(250, 500, 300, 200)
+            pdf.rect(280, 500, 270, 180)
+            pdf.setFont(_FONT, 10)
+            pdf.drawString(60, 600, "Label")
+            pdf.drawString(290, 600, "Did you know the department helps")
+            pdf.drawString(290, 585, "every family in the county?")
+
+        text = convert(_korean_pdf(draw), "a.pdf").text
+
+        assert text.count("Did you know the department helps") == 1
+        assert "every family in the county?" in text and "Label" in text
+
+    def test_a_sliver_over_a_word_takes_none_of_it(self):
+        """A thin box drawn over the end of a line, inside a larger cell, holds the last letter of a word: taken from the larger
+        cell, `cultural` was written `cultura` (a Brazilian report)."""
+        line = "identidade cultural e a diversidade"
+
+        def draw(pdf, index):
+            end = 60 + pdf.stringWidth("identidade cultural", _FONT, 10)
+            pdf.setLineWidth(0.6)
+            pdf.rect(50, 500, 200, 200)
+            pdf.rect(250, 500, 300, 200)
+            pdf.rect(end - 3, 590, 250 - (end - 3), 110)
+            pdf.setFont(_FONT, 10)
+            pdf.drawString(60, 600, line)
+            pdf.drawString(260, 600, "Other")
+
+        text = convert(_korean_pdf(draw), "a.pdf").text
+
+        assert "cultural" in text
+
+    @pytest.mark.parametrize(("boxes", "expected"), [
+        ([(0, 0, 10, 10), (10, 0, 20, 10), (0, 10, 10, 20), (10, 10, 20, 20)], False),  # a grid: the cells touch
+        ([(0, 0, 30, 30), (5, 5, 30, 30), (30, 0, 40, 30)], True),  # a box inside a cell, sharing two edges
+        ([(0, 0, 10, 100), (5, 40, 15, 50), (0, 100, 10, 110)], True),  # across a column, under the cell above it
+        ([(0, 0, 10, 10), (9.5, 0, 20, 10)], False),  # half a point: rules that do not quite meet
+    ])
+    def test_cells_that_overlap_are_found(self, boxes, expected):
+        from opendockit.extractors._pdf_cell_text import _any_overlap
+
+        assert _any_overlap(boxes) is expected
+        assert _any_overlap(list(reversed(boxes))) is expected

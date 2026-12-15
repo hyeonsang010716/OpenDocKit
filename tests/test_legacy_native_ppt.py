@@ -29,6 +29,13 @@ class TestPresentations:
                                "> Speaker notes: Mention the review.\n\n## Slide 2: Plan\n\nFree text box")
         assert result.warnings == [legacy.NATIVE_PPT_WARNING]
 
+    def test_blank_title_box_leaves_the_title_to_the_next(self):
+        """A title box holding only spaces is no title: it took the slide's title, and the title typed in the next title box
+        came out as a paragraph (four slides of 378 real decks)."""
+        data = ppt_bytes([(" ", [(0, "Our Plan"), (1, "Body text")], None), ("\u3000", [(1, "Only body")], None)])
+
+        assert convert(data, "deck.ppt").text == "## Slide 1: Our Plan\n\n- Body text\n\n## Slide 2\n\n- Only body"
+
     def test_text_kept_in_the_list_of_slides(self):
         """Text boxes that refer to the list of slides (OutlineTextRefAtom) take the text kept there."""
         assert convert(ppt_bytes(_DECK, outline=True), "deck.ppt").text == convert(ppt_bytes(_DECK), "deck.ppt").text

@@ -369,6 +369,16 @@ class TestSkippedDestinations:
                 r"{\shprslt{\*\do\dobxcolumn{\dptxbxtext\pard " + _cp949("글상자") + r"\par}}}} after\par")
         assert _text(body, head=r"\ansi\ansicpg949") == "글상자\n\nBefore after"
 
+    def test_text_of_grouped_shapes_is_read(self):
+        """Word writes the text boxes of a group as shapes inside `\\shpgrp`, each with its own `\\*\\shpinst`: their text was
+        skipped whole, as an unknown starred destination, without a warning. The group's properties and its `\\shprslt`
+        copy stay out."""
+        group = (r"{\shpgrp{\*\shpinst{\sp{\sn groupLeft}{\sv 0}}"
+                 r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt \pard First box\par}}}"
+                 r"{\shp{\*\shpinst{\shptxt \pard Second box\par}}}}"
+                 r"{\shprslt{\*\do\dobxcolumn{\dptxbxtext\pard First box\par}}}}")
+        assert _text(r"Before " + group + r" after\par") == "First box\n\nSecond box\n\nBefore after"
+
 
 class TestScripts:
     r"""Raised (`\super`) and lowered (`\sub`) text is written `10^6`, `H_2O`, as every other format writes it. Joined as plain

@@ -33,6 +33,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- RTF: the text boxes of a group of shapes are read. Word writes each shape of a group with an instance of its own, which
+  was skipped whole, without a warning (`foo`, a table and `bar` in one test file of LibreOffice's).
+- PPTX, DOCX, XLSX: a treemap or sunburst chart names each category with the levels above it (`North Delhi`, `Mobile app
+  Network issues`): only the innermost level was read, so the same name under three branches came out three times.
+- `.ppt` read without LibreOffice: a title box holding only spaces no longer takes the place of the slide's title.
+- A multi-page TIFF no longer gives the reduced copy of a page (a scanner's thumbnail) as a page of its own.
+- Charts: a value under an elapsed-time format adds up past a day, as in a cell: 1.5 under `[h]:mm` is `36:00`, not
+  `12:00`.
+- XLSX: the kana reading of Japanese text in a comment is left out, as in a cell (`東京トウキョウ` was written).
+- PDF: text in a table cell drawn over by a smaller box is written once, not in both cells (26 of 1,780 sampled PDFs).
 - A bullet or a lower number under a numbered item is indented to the item's text (`1. First` then `   - sub`), so GitHub
   and chat hosts draw it nested; with two spaces it was drawn as a separate list at the top level.
 - Two ranges with a tilde in one sentence (`40~60대에서 … 10~20대`, common in Korean documents) are no longer shown struck

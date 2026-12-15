@@ -100,6 +100,15 @@ class TestXlsxCellComments:
                                     "> Reply(이담당): 확인했습니다")
         assert "Threaded comment" not in result.text
 
+    def test_phonetic_reading_of_a_comment_is_left_out(self, streamed):
+        """The reading of a run of Japanese text (`rPh`, its kana) is not text of the comment, as it is not of a cell: it was
+        written after the word, `東京トウキョウ`."""
+        data = builder.zip_with(_report_with_comments({"B3": ("東京", "検討")}), edit={
+            "xl/comments/comment1.xml": lambda xml: xml.replace(
+                "<text><t>東京</t></text>", '<text><r><t>東京</t></r><rPh sb="0" eb="2"><t>トウキョウ</t></rPh><t>本社</t></text>')})
+
+        assert convert(data, "a.xlsx").text.endswith('> Comment(検討, cell B3, on "2월: 120"): 東京本社')
+
     def test_sheet_without_comments_is_unchanged(self, streamed):
         result = convert(_report_with_comments({}), "a.xlsx")
 

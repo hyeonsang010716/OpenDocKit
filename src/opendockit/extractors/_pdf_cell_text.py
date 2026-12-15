@@ -3,6 +3,7 @@ merged cell, and cells whose text is drawn sideways.
 """
 
 from bisect import bisect_left, bisect_right
+from heapq import heappop, heappush
 from operator import itemgetter
 import re
 import unicodedata
@@ -16,6 +17,7 @@ from opendockit.extractors._pdf_model import (
     _BULLET_START,
     _SPACED_CHAR,
     _TABLE_ROW_TOLERANCE,
+    _box_area,
     _BoxIndex,
     _encloses,
     _inside_any,
@@ -285,22 +287,112 @@ def _extracted(table: object) -> list[list[str | None]]:
         middle_y, middle_x = (char["top"] + char["bottom"]) / 2, (char["x0"] + char["x1"]) / 2
         return box[0] <= middle_x < box[2] and box[1] <= middle_y < box[3]
 
-    rows = []
+    found: list[list[tuple[tuple[float, float, float, float], list[dict]] | None]] = []
     for row in table.rows:
         top, bottom = row.bbox[1], row.bbox[3]
         # every character whose middle is a number in [top, bottom); one that is not a number is in no box
         band = sorted(placed[bisect_left(middles, top):bisect_left(middles, bottom)], key=lambda item: item[0])
         row_chars = [char for _, char in band if in_box(char, row.bbox)]
+        found.append([None if cell is None else (cell, [char for char in row_chars if in_box(char, cell)]) for cell in row.cells])
+    _leave_to_smaller_cells(found)
+
+    rows = []
+    for cells in found:
         texts: list[str | None] = []
-        for cell in row.cells:
-            if cell is None:
+        for item in cells:
+            if item is None:
                 texts.append(None)
                 continue
-            cell_chars = [char for char in row_chars if in_box(char, cell)]
+            cell_chars = item[1]
             text = extract_text(cell_chars, **_CELL_TEXT) if cell_chars else ""
             texts.append(_closed_up(cell_chars, text) if _SPELLED_OUT.search(text) else text)
         rows.append(texts)
     return rows
+
+
+def _leave_to_smaller_cells(found: list[list[tuple[tuple[float, float, float, float], list[dict]] | None]]) -> None:
+    """Take out of a cell the characters a smaller cell overlapping it holds, so that each is written once.
+
+    Two ruled cells that overlap (a box drawn over a column, rules that do not meet) both took every character in their
+    overlap: a block of 1,355 characters was written twice in a web PDF, 26 of 1,780 sampled PDFs repeated text so. The smaller cell
+    keeps them, and only the characters it holds itself are taken out of the larger one: a character of the overlap that
+    the smaller cell's row does not hold stays where it was. A cell that encloses two cells or more holds an inner table and
+    is left whole (`_cell_rows` writes it by `_text_outside` when it spans two rows; otherwise its text is written twice, as
+    before), and a smaller cell whose edge cuts a word of the larger one takes nothing (`_cuts_words`)
+    (Pinned by: test_pdf_nested_tables.py::TestOverlappingCells)."""
+    cells = [item for row in found for item in row if item is not None]
+    if len(cells) < 2 or not _any_overlap([item[0] for item in cells]):
+        return
+    held = {item[0]: list(item[1]) for item in cells}  # as found, before any is taken out
+    nearby = _BoxIndex(list(held))
+    for cell, chars in cells:
+        if not chars:
+            continue
+        smaller = [other for other in nearby.near(cell)
+                   if other != cell and _box_area(other) < _box_area(cell) and _overlap(cell, other) > 1]
+        if not smaller or sum(_encloses(cell, other) for other in smaller) >= 2:
+            continue
+        taken = {id(char) for other in smaller if not _cuts_words(held.get(other, ()), chars, other)
+                 for char in held.get(other, ())}
+        if taken:
+            chars[:] = [char for char in chars if id(char) not in taken]
+
+
+def _any_overlap(boxes: list[tuple[float, float, float, float]]) -> bool:
+    """Whether two of the boxes share more than a point each way (`_overlap`): a sweep from left to right over the boxes
+    still open, kept in the order of their tops. Until two overlap, the open ones are apart from top to bottom, so a box
+    is checked against the open one above it and the one below it only. The cells of almost every table touch at their
+    rules and nothing more, and they were each looked up among their neighbours for nothing (a table of 18,000 cells
+    read 8 % slower)."""
+    open_tops: list[float] = []
+    open_boxes: list[tuple[float, float, float, float]] = []
+    ends: list[tuple[float, int, tuple[float, float, float, float]]] = []
+    for count, box in enumerate(sorted(boxes)):
+        while ends and ends[0][0] <= box[0] + 1:
+            gone = heappop(ends)[2]
+            place = bisect_left(open_tops, gone[1])
+            while open_boxes[place] is not gone:
+                place += 1
+            del open_tops[place], open_boxes[place]
+        place = bisect_left(open_tops, box[1])
+        if any(_overlap(box, open_boxes[near]) > 1 for near in (place - 1, place) if 0 <= near < len(open_boxes)):
+            return True
+        open_tops.insert(place, box[1])
+        open_boxes.insert(place, box)
+        heappush(ends, (box[2], count, box))
+    return False
+
+
+def _cuts_words(inner: list[dict] | tuple[()], outer: list[dict], box: tuple[float, float, float, float]) -> bool:
+    """Whether the edge of the smaller cell `box` runs through a word of the larger cell's text: a character of the smaller
+    cell and one of the larger that is not in it stand on one line with less than a tenth of their size between them. Such a
+    sliver of a cell (a rule drawn over the last letters of a line) took the `l` of `cultural`, and the larger cell keeps
+    its characters then (Pinned by: test_pdf_nested_tables.py::TestOverlappingCells::test_a_sliver_over_a_word_takes_none_of_it)."""
+    if not inner:
+        return False
+    mine = {id(char) for char in inner}
+    reach = max(float(char["size"]) for char in inner)
+
+    def at_a_side(char: dict) -> bool:  # near the left or the right edge of the box, within a character's size
+        return abs(char["x1"] - box[0]) < reach or abs(char["x0"] - box[0]) < reach \
+            or abs(char["x0"] - box[2]) < reach or abs(char["x1"] - box[2]) < reach
+
+    beside = sorted((char for char in outer if id(char) not in mine and at_a_side(char)
+                     and box[1] - reach < char["bottom"] and char["top"] < box[3] + reach), key=itemgetter("top"))
+    tops = [char["top"] for char in beside]
+    for char in inner:
+        if not at_a_side(char):
+            continue
+        size = float(char["size"])
+        for other in beside[bisect_left(tops, char["top"] - size / 2):bisect_right(tops, char["top"] + size / 2)]:
+            if min(abs(other["x0"] - char["x1"]), abs(char["x0"] - other["x1"])) < size / 10:
+                return True
+    return False
+
+
+def _overlap(first: tuple[float, ...], second: tuple[float, ...]) -> float:
+    """The smaller of the width and the height the two boxes share (negative when they are apart)."""
+    return min(min(first[2], second[2]) - max(first[0], second[0]), min(first[3], second[3]) - max(first[1], second[1]))
 
 
 # Three characters or more of a cell text each set apart from the next, as words of one character: the text may be

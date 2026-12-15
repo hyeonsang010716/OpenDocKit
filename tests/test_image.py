@@ -1688,6 +1688,29 @@ class TestMultiPageTiff:
             Image.open(BytesIO(convert(_tiff_pages(color), "a.tif").images[0].data)).getpixel((5, 5))
             for color in ("red", "blue", "green")}
 
+    def test_reduced_copy_of_a_page_is_no_page(self):
+        """A frame marked as a reduced-resolution copy (NewSubfileType 1: the thumbnail a scanner stores after a page) is not
+        a page: it was read as one, a second picture of the same page for the describer. A page with only its thumbnail is
+        a TIFF of one page."""
+        from PIL import TiffImagePlugin
+
+        def tiff(*frames: tuple[str, tuple[int, int], int]) -> bytes:
+            buffer = BytesIO()
+            with TiffImagePlugin.AppendingTiffWriter(buffer, True) as writer:
+                for color, size, kind in frames:
+                    Image.new("RGB", size, color).save(writer, format="TIFF", tiffinfo={254: kind}, compression="tiff_deflate")
+                    writer.newFrame()
+            return buffer.getvalue()
+
+        page, thumbnail = ((200, 260), 0), ((50, 65), 1)
+        result = convert(tiff(("red", *page), ("red", *thumbnail), ("blue", *page), ("blue", *thumbnail)), "scan.tif")
+
+        assert result.text == "<!-- Page 1 -->\n\n[Image]\n\n<!-- Page 2 -->\n\n[Image]"
+        assert [Image.open(BytesIO(image.data)).size for image in result.images] == [(200, 260), (200, 260)]
+        single = convert(tiff(("red", *page), ("red", *thumbnail)), "scan.tif")
+        assert single.text == "[Image]"
+        assert Image.open(BytesIO(single.images[0].data)).size == (200, 260)
+
     def test_pages_kept_are_bounded_by_the_uncompressed_limit(self):
         """Each page is kept as a lossless TIFF of its own, many times its size in a photographic file, and only the pixels of
         the pages were bounded: a 48 MB TIFF of 28 colour pages held 691 MB of them. The pages count toward

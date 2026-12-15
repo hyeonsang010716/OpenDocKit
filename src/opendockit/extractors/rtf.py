@@ -1460,6 +1460,10 @@ class _Reader:
                 self._open_flow("box")
             elif word == b"pict":
                 self._open_picture()
+            elif word == b"shpinst":
+                # The instance of a shape inside a group (`\shpgrp`) is read as the group's own is: as an unknown starred
+                # destination its text was skipped whole (Pinned by: test_rtf.py::TestSkippedDestinations::test_text_of_grouped_shapes_is_read).
+                pass
             elif word == b"shprslt" or (star and word not in _TRANSPARENT_WORDS):
                 state.dest = _SKIP
         elif star:  # field instructions, document properties
