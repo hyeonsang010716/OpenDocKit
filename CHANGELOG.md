@@ -23,6 +23,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- `IsolatedConverter`: a worker no longer runs the main module of the program that started it. Each worker ran it once
+  more, as multiprocessing does, and under `langflow run` imported all of Langflow: 8 files took 10.65 s, now 0.31 s.
+  What the main module does when imported (a patch, a logging setup) no longer reaches a worker. The file name and the
+  options are sent as plain values: a `ConvertOptions` subclass comes back in `result.options` as a `ConvertOptions`
+  with the same values.
 - LangChain and LlamaIndex: without `options` a file is read up to 10,000,000 characters (it was cut at 500,000), and a
   document cut by `max_chars` is logged.
 - LangChain, LlamaIndex, MCP server: the pictures of a file are no longer decoded where its text does not need it (PDF and
