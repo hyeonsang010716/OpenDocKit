@@ -9,7 +9,7 @@
   <b>Turn any document into clean, LLM-ready Markdown.</b><br>
   PDF · DOCX · PPTX · XLSX · HWP/HWPX · ODF · RTF · EPUB · HTML · email · images<br>
   One Python function. No GPU, no model to download, MIT licensed.<br>
-  Pictures and scans read by OpenAI, Claude or Gemini · LangChain · LlamaIndex · LightRAG · MCP · Dify · Open WebUI
+  Pictures and scans read by OpenAI, Claude or Gemini · LangChain · LlamaIndex · LightRAG · Langflow · MCP · Dify · Open WebUI
 </p>
 
 <p align="center">
@@ -65,7 +65,7 @@ Most converters handle the happy path. OpenDocKit is built for the files people 
 - **A hard character budget.** `max_chars` *stops* work instead of truncating afterwards, so a file that will be
   rejected anyway costs neither parsing time nor vision-model calls.
 - **At home in Python.** One `pip install` and one function. There are loaders for LangChain, LlamaIndex and
-  LightRAG, an MCP server for agents, a document loader for Open WebUI, plugins for Dify, Hermes Agent and Claude
+  LightRAG, a Langflow component, an MCP server for agents, a document loader for Open WebUI, plugins for Dify, Hermes Agent and Claude
   Code, and a skill for OpenClaw.
 - **Permissive by default.** MIT licensed; everything a plain `pip install opendockit` brings in is MIT / BSD /
   Apache-style (no PyMuPDF, no pyhwp), with no ML models and no GPU. The only copyleft code is behind the opt-in
@@ -209,6 +209,19 @@ export LIGHTRAG_PARSER="hwp:opendockit,hwpx:opendockit,doc:opendockit,ppt:opendo
 With that rule LightRAG accepts Hangul documents and the old Office formats, which its local engines do not read. Add
 `pdf:opendockit` or `docx:opendockit` to have those arrive as Markdown with their tables and headings. See
 [docs/integrations.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md#lightrag).
+
+### Langflow
+
+Installed next to [Langflow](https://github.com/langflow-ai/langflow) 1.13 or later, OpenDocKit adds an **OpenDocKit**
+component to its palette; no extra and no code are needed:
+
+```bash
+pip install opendockit
+```
+
+It reads HWP, HWPX, DOC, PPT, ODT, RTF, EPUB and mail, which Langflow's File component does not take, and PPTX and XLSX
+without Docling, each file in a worker process of its own. See
+[docs/integrations.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md#langflow).
 
 ### Hermes Agent
 
@@ -401,7 +414,7 @@ without a vision model, so you can judge the output before installing anything.
 | [Options](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`, exceptions and error codes |
 | [Images](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md) | Extraction, filtering, vision models, custom describers |
 | [Running on a server](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) | `IsolatedConverter`, resource limits, the character budget |
-| [Integrations](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md) | LangChain, LlamaIndex, LightRAG, the MCP server, Hermes Agent, Claude Code, OpenClaw, Dify and Open WebUI |
+| [Integrations](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md) | LangChain, LlamaIndex, LightRAG, Langflow, the MCP server, Hermes Agent, Claude Code, OpenClaw, Dify and Open WebUI |
 | [Integration guide](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integration-guide.md) | What an upload UI should tell its users |
 | [Design](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/design.md) | Why it is built this way, and how it was verified |
 | [Limitations](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/limitations.md) | Known gaps, stated plainly |

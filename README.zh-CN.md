@@ -9,7 +9,7 @@
   <b>把任何文档转换成干净、可直接交给 LLM 的 Markdown。</b><br>
   PDF · DOCX · PPTX · XLSX · HWP/HWPX · ODF · RTF · EPUB · HTML · 电子邮件 · 图片<br>
   一个 Python 函数。无需 GPU，无需下载模型，MIT 许可证。<br>
-  图片和扫描件可交给 OpenAI、Claude 或 Gemini · LangChain · LlamaIndex · LightRAG · MCP · Dify · Open WebUI
+  图片和扫描件可交给 OpenAI、Claude 或 Gemini · LangChain · LlamaIndex · LightRAG · Langflow · MCP · Dify · Open WebUI
 </p>
 
 <p align="center">
@@ -66,7 +66,7 @@ result.warnings    # 被跳过或近似处理的内容，用平实的句子说�
 - **严格的字符预算。** `max_chars` 是让转换*停下来*，而不是转换完再截断，
   所以一个注定会被拒绝的文件既不会耗费解析时间，也不会产生视觉模型调用费用。
 - **融入 Python 生态。** 一次 `pip install`，一个函数。提供 LangChain、LlamaIndex 和 LightRAG 的加载器、
-  面向智能体的 MCP 服务器、Open WebUI 的文档加载器，Dify、Hermes Agent 和 Claude Code 的插件，以及 OpenClaw 的技能。
+  Langflow 组件、面向智能体的 MCP 服务器、Open WebUI 的文档加载器，Dify、Hermes Agent 和 Claude Code 的插件，以及 OpenClaw 的技能。
 - **默认只依赖宽松许可证。** 采用 MIT 许可证；`pip install opendockit` 带来的所有依赖都是 MIT / BSD / Apache
   一类的许可证（没有 PyMuPDF，没有 pyhwp），不含机器学习模型，也不需要 GPU。唯一的 copyleft 代码在可选的
   `heic` 附加组件中。
@@ -207,6 +207,19 @@ export LIGHTRAG_PARSER="hwp:opendockit,hwpx:opendockit,doc:opendockit,ppt:opendo
 有了这条规则，LightRAG 就能接收其本地引擎无法读取的韩文 HWP 文档和旧版 Office 格式。加上 `pdf:opendockit` 或
 `docx:opendockit`，这些文档也会转换为保留表格和标题的 Markdown。
 详见 [docs/integrations.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md#lightrag)。
+
+### Langflow
+
+与 [Langflow](https://github.com/langflow-ai/langflow) 1.13 或更高版本装在同一环境中，OpenDocKit 会在其组件面板中添加
+**OpenDocKit** 组件，无需 extra，也无需编写代码：
+
+```bash
+pip install opendockit
+```
+
+它能读取 Langflow 的 File 组件不接受的 HWP、HWPX、DOC、PPT、ODT、RTF、EPUB 和邮件，读取 PPTX 和 XLSX 也不需要
+Docling；每个文件都在独立的工作进程中转换。详见
+[docs/integrations.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md#langflow)。
 
 ### Hermes Agent
 
@@ -389,7 +402,7 @@ opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → Ext
 | [选项](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`、异常和错误码 |
 | [图片](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md) | 提取、筛选、视觉模型、自定义描述器 |
 | [在服务器上运行](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) | `IsolatedConverter`、资源限制、字符预算 |
-| [集成](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md) | LangChain、LlamaIndex、LightRAG、MCP 服务器、Hermes Agent、Claude Code、OpenClaw、Dify 和 Open WebUI |
+| [集成](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md) | LangChain、LlamaIndex、LightRAG、Langflow、MCP 服务器、Hermes Agent、Claude Code、OpenClaw、Dify 和 Open WebUI |
 | [集成指南](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integration-guide.md) | 上传界面应该告诉用户什么 |
 | [设计](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/design.md) | 为什么这样设计，以及如何验证 |
 | [局限](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/limitations.md) | 已知的不足，如实说明 |

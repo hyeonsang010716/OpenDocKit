@@ -98,6 +98,10 @@ opendockit-open-webui = "opendockit.open_webui:main"
 [project.entry-points."lightrag.parsers"]
 opendockit = "opendockit.integrations.lightrag:register"
 
+# Langflow finds its extensions by this group and reads `extension.json` in the package named (`opendockit.integrations.langflow`).
+[project.entry-points."langflow.extensions"]
+opendockit = "opendockit.integrations.langflow"
+
 [project.urls]
 Homepage = "https://github.com/hyeonsang010716/OpenDocKit"
 Documentation = "https://github.com/hyeonsang010716/OpenDocKit/tree/main/docs"
@@ -115,6 +119,13 @@ dev = [
     "reportlab>=4.2",
     "ruff>=0.8",
     "rapidfuzz>=3.9",  # the scorecard's edit distances on long documents (evals/metrics.py, which also runs without it); MIT, development only
+]
+# The Langflow extension's tests (tests/test_langflow.py), apart from `dev`: Langflow 1.14 holds MCP below 2.0 and the `mcp` extra
+# needs 2.0 or later.
+langflow = [
+    "lfx>=1.14",
+    "pytest>=8.3",
+    "reportlab>=4.2",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -170,3 +181,6 @@ max-complexity = 25
 force-sort-within-sections = true
 lines-after-imports = 2
 known-first-party = ["opendockit", "tests", "evals"]
+
+[tool.uv]
+conflicts = [[{ group = "dev" }, { group = "langflow" }], [{ extra = "mcp" }, { group = "langflow" }]]
