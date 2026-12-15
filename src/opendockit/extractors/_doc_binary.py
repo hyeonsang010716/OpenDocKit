@@ -30,6 +30,7 @@ from opendockit.extractors._inline import (
     mark_script,
     mark_strike,
 )
+from opendockit.extractors._look_headings import BODY_WORDS, TITLE_WORDS
 from opendockit.extractors._symbols import symbol_character
 
 
@@ -137,6 +138,9 @@ class Paragraph:
     # whether it ends a cell (`INNER_CELL`) or is the mark of a row (`INNER_ROW`): those are paragraph marks there
     depth: int = 1
     inner: int = 0
+    # whether every character it shows is bold, by its runs or its styles: asked only of a short paragraph and of the one
+    # after it (`_Looks.wholly_bold`, `legacy.extract_doc_natively`)
+    bold: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -673,8 +677,10 @@ def _paragraphs(characters: str, offsets: list[int], runs: list[tuple[int, int, 
             return part
         return [markers.get(start + place, char) if char == "\x02" else char for place, char in enumerate(part)]
 
+    titles = _TitleLooks(looks, characters, offsets) if looks is not None else None  # (`Paragraph.bold`)
     for match in _PARAGRAPH_END.finditer(characters):
         index, char = match.start(), match.group()
+        start = first
         current = between(first, index)
         properties = _run_at(runs, starts, offsets[index]) if index < len(offsets) else None
         if properties is None:
@@ -716,6 +722,8 @@ def _paragraphs(characters: str, offsets: list[int], runs: list[tuple[int, int, 
                                     # mark of a row of a table inside a cell — not of a mark that says it is both)
                                     cells=properties.cells if (char == "\x07") != (properties.inner == INNER_ROW) else None,
                                     depth=properties.depth, inner=properties.inner if char != "\x07" else 0))
+        if titles is not None:
+            titles.see(paragraphs[-1], start, index, properties.istd)
     if first < len(characters):  # text after the last mark
         last = min(len(characters), len(offsets))
         written = looks.of(offsets, first, last, looks.style_at(offsets[last - 1])) if looks is not None and first < last else None
@@ -725,6 +733,33 @@ def _paragraphs(characters: str, offsets: list[int], runs: list[tuple[int, int, 
     if carried:
         paragraphs.append(Paragraph(text="".join(carried), level=own[0], item=own[1]))
     return paragraphs
+
+
+class _TitleLooks:
+    """Whether paragraphs are bold as a whole (`Paragraph.bold`), asked only where a title by its look may be
+    (`_look_headings`): of a paragraph of a title's length outside a table and of the paragraph of running text right
+    after it, in a document that has used no heading style so far. Asked of every short paragraph, it made a document
+    of short paragraphs with heading styles 4 % slower to convert, for nothing."""
+
+    def __init__(self, looks: "_Looks", characters: str, offsets: list[int]) -> None:
+        self._looks, self._characters, self._offsets = looks, characters, offsets
+        self._before: tuple[Paragraph, int, int, int] | None = None  # the paragraph before, when it is short: (it, start, end, style)
+        self._styled = False  # whether a paragraph outside a table had a heading style
+
+    def see(self, paragraph: Paragraph, start: int, end: int, istd: int) -> None:
+        """The paragraph just read, from `start` to its mark at `end`, of the style `istd`."""
+        if paragraph.in_table or self._styled or not paragraph.text.strip():
+            self._before = None if paragraph.in_table else self._before  # (an empty paragraph stands between nothing)
+            self._styled = self._styled or bool(paragraph.level and not paragraph.in_table)
+            return
+        if paragraph.level:
+            self._styled, self._before = True, None
+            return
+        words = len(paragraph.text.split(None, TITLE_WORDS))
+        before, self._before = self._before, (paragraph, start, end, istd) if words <= TITLE_WORDS else None
+        if before is not None and words >= BODY_WORDS:
+            before[0].bold = self._looks.wholly_bold(self._characters, self._offsets, *before[1:])
+            paragraph.bold = before[0].bold and self._looks.wholly_bold(self._characters, self._offsets, start, end, istd)
 
 
 class _Items:
@@ -1112,6 +1147,38 @@ class _Looks:
         if named in self._stressed:
             look |= self._styles.get(named, 0) & ~own & (_BOLD | _ITALIC)
         return look & self._kept  # (with `_GONE`, which `own` holds only when the run itself says so)
+
+    def wholly_bold(self, characters: str, offsets: list[int], first: int, end: int, istd: int) -> bool:
+        """Whether every character of `characters[first:end]` that is shown, white space and field instructions left
+        out, is bold: as its run sets it or its paragraph or character style gives it (`_look_headings`). Unlike
+        `of`, which marks a stress, the styles count here, and whether bold is marked at all (`emphasis`) does not."""
+        runs, starts, style = self._runs, self._starts, self._styles.get(istd, 0)
+        shown = False
+        fields: list[bool] = []  # of each open field, whether its instruction is being read: up to its separator (0x14)
+        for place in range(first, min(end, len(offsets))):
+            char = characters[place]
+            if char in "\x13\x14\x15":
+                if char == "\x13":
+                    fields.append(True)
+                elif fields and char == "\x15":
+                    fields.pop()
+                elif fields:
+                    fields[-1] = False
+                continue
+            if char.isspace() or True in fields:
+                continue
+            index = bisect_right(starts, offsets[place]) - 1
+            look = style
+            if index >= 0 and runs[index][0] <= offsets[place] < runs[index][1]:
+                sprms = runs[index][2]
+                named = next((operand for sprm, operand in sprms if sprm == _SPRM_CHARACTER_STYLE), None)
+                look = _looked(sprms, style | self._styles.get(named, 0) if named is not None else style)
+            if look & _GONE:
+                continue
+            if not look & _BOLD:
+                return False
+            shown = True
+        return shown
 
     def gone_at(self, offset: int, istd: int) -> int:
         """Whether the character at `offset`, in a paragraph of the style `istd`, is hidden (`_VANISHED`) or deleted

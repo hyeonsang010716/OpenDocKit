@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- DOCX, DOC: in a document that uses no heading style, a short line in bold over running text is a heading (`## `).
+  Such titles came out as plain lines; checked on public documents the rule was not written from, 86 in 100 of the
+  lines it makes headings are headings two readers agreed on.
 - MCP server: `convert_document` takes `start`, the character to begin at, and the note under a cut answer names the next
   one. A long document without pages, slides or sheets could only be read from its beginning.
 - The `--json` output starts with `schema_version` (1): raised when a key is removed or renamed, or what it holds changes

@@ -56,6 +56,7 @@ from opendockit.extractors._inline import (
     resolve_strikes,
 )
 from opendockit.extractors._lists import DOCX_NUMBER_SHAPES, Numbering, NumberLevel, cell_level_mark, list_item_prefix
+from opendockit.extractors._look_headings import TitlesByLook
 from opendockit.extractors._notation import omitted_rows_warning
 from opendockit.extractors._ole import OleFile, OleStreams
 from opendockit.extractors._package import fits_uncompressed
@@ -908,6 +909,8 @@ def extract_doc_natively(data: bytes, options: ConvertOptions) -> Extraction:
     # from streams of 2.7 MB
     # (Pinned by: test_legacy_native.py::TestHostileLists::test_the_marks_are_no_more_than_the_stream_allows)
     marks_left = len(word)
+    # the text as read, with its marks, of the paragraphs that may be titles by their look: only bold ones are
+    typed = {place: paragraph.text for place, paragraph in enumerate(content.paragraphs) if paragraph.bold}
     for paragraph in content.paragraphs:
         # every item counts, also one of no text
         number = numbers.next(paragraph.item) if paragraph.item is not None and marks_left >= 0 else None
@@ -943,6 +946,7 @@ def extract_doc_natively(data: bytes, options: ConvertOptions) -> Extraction:
         marks_left -= len(mark)
         if marks_left >= 0:  # (the first mark that does not fit is the end of the marks, and of the counting)
             paragraph.mark = mark
+    _headings_by_look(content.paragraphs, typed, inline)
     blocks = []
     extraction = Extraction()
     for block in doc_blocks(content.paragraphs):
@@ -956,6 +960,29 @@ def extract_doc_natively(data: bytes, options: ConvertOptions) -> Extraction:
     extraction.sections.append(Section(SectionKind.DOCUMENT, 1, join_blocks(blocks)))
     extraction.warnings.append(NATIVE_WARNING)
     return extraction
+
+
+def _headings_by_look(paragraphs: list, typed: dict[int, str], inline: Callable[[str, bool], str]) -> None:
+    """In a document with no heading style, the titles told by their look (`_look_headings`), as DOCX tells them: the
+    paragraphs of the body are its blocks, a table one block between them. `typed` holds the text of each paragraph as
+    it was read, with its marks, of those that are bold as a whole."""
+    if any(paragraph.level and not paragraph.in_table for paragraph in paragraphs):
+        return
+    titles: TitlesByLook[int] = TitlesByLook(lambda place: paragraphs[place].bold)
+    block = 0
+    in_table = False
+    for place, paragraph in enumerate(paragraphs):
+        if paragraph.in_table:
+            block += not in_table
+            in_table = True
+            continue
+        in_table = False
+        if paragraph.text.strip():
+            titles.add(block, place, paragraph.mark + paragraph.text.strip(), bool(paragraph.mark))
+            block += 1
+    for place in titles.titles:
+        paragraphs[place].level = 2
+        paragraphs[place].text = " ".join(inline(typed[place], False).split())
 
 
 def _ppt97_copy(streams: OleStreams) -> "list | None":

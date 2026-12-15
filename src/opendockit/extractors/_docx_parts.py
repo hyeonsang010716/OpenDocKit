@@ -26,6 +26,7 @@ class _Style:
     indent: dict[str, int]  # left indent written directly on the style (`_indent_values`)
     size: int | None  # font size written directly on the style (w:sz, half-points). The paragraph size follows basedOn (`_paragraph_size`)
     default: bool  # the default paragraph style (w:default), used by paragraphs with no paragraph style set
+    bold: bool | None  # bold written directly on the style (w:b), None when it writes none (`_DocxRenderer.wholly_bold`)
 
 
 # Number level definition w:lvl → (numFmt, lvlText, start number, legal-style numbering w:isLgl, restart w:lvlRestart — None means the
@@ -82,6 +83,11 @@ def _styles_root(document: object) -> etree._Element | None:
     return related.element if isinstance(related, StylesPart) else _raw_part_root(document.part, "styles")
 
 
+def _on_off(element: etree._Element | None) -> bool | None:
+    """What an on/off element of a style says: None when it is not there, on when it has no `w:val`."""
+    return None if element is None else element.get(_w("val"), "1") not in ("0", "false", "off")
+
+
 def _load_styles(document: object) -> dict[str, _Style]:
     styles: dict[str, _Style] = {}
     root = _styles_root(document)
@@ -105,6 +111,7 @@ def _load_styles(document: object) -> dict[str, _Style]:
             indent=_indent_values(style.find(f"{_w('pPr')}/{_w('ind')}")),
             size=_half_points(style.find(f"{_w('rPr')}/{_w('sz')}"), 0) or None,
             default=style.get(_w("type")) == "paragraph" and style.get(_w("default")) in ("1", "true", "on"),
+            bold=_on_off(style.find(f"{_w('rPr')}/{_w('b')}")),
         )
     return styles
 

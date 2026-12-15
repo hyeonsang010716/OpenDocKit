@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import re
+from typing import TypeAlias
 import unicodedata
 
 from docx.opc.constants import CONTENT_TYPE as CT
@@ -72,6 +73,7 @@ from opendockit.extractors._inline import (
     resolve_inline,
 )
 from opendockit.extractors._lists import HAND_TYPED_BULLET, Numbering, cell_level_mark, is_placeholder_only, list_item_prefix
+from opendockit.extractors._look_headings import TitlesByLook
 from opendockit.extractors._mtef import charged, is_equation, ole_equation_latex
 from opendockit.extractors._notation import (
     COMMENT_TARGET_MAX,
@@ -184,6 +186,12 @@ class _Joined:
 _FAR_PAST_THE_LIMIT = 100_000
 
 
+# A paragraph written as a block of the body: (its place in the blocks, the paragraph, its text with its temporary marks)
+_BodyParagraph: TypeAlias = tuple[int, etree._Element, str]
+_W_T = _w("t")
+_MARK_CHARACTERS = frozenset("*_~\\<")  # (what emphasis, a strike, an escape or a script is written with: `heading_text`)
+
+
 class _DocxRenderer:
     def __init__(self, document: object, options: ConvertOptions, extraction: Extraction) -> None:
         self._options = options
@@ -236,6 +244,11 @@ class _DocxRenderer:
         # Preceding list items not yet closed. Cells, headers and text boxes count separately (`_list_depth`)
         self._list_items: list[_ListItem] = []
         self._list_offsets: dict[str, int] = {}  # list (numId) → the offset the last item of that list used (`_ListItem.offset`)
+        # For the headings told by their look (`_look_headings`): whether the body uses a heading style anywhere, and the last
+        # paragraph of the body written as a block of its own outside any table, with whether it is a list item
+        self.styled_heading = False
+        self.last_paragraph: tuple[etree._Element, bool, str] | None = None  # (paragraph, list item, its text with its marks)
+        self._bold_styles: dict[str, bool | None] = {}  # style id → bold as the style gives it (`_style_bold`)
         # Links and emphasis to keep. None when both options are off — the paragraph text is then read exactly as before
         self.inline: _Inline | None = None
         if options.keep_links or options.keep_emphasis:
@@ -585,6 +598,8 @@ class _DocxRenderer:
             # paragraph is styled and is left unmarked (`_inline.resolve_inline`. Pinned by:
             # test_inline_formatting.py::TestDocxEmphasis::test_heading_is_not_emphasized, TestWholeBlocks).
             text = resolve_inline(marked, emphasis=not heading).strip()
+        if (heading or box_heading) and self._part is self._main_part:
+            self.styled_heading = True
         if picture_only:
             self._list_items.clear()
             return [text, *after]
@@ -611,6 +626,8 @@ class _DocxRenderer:
             number = "" if number == "-" else number.removeprefix("- ")
             return CellHeading.of(block, box_heading, f"{number + ' ' if number else ''}{' '.join(title.split())}")
 
+        if not self._grids and self._box_cells is None and self._part is self._main_part:
+            self.last_paragraph = (paragraph, bool(list_prefix), marked)
         if list_prefix:
             return [written(self._list_item_lines(list_prefix, text)), *after]
 
@@ -1043,6 +1060,57 @@ class _DocxRenderer:
             seen += 1
         return self._default_size
 
+    def _style_bold(self, style: _Style | None) -> bool | None:
+        """Bold as the style gives it, following basedOn; None when no style of the chain says."""
+        if style is None:
+            return None
+        if style.style_id in self._bold_styles:
+            return self._bold_styles[style.style_id]
+        found = self._bold_styles[style.style_id] = self._style_chain_bold(style)
+        return found
+
+    def _style_chain_bold(self, style: _Style | None) -> bool | None:
+        seen = 0
+        while style is not None and seen < 10:
+            if style.bold is not None:
+                return style.bold
+            style = self._styles.get(style.based_on) if style.based_on else None
+            seen += 1
+        return None
+
+    def heading_text(self, paragraph: _BodyParagraph, written: str) -> str:
+        """The text of a paragraph of the body as a heading writes it: its links kept, not emphasized. The paragraph
+        `written` as body text with no mark of emphasis, a strike or an escape is that text already (its bold over the
+        whole of it is not written either), and is not read again."""
+        if not _MARK_CHARACTERS.intersection(written):
+            return " ".join(written.split())
+        text = resolve_inline(paragraph[2], emphasis=False) if self.inline is not None else paragraph[2]
+        return " ".join(text.split())
+
+    def wholly_bold(self, paragraph: _BodyParagraph) -> bool:
+        """Whether every character the paragraph shows is bold: as its run sets it, or else as its character style or its
+        paragraph style gives it (`_look_headings`). Unlike emphasis (`_run_emphasis`) the styles are followed: a style of
+        its own made bold is how a document without heading styles marks its titles. Text boxes are not its text."""
+        element = paragraph[1]
+        style_bold = self._style_bold(self._paragraph_style(element) or self._default_style) or False
+        boxed = next(element.iter(_TEXT_BOX), None) is not None
+        shown = False
+        for text in element.iter(_W_T):
+            if not (text.text or "").strip() or (boxed and any(ancestor.tag == _TEXT_BOX for ancestor in _ancestors_below(text, element))):
+                continue
+            properties = text.getparent().find(_w("rPr"))
+            direct = properties.find(_w("b")) if properties is not None else None
+            if direct is not None:
+                bold = _is_on(direct)
+            else:
+                named = properties.find(_w("rStyle")) if properties is not None else None
+                own = self._style_bold(self._styles.get(named.get(_w("val"), ""))) if named is not None else None
+                bold = style_bold if own is None else own
+            if not bold:
+                return False
+            shown = True
+        return shown
+
     def _heading_level(self, paragraph: etree._Element, style: _Style | None) -> int | None:
         direct = paragraph.find(f"{_w('pPr')}/{_w('outlineLvl')}")
         if direct is not None:
@@ -1255,6 +1323,14 @@ class _DocxRenderer:
 # loaded the HTML reader and BeautifulSoup for a part few documents have (Pinned by: test_converter.py::
 # TestExtractorsImportedOnFirstUse::test_docx_does_not_load_the_readers_of_other_formats).
 # They are imported under the lock every import on first use shares (`extractors.load`).
+def _ancestors_below(element: etree._Element, top: etree._Element) -> Iterator[etree._Element]:
+    """The ancestors of `element` up to `top`, without it."""
+    for ancestor in element.iterancestors():
+        if ancestor is top:
+            return
+        yield ancestor
+
+
 def extract_html(data: bytes, options: ConvertOptions) -> Extraction:
     return load("opendockit.extractors.html").extract_html(data, options)
 
@@ -1346,6 +1422,7 @@ def extract_docx(data: bytes, options: ConvertOptions) -> Extraction:
     # The body is read paragraph by paragraph and table by table while counting characters. Once the limit is exceeded, the rest of
     # the body is not read.
     body: list[str] = []
+    titles = TitlesByLook(renderer.wholly_bold)  # (`_look_headings`)
     # Paragraphs whose mark was deleted are held until the paragraph they are joined to is read, and their text is counted as
     # it is read (`held_chars`): counted only once written, a chain of them past the limit was read to its end (Pinned by:
     # test_office_revisions_and_numbering.py::TestDocxDeletedParagraphMarkChain::test_chain_past_the_limit_stops_reading).
@@ -1357,6 +1434,9 @@ def extract_docx(data: bytes, options: ConvertOptions) -> Extraction:
     for element in _children(document.element.body, *_BLOCK_TAGS):
         held = renderer.held_chars()
         rendered = renderer.render_top_block(element)
+        last = renderer.last_paragraph
+        if rendered and last is not None and last[0] is element:
+            titles.add(len(body), (len(body), element, last[2]), rendered[0], last[1])
         body.extend(rendered)
         exceeded = extraction.count(sum(solid_length(block) for block in rendered) + renderer.held_chars() - held, options)
         if renderer.holds_chain():
@@ -1368,6 +1448,10 @@ def extract_docx(data: bytes, options: ConvertOptions) -> Extraction:
         elif exceeded:
             break
 
+    # A document with no heading style marks its titles by their look (Pinned by: test_docx_headings_by_look.py)
+    if not renderer.styled_heading:
+        for title in titles.titles:
+            body[title[0]] = "## " + renderer.heading_text(title, body[title[0]])
     blocks = []
     written = 0  # characters of the text written so far (`solid_length`, never more than the real count): headers, body, footers
     if options.include_headers_footers:
