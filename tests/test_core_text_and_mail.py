@@ -421,7 +421,7 @@ class TestTextAfterANestedList:
 
         result = convert(html.encode(), "a.html")
 
-        assert result.text == "1. 신청서 작성\n  - 성명\n  - 주소\n\n작성 후 서명합니다.\n\n2. 제출"
+        assert result.text == "1. 신청서 작성\n   - 성명\n   - 주소\n\n작성 후 서명합니다.\n\n2. 제출"
 
     def test_paragraph_after_a_nested_list_stays_after_it(self):
         html = ("<ul><li><p>1단계: 준비</p><ul><li>재료 구매</li><li>도구 확인</li></ul><p>준비가 끝나면 다음 단계로 갑니다.</p></li>"

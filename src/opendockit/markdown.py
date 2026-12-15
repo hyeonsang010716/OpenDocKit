@@ -262,11 +262,15 @@ def clean_text(text: str, *, collapse_spaces: bool = True, line_separators: bool
                     kinds[index] = _UNPAIRED
     tildes = collapse_spaces and "~~~" in text
     quoted = collapse_spaces and ">" in text
+    # Nothing is moved in a text without an indented item: its lines are not looked at for nesting
+    nesting = _ListNesting() if collapse_spaces and _INDENTED_ITEM.search(text) else None
 
     lines: list[str] = []
     for index, line in enumerate(source):
         kind = kinds[index] if kinds is not None else 0
         if kind == _FENCE:
+            if nesting is not None:
+                nesting.open.clear()  # a fence at the start of a line ends a list
             lines.append(line.rstrip())
             continue
         # Blank lines inside paired fences are not reduced — consecutive blank lines in a code block (two lines between functions)
@@ -278,6 +282,8 @@ def clean_text(text: str, *, collapse_spaces: bool = True, line_separators: bool
         else:
             content = line.strip()
             if quoted and content.startswith(">"):
+                if nesting is not None:
+                    nesting.open.clear()  # so does a quote
                 line = _clean_quoted_line(line, kind == _UNPAIRED, tildes)
             else:
                 if kind == _UNPAIRED:
@@ -285,11 +291,172 @@ def clean_text(text: str, *, collapse_spaces: bool = True, line_separators: bool
                 elif tildes and "~~~" in content:
                     content = "\\" + content if content.startswith("~~~") else _TILDE_OPENING.sub(r"\1\\", content, count=1)
                 list_match = _LIST_LINE.match(line) or _empty_item_holding_a_list(source, index, lines[-1] if lines else "")
-                line = (list_match.group(1) if list_match else "") + _INNER_SPACES.sub(" ", content)
+                content = _INNER_SPACES.sub(" ", content)
+                # Only a line that can be an item, or the first after a blank line while a list is open, is looked at
+                written = len(list_match.group(1)) if list_match else 0
+                if nesting is not None and (list_match is not None or (content and content[0] in _ITEM_FIRST)
+                                            or (nesting.open and lines and not lines[-1])):
+                    written = nesting.indent(written, content, lines[-1] if lines else "")
+                line = " " * written + content
         if line or in_fence or (lines and lines[-1]):
             lines.append(line)
 
+    if collapse_spaces and "~" in text and text.count("~") - 2 * text.count("~~") >= 2:
+        _guard_lone_tildes(lines)
     return "\n".join(lines).strip("\n")
+
+
+# A tilde that is not part of a run of two or more and not escaped: GitHub's Markdown, and the renderers of chat hosts (marked,
+# remark-gfm), strike through the text between two of them in a paragraph, as they do between `~~` (`_guard_lone_tildes`).
+_LONE_TILDE = re.compile(r"(?<![~\\])~(?!~)")
+# What no tilde inside is struck in: code spans, the address of a link, autolinks and bare addresses, equations (`$…$`, where
+# `~` is a space of LaTeX). Every part stops at the first character it could not hold (possessive runs, no `(` inside a link
+# address), so a line of 30,000 `](` or backticks is searched in one pass.
+_NO_STRIKE_INSIDE = re.compile(r"(?<!`)(`++)[^`]*+(?<!`)\1(?!`)|\]\([^()\n]*+\)|<[A-Za-z][A-Za-z0-9+.-]*+:[^<>\s]*+>|(?:https?|ftp)://\S+|www\.\S+"
+                               r"|\$[^$\n]+\$")
+# The first line of an HTML block a table is written as (`render_table` for merged cells): its text is not Markdown.
+_HTML_TABLE_LINE = re.compile(r"</?(?:table|thead|tbody|tfoot|tr|td|th)\b", re.IGNORECASE)
+_UNIT_START = re.compile(r"(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)")
+_UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
+_QUOTE_MARKS = re.compile(r"^[ \t]*(?:>[ \t]*)*")
+
+
+def _guard_lone_tildes(lines: list[str]) -> None:
+    """Escape (`\\~`) the lone tildes of a paragraph, a list item or a table cell where two of them would strike through the
+    text between them: in `40~60대에서 … 10~20대` (two ranges in one sentence, common in Korean) the text between became
+    struck through and both tildes vanished on GitHub and in chat hosts. A tilde with a space on both sides strikes nothing
+    and stays, and so does a paragraph with one range (`3~5`); `~~`, the mark of struck text, is not touched. Code spans,
+    link addresses and equations are left as they are, and so are the lines of a table written as HTML and fenced code
+    (Pinned by: test_markdown.py::TestTildesThatWouldStrike).
+
+    Without a fence no block reaches over a blank line (an HTML block ends at one), and only the blocks that hold a tilde are
+    read."""
+    if any("```" in line for line in lines):
+        _guard_range(lines, 0, len(lines))
+        return
+    end = 0
+    for index in [index for index, line in enumerate(lines) if "~" in line]:
+        if index < end:
+            continue
+        start = index
+        while start > 0 and lines[start - 1].strip():
+            start -= 1
+        end = index + 1
+        while end < len(lines) and lines[end].strip():
+            end += 1
+        _guard_range(lines, start, end)
+
+
+def _guard_range(lines: list[str], start: int, end: int) -> None:
+    """`_guard_lone_tildes` on `lines[start:end]`, from the start of a block."""
+    unit: list[int] = []
+    skipping = False  # inside an HTML block or a fenced code block, until it ends
+    fence = None
+    for index in range(start, end):
+        line = lines[index]
+        stripped = _QUOTE_MARKS.sub("", line, count=1)  # a fence or a table in a quote is one too
+        if fence is not None:
+            if stripped.startswith(fence):
+                fence = None
+            continue
+        if stripped.startswith(("```", "~~~")) and not line.startswith("\\"):
+            _guard_unit(lines, unit)
+            unit, fence = [], stripped[:3]
+            continue
+        if not stripped:
+            _guard_unit(lines, unit)
+            unit, skipping = [], False
+            continue
+        if skipping or _HTML_TABLE_LINE.match(stripped):  # an HTML block can break into a paragraph
+            _guard_unit(lines, unit)
+            unit, skipping = [], True
+            continue
+        if stripped.startswith("|"):
+            _guard_unit(lines, unit)
+            unit = []
+            if "~" in line:
+                lines[index] = "|".join(_guarded(cell) for cell in _UNESCAPED_PIPE.split(line))
+            continue
+        if unit and _UNIT_START.match(stripped.lstrip("> ")):
+            _guard_unit(lines, unit)
+            unit = []
+        unit.append(index)
+    _guard_unit(lines, unit)
+
+
+def _guard_unit(lines: list[str], unit: list[int]) -> None:
+    if sum(lines[index].count("~") for index in unit) < 2:
+        return
+    guarded = _guarded("\n".join(lines[index] for index in unit)).split("\n")
+    for index, line in zip(unit, guarded, strict=True):
+        lines[index] = line
+
+
+def escape_strike_tildes(text: str) -> str:
+    """`text`, one paragraph or cell of Markdown, with the lone tildes that would strike escaped (`_guard_lone_tildes`): for
+    text put into the result after it was cleaned, the alt text of a picture (`converter._block_text`, `_cell_text`)."""
+    return _guarded(text)
+
+
+def _guarded(text: str) -> str:
+    """The text with a backslash before each lone tilde that could open or close a strike, when one could open and a later one
+    close."""
+    if "~" not in text:
+        return text
+    masked = _NO_STRIKE_INSIDE.sub(lambda match: "\0" * len(match.group(0)), text)
+    places = [match.start() for match in _LONE_TILDE.finditer(masked)]
+    if len(places) < 2:
+        return text
+    opens = [place for place in places if place + 1 < len(masked) and not masked[place + 1].isspace()]
+    closes = [place for place in places if place > 0 and not masked[place - 1].isspace()]
+    if not opens or not closes or opens[0] >= closes[-1]:
+        return text
+    marked = set(opens) | set(closes)
+    pieces, start = [], 0
+    for place in sorted(marked):
+        pieces += [text[start:place], "\\"]
+        start = place
+    return "".join(pieces) + text[start:]
+
+
+_ITEM_FIRST = frozenset("-*+0123456789")
+_INDENTED_ITEM = re.compile(r"^ +(?:[-*]|[0-9]+\.)(?:[ \t]|$)", re.MULTILINE)
+
+
+class _ListNesting:
+    """The indentation a list line is written with: a nested item is moved to the content column of the item it is nested in
+    (three spaces under `1. `, four under `10. `, two under `- `). The extractors indent each level by two spaces, which nests
+    under a bullet; under a number GitHub and CommonMark read it as a new list after the numbered one, so a bullet or a number
+    of a lower level under `1.` was shown at the top level (Pinned by: test_markdown.py::TestListsNestedUnderNumbers). An
+    indented item with no list item before it keeps its indentation; a line that is not an item after a blank line ends the
+    list."""
+
+    def __init__(self) -> None:
+        self.open: list[tuple[int, int]] = []  # (indentation as written by the extractor, content column) of each item level
+
+    def indent(self, written: int, content: str, previous: str) -> int:
+        """The indentation of the line `content`, written with `written` spaces after the cleaned line `previous`."""
+        marker = _LIST_ITEM_START.match(content)
+        if marker is None:
+            if not previous and content:
+                self.open.clear()
+            return written
+        if not self.open and _continues_a_paragraph(marker.group(0), previous):
+            return written  # `2024. 12. 15.` under a line of text: no list starts there
+        while self.open and self.open[-1][0] >= written:
+            self.open.pop()
+        place = self.open[-1][1] if self.open and written else written
+        self.open.append((written, place + len(marker.group(0).rstrip()) + 1))
+        return place
+
+
+def _continues_a_paragraph(marker: str, previous: str) -> bool:
+    """Whether an item marker right under the line `previous` continues its paragraph: only a bullet or `1.`/`1)` starts a
+    list inside a paragraph (CommonMark 5.2), so a number such as `2024.` under a line of text is text."""
+    if not previous or not marker[0].isdigit() or marker.rstrip()[:-1].lstrip("0") == "1":
+        return False
+    head = previous.lstrip()
+    return not (head.startswith(("#", ">", "|", "```", "<")) or _LIST_ITEM_START.match(head))
 
 
 def clean_characters(text: str) -> str:

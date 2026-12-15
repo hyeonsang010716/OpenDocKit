@@ -6,8 +6,8 @@ A blue-green release keeps two identical environments. Traffic moves from *blue*
 
 1. Deploy the new version to green.
 2. Run smoke tests against green.
-  - Login
-  - Checkout
+   - Login
+   - Checkout
 3. Switch the load balancer.
 
 ## Cost and risk

@@ -86,6 +86,7 @@ _JUSTIFIED_WORK = 1_000_000
 _EVEN_GAPS_MIN = 4
 _EVEN_GAP_MAX_RATIO = 2.0
 _EVEN_PARTS_MAX = 64
+_LOOSE_WORD_GAPS_MIN = 2
 # `_RowsBeside`: how far above and below a row the rows beside it are looked for (a padded row of a table is three sizes
 # from the next), and how far a place they leave empty may begin or end inside a gap of the row, in sizes.
 _ROWS_BESIDE_RATIO = 4.0
@@ -618,6 +619,11 @@ def _justified_joints(pieces: list[LTTextLineHorizontal], following: dict[int, i
     # (row, its number of word gaps, whether it is a whole row)
     pending = [(part, count, part == chain) for chain in chains if len(chain) > 1
                for part, count in _even_parts(chain, edges, word_gaps)]
+    whole_rows = {part[0] for part, _, whole in pending if whole}
+    # rows whose gaps are uneven, as the word gaps of their own pieces are (`_gaps_among_its_words`): whole rows only
+    loose = [chain for chain in chains if len(chain) > 1 and chain[0] not in whole_rows
+             and _gaps_among_its_words(chain, edges, word_gaps)
+             and all(_drawn_left_to_right(pieces[index]) for index in chain)]
     found: dict[int, int] = {}
     for _ in range(_JUSTIFIED_PASSES):  # a row joined serves the split row next to it in the next pass
         rest = []
@@ -636,10 +642,41 @@ def _justified_joints(pieces: list[LTTextLineHorizontal], following: dict[int, i
                 lines.add(first, last)
             else:
                 rest.append((chain, count, whole))
-        if len(rest) == len(pending):
+        loose_rest = []
+        for chain in loose:
+            first, last = edges[chain[0]][0], edges[chain[-1]][1]
+            if (not _evenly_pitched(chain, edges) and lines.spans(first, last, False)
+                    and not beside.share_the_gaps(chain) and not beside.shares_a_gap_between(chain)):
+                found.update(zip(chain, chain[1:], strict=False))
+                lines.add(first, last)
+            else:
+                loose_rest.append(chain)
+        if len(rest) == len(pending) and len(loose_rest) == len(loose):
             break
-        pending = rest
+        pending, loose = rest, loose_rest
     return found
+
+
+def _drawn_left_to_right(piece: LTTextLineHorizontal) -> bool:
+    """Whether the characters of a piece are drawn in the order of their places. A joined line is laid in x order, which
+    shuffles the letters of a piece drawn otherwise (the text of a scan whose spaces stand apart from their words gave
+    'Scrappin gof the Box Cab unit shas') (Pinned by:
+    test_pdf_uneven_justified.py::TestUnevenlyJustifiedRows::test_a_piece_drawn_out_of_order_is_not_joined)."""
+    chars = [obj for obj in piece if isinstance(obj, LTChar)]
+    return all(right.x0 >= left.x0 for left, right in zip(chars, chars[1:], strict=False))
+
+
+def _gaps_among_its_words(chain: list[int], edges: dict[int, tuple[LTChar, LTChar]],
+                          word_gaps: dict[int, tuple[int, float, float]]) -> bool:
+    """Whether every gap between the pieces of a row is within the range of the word gaps inside its pieces (two of them at
+    least, `_JUSTIFIED_GAP_SPREAD_RATIO` of slack): a line set with uneven word gaps whose wider ones pdfminer split."""
+    size = max(edges[chain[0]][0].size, 1.0)
+    inside = sum(word_gaps[index][0] for index in chain)
+    if inside < _LOOSE_WORD_GAPS_MIN:
+        return False
+    narrowest = min(word_gaps[index][1] for index in chain) - size * _JUSTIFIED_GAP_SPREAD_RATIO
+    widest = max(word_gaps[index][2] for index in chain) + size * _JUSTIFIED_GAP_SPREAD_RATIO
+    return all(narrowest <= edges[right][0].x0 - edges[left][1].x1 <= widest for left, right in zip(chain, chain[1:], strict=False))
 
 
 def _evenly_pitched(chain: list[int], edges: dict[int, tuple[LTChar, LTChar]]) -> bool:
@@ -686,7 +723,18 @@ class _RowsBeside:
         Past `_JUSTIFIED_WORK` pieces looked at on a page the answer is yes: the row is left as it is."""
         key = (chain[0], chain[-1])
         if key not in self._answers:
-            self._answers[key] = self._shared(chain)
+            self._answers[key] = self._shared(chain, self._gaps_of(chain), 2, _SHARED_GAPS_MIN)
+        return self._answers[key]
+
+    def shares_a_gap_between(self, chain: list[int]) -> bool:
+        """Whether a row above or below leaves one of the gaps between the pieces of a row empty, with text on both sides:
+        the gutter of two columns is empty in every row of the columns, a word gap of a line seldom is in the next. Asked of
+        a row with uneven gaps (`_gaps_among_its_words`), whose widest word gap may be as wide as a gutter (Pinned by:
+        test_pdf_uneven_justified.py::TestUnevenlyJustifiedRows::test_columns_under_a_line_across_both_stay_apart)."""
+        key = (chain[0], -chain[-1])
+        if key not in self._answers:
+            between = [(self._edges[left][1].x1, self._edges[right][0].x0) for left, right in zip(chain, chain[1:], strict=False)]
+            self._answers[key] = self._shared(chain, between, 1)
         return self._answers[key]
 
     def _gaps_of(self, row: list[int]) -> list[tuple[float, float]]:
@@ -697,7 +745,7 @@ class _RowsBeside:
             gaps += self._places[index]
         return sorted(gaps + [(self._edges[left][1].x1, self._edges[right][0].x0) for left, right in zip(row, row[1:], strict=False)])
 
-    def _shared(self, chain: list[int]) -> bool:
+    def _shared(self, chain: list[int], gaps: list[tuple[float, float]], least: int, share: float = 0.0) -> bool:
         first, last = self._edges[chain[0]][0], self._edges[chain[-1]][1]
         size = max(first.size, 1.0)
         reach, slack = size * _ROWS_BESIDE_RATIO, size * _SHARED_GAP_SLACK
@@ -714,7 +762,6 @@ class _RowsBeside:
             if not rows or bottom - rows[-1][0] > size * _PIECE_BASELINE_RATIO:
                 rows.append((bottom, []))
             rows[-1][1].append(index)
-        gaps = self._gaps_of(chain)
         for _, row in rows:
             others = self._gaps_of(sorted(row, key=lambda index: self._edges[index][0].x0))
             shared, at = 0, 0
@@ -722,7 +769,7 @@ class _RowsBeside:
                 while at < len(others) and others[at][1] < end - slack:
                     at += 1
                 shared += at < len(others) and others[at][0] <= start + slack
-            if shared >= max(2, len(gaps) * _SHARED_GAPS_MIN):
+            if shared >= max(least, len(gaps) * share):
                 return True
         return False
 

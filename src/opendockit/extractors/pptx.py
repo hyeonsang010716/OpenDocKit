@@ -4,13 +4,16 @@ Shapes are read by **on-screen position (top → bottom, left → right)**, not 
 a person reads a slide.
 """
 
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from io import BytesIO
+from operator import itemgetter
 import re
 from urllib.parse import unquote
 import zipfile
 
+from lxml import etree
 from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.exc import InvalidXmlError, PackageNotFoundError
 from pptx.opc.constants import RELATIONSHIP_TYPE as RT
@@ -22,6 +25,7 @@ from pptx.parts.presentation import PresentationPart
 from pptx.parts.slide import NotesSlidePart, SlideLayoutPart, SlideMasterPart
 from pptx.shapes.group import GroupShape
 from pptx.shapes.placeholder import LayoutPlaceholder, PlaceholderPicture, _BaseSlidePlaceholder, _InheritsDimensions
+from pptx.shapes.shapetree import SlideShapeFactory
 from pptx.table import _Row
 
 from opendockit._compat import sum
@@ -512,11 +516,97 @@ def _drop_clock_fields(tree: object) -> None:
 
 
 def _title_shape(slide: object) -> object | None:
-    """Shape to use as the slide title: the first title placeholder that has text."""
+    """Shape to use as the slide title: the first title placeholder that has text, otherwise the box a title is typed in
+    (`_title_box`)."""
     for shape in slide.shapes:
         if _placeholder_type(shape) in _TITLE_PLACEHOLDERS and shape.has_text_frame and shape.text_frame.text.strip():
             return shape
-    return None
+    return _title_box(slide)
+
+
+# Placeholders of the frame of a slide (p:ph/@type), never its title
+_FRAME_PLACEHOLDER_TYPES = {"ftr", "sldNum", "dt"}
+_SHAPE = f"{{{_PRESENTATION}}}sp"
+_PLACEHOLDER = f"{{{_PRESENTATION}}}nvSpPr/{{{_PRESENTATION}}}nvPr/{{{_PRESENTATION}}}ph"
+_TITLE_BOX_CHARACTERS = 80
+_TEXT_BODY = f"{{{_PRESENTATION}}}txBody"
+_SIZE_NAMESPACES = {"p": _PRESENTATION, "a": _DRAWING}
+_RUN_SIZES = etree.XPath(".//p:sp[not(p:nvSpPr/p:nvPr/p:ph[@type='ftr' or @type='sldNum' or @type='dt'])]"
+                         "/p:txBody/a:p/a:r/a:rPr/@sz", namespaces=_SIZE_NAMESPACES)
+_OWN_RUN_SIZES = etree.XPath("p:txBody/a:p/a:r/a:rPr/@sz", namespaces=_SIZE_NAMESPACES)
+# The boxes that are shown: a hidden one is left out of the slide (`_is_hidden`), and its text made no title
+_SHOWN_BOX = "p:sp[p:txBody][not(p:nvSpPr/p:cNvPr[@hidden='1' or @hidden='true'])]"
+_TEXT_BOXES = etree.XPath(_SHOWN_BOX, namespaces=_SIZE_NAMESPACES)
+_BOX_OFFSETS = etree.XPath(f"{_SHOWN_BOX}[not(p:nvSpPr/p:nvPr/p:ph)]/p:spPr/a:xfrm/a:off", namespaces=_SIZE_NAMESPACES)
+_TEXT_PLACEHOLDERS = etree.XPath(f"{_SHOWN_BOX}[p:nvSpPr/p:nvPr/p:ph]", namespaces=_SIZE_NAMESPACES)
+_LINKED_RUN = f".//{{{_DRAWING}}}hlinkClick"
+_MOST_BOXES = 500
+_OWN_OFFSET = f"{{{_PRESENTATION}}}spPr/{{{_DRAWING}}}xfrm/{{{_DRAWING}}}off"
+
+
+def _title_box(slide: object) -> object | None:
+    """The text box that is the title of a slide without a title placeholder: the topmost box of the slide (by its top, then
+    its left), when it is a box and not a placeholder, holds one or two paragraphs of at most 80 characters with two letters
+    or more, and every run of it is set in a size larger than every size set in the other boxes. A third of the slides of
+    sampled decks have no title placeholder: their title was typed into a box and the slide came out untitled (`## Slide 4`).
+    Of 313 untitled slides of 109 decks, 81 have such a box and all 81 are titles read by eye (80 after the cases below); a section number (`01`), an
+    axis label (`X2`) and a box only as large as the body are left out (Pinned by: test_office.py::TestPptxTitleBox)."""
+    tree = slide.shapes._spTree
+    # On the XML, not on shapes: the boxes of a slide are built as shapes once, by the reading of the slide. A slide of more
+    # than 500 boxes is a drawing and is left untitled
+    count = len(_TEXT_BOXES(tree))
+    if count > _MOST_BOXES:
+        return None
+    boxes = []
+    try:  # a box whose place cannot be read leaves the slide untitled, as before
+        for offset in _BOX_OFFSETS(tree):
+            boxes.append(((int(offset.get("y")), int(offset.get("x"))), offset.getparent().getparent().getparent()))
+        for element in _TEXT_PLACEHOLDERS(tree):
+            if element.find(_PLACEHOLDER).get("type") in _FRAME_PLACEHOLDER_TYPES:
+                count -= 1
+                continue
+            shape = SlideShapeFactory(element, slide.shapes)
+            boxes.append(((int(_effective_offset(shape, "top")), int(_effective_offset(shape, "left"))), element))
+    except (KeyError, TypeError, ValueError, InvalidXmlError):
+        return None
+    if len(boxes) < count:  # a box without a place of its own
+        return None
+    boxes.sort(key=itemgetter(0))
+    element = next((element for _, element in boxes if "".join(element.find(_TEXT_BODY).itertext()).strip()), None)
+    if element is None or element.find(_PLACEHOLDER) is not None or element.find(_LINKED_RUN) is not None:
+        return None  # a box with a link keeps it in the body
+    frame = element.find(_OWN_OFFSET).getparent()
+    if frame.get("rot", "0") != "0" or decimal_int(frame.find(f"{{{_DRAWING}}}off").get("y"), -1, signed=True) < 0:
+        return None  # turned on its side, or parked above the slide
+    top = SlideShapeFactory(element, slide.shapes)
+    text = " ".join(top.text_frame.text.split())
+    paragraphs = sum(1 for paragraph in top.text_frame.paragraphs if paragraph.text.strip())
+    if paragraphs > 2 or len(text) > _TITLE_BOX_CHARACTERS or sum(map(str.isalpha, text)) < 2:
+        return None
+    own = _run_sizes(element)
+    if not own or None in own:
+        return None
+    # Every size set on a run of the slide's boxes but this one and the frame placeholders (runs in groups and runs of
+    # spaces too: a stricter test)
+    others = Counter(_RUN_SIZES(tree))
+    others.subtract(Counter(_OWN_RUN_SIZES(element)))
+    sizes = [decimal_int(value, None) for value, count in others.items() if count > 0]
+    if None in sizes:  # a size that cannot be read may be the larger one
+        return None
+    return top if not sizes or min(own) > max(sizes) else None
+
+
+def _run_sizes(element: object) -> list[int | None]:
+    """The size (`a:rPr/@sz`, hundredths of a point) set on each run of the shape element that holds text; None where none
+    is set."""
+    sizes = []
+    for paragraph in element.find(_TEXT_BODY).iterchildren(f"{{{_DRAWING}}}p"):
+        for run in paragraph.iterchildren(f"{{{_DRAWING}}}r"):
+            if "".join(run.itertext()).strip():
+                properties = run.find(f"{{{_DRAWING}}}rPr")
+                value = properties.get("sz") if properties is not None else None
+                sizes.append(decimal_int(value, None))
+    return sizes
 
 
 def _placeholder_type(shape: object) -> PP_PLACEHOLDER | None:

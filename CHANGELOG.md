@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- DOCX, DOC: in a document that uses no heading style, a short line in bold over running text is a heading (`## `).
+  Such titles came out as plain lines; checked on public documents the rule was not written from, 86 in 100 of the
+  lines it makes headings are headings two readers agreed on.
 - MCP server: `convert_document` takes `start`, the character to begin at, and the note under a cut answer names the next
   one. A long document without pages, slides or sheets could only be read from its beginning.
 - The `--json` output starts with `schema_version` (1): raised when a key is removed or renamed, or what it holds changes
@@ -20,6 +23,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- `IsolatedConverter`: a worker no longer runs the main module of the program that started it. Each worker ran it once
+  more, as multiprocessing does, and under `langflow run` imported all of Langflow: 8 files took 10.65 s, now 0.31 s.
+  What the main module does when imported (a patch, a logging setup) no longer reaches a worker. The file name and the
+  options are sent as plain values: a `ConvertOptions` subclass comes back in `result.options` as a `ConvertOptions`
+  with the same values.
 - LangChain and LlamaIndex: without `options` a file is read up to 10,000,000 characters (it was cut at 500,000), and a
   document cut by `max_chars` is logged.
 - LangChain, LlamaIndex, MCP server: the pictures of a file are no longer decoded where its text does not need it (PDF and
@@ -33,6 +41,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PPTX: a slide without a title placeholder takes its title from the box at its top when that box is short and set larger
+  than the rest of the slide (80 of 313 untitled slides in sampled decks).
+- PDF: a justified line with uneven word gaps that pdfminer split where they were widest is read as one line, in
+  order; its words had come out as lines of their own anywhere in the paragraph.
 - PDF: a clause number set alone in the gutter ('2.6.1', '5.4.') is read in front of its text; when a paragraph stood
   above at the margin, the numbers of a page came out as a column of their own before their texts.
 - RTF: the text boxes of a group of shapes are read. Word writes each shape of a group with an instance of its own, which
@@ -44,6 +56,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Charts: a value under an elapsed-time format adds up past a day, as in a cell: 1.5 under `[h]:mm` is `36:00`, not
   `12:00`.
 - XLSX: the kana reading of Japanese text in a comment is left out, as in a cell (`東京トウキョウ` was written).
+- PDF: text in a table cell drawn over by a smaller box is written once, not in both cells (26 of 1,780 sampled PDFs).
+- A bullet or a lower number under a numbered item is indented to the item's text (`1. First` then `   - sub`), so GitHub
+  and chat hosts draw it nested; with two spaces it was drawn as a separate list at the top level.
+- Two ranges with a tilde in one sentence (`40~60대에서 … 10~20대`, common in Korean documents) are no longer shown struck
+  through by GitHub and chat hosts: such tildes are written `\~`. A single range, `~~` and code are left as they are.
 - PDF: text set with a character spacing of a tenth of its size no longer has spaces inside its words (`Mig rat io n`).
 - PDF: a justified line with wide word gaps is one line also where it is indented, stands beside another column or closes
   a paragraph: its words were lines of their own, some far from their place.

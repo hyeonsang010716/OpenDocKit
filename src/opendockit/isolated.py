@@ -14,8 +14,10 @@ import asyncio
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 import ctypes
-from functools import lru_cache
+import dataclasses
+from functools import cache, lru_cache
 import multiprocessing
+from multiprocessing import spawn as _spawn
 from multiprocessing.context import BaseContext
 import os
 import socket
@@ -78,8 +80,9 @@ class IsolatedConverter:
     On Windows there is no forkserver and no preloading, so every file pays a full interpreter start and `import opendockit`
     (measured on Windows 11: 0.2 s for a small text file on Python 3.12 and 0.3 s on 3.14, then the import of the reader
     its format needs; a few ms where the forkserver is preloaded). It is the price of a fresh worker per file there, and
-    `timeout` counts it. For the same reason a program that builds an `IsolatedConverter` on a spawn platform must do so
-    under `if __name__ == "__main__":`, or the child process re-runs the module and builds converters without end.
+    `timeout` counts it. A worker is prepared without the main module of the program (`_popen_without_the_main`); where a
+    Python does not let that be done, it runs that module again, as every process multiprocessing starts does. A program
+    that builds an `IsolatedConverter` on a spawn platform is safe from that only under `if __name__ == "__main__":`.
     """
 
     def __init__(self, *, workers: int = 1, memory_limit: int | None = _DEFAULT_MEMORY_LIMIT,
@@ -120,6 +123,7 @@ class IsolatedConverter:
             # most likely to run short (Pinned by: test_converter.py::TestRunningOutOfMemory::test_while_copying_the_content).
             raise DocumentTooLargeError(TOO_COMPLEX_MESSAGE) from exc
         _check_arguments(filename, options)
+        filename, options = _plain(filename, options)
         if self._closed:
             raise RuntimeError("This IsolatedConverter is closed.")
         # The size checks of `convert`, here in the server process: an upload over `max_file_bytes` was pickled into a worker
@@ -279,12 +283,126 @@ def _worker_context() -> BaseContext:
     # Where the forkserver would die, every worker is spawned instead: a fresh interpreter per file, about 0.1 s against a few
     # ms, and no conversion lost (Pinned by: test_isolated.py::TestStartMethod).
     if "forkserver" not in multiprocessing.get_all_start_methods() or _forkserver_can_die():
-        return multiprocessing.get_context("spawn")
-    context = multiprocessing.get_context("forkserver")
+        return _SpawnContext() if _popen_without_the_main("spawn") is not None else multiprocessing.get_context("spawn")
+    context = _ForkServerContext() if _popen_without_the_main("forkserver") is not None else multiprocessing.get_context("forkserver")
     # The extractors are imported on first use (`opendockit.extractors`); preloaded here, a new worker still starts with all of
     # them loaded (Pinned by: test_converter.py::TestExtractorsImportedOnFirstUse::test_forkserver_preloads_every_extractor)
     context.set_forkserver_preload(["opendockit", "opendockit.extractors.all", *_own_servers_running()])
     return context
+
+
+class _SpawnWithoutTheMain:
+    """`multiprocessing.spawn` as the `Popen` of a worker sees it (`_popen_without_the_main`): the data a new process is
+    prepared with leaves out the main module of the program, and every other name is the module's own."""
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(_spawn, name)
+
+    @staticmethod
+    def get_preparation_data(name: str) -> dict:
+        data = _spawn.get_preparation_data(name)
+        data.pop("init_main_from_path", None)
+        data.pop("init_main_from_name", None)
+        return data
+
+
+@cache
+def _popen_without_the_main(method: str) -> type | None:
+    """The `Popen` of `method` ("forkserver" or "spawn"), preparing its worker without the main module of the program. None
+    where that `Popen` is not shaped as this expects, and the workers are started as before.
+
+    Every process multiprocessing starts runs the main module of its parent once more, under another name, so that what
+    the parent sends it can name a class or function of that module. A worker is sent the package's own function, the
+    file's bytes, its name and its options, as plain values (`_plain`), and needs nothing of the program; but it ran all
+    of what that program imports at its top. Under `langflow run`, the script Langflow's Docker image starts, every worker
+    imported Langflow before its memory limit was set: 8 sample files took 10.65 s against 0.31 s, and a spawned worker
+    held 312 MB against 105 MB (Pinned by: test_isolated.py::TestTheHostsMainModuleStaysWithTheHost). Deliberate, as in
+    `_windowless_popen`: CPython's own code that prepares a worker is run (`_launch`; `__init__` on Windows), with
+    `spawn` in its globals standing for `_SpawnWithoutTheMain`. Nothing global changes: another thread starting a process
+    at the same moment is prepared as before. The other globals of that code are those of its module when it was first
+    rebuilt: a later change to them is not seen here.
+    """
+    if method == "forkserver":
+        from multiprocessing import popen_forkserver
+
+        return _rebuilt(popen_forkserver.Popen, "_launch", {"spawn": _SpawnWithoutTheMain()})
+    if os.name == "nt":   # spawn's `Popen` of Windows prepares the worker in `__init__`
+        from multiprocessing import popen_spawn_win32
+
+        return _rebuilt(popen_spawn_win32.Popen, "__init__", {"spawn": _SpawnWithoutTheMain()})
+    from multiprocessing import popen_spawn_posix
+
+    return _rebuilt(popen_spawn_posix.Popen, "_launch", {"spawn": _SpawnWithoutTheMain()})
+
+
+# What a worker is sent besides the package's own code: values of these types, which it finds without the program.
+_PLAIN_VALUES = (bool, int, float, type(None))
+
+
+def _plain(filename: str | None, options: ConvertOptions | None) -> tuple[str | None, ConvertOptions | None]:
+    """The file name and options with their values only, as a `str` and a `ConvertOptions` of plain values. A worker does not
+    run the program's main module, and a value of a class defined there (a `str` subclass for a name, an `IntEnum` for a
+    limit, a subclass of `ConvertOptions`) could not be found in it: the worker died, and the file was reported too large
+    (Pinned by: test_isolated.py::TestTheHostsMainModuleStaysWithTheHost::test_values_of_classes_the_host_s_main_module_defines).
+    What is plain already is passed on as it is. The options are made without `__post_init__`: they were checked as the
+    class the caller made them with checks them, and are sent with the same values."""
+    if filename is not None and type(filename) is not str:
+        filename = str.__str__(filename)
+    if options is None:
+        return filename, options
+    values = {field.name: getattr(options, field.name) for field in dataclasses.fields(ConvertOptions)}
+    if type(options) is ConvertOptions and all(type(value) in _PLAIN_VALUES for value in values.values()):
+        return filename, options
+    plain = object.__new__(ConvertOptions)
+    for name, value in values.items():
+        if isinstance(value, bool):
+            value = bool(value)
+        elif isinstance(value, int):
+            value = int(value)
+        elif isinstance(value, float):
+            value = float(value)
+        object.__setattr__(plain, name, value)
+    return filename, plain
+
+
+def _rebuilt(popen: type, method: str, standing_in: dict[str, object], *, called: tuple[str, ...] = ()) -> type | None:
+    """A subclass of `popen` whose `method` is CPython's own code, run with some names of its module's globals standing for
+    others. None when the code does not use every name replaced and every name in `called` (`get_preparation_data` when
+    `spawn` is replaced): then the stand-in would not be called, and the caller starts its workers as before."""
+    start = vars(popen).get(method)
+    if "spawn" in standing_in:
+        called = (*called, "get_preparation_data")
+    if not isinstance(start, types.FunctionType) or not {*standing_in, *called} <= set(start.__code__.co_names):
+        return None
+    names = {**vars(sys.modules[popen.__module__]), **standing_in}
+    rebuilt = types.FunctionType(start.__code__, names, start.__name__, start.__defaults__, start.__closure__)
+    rebuilt.__kwdefaults__ = start.__kwdefaults__
+    return type(f"_{popen.__name__}WithoutTheMain", (popen,), {method: rebuilt, "__module__": __name__})
+
+
+if hasattr(multiprocessing.context, "ForkServerContext"):   # not on Windows
+    class _ForkServerProcess(multiprocessing.context.ForkServerProcess):
+        """A worker of the forkserver prepared without the main module of the program (`_popen_without_the_main`). A class
+        of this module: the process object is sent to the worker, which finds its class by name."""
+
+        @staticmethod
+        def _Popen(process_obj: object) -> object:
+            return _popen_without_the_main("forkserver")(process_obj)
+
+    class _ForkServerContext(multiprocessing.context.ForkServerContext):
+        Process = _ForkServerProcess
+
+
+class _SpawnProcess(multiprocessing.context.SpawnProcess):
+    """A spawned worker prepared without the main module of the program (`_popen_without_the_main`)."""
+
+    @staticmethod
+    def _Popen(process_obj: object) -> object:
+        return _popen_without_the_main("spawn")(process_obj)
+
+
+class _SpawnContext(multiprocessing.context.SpawnContext):
+    Process = _SpawnProcess
 
 
 # The servers of this package (`opendockit-mcp`, `opendockit-open-webui`).
@@ -338,13 +456,12 @@ if os.name == "nt":
         """
         from multiprocessing import popen_spawn_win32
 
-        start = popen_spawn_win32.Popen.__init__
-        if not {"_winapi", "CreateProcess"} <= set(start.__code__.co_names):
-            return None
-        names = {**vars(popen_spawn_win32), "_winapi": _WithoutAWindow()}
-        windowless = types.FunctionType(start.__code__, names, start.__name__, start.__defaults__, start.__closure__)
-        windowless.__kwdefaults__ = start.__kwdefaults__
-        return type("_WindowlessPopen", (popen_spawn_win32.Popen,), {"__init__": windowless, "__module__": __name__})
+        # Prepared without the main module of the program as well (`_popen_without_the_main`), and with it where only that
+        # cannot be done: a window on the desktop for every file is the worse of the two.
+        windowless = {"_winapi": _WithoutAWindow()}
+        return (_rebuilt(popen_spawn_win32.Popen, "__init__", {**windowless, "spawn": _SpawnWithoutTheMain()},
+                         called=("CreateProcess",))
+                or _rebuilt(popen_spawn_win32.Popen, "__init__", windowless, called=("CreateProcess",)))
 
     class _WindowlessSpawnProcess(multiprocessing.context.SpawnProcess):
         """A spawned worker started without a window (`_windowless_popen`). A class of this module, not of a function: the

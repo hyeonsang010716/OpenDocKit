@@ -1450,3 +1450,124 @@ class TestInvisibleAndControlCharacters:
         result = render_table([["a", "b"], ["1\x852", "3"]])
 
         assert result == "| a | b |\n| --- | --- |\n| 1<br>2 | 3 |"
+
+
+class TestTildesThatWouldStrike:
+    """Two lone tildes in one paragraph strike through the text between them on GitHub and in the renderers of chat hosts
+    (marked, remark-gfm), which take `~` as well as `~~`: `40~60대에서 … 10~20대` (two ranges in one Korean sentence, 20 of
+    385 sampled HWP and HWPX files) showed `40`, a struck `60대에서 … 10` and `20대`, and lost both tildes. Such tildes are
+    escaped; a lone range, a tilde between spaces and the `~~` of struck text are not."""
+
+    @pytest.mark.parametrize(("text", "expected"), [
+        ("40~60대에서 높고, 반면 10~20대", "40\\~60대에서 높고, 반면 10\\~20대"),
+        ("(경기) 10.8~11.6, (충남북) 10.22~11.13", "(경기) 10.8\\~11.6, (충남북) 10.22\\~11.13"),
+        ("a range 3~5 only", "a range 3~5 only"),
+        ("1 ~ 4차 and 5 ~ 6", "1 ~ 4차 and 5 ~ 6"),
+        ("~~이전~~ 40~60 and 10~20", "~~이전~~ 40\\~60 and 10\\~20"),
+        ("### ~Inarigi site~", "### \\~Inarigi site\\~"),
+        ("already 40\\~60 and 10\\~20", "already 40\\~60 and 10\\~20"),
+    ])
+    def test_tildes_that_would_strike_are_escaped(self, text, expected):
+        assert clean_text(text) == expected
+
+    def test_a_cell_a_list_item_and_a_paragraph_are_each_on_their_own(self):
+        """A strike does not reach across the cells of a table row, the items of a list or two paragraphs."""
+        text = "| 10~20 | 30~40명, 50~60 |\n\n- 13~18세\n- 19~24세\n\n0~6세\n\n7~12세"
+
+        assert clean_text(text) == "| 10~20 | 30\\~40명, 50\\~60 |\n\n- 13~18세\n- 19~24세\n\n0~6세\n\n7~12세"
+
+    def test_code_links_equations_html_tables_and_fences_are_left_as_they_are(self):
+        text = ("see [x](http://a/~b/~c) and `a~b` `c~d` and $a~b~c$ and https://x.org/~a/~b\n\n"
+                "<table>\n<tr><td>10~20 30~40</td></tr>\n</table>\n\n```\nx~y~z\n```")
+
+        assert clean_text(text) == text
+
+    def test_markdown_and_text_files_are_written_as_they_are(self):
+        assert clean_text("40~60 and 10~20", collapse_spaces=False) == "40~60 and 10~20"
+
+    @pytest.mark.parametrize("text", [
+        "> ```\n> range 1~2 and 3~4\n> ```",  # a fence in a quote
+        "> <table><tr><td>1~2 3~4</td></tr></table>",  # an HTML table in a quote
+        "x\n<table><tr><td>1~2 3~4</td></tr></table>",  # an HTML table right under a paragraph
+        "x~y `code\nspan~z` w",  # a code span over a line break
+    ])
+    def test_code_and_html_inside_quotes_and_paragraphs_are_left_as_they_are(self, text):
+        assert clean_text(text) == text
+
+    @pytest.mark.timing
+    @pytest.mark.parametrize("piece", ["](", "<a:", "`", "$", "1~2 "])
+    def test_spans_that_never_close_take_linear_time(self, piece):
+        """Each span that is left as it is (a link address, an autolink, a code span) is searched for its end: unbounded, a line
+        of 30,000 `](` that never close took 6.5 s."""
+        def run(count: int) -> float:
+            text = "1~2 " + piece * count + " 3~4"
+            return fastest(lambda: clean_text(text))
+
+        assert run(80_000) < 8 * run(20_000) + 0.05
+
+    def test_a_korean_range_of_a_document_is_shown_as_written(self):
+        """Through a whole conversion: what GitHub draws from the result has both tildes and nothing struck."""
+        from io import BytesIO
+
+        from docx import Document
+
+        document = Document()
+        document.add_paragraph("19~29세는 69.1%, 30~39세는 64.5%")
+        buffer = BytesIO()
+        document.save(buffer)
+
+        result = convert(buffer.getvalue(), "a.docx")
+
+        assert result.text == "19\\~29세는 69.1%, 30\\~39세는 64.5%"
+
+    def test_alt_text_of_a_picture_is_guarded_too(self):
+        """The alt text of a picture that stays a placeholder is put into the result after the text is cleaned: a chart's
+        legend `0.6억~1.5억 1.5억~3억` was struck through in the middle."""
+        from tests import builder
+
+        data = builder.zip_with(builder.pptx_with_image(), edit={"ppt/slides/slide1.xml": lambda xml: xml.replace(
+            'descr="image.png"', 'descr="0.6억~1.5억 1.5억~3억"')})
+
+        assert convert(data, "a.pptx").text == "## Slide 1: 구성도\n\n[Image: 0.6억\\~1.5억 1.5억\\~3억]"
+
+
+class TestListsNestedUnderNumbers:
+    """A nested item is written at the content column of its parent. The extractors indent each level by two spaces, which
+    nests under `- ` but not under `1. `: GitHub and CommonMark read `1. First\\n  - sub` as a numbered list followed by a
+    bulleted one, so every bullet or lower number under a numbered item was shown at the top level."""
+
+    @pytest.mark.parametrize(("text", "expected"), [
+        ("1. First\n  - sub a\n  1. sub b\n2. Second", "1. First\n   - sub a\n   1. sub b\n2. Second"),
+        ("10. Ten\n  - y\n    - z\n11. x", "10. Ten\n    - y\n      - z\n11. x"),
+        ("- a\n  - b\n    1. c\n      - d", "- a\n  - b\n    1. c\n       - d"),
+        ("1. a\n                  1. b", "1. a\n   1. b"),
+        ("1. a\n\n  - loose\n\n2. b", "1. a\n\n   - loose\n\n2. b"),
+    ])
+    def test_nested_items_take_the_content_column_of_their_parent(self, text, expected):
+        assert clean_text(text) == expected
+
+    @pytest.mark.parametrize("text", [
+        "para\n  - an item with no item above keeps its indentation",
+        "1. a\n\ntext ends the list\n  - b",
+        "- a\n  - b\n- c",
+    ])
+    def test_what_is_not_under_a_number_is_left_as_it_is(self, text):
+        assert clean_text(text) == text
+
+    @pytest.mark.parametrize("text", [
+        "10. a\n\n> quoted\n\n  - b",  # a quote ends the list: moved, `- b` became a code block
+        "10. a\n\n```\ncode\n```\n\n  - b",  # so does a fence
+        "발표\n2024. 12. 15. 보도자료\n\n  - 내용",  # a number under a line of text is text, not a list
+        "Intro\n10. x\n  - b",
+    ])
+    def test_what_does_not_open_a_list_moves_nothing(self, text):
+        assert clean_text(text) == text
+
+    def test_bare_markers_with_a_tab_keep_their_nesting(self):
+        assert clean_text("-\n  -\t\n    -\t") == "-\n  -\n-"
+
+    def test_quotes_fences_and_markdown_files_are_left_as_they_are(self):
+        text = "> 1. a\n>   - b\n\n```\n1. a\n  - b\n```"
+
+        assert clean_text(text) == text
+        assert clean_text("1. a\n  - b", collapse_spaces=False) == "1. a\n  - b"

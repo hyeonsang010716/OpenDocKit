@@ -187,7 +187,7 @@ class TestGoogleDocsListLevels:
 
         result = convert(html.encode(), "g.html")
 
-        assert result.text == "1. 첫째\n  1. 하위\n2. 둘째"
+        assert result.text == "1. 첫째\n   1. 하위\n2. 둘째"
 
 
 class TestTextInsideInlineSvg:
