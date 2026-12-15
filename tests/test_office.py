@@ -3891,3 +3891,24 @@ class TestPptxTitleBox:
         boxes = [(400000, "Diagram", 32)] + [(1500000 + number, f"node {number}", 10) for number in range(500)]
 
         assert convert(self._deck(*boxes), "a.pptx").text.startswith("## Slide 1\n\n")
+
+    @pytest.mark.parametrize(("edit", "expected"), [
+        # a hidden box is left out of the slide, as it was, and is no title
+        (('name="TextBox 1"', 'name="TextBox 1" hidden="1"'), "## Slide 1\n\nBody text here."),
+        # a box with a link keeps the link in the body
+        (('<a:rPr sz="3200"/>', '<a:rPr sz="3200"><a:hlinkClick r:id=""/></a:rPr>'), None),
+        # turned on its side, or parked above the slide
+        (('<a:xfrm><a:off x="457200" y="400000"/>', '<a:xfrm rot="5400000"><a:off x="457200" y="400000"/>'), None),
+        (('y="400000"', 'y="-900000"'), None),
+        # an odd size on any box leaves the slide untitled and is read as main read it
+        (('sz="3200"', 'sz="²"'), None),
+        (('sz="1800"', 'sz="²"'), None),
+    ])
+    def test_boxes_that_are_no_title(self, edit, expected):
+        data = builder.zip_with(self._deck((400000, "Draft price 99", 32), (1500000, "Body text here.", 18)),
+                                edit={"ppt/slides/slide1.xml": lambda xml: xml.replace(*edit, 1)})
+
+        result = convert(data, "a.pptx")
+
+        assert result.text == (expected or "## Slide 1\n\nDraft price 99\n\nBody text here.")
+        assert not result.warnings

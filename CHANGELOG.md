@@ -34,7 +34,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - PPTX: a slide without a title placeholder takes its title from the box at its top when that box is short and set larger
-  than the rest of the slide (81 of 313 untitled slides in sampled decks).
+  than the rest of the slide (80 of 313 untitled slides in sampled decks).
 - RTF: the text boxes of a group of shapes are read. Word writes each shape of a group with an instance of its own, which
   was skipped whole, without a warning (`foo`, a table and `bar` in one test file of LibreOffice's).
 - PPTX, DOCX, XLSX: a treemap or sunburst chart names each category with the levels above it (`North Delhi`, `Mobile app
