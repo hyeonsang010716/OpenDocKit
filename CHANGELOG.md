@@ -49,6 +49,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   than the rest of the slide (80 of 313 untitled slides in sampled decks).
 - PDF: a justified line with uneven word gaps that pdfminer split where they were widest is read as one line, in
   order; its words had come out as lines of their own anywhere in the paragraph.
+- PDF: a clause number set alone in the gutter ('2.6.1', '5.4.') is read in front of its text; when a paragraph stood
+  above at the margin, the numbers of a page came out as a column of their own before their texts.
 - RTF: the text boxes of a group of shapes are read. Word writes each shape of a group with an instance of its own, which
   was skipped whole, without a warning (`foo`, a table and `bar` in one test file of LibreOffice's).
 - PPTX, DOCX, XLSX: a treemap or sunburst chart names each category with the levels above it (`North Delhi`, `Mobile app
