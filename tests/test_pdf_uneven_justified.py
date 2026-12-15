@@ -59,6 +59,20 @@ def _paragraph(pdf, backwards: int = 0) -> None:
     pdf.drawString(_LEFT, 261.9, "and this is the short last line.")
 
 
+def _columns_under_a_line(pdf) -> None:
+    _spread(pdf, 320, "A heading line set across the full width of the page above both of the columns".split(),
+            [1.0] * 15, 40, 360)
+    lefts = ["the MAXIMUM award is due in".split(), "the AMOUNT is set by the panel".split(),
+             "the WINNER is named in May".split()]
+    rights = ["and paid by the firm that won the bid in".split(), "and the date of payment is set by".split(),
+              "and the firm is told within a week of".split()]
+    end = 40 + _width("the MAXIMUM award is due in") + 33 - 5 * _width(" ")
+    for row, (left, right) in enumerate(zip(lefts, rights, strict=True)):
+        y = 307 - row * 13
+        _draw_words(pdf, y, left, [4, 15, 5, 4, 5, 4][: len(left) - 1], 40)
+        _spread(pdf, y, right, [1.0] * len(right), end + 14, 360)
+
+
 class TestUnevenlyJustifiedRows:
     def test_a_row_split_where_its_gaps_are_widest_is_one_line(self):
         lines = _page(_paragraph).split("\n")
@@ -97,3 +111,8 @@ class TestUnevenlyJustifiedRows:
         text = _page(lambda pdf: _paragraph(pdf, backwards=3))
 
         assert "corporations ," not in text and "that corporations," in text
+
+    def test_columns_under_a_line_across_both_stay_apart(self):
+        # a gutter of 1.4 em, narrower than a word gap pdfminer keeps after a wide capital ('MAXIMUM'): the line across
+        # both columns above spans the row, but the rows of the columns below leave the gutter empty
+        assert "due in and" not in _page(_columns_under_a_line)

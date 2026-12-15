@@ -596,7 +596,7 @@ def _justified_joints(pieces: list[LTTextLineHorizontal], following: dict[int, i
         for chain in loose:
             first, last = edges[chain[0]][0], edges[chain[-1]][1]
             if (not _evenly_pitched(chain, edges) and lines.spans(first, last, False)
-                    and not beside.share_the_gaps(chain)):
+                    and not beside.share_the_gaps(chain) and not beside.shares_a_gap_between(chain)):
                 found.update(zip(chain, chain[1:], strict=False))
                 lines.add(first, last)
             else:
@@ -673,7 +673,18 @@ class _RowsBeside:
         Past `_JUSTIFIED_WORK` pieces looked at on a page the answer is yes: the row is left as it is."""
         key = (chain[0], chain[-1])
         if key not in self._answers:
-            self._answers[key] = self._shared(chain)
+            self._answers[key] = self._shared(chain, self._gaps_of(chain), 2, _SHARED_GAPS_MIN)
+        return self._answers[key]
+
+    def shares_a_gap_between(self, chain: list[int]) -> bool:
+        """Whether a row above or below leaves one of the gaps between the pieces of a row empty, with text on both sides:
+        the gutter of two columns is empty in every row of the columns, a word gap of a line seldom is in the next. Asked of
+        a row with uneven gaps (`_gaps_among_its_words`), whose widest word gap may be as wide as a gutter (Pinned by:
+        test_pdf_uneven_justified.py::TestUnevenlyJustifiedRows::test_columns_under_a_line_across_both_stay_apart)."""
+        key = (chain[0], -chain[-1])
+        if key not in self._answers:
+            between = [(self._edges[left][1].x1, self._edges[right][0].x0) for left, right in zip(chain, chain[1:], strict=False)]
+            self._answers[key] = self._shared(chain, between, 1)
         return self._answers[key]
 
     def _gaps_of(self, row: list[int]) -> list[tuple[float, float]]:
@@ -684,7 +695,7 @@ class _RowsBeside:
             gaps += self._places[index]
         return sorted(gaps + [(self._edges[left][1].x1, self._edges[right][0].x0) for left, right in zip(row, row[1:], strict=False)])
 
-    def _shared(self, chain: list[int]) -> bool:
+    def _shared(self, chain: list[int], gaps: list[tuple[float, float]], least: int, share: float = 0.0) -> bool:
         first, last = self._edges[chain[0]][0], self._edges[chain[-1]][1]
         size = max(first.size, 1.0)
         reach, slack = size * _ROWS_BESIDE_RATIO, size * _SHARED_GAP_SLACK
@@ -701,7 +712,6 @@ class _RowsBeside:
             if not rows or bottom - rows[-1][0] > size * _PIECE_BASELINE_RATIO:
                 rows.append((bottom, []))
             rows[-1][1].append(index)
-        gaps = self._gaps_of(chain)
         for _, row in rows:
             others = self._gaps_of(sorted(row, key=lambda index: self._edges[index][0].x0))
             shared, at = 0, 0
@@ -709,7 +719,7 @@ class _RowsBeside:
                 while at < len(others) and others[at][1] < end - slack:
                     at += 1
                 shared += at < len(others) and others[at][0] <= start + slack
-            if shared >= max(2, len(gaps) * _SHARED_GAPS_MIN):
+            if shared >= max(least, len(gaps) * share):
                 return True
         return False
 
