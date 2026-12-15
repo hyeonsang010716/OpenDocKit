@@ -35,6 +35,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - RTF: the text boxes of a group of shapes are read. Word writes each shape of a group with an instance of its own, which
   was skipped whole, without a warning (`foo`, a table and `bar` in one test file of LibreOffice's).
+- PPTX, DOCX, XLSX: a treemap or sunburst chart names each category with the levels above it (`North Delhi`, `Mobile app
+  Network issues`): only the innermost level was read, so the same name under three branches came out three times.
+- `.ppt` read without LibreOffice: a title box holding only spaces no longer takes the place of the slide's title.
 - PDF: text set with a character spacing of a tenth of its size no longer has spaces inside its words (`Mig rat io n`).
 - PDF: a justified line with wide word gaps is one line also where it is indented, stands beside another column or closes
   a paragraph: its words were lines of their own, some far from their place.
