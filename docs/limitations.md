@@ -48,6 +48,10 @@ This page lists what OpenDocKit does not restore, restores only approximately, o
   every platform, and a conversion started at module level there fails in the worker. Make it inside
   `if __name__ == "__main__":`, or in a function a server calls; a program that uses `multiprocessing` itself needs the
   guard in any case.
+- **Python 3.14.0 to 3.14.4 hold more memory.** Their garbage collector lets what a conversion leaves behind pile up before
+  it is freed, and Python 3.14.5 went back to the former one. One small DOCX converted 1,000 times in a process on Linux left
+  it at 1.2 GB on 3.14.4, and at 0.25 GB on 3.14.11 and 3.13. Use 3.14.5 or later for a process that converts many documents,
+  or an `IsolatedConverter`, whose worker ends with each file. Ubuntu 26.04 may bring 3.14.4.
 - **Windows PowerShell 5.1 re-encodes what the command line prints.** The command line writes UTF-8 with LF line ends
   on every platform, and `cmd.exe` and other programs get those bytes. PowerShell 5.1 does not pass them on: a
   redirect (`opendockit report.hwp > report.md`), a pipe and a variable (`$text = opendockit report.hwp`) decode the
