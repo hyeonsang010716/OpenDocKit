@@ -54,8 +54,8 @@ jobs:
         with:
           enable-cache: true
       # The 3.14 the Ubuntu image brings is 3.14.4, whose garbage collector (taken back in 3.14.5) lets memory grow: one test
-      # module took 2.9 GB there and 0.5 GB on 3.14.11, and the runner was lost in the middle of the suite. uv's own build is a
-      # later one. The native reader's job stays on the image's, so that 3.14.4 is still run. `managed` is the default of uv.
+      # module took 2.9 GB there and 0.5 GB on 3.14.11, and runs were lost or stood still in the middle of the suite. uv's own
+      # build is a later one; `managed` is the default of uv. The job `native` does the same.
       - run: uv sync --locked --python ${{ matrix.python }}
         env:
           UV_PYTHON_PREFERENCE: ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.14' && 'only-managed' || 'managed' }}
@@ -113,7 +113,9 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
-      - run: uv sync --locked --python ${{ matrix.python }}
+      - run: uv sync --locked --python ${{ matrix.python }}   # the Python of 3.14: see `test`
+        env:
+          UV_PYTHON_PREFERENCE: ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.14' && 'only-managed' || 'managed' }}
       - name: Lint the native reader
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.11'
         run: |
