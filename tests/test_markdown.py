@@ -1482,6 +1482,16 @@ class TestTildesThatWouldStrike:
 
         assert clean_text(text) == text
 
+    def test_an_equation_with_a_dollar_inside_is_left_as_it_is(self):
+        # `\$` is a dollar of the text inside the equation; `\~` would make its LaTeX spaces accents
+        text = r"cost $a\$b~c~d$ in all"
+
+        assert clean_text(text) == text
+
+    def test_an_escaped_dollar_opens_no_equation(self):
+        # no equation from `\$5` to `$6`: the two ranges between them strike
+        assert clean_text(r"from \$5 to 10~20 and 30~40 or $6") == r"from \$5 to 10\~20 and 30\~40 or $6"
+
     def test_markdown_and_text_files_are_written_as_they_are(self):
         assert clean_text("40~60 and 10~20", collapse_spaces=False) == "40~60 and 10~20"
 

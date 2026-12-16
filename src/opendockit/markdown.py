@@ -311,9 +311,12 @@ def clean_text(text: str, *, collapse_spaces: bool = True, line_separators: bool
 _LONE_TILDE = re.compile(r"(?<![~\\])~(?!~)")
 # What no tilde inside is struck in: code spans, the address of a link, autolinks and bare addresses, equations (`$…$`, where
 # `~` is a space of LaTeX). Every part stops at the first character it could not hold (possessive runs, no `(` inside a link
-# address), so a line of 30,000 `](` or backticks is searched in one pass.
+# address), so a line of 30,000 `](` or backticks is searched in one pass. An escaped character of an equation is part of it:
+# a dollar of the text in an equation (`\$`, as `_omml` and `_equation` write it) neither opens nor closes one, where it closed
+# `$a\$b~c~d$` after `a` and its LaTeX spaces were escaped into accents (`\~`). Pinned by:
+# test_markdown.py::TestTildesThatWouldStrike::test_an_equation_with_a_dollar_inside_is_left_as_it_is
 _NO_STRIKE_INSIDE = re.compile(r"(?<!`)(`++)[^`]*+(?<!`)\1(?!`)|\]\([^()\n]*+\)|<[A-Za-z][A-Za-z0-9+.-]*+:[^<>\s]*+>|(?:https?|ftp)://\S+|www\.\S+"
-                               r"|\$[^$\n]+\$")
+                               r"|(?<!\\)\$(?:\\.|[^$\n\\])++\$")
 # The first line of an HTML block a table is written as (`render_table` for merged cells): its text is not Markdown.
 _HTML_TABLE_LINE = re.compile(r"</?(?:table|thead|tbody|tfoot|tr|td|th)\b", re.IGNORECASE)
 _UNIT_START = re.compile(r"(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)")

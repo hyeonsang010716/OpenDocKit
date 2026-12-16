@@ -45,6 +45,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Markdown: an equation holding a dollar of its text (`$a\$b~c~d$`) is left as it is; it ended at that dollar, and
+  its LaTeX spaces were escaped into accents (`\~`) as tildes that would strike.
 - PPTX: a slide without a title placeholder takes its title from the box at its top when that box is short and set larger
   than the rest of the slide (80 of 313 untitled slides in sampled decks).
 - PDF: a justified line with uneven word gaps that pdfminer split where they were widest is read as one line, in
