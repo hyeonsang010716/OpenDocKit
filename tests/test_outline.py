@@ -128,6 +128,26 @@ class TestHeadings:
 
         assert [(item.level, item.title) for item in result.outline()] == [(2, "Closed"), (1, "Indented")]
 
+    def test_in_a_list_or_a_quotation(self):
+        """A fifth of the headings of real web pages stand there: menus and cards are lists."""
+        result = _html("<h2>Shops</h2><ul><li><h3>Address</h3><p>Seoul</p></li></ul><blockquote><h3>Said</h3><p>x</p></blockquote>")
+
+        assert _written(result) == ["## Shops", "- ### Address", "> ### Said"]
+        assert [item.title for item in result.outline()] == ["Shops", "Address", "Said"]
+
+    def test_in_the_description_of_a_picture_there_is_none(self):
+        """What a vision model wrote over a part of a picture is no part of the document. A page it read is."""
+        result = _document("# Report\n\n> [Image] A poster\n>\n> ## Big sale\n>\n> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n\n> ## Quoted\n\n"
+                           "<!-- Text read from image -->\n## Scanned")
+
+        assert [(item.kind, item.title) for item in result.outline()] == [
+            ("heading", "Report"), ("table", None), ("heading", "Quoted"), ("heading", "Scanned")]
+
+    def test_settings_and_comments_of_a_markdown_file_have_none(self):
+        result = _markdown("---\n# set by hand\ntitle: x\n---\n\n# A\n\n<!--\n# old\n-->\n\n<!-- open\n\n# B\n\n    # code\n\n\t| a |\n\t| - |\n")
+
+        assert [item.title for item in result.outline()] == ["A", "B"]
+
     def test_an_underlined_title_of_a_markdown_file(self):
         result = _markdown("2025.5.12\n=======\ntext\n\nlast cell\n---\n\na line\nof two\n======\n\n=====\n=====\n")
 
@@ -157,6 +177,26 @@ class TestPaths:
 
         assert _titles(result) == [(2, "Slide 1: One", ()), (1, "Big", ("Slide 1: One",)), (2, "Small", ("Slide 1: One", "Big")),
                                    (2, "Slide 2", ()), (1, "Other", ("Slide 2",))]
+
+    def test_a_message_of_a_mailbox_is_the_heading_of_what_is_in_it(self):
+        """Its own headings can be of a higher level than the one the converter gives it."""
+        result = _document("## Message 1\n\n# Sales\n\n## Forwarded message\n\n# Costs\n\n## Message 2\n\n# More", DocumentFormat.HTML)
+
+        assert [(item.title, item.path) for item in result.outline()] == [
+            ("Message 1", ()), ("Sales", ("Message 1",)), ("Forwarded message", ("Message 1",)),
+            ("Costs", ("Message 1", "Forwarded message")), ("Message 2", ()), ("More", ("Message 2",))]
+
+    def test_the_messages_are_named_as_the_mail_reader_names_them(self):
+        mail = "From a@b.c Mon Jan  1 00:00:00 2024\nSubject: {0}\nContent-Type: text/html\n\n<h1>{0}</h1><p>x</p>\n\n"
+        result = convert((mail.format("One") + mail.format("Two")).encode(), "a.mbox")
+
+        assert [(item.title, item.path) for item in result.outline()] == [
+            ("Message 1", ()), ("One", ("Message 1",)), ("Message 2", ()), ("Two", ("Message 2",))]
+
+    def test_a_heading_in_a_quotation_holds_to_its_end(self):
+        result = _html("<h2>A</h2><blockquote><h1>Q</h1><h2>Q.1</h2></blockquote><h3>A.1</h3>")
+
+        assert _titles(result) == [(2, "A", ()), (1, "Q", ("A",)), (2, "Q.1", ("A", "Q")), (3, "A.1", ("A",))]
 
     def test_a_heading_of_a_page_holds_on_the_next(self):
         sections = [Section(SectionKind.PAGE, 1, "# Chapter"), Section(SectionKind.PAGE, 2, "## Part")]
@@ -197,6 +237,26 @@ class TestTables:
 
         assert [item.title for item in result.outline()] == ["Next"]
 
+    @pytest.mark.parametrize("text", ["<table>\n<tr> is how one starts", "<table><tr><td> opens one\n\n# Next\n\n</table> ends it",
+                                      "<table>\n</table>", "- |\n- |\n- |"])
+    @pytest.mark.parametrize("exceeded", [False, True])
+    def test_in_what_the_converter_writes_only_its_own_form_is_one(self, text, exceeded):
+        """Also in a section before the one that was cut."""
+        result = replace(_document(f"{text}\n\n# Last\n\ntext"), exceeded=exceeded)
+
+        assert [item.kind for item in result.outline()] == ["heading"] * (1 + text.count("# Next"))
+
+    def test_tables_of_neighbouring_items_are_two(self):
+        item = "- | a | b |\n  | --- | --- |\n  | 1 | 2 |"
+
+        assert _written(_markdown(f"{item}\n{item}\n\n> | a |\n> | --- |\n| b |\n| --- |\n")) == [
+            item, item, "> | a |\n> | --- |", "| b |\n| --- |"]
+
+    @pytest.mark.parametrize("table", ["<table>\n\n<tr><td>a</td></tr>\n</table>", "<table border=1>\n<!-- x -->\n<tr>\n<td>\n# in a cell\n</td></tr></table>",
+                                       "<TABLE><COL>\n<TR><TD>a</TABLE>"])
+    def test_html_tables_an_author_wrote(self, table):
+        assert _written(_markdown(f"x\n\n{table}\n\ny")) == [table]
+
     def test_a_table_cut_at_the_limit_reaches_to_the_end(self):
         rows = "".join(f"<tr><td>{n}</td><td>{n}</td></tr>" for n in range(50))
         result = _html(f"<p>before</p><table><tr><th colspan=2>T</th></tr>{rows}</table>", max_chars=200)
@@ -211,12 +271,33 @@ class TestTables:
         assert _written(result) == ["a | b\n:- | -:\n1 | 2", "- | x | y |\n  | --- | --- |\n  | 1 | 2 |"]
 
 
+class TestCut:
+    """A text that stops at the limit: what stood open there is what it was."""
+
+    def test_code_is_code_up_to_the_cut(self):
+        page = "<h1>A</h1><pre># one\nx = 1\n# two\n| a | b |\n| --- | --- |\n| 1 | 2 |\n</pre><h1>B</h1>"
+        whole = _html(page)
+        assert [item.title for item in whole.outline()] == ["A", "B"]
+
+        for limit in range(len(whole.text)):
+            assert [item.title for item in _html(page, max_chars=limit).outline() if item.title not in ("A", "B")] == []
+
+    def test_every_cut_of_a_table_is_a_table_to_the_end(self):
+        whole = _html(f"<p>before</p>{_SPANNED}<p>after</p>")
+        start, end = whole.outline()[0].start, whole.outline()[0].end
+
+        for limit in range(start + len("<table>\n<"), end):
+            result = _html(f"<p>before</p>{_SPANNED}<p>after</p>", max_chars=limit)
+            assert [(item.kind, item.start, item.end) for item in result.outline()] == [("table", start, len(result.text))]
+
+
 @pytest.mark.timing
 class TestTime:
     """Text written to make the reading slow takes time in proportion to its length."""
 
     @pytest.mark.parametrize("unit", ["<table>\n<tr>\n", "<table><tr>", "# a #\n", "```\n", "| a |\n", "| a |\n| --- |\n", "a" + " " * 40,
-                                      "#" + " " * 40, "|" + "-" * 40, "> " * 20 + "\n", "# " + "# " * 20 + "\n", "===\n", "\\|"])
+                                      "#" + " " * 40, "|" + "-" * 40, "> " * 20 + "\n", "# " + "# " * 20 + "\n", "===\n", "\\|", "<!--\n", "- " * 20 + "\n",
+                                      "<table>\n<tr></tr>\n", "> [Image] a\n", "1. "])
     def test_hostile_text_takes_linear_time(self, unit):
         def result(size: int) -> ConversionResult:
             text = unit * (size // len(unit))

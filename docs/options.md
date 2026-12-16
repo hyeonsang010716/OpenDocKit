@@ -100,7 +100,8 @@ Values are checked when `ConvertOptions` is created.
 `result.outline()` gives the headings and the tables of `result.text`, in order, as `OutlineItem`s:
 
 ```python
-for item in convert(data, "report.hwp").outline():
+result = convert(data, "report.hwp")
+for item in result.outline():
     print(item.kind, item.level, item.title, item.path, item.section_index)
     result.text[item.start:item.end]   # the heading or the whole table, as it stands in the text
 ```
@@ -113,9 +114,13 @@ for item in convert(data, "report.hwp").outline():
 | `start`, `end` | its place in `result.text` |
 | `section_kind`, `section_index` | the page, slide or sheet it is on, as in `result.sections` |
 
+A text that is no longer what `result.sections` give (you replaced `result.text`) is read as one document: `document`, 1.
+
 The places are those of the text as it is at the call: call it again on the result `describe_images` returns. A heading is one
 only where the text has one, so a document whose titles were not recognised has none here either. Plain text (TXT, code)
-has no outline. In a Markdown file, a title underlined with hyphens is not listed.
+has no outline. Headings inside the description of a picture are not listed (those of a scanned page are). In a Markdown
+file, a title underlined with hyphens is not listed. A plain-text part of a mail that also has an HTML part is read as HTML is, so
+a line of it that starts with `# ` is listed.
 
 ## Warning codes
 

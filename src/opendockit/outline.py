@@ -10,6 +10,7 @@ import re
 from typing import Literal, NamedTuple, TypeAlias
 
 from opendockit.converter import _header, _layout
+from opendockit.extractors._mail import FORWARDED_MAIL_TITLE
 from opendockit.markdown import code_fences
 from opendockit.models import ConversionResult, DocumentFormat, OutlineItem, SectionKind
 
@@ -26,19 +27,24 @@ class Block(NamedTuple):
     section: int | None   # the position of its section in `ConversionResult.sections`
     level: int = 0
     title: str = ""
-    opens_section: bool = False   # the heading the converter gives a slide or a sheet
+    rank: int = 0   # of a heading: it stands under those of a lower rank before it (`_rank`)
+    quotes: int = 0   # how many quotation marks stand before it
 
 
-_HEADING = re.compile(r" {0,3}(#{1,6})[ \t]+(\S.*)")
-# What may stand before a table on its line: quotation marks and the mark of a list item
-_BEFORE_TABLE = re.compile(r"[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?")
+_HEADING = re.compile(r"(#{1,6})[ \t]+(\S.*)")
+# What may stand before a heading or a table on its line: quotation marks and the marks of list items
+_BEFORE = re.compile(r"(?:[ \t>]|(?:[-*+]|\d{1,9}[.)])(?=[ \t]))*")
+_LIST_MARK = re.compile(r"(?:[-*+]|\d{1,9}[.)])[ \t]")
 _RULE = re.compile(r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?")
 _BAR = re.compile(r"(?<!\\)\|")
 _TABLE_TAG = re.compile(r"<(/?)table(?=[\s>])", re.IGNORECASE)
 _OPENS_TABLE = re.compile(r"<table(?:\s[^<>]*)?>(.*)", re.IGNORECASE)
-_OPENS_ROW = re.compile(r"[ \t>]*<(?:tr|thead|tbody|caption|colgroup)[\s>]", re.IGNORECASE)
+_OPENS_ROW = re.compile(r"[ \t>]*<(?:tr|thead|tbody|caption|col(?:group)?)[\s>]", re.IGNORECASE)
 _UNDERLINE = re.compile(r" {0,3}={3,}[ \t]*")
 _MARKER = re.compile(r"<!-- (?:Page \d+|Text read from image) -->")
+# The headings the converter puts before each message of a mailbox and before a mail attached to another (`_mail.py`)
+_MESSAGE = re.compile(r"Message \d+")
+_SECTION_RANK, _MESSAGE_RANK, _FORWARDED_RANK = 0, 1, 2
 
 
 def outline(result: ConversionResult) -> list[OutlineItem]:
@@ -59,19 +65,19 @@ def outline(result: ConversionResult) -> list[OutlineItem]:
 
 def with_paths(result: ConversionResult) -> Iterator[tuple[Block, tuple[str, ...]]]:
     """Each block of the text with the titles of the headings it stands under, the outermost first. A heading on one page of a
-    PDF holds on the next; one on a slide or a sheet ends with it, and everything there stands under the slide's or the
-    sheet's own heading, whatever the levels
+    PDF holds on the next; one on a slide or a sheet, or in a message of a mailbox, ends with it, and everything there
+    stands under the heading the converter gave it, whatever the levels. A heading in a quotation holds to its end
     (Pinned by: test_outline.py::TestPaths)."""
-    above: list[tuple[int, str]] = []
+    above: list[Block] = []
     for block in blocks(result):
-        if block.opens_section:
-            above = []
-        elif block.kind == "heading":
-            while above and above[-1][0] >= block.level:
-                above.pop()
-        yield block, tuple(title for _, title in above)
+        while above and above[-1].quotes > block.quotes:
+            above.pop()
         if block.kind == "heading":
-            above.append((0 if block.opens_section else block.level, block.title))
+            while above and above[-1].quotes == block.quotes and above[-1].rank >= block.rank:
+                above.pop()
+        yield block, tuple(heading.title for heading in above)
+        if block.kind == "heading":
+            above.append(block)
 
 
 def blocks(result: ConversionResult) -> Iterator[Block]:
@@ -84,8 +90,9 @@ def blocks(result: ConversionResult) -> Iterator[Block]:
             if match is None:
                 yield Block("marker", start, start + len(header), section)
             else:
-                yield Block("heading", start, start + len(header), section, len(match[1]), match[2], True)
-        yield from _section_blocks(_Lines(text, body, end), section, result)
+                yield Block("heading", start, start + len(header), section, len(match[1]), match[2], _SECTION_RANK)
+        # Only the section the text ends in was cut in its middle
+        yield from _section_blocks(_Lines(text, body, end), section, result.format, cut=result.exceeded and end == len(text))
 
 
 def _sections(result: ConversionResult) -> Iterator[tuple[int | None, int, int, int]]:
@@ -132,63 +139,114 @@ class _Found(NamedTuple):
     title: str = ""
 
 
-def _section_blocks(lines: _Lines, section: int | None, result: ConversionResult) -> Iterator[Block]:
-    # Plain text holds scripts and data, and no Markdown was written into it: a line that starts with a number sign is a
-    # comment there, not a heading (Pinned by: test_outline.py::TestHeadings::test_plain_text_has_none).
-    plain = result.format is DocumentFormat.TEXT
-    authored = result.format is DocumentFormat.MARKDOWN   # Markdown its author wrote, in forms the converter does not write
+def _section_blocks(lines: _Lines, section: int | None, format: DocumentFormat, *, cut: bool) -> Iterator[Block]:
     texts = lines.texts
-    fences = dict(code_fences(texts, tildes=plain or authored).blocks)   # tildes as `clean_text` reads them
-    fenced = {index for first, last in fences.items() for index in range(first, last + 1)}
-    html = {} if plain else _html_tables(texts, fenced, cut=result.exceeded)
-
+    if format is DocumentFormat.TEXT:
+        # Plain text holds scripts and data, and no Markdown was written into it: a line that starts with a number sign is a
+        # comment there, not a heading (Pinned by: test_outline.py::TestHeadings::test_plain_text_has_none).
+        found = {first: _Found("code", last) for first, last in _fences(texts, tildes=True, cut=cut).items()}
+    elif format is DocumentFormat.MARKDOWN:
+        found = _authored(texts, cut=cut)
+    else:
+        found = _converted(texts, cut=cut)
     index = written = 0
     while index < len(texts):
-        found = None
-        if index in fences:
-            found = _Found("code", fences[index])
-        elif index in html:
-            found = _Found("html_table", html[index])
-        elif not plain:
-            found = _bar_table(texts, index, fenced, authored=authored) or _one_line(texts[index], index, authored=authored)
-            if found is None and authored:
-                found = _underlined(texts, index)
-        if found is None:
+        block = found.get(index)
+        if block is None:
             index += 1
             continue
         yield from _running_text(lines, written, index, section)
-        yield lines.block(found.kind, index, found.last, section, found.level, found.title)
-        index = written = found.last + 1
+        yield lines.block(block.kind, index, block.last, section)._replace(
+            level=block.level, title=block.title, rank=_rank(block, format), quotes=_quotes(texts[index]))
+        index = written = block.last + 1
     yield from _running_text(lines, written, len(texts), section)
+
+
+def _rank(heading: _Found, format: DocumentFormat) -> int:
+    if format is DocumentFormat.HTML and heading.level == 2:   # mail is read as HTML
+        if _MESSAGE.fullmatch(heading.title):
+            return _MESSAGE_RANK
+        if heading.title == FORWARDED_MAIL_TITLE:
+            return _FORWARDED_RANK
+    return _FORWARDED_RANK + heading.level
 
 
 def _running_text(lines: _Lines, first: int, end: int, section: int | None) -> Iterator[Block]:
     """The lines from `first` up to `end` as paragraphs: runs of lines that are not blank."""
     start = None
-    for index in range(first, end):
-        if not lines.texts[index].strip():
-            if start is not None:
-                yield lines.block("text", start, index - 1, section)
+    for index in range(first, end + 1):
+        if index < end and lines.texts[index].strip():
+            start = index if start is None else start
+        elif start is not None:
+            yield lines.block("text", start, index - 1, section)._replace(quotes=_quotes(lines.texts[start]))
             start = None
-        elif start is None:
-            start = index
-    if start is not None:
-        yield lines.block("text", start, end - 1, section)
 
 
-def _one_line(line: str, index: int, *, authored: bool) -> _Found | None:
-    """The heading or the mark of the converter that line `index` is."""
-    if _MARKER.fullmatch(line):
-        return _Found("marker", index)
-    match = _HEADING.fullmatch(line)
-    if match is None:
-        return None
-    title = match[2].rstrip()
-    if authored:   # `## Title ##`; in what the converter writes, such signs are the title's own ("C #")
-        bare = title.rstrip("#")
-        if bare != title and bare[-1:] in ("", " ", "\t"):
-            title = bare.rstrip()
-    return _Found("heading", index, len(match[1]), title) if title else None
+def _fences(texts: list[str], *, tildes: bool, cut: bool) -> dict[int, int]:
+    """First line → last line of the code blocks. `clean_text` escapes a fence that nothing closes, so one that is left open
+    where the text was cut is code up to there: its comments came out as headings
+    (Pinned by: test_outline.py::TestCut::test_code_is_code_up_to_the_cut)."""
+    fences = code_fences(texts, tildes=tildes)
+    if not cut or not fences.unpaired:
+        return dict(fences.blocks)
+    open_at = fences.unpaired[0]
+    return {first: last for first, last in fences.blocks if first < open_at} | {open_at: len(texts) - 1}
+
+
+def _converted(texts: list[str], *, cut: bool) -> dict[int, _Found]:
+    """What is in a text the converter wrote, by first line. Its tables have one form each, and nothing else is taken for one."""
+    found = {first: _Found("code", last) for first, last in _fences(texts, tildes=False, cut=cut).items()}
+    index = 0
+    described = False   # inside what a vision model said of a picture, a quotation that starts with `[Image]`
+    while index < len(texts):
+        line = texts[index]
+        if index not in found:
+            content = line[_BEFORE.match(line).end():]
+            described = line.lstrip().startswith(">") and (described or content.startswith("[Image] "))
+            block = None
+            if content.startswith("|"):
+                block = _bar_table(texts, index, authored=False)
+            elif content == "<table>":
+                block = _written_table(texts, index, cut=cut)
+            elif _MARKER.fullmatch(line):
+                block = _Found("marker", index)
+            elif not described:
+                # A heading in the description of a picture is the picture's, not the document's
+                # (Pinned by: test_outline.py::TestHeadings::test_in_the_description_of_a_picture_there_is_none)
+                block = _heading(content, index)
+            if block is not None:
+                found[index] = block
+        index = found[index].last + 1 if index in found else index + 1
+    return found
+
+
+def _authored(texts: list[str], *, cut: bool) -> dict[int, _Found]:
+    """What is in Markdown an author wrote, in forms the converter does not write too."""
+    fences = _fences(texts, tildes=True, cut=cut)
+    found = {first: _Found("code", last) for first, last in fences.items()}
+    silent = _settings_and_comments(texts)
+    html = _html_tables(texts, {line for first, last in fences.items() for line in range(first, last + 1)} | silent, cut=cut)
+    index = 0
+    while index < len(texts):
+        line = texts[index]
+        if index not in found and index not in silent and not line.startswith(("    ", "\t")):   # so indented, it is code
+            content = line[_BEFORE.match(line).end():]
+            block = _Found("html_table", html[index]) if index in html else _bar_table(texts, index, authored=True)
+            block = block or _heading(content, index) or _underlined(texts, index)
+            if block is not None and block.kind == "heading" and block.last == index:
+                # `## Title ##`; in what the converter writes, such signs are the title's own ("C #")
+                bare = block.title.rstrip("#")
+                if bare != block.title and bare[-1:] in ("", " ", "\t"):
+                    block = block._replace(title=bare.rstrip()) if bare.strip() else None
+            if block is not None:
+                found[index] = block
+        index = found[index].last + 1 if index in found else index + 1
+    return found
+
+
+def _heading(content: str, index: int) -> _Found | None:
+    match = _HEADING.fullmatch(content)
+    return _Found("heading", index, len(match[1]), match[2].rstrip()) if match else None
 
 
 def _underlined(texts: list[str], index: int) -> _Found | None:
@@ -203,19 +261,41 @@ def _underlined(texts: list[str], index: int) -> _Found | None:
     return _Found("heading", index + 1, 1, title)
 
 
-def _bar_table(texts: list[str], index: int, fenced: set[int], *, authored: bool) -> _Found | None:
+def _settings_and_comments(texts: list[str]) -> set[int]:
+    """The lines of the settings between `---` lines at the top of a file, and of comments that run over lines: a number sign
+    there is no heading (Pinned by: test_outline.py::TestHeadings::test_settings_and_comments_of_a_markdown_file_have_none)."""
+    silent: set[int] = set()
+    if texts[0].rstrip() == "---":
+        closing = next((index for index, line in enumerate(texts) if index and line.rstrip() in ("---", "...")), 0)
+        silent.update(range(closing + 1 if closing else 0))
+    opened = None
+    for index, line in enumerate(texts):
+        if opened is None:
+            if "-->" not in line and line.lstrip().startswith("<!--"):
+                opened = index
+        elif "-->" in line:
+            silent.update(range(opened, index + 1))
+            opened = None
+    return silent
+
+
+def _bar_table(texts: list[str], index: int, *, authored: bool) -> _Found | None:
     """The Markdown table whose header row is line `index`: the next line is its rule, with as many cells. The converter
     starts and ends each row with a bar; an author may leave those out."""
-    if "|" not in texts[index] or index + 1 >= len(texts) or index + 1 in fenced:
+    if "|" not in texts[index] or index + 1 >= len(texts):
         return None
-    header = texts[index][_BEFORE_TABLE.match(texts[index]).end():].rstrip()
+    quotes = _quotes(texts[index])
+    header = texts[index][_BEFORE.match(texts[index]).end():].rstrip()
     rule = texts[index + 1].lstrip(" \t>").rstrip()
-    if "|" not in rule or not (authored or header.startswith("|")) or not _RULE.fullmatch(rule) or _cells(header) != _cells(rule):
+    if "|" not in rule or not (authored or rule.startswith("|")) or not _RULE.fullmatch(rule):
+        return None
+    if _quotes(texts[index + 1]) != quotes or _cells(header) != _cells(rule):
         return None
     last = index + 1
-    while last + 1 < len(texts) and last + 1 not in fenced:
+    while last + 1 < len(texts):
         row = texts[last + 1].lstrip(" \t>")
-        if not (row.startswith("|") or (authored and "|" in row and not _HEADING.fullmatch(row))):
+        bare = authored and "|" in row and not (_LIST_MARK.match(row) or _HEADING.fullmatch(row) or row.startswith(("```", "~~~")))
+        if not (row.startswith("|") or bare) or _quotes(texts[last + 1]) != quotes:
             break
         last += 1
     return _Found("table", last)
@@ -225,26 +305,50 @@ def _cells(row: str) -> int:
     return len(_BAR.findall(row)) + 1 - row.startswith("|") - (len(row) > 1 and row.endswith("|") and not row.endswith("\\|"))
 
 
-def _html_tables(texts: list[str], fenced: set[int], *, cut: bool) -> dict[int, int]:
-    """First line → last line of the HTML tables. A table is taken for one only when a row or the like follows its tag and
-    its end is in the section, or the text was cut inside it: prose that starts a line with the word `<table>` would have
-    made everything after it a table (Pinned by: test_outline.py::TestTables::test_a_tag_in_prose_is_no_table).
-    The tags are counted once for all tables, so many that are never closed take linear time
-    (Pinned by: test_outline.py::TestTime)."""
+def _quotes(line: str) -> int:
+    return line.count(">", 0, _BEFORE.match(line).end()) if ">" in line else 0
+
+
+def _written_table(texts: list[str], index: int, *, cut: bool) -> _Found | None:
+    """The HTML table the converter wrote from line `index` (`markdown.TableGrid`): its tag alone on the line, a line for each
+    row, the end tag alone. Held to that form because prose that starts a line with the word `<table>` would have taken
+    what follows with it. Where the text was cut, the last line may be the beginning of one
+    (Pinned by: test_outline.py::TestTables::test_a_tag_in_prose_is_no_table, TestCut)."""
+    last = index + 1
+    while last < len(texts) and (row := texts[last].lstrip(" \t>").rstrip()).startswith("<tr>") and row.endswith("</tr>"):
+        last += 1
+    if last < len(texts):
+        rest = texts[last].lstrip(" \t>").rstrip()
+        if rest == "</table>" and last > index + 1:
+            return _Found("html_table", last)
+        if not cut or last + 1 < len(texts) or not (rest.startswith("<tr>") or "<tr>".startswith(rest) or "</table>".startswith(rest)):
+            return None
+        last += 1
+    return _Found("html_table", last - 1) if cut else None
+
+
+def _html_tables(texts: list[str], silent: set[int], *, cut: bool) -> dict[int, int]:
+    """First line → last line of the HTML tables an author wrote in Markdown, in any form. One is taken for a table only when a
+    row or the like follows its tag and its end is in the text, or the text was cut inside it. Known accepted gap: prose
+    that writes out the tags of a whole table over several lines. The tags are counted once for all tables, so many that
+    are never closed take linear time (Pinned by: test_outline.py::TestTime)."""
     ends: dict[int, int] = {}
     waiting: list[tuple[int, int]] = []   # (line, the number of tables open before it)
     depth = 0
     for index, line in enumerate(texts):
-        if index in fenced or "table" not in line.lower():
+        if index in silent or "table" not in line.lower():
             continue
         tags = _TABLE_TAG.findall(line)   # "/" for an end tag
         if not tags:
             continue
-        match = _OPENS_TABLE.match(line, _BEFORE_TABLE.match(line).end())
-        if match and _OPENS_ROW.match(match[1] if match[1].strip() else texts[index + 1] if index + 1 < len(texts) else ""):
-            waiting.append((index, depth))
-        closed = tags.count("/")
-        depth += len(tags) - 2 * closed
+        match = _OPENS_TABLE.match(line, _BEFORE.match(line).end())
+        if match:
+            # On its line, or after a blank line or a comment
+            after = match[1] if match[1].strip() else next(
+                (text for text in texts[index + 1:index + 4] if text.strip() and not text.lstrip().startswith("<!--")), "")
+            if _OPENS_ROW.match(after):
+                waiting.append((index, depth))
+        depth += len(tags) - 2 * tags.count("/")
         while waiting and waiting[-1][1] >= depth:
             ends[waiting.pop()[0]] = index
     if cut:
