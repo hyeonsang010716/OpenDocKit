@@ -10,6 +10,7 @@ from dataclasses import replace
 import json
 import logging
 from pathlib import Path
+import traceback
 
 import pytest
 
@@ -18,9 +19,10 @@ from tests import builder
 
 pytest.importorskip("lfx", reason="needs Langflow (the `langflow` dependency group)")
 
+from lfx.base.data.storage_utils import StorageServiceUnavailableError
 from lfx.extension import discover_installed_extensions, load_extension
 from lfx.services.deps import get_settings_service
-from lfx.utils.file_path_security import LocalFileAccessError
+from lfx.utils.file_path_security import LocalFileAccessError, StorageNamespaceError
 
 import opendockit
 from opendockit.integrations import langflow as extension
@@ -60,6 +62,10 @@ def module(component):
 def local_files(monkeypatch):
     """Langflow 1.14 confines local reads to a signed-in user's or a flow's files; these tests run outside a flow."""
     monkeypatch.setattr(get_settings_service().settings, "restrict_local_file_access", False)
+
+
+class _ClientError(Exception):
+    """Stands in for botocore's ClientError, which Langflow's S3 storage raises as it is."""
 
 
 def _file(folder: Path, name: str, data: bytes) -> str:
@@ -246,9 +252,10 @@ class TestFailures:
         monkeypatch.setattr(module, "_read_local", denied)
 
         with pytest.raises(ValueError) as raised:
-            _rows(component, [_file(tmp_path, "notice.hwpx", builder.hwpx_bytes())])
+            asyncio.run(component(path=[_file(tmp_path, "notice.hwpx", builder.hwpx_bytes())]).aload_files())
 
         assert str(raised.value) == f"notice.hwpx: {module.NOT_READ}"
+        assert str(tmp_path) not in "".join(traceback.format_exception(raised.value))
 
     def test_with_silent_errors_a_file_that_cannot_be_read_is_left_out(self, component, module, tmp_path, monkeypatch):
         read = module._read_local
@@ -417,9 +424,15 @@ class TestLangflowStillDecides:
         with pytest.raises(LocalFileAccessError):
             _rows(component, [_file(tmp_path, "notice.hwpx", builder.hwpx_bytes())])
 
+    @pytest.fixture
+    def s3(self, module, monkeypatch):
+        """S3 storage, with the storage keys Langflow resolved taken as they are given."""
+        monkeypatch.setattr(get_settings_service().settings, "storage_type", "s3")
+        monkeypatch.setattr(module.OpenDocKitComponent, "_validate_and_resolve_paths",
+                            lambda self: [self.BaseFile(module.Data(data={"file_path": key}), Path(key)) for key in self.path])
+
+    @pytest.mark.usefixtures("s3")
     def test_under_s3_the_file_is_read_through_langflow_s_storage(self, component, module, monkeypatch):
-        settings = get_settings_service().settings
-        monkeypatch.setattr(settings, "storage_type", "s3")
         asked: list[str] = []
 
         async def from_storage(key: str) -> bytes:
@@ -427,12 +440,58 @@ class TestLangflowStillDecides:
             return builder.hwpx_bytes()
 
         monkeypatch.setattr(module, "read_file_bytes", from_storage)
-        monkeypatch.setattr(module.OpenDocKitComponent, "_validate_and_resolve_paths",
-                            lambda self: [self.BaseFile(module.Data(data={"file_path": "flow-1/notice.hwpx"}),
-                                                        Path("flow-1/notice.hwpx"))])
 
         rows = _rows(component, ["flow-1/notice.hwpx"])
 
         assert asked == ["flow-1/notice.hwpx"]
         assert rows[0]["source"] == "notice.hwpx"
+
+    @pytest.mark.usefixtures("s3")
+    @pytest.mark.parametrize("failure", [
+        ValueError("Invalid S3 path format: /srv/langflow/flow-1/locked.hwpx. Expected 'flow_id/filename'"),
+        StorageServiceUnavailableError("Storage service is not available at s3://acme-private/"),
+        FileNotFoundError(2, "No such file", "acme-private/flow-1/locked.hwpx"),
+        _ClientError("An error occurred (AccessDenied) when calling the GetObject operation: acme-private/flow-1/locked.hwpx"),
+    ], ids=["key-not-parsed", "no-storage-service", "not-found", "s3-client-error"])
+    def test_a_storage_failure_is_a_fixed_sentence_and_silent_errors_skip_it(self, component, module, monkeypatch, caplog, failure):
+        """Langflow's storage raises its errors, and the S3 client's, as they are: they name the bucket and the key."""
+        async def from_storage(key: str) -> bytes:
+            if key.endswith("locked.hwpx"):
+                raise failure
+            return builder.hwpx_bytes()
+
+        monkeypatch.setattr(module, "read_file_bytes", from_storage)
+
+        with caplog.at_level(logging.WARNING), pytest.raises(ValueError) as raised:
+            asyncio.run(component(path=["flow-1/locked.hwpx"]).aload_files())   # as Langflow runs it
+
+        assert str(raised.value) == f"locked.hwpx: {module.NOT_READ}"
+        # Langflow shows the trace of a failed component and logs it: nothing it was raised from may name the bucket or key
+        trace = "".join(traceback.format_exception(raised.value))
+        assert [word for word in ("acme-private", "/srv/") if word in trace + caplog.text] == []
+
+        rows = _rows(component, ["flow-1/locked.hwpx", "flow-1/notice.hwpx"], silent_errors=True)
+        assert [row["source"] for row in rows] == ["notice.hwpx"]
+
+    @pytest.mark.usefixtures("s3")
+    def test_a_fault_of_the_code_reading_the_storage_is_raised(self, component, module, monkeypatch):
+        """A `read_file_bytes` called wrongly would otherwise leave out every file under Silent Errors without a word."""
+        async def changed(key: str, encoding: str) -> bytes:
+            return b""
+
+        monkeypatch.setattr(module, "read_file_bytes", changed)
+
+        with pytest.raises(TypeError):
+            _rows(component, ["flow-1/notice.hwpx"], silent_errors=True)
+
+    @pytest.mark.usefixtures("s3")
+    def test_a_storage_key_langflow_refuses_is_not_skipped(self, component, module, monkeypatch):
+        """A key outside the caller's namespace is Langflow's refusal, raised even with Silent Errors."""
+        async def refused(key: str) -> bytes:
+            raise StorageNamespaceError("outside the namespace")
+
+        monkeypatch.setattr(module, "read_file_bytes", refused)
+
+        with pytest.raises(StorageNamespaceError):
+            _rows(component, ["flow-2/notice.hwpx"], silent_errors=True)
 

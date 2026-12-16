@@ -13,6 +13,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Langflow: under S3 storage, a file Langflow's storage cannot read fails with "The file could not be read." and is
+  left out with Silent Errors, as a local file is. A storage key that could not be parsed, a missing storage service or
+  an error of the S3 client (a denied bucket) stopped the run whatever Silent Errors said, with a message naming the
+  bucket or the key. A file Langflow refuses still stops the run.
+
+- Langflow: the error a file fails with no longer carries the error it came from, which Langflow shows in the trace of
+  a failed component and logs: it named the file's path on the server.
+
 - **A vision model's answer that was cut off is no longer taken for a whole one.** An answer ended by the model's length
   limit, or by a filter in the middle of it, was written into the text with no warning, whichever provider gave it. The
   text is kept, as before, and the result now has a warning that the description is incomplete.
