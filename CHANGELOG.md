@@ -30,6 +30,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: the number of an equation at the right edge of a column, '(1)', is no longer written in front of the line of the next
+  column that stands at its height.
+
 - **`IsolatedConverter`: a worker that died while idle no longer fails the next file.** When a waiting worker was ended
   from outside (the out-of-memory killer, an operator), the next file was refused as too large or too complex though
   nothing had looked at it. It is now given to a new worker. A file whose own worker dies is refused as before.

@@ -423,6 +423,93 @@ class TestEquationNumbers:
         assert text.index("L = - Σ y log p (1)") < text.index("여기서 y는") < text.index("J = L + λ w² (2)") < text.index("λ는 0.01")
 
 
+class TestEquationNumbersBesideAColumn:
+    """The number of an equation stands at the right edge of its column, close to the start of the next one. On the height of a
+    line of that column it was taken for the number of a list item and written in front of the line ('(1) right line 4'), and
+    the joined line, crossing the gap between the columns, hid the two columns."""
+
+    _LEFT, _RIGHT, _WIDTH = 54, 315, 244  # a page of two columns 17pt apart, as a conference paper sets them
+
+    def _page(self, number: str, numbered_line: int = 4, x: float | None = None) -> bytes:
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+
+        def line(side: str, index: int) -> str:
+            text = f"{side} line {index} of the running text"
+            while stringWidth(f"{text} on", "Helvetica", 10) <= self._WIDTH:
+                text += " on"
+            return text
+
+        def draw(pdf):
+            pdf.setFont("Helvetica", 10)
+            for index in range(12):
+                y = 740 - 12 * index
+                if index == numbered_line:
+                    pdf.drawString(120, y, "a = b + c")
+                    if x is None:
+                        pdf.drawRightString(self._LEFT + self._WIDTH, y, number)
+                else:
+                    self._justified(pdf, self._LEFT, y, line("left", index))
+                if index == numbered_line and x is not None:
+                    pdf.drawString(x, y, number)
+                    pdf.drawString(x + 20, y, "an item of a list")
+                else:
+                    self._justified(pdf, self._RIGHT, y, line("right", index))
+
+        return _drawn_page(draw)
+
+    def _justified(self, pdf, x: float, y: float, text: str) -> None:
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+
+        space = (self._WIDTH - stringWidth(text, "Helvetica", 10)) / text.count(" ")
+        line = pdf.beginText(x, y)
+        line.setFont("Helvetica", 10)
+        line.setWordSpace(space)
+        line.textOut(text)
+        line.setWordSpace(0)
+        pdf.drawText(line)
+
+    def test_the_number_is_not_written_before_the_line_of_the_next_column(self):
+        text = convert(self._page("(1)"), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "(1) right line 4" not in text
+        assert "(1)" in text
+        assert text.index("left line 11") < text.index("right line 0")
+
+    def test_the_number_of_a_list_item_in_the_second_column_still_leads_its_item(self):
+        text = convert(self._page("(1)", x=self._RIGHT), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "(1) an item of a list" in text
+
+    def test_only_a_number_in_brackets_is_an_equation_number(self):
+        """'1.' at the same place is the number of the item beside it, as it was."""
+        text = convert(self._page("1."), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "1. right line 4" in text
+
+    def _numbered_item(self, *above: str) -> str:
+        """The text of a page with '(1)' and its item under lines that end where the number ends."""
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+
+        def draw(pdf):
+            pdf.setFont("Helvetica", 10)
+            for index, text in enumerate(above):
+                pdf.drawString(298 - stringWidth(text, "Helvetica", 10), 740 - 24 * index, text)
+            pdf.drawRightString(298, 600, "(1)")
+            pdf.drawString(315, 600, "an item of a list")
+
+        return convert(_drawn_page(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+    def test_three_full_lines_make_the_edge_of_a_column(self):
+        lines = [f"a line of text number {name} that ends at the edge" for name in ("one", "two", "three")]
+
+        assert "(1) an item of a list" in self._numbered_item(*lines[:2])
+        assert "(1) an item of a list" not in self._numbered_item(*lines)
+
+    def test_short_pieces_that_end_there_are_not_the_lines_of_a_column(self):
+        """The figures of a table or the labels of a form set flush right."""
+        assert "(1) an item of a list" in self._numbered_item("Name:", "Street:", "Town:", "Country:", "Phone:")
+
+
 class TestShortColumnsUnderOneHeading:
     """Last page of a two-column paper: the left column has a few lines of a paragraph carried over from the previous page and the right column
     only the '참고문헌' subheading and its list, which falls short of the column decision, so the subheading was wedged in after the first line of the
@@ -782,6 +869,17 @@ def _helvetica_story(paragraphs: list[str]) -> bytes:
     style = ParagraphStyle("body", fontName="Helvetica", fontSize=11, leading=14)
     buffer = BytesIO()
     SimpleDocTemplate(buffer).build([Paragraph(text, style) for text in paragraphs])
+    return buffer.getvalue()
+
+
+def _drawn_page(draw) -> bytes:
+    """A page of Letter size on which `draw(canvas)` drew."""
+    from reportlab.pdfgen.canvas import Canvas
+
+    buffer = BytesIO()
+    pdf = Canvas(buffer, pagesize=(612, 792))
+    draw(pdf)
+    pdf.save()
     return buffer.getvalue()
 
 

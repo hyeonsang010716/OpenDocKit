@@ -46,6 +46,12 @@ _SECTION_NUMBER_SMALLER = 0.25
 _EQUATION_NUMBER = re.compile(r"^\(\d{1,3}(?:[.\-]\d{1,3})?[a-z]?\)$")  # equation number '(1)', '(2.3)', '(4a)'
 
 
+# An equation number at the right edge of a column of text (`_marker_rows`): this many lines end where it ends (within
+# `_TABLE_ROW_TOLERANCE`), each at least this many times as wide as it is high
+_COLUMN_EDGE_LINES = 3
+_COLUMN_EDGE_WIDTH_RATIO = 10.0
+
+
 # Minimum gap between two table-like rows (`_aligned_pair`) (multiple of the first row's line height). Table rows are apart by the
 # cell padding, while a label wrapped onto two lines inside a box sits as close as the line spacing (0.2–0.8×).
 _PAIR_ROW_GAP_RATIO = 1.0
@@ -452,6 +458,11 @@ def _marker_rows(lines: list[_Line], used: set[int]) -> list[list[_Line]]:
     lines) it is left alone (Pinned by: test_pdf.py::TestListMarkers). Beside Hebrew or Arabic text the marker stands
     to the right of its item, and the line that ends close to its left is the item (Pinned by:
     test_pdf_right_to_left.py::TestListNumbers).
+
+    A number shaped like an equation number ('(1)') that ends where the lines of a column of text end is the number of an
+    equation of that column, not of the line of the next column beside it (Pinned by:
+    test_pdf_reading_order.py::TestEquationNumbersBesideAColumn). The number of a list item seldom stands there: it starts
+    its column, and the lines of the column before it end to its left.
     """
     def is_marker(line: _Line) -> bool:
         return bool(_LIST_NUMBER.match(line.text) or _LONE_BULLET.match(line.text) or _BARE_NUMBER.match(line.text))
@@ -464,6 +475,7 @@ def _marker_rows(lines: list[_Line], used: set[int]) -> list[list[_Line]]:
     texts = sorted((line for line in lines if id(line) not in used and not is_marker(line)) if markers else (),
                    key=lambda line: line.top)
     tops = [line.top for line in texts]
+    ends = sorted(line.x1 for line in texts if line.x1 - line.x0 >= line.height * _COLUMN_EDGE_WIDTH_RATIO)
     found: list[list[_Line]] = []
     taken: set[int] = set()
     heading = {id(line) for line in numbers}
@@ -478,6 +490,10 @@ def _marker_rows(lines: list[_Line], used: set[int]) -> list[list[_Line]]:
                     and marker.x1 - 1 <= line.x0 <= marker.x1 + marker.height * _MARKER_GAP_RATIO
                     and abs((line.top + line.bottom) / 2 - middle) <= min(line.height, marker.height) / 2),
                    key=lambda line: line.x0, default=None)
+        if item is not None and _EQUATION_NUMBER.match(marker.text) and (
+                bisect_right(ends, marker.x1 + _TABLE_ROW_TOLERANCE) - bisect_left(ends, marker.x1 - _TABLE_ROW_TOLERANCE)
+                >= _COLUMN_EDGE_LINES):
+            item = None
         if item is None:
             # In text written from right to left the number stands to the right of its item, which ends close to it
             item = max((line for line in near if id(line) not in taken and _RIGHT_TO_LEFT.search(line.text)
