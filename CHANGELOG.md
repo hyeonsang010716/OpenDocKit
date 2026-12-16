@@ -6,19 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-### Changed
-
-- `ConversionResult.is_empty` is true, and the warning "No text was extracted." is given, for a document whose text holds
-  only what the converter writes itself: a scan read without a vision model (`<!-- Page 1 -->`), which was empty with some
-  options and not with the default ones, and a deck of blank slides (`## Slide 1`).
-
 ### Fixed
+
+- Langflow: under S3 storage, a file Langflow's storage cannot read fails with "The file could not be read." and is
+  left out with Silent Errors, as a local file is. A storage key that could not be parsed, a missing storage service or
+  an error of the S3 client (a denied bucket) stopped the run whatever Silent Errors said, with a message naming the
+  bucket or the key. A file Langflow refuses still stops the run.
 
 - **A file that holds only pictures says that they were not read.** An uploaded photo, a scan placed in a Word file, a
   deck exported as one picture per slide or a fax in TIFF gave `[Image]` and no warning; the result now has the warning
   code `needs_ocr`, as a scanned PDF does. The text is the same. A document with any text beside its pictures has no such
   warning. On the command line, a hint after the warning names `--transcribe`.
 - LightRAG: a document that holds only pictures is marked failed as one without text. It was stored as `[Image]`.
+
+- `ConversionResult.is_empty` is true, and the warning "No text was extracted." is given, for a document whose text holds
+  only what the converter writes itself: a scan read without a vision model (`<!-- Page 1 -->`), which was empty with some
+  options and not with the default ones, and a deck of blank slides (`## Slide 1`).
+
+- Langflow: the error a file fails with no longer carries the error it came from, which Langflow shows in the trace of
+  a failed component and logs: it named the file's path on the server.
 
 ## [0.4.3] - 2026-12-16
 

@@ -136,7 +136,7 @@ one is cut, logged and marked `exceeded`); its pictures keep their placeholders 
 read or converted, or holds no text (a scan), fails the component with a fixed sentence after the file's name, which
 never quotes the document or names a path on the server; with **Silent Errors** on, it is left out and the other files
 go on. Which files may be read is Langflow's to decide: the component reads only what Langflow's own checks let through,
-from its local storage or S3.
+from its local storage or S3, and a file Langflow refuses stops the run whatever Silent Errors says.
 
 Each run that converts at the same time has a worker of its own, of at most 2 GB: plan the memory of a server for as
 many as run at once. Langflow keeps loading files when a run is cancelled, so the files of a cancelled run are still
