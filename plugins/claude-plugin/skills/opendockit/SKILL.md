@@ -26,7 +26,7 @@ offline and read-only. Nothing is uploaded and no file is written.
 - The tools run on the user's computer, so they exist in Claude Code and in a Cowork session on the desktop app, not
   in claude.ai chat. If they are not among your tools, say that this plugin needs Claude Code or Cowork on the
   desktop, and do not pretend to have read the file.
-- The server is `opendockit-mcp` from `opendockit[mcp]==0.4.2`, started with `uvx` when the session starts. The
+- The server is `opendockit-mcp` from `opendockit[mcp]==0.4.3`, started with `uvx` when the session starts. The
   first start downloads the package from PyPI, and Python 3.11.5 or newer if this machine has none, so the first call
   can take a while on a slow connection.
 - Legacy `.doc` and `.ppt` are read without their pictures unless LibreOffice is installed (a warning says so). `.docx` and `.pptx` need nothing.
@@ -46,7 +46,7 @@ The tools are `mcp__plugin_opendockit_opendockit__document_outline` and
      Read the parts the question needs, not the whole file.
 4. If the answer ends with a note that the document was cut, do not raise `max_chars` by reflex. Read the outline
    and ask for the `sections` you still need. A document that is not divided into pages, slides or sheets (the note
-   and the outline say so) cannot be read by `sections`: raise `max_chars` to read more of it.
+   and the outline say so) cannot be read by `sections`: call again with the `start` its note gives to read on.
 5. Read the `Warnings:` lines after the text. They say what was skipped or approximated (a scanned page, a picture,
    a chart that could not be read). Tell the user when a warning affects the answer.
 
@@ -55,7 +55,7 @@ The tools are `mcp__plugin_opendockit_opendockit__document_outline` and
 | Tool | Arguments | Returns |
 | --- | --- | --- |
 | `document_outline` | `path` | Format, title, size, numbered pages / slides / sheets with titles and lengths |
-| `convert_document` | `path`, `sections` (optional, `"3"` or `"2-5"`), `max_chars` (optional, default 100000) | Markdown of the file or of the sections asked for, then a note if it was cut, then warnings |
+| `convert_document` | `path`, `sections` (optional, `"3"` or `"2-5"`), `max_chars` (optional, default 100000), `start` (optional, where the note of a cut answer says to read on) | Markdown of the file or of the sections asked for, then a note if it was cut, then warnings |
 
 Section numbers are the ones the outline prints. They can have gaps (an empty first sheet is not listed), so take
 them from the outline and do not count by hand.

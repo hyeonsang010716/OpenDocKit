@@ -53,21 +53,21 @@ ask with their path on your computer:
 | Tool | What it returns |
 | --- | --- |
 | `document_outline(path)` | Format, title, size, and the numbered pages / slides / sheets with their titles and lengths, without the text |
-| `convert_document(path, sections=None, max_chars=100000)` | The Markdown of the file, or of the pages / slides / sheets asked for (`"3"` or `"2-5"`), followed by the converter's warnings |
+| `convert_document(path, sections=None, max_chars=100000, start=0)` | The Markdown of the file, or of the pages / slides / sheets asked for (`"3"` or `"2-5"`), followed by the converter's warnings |
 
 Claude Code names them `mcp__plugin_opendockit_opendockit__document_outline` and
 `mcp__plugin_opendockit_opendockit__convert_document`. Both are marked read-only.
 
 One call returns at most `max_chars` characters of the document. A longer one is cut with a note that tells Claude to
 read the outline and ask for sections, which the bundled skill teaches it to do first; a document without pages, slides
-or sheets has nothing to ask for, and its note says to raise `max_chars` instead.
+or sheets has nothing to ask for, and its note gives the `start` to read on from instead.
 
 ## What it does on your machine
 
-- **Runs a local process.** `uvx --python ">=3.11.5" --exclude-newer 2026-12-11T17:49:00Z --no-build-package cryptography --from "opendockit[mcp]==0.4.2" opendockit-mcp`,
+- **Runs a local process.** `uvx --python ">=3.11.5" --exclude-newer 2026-12-16T01:33:00Z --no-build-package cryptography --from "opendockit[mcp]==0.4.3" opendockit-mcp`,
   over stdio, for as long as the session lasts. Each file is converted in a worker process that is ended after 2
   minutes or at 2 GB (on macOS the memory is looked at every 50 ms, so the limit is laxer).
-- **Downloads once.** The first start fetches `opendockit` 0.4.2 and its dependencies from PyPI into uv's cache, and
+- **Downloads once.** The first start fetches `opendockit` 0.4.3 and its dependencies from PyPI into uv's cache, and
   Python 3.11.5 or newer if the machine has none. After that it starts from the cache. It needs
   [uv](https://docs.astral.sh/uv/) on the `PATH`.
 - **Reads, never writes.** The tools only read the file they are given. No network access during conversion and no
@@ -82,7 +82,7 @@ or sheets has nothing to ask for, and its note says to raise `max_chars` instead
 
 ## Version pinning
 
-`.mcp.json` pins `opendockit[mcp]==0.4.2` and resolves its dependencies as of 2026-12-11, so the plugin installs the
+`.mcp.json` pins `opendockit[mcp]==0.4.3` and resolves its dependencies as of 2026-12-16, so the plugin installs the
 same code until this file changes. The plugin's version is the OpenDocKit release it starts.
 
 ## Limits
