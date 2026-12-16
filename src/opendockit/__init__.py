@@ -43,6 +43,7 @@ from opendockit.models import (
     OutlineItem,
     Section,
     SectionKind,
+    WarningDetail,
 )
 
 
@@ -72,6 +73,7 @@ __all__ = [
     "SUPPORTED_EXTENSIONS",
     "Section",
     "SectionKind",
+    "WarningDetail",
     "TOO_COMPLEX_MESSAGE",
     "UnsupportedFormatError",
     "__version__",

@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- `ConversionResult.warning_details`: each warning with its code and the numbers of all the pages it is about
+  (`WarningDetail`), as `warning_pages` in the `--json` output. A sentence names the first ten only. The sentences are
+  unchanged.
+
 - `ConversionResult.chunks()`: the text cut into pieces for search (`Chunk`). Each begins with the headings it stands under,
   a piece of a table has the header of the table (unless that takes more than half of the piece), and each has its page, slide or sheet and its place in `text`. The size is
   in characters, or in whatever a `length` function counts.

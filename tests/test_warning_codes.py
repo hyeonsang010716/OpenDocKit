@@ -15,8 +15,9 @@ import re
 import openpyxl
 import pytest
 
-from opendockit import ConvertOptions, convert
+from opendockit import ConvertOptions, WarningDetail, convert, render
 from opendockit.warning_codes import _PATTERNS, WARNING_CODES, warning_code
+from tests import builder
 
 
 _SOURCE = Path(__file__).resolve().parent.parent / "src" / "opendockit"
@@ -299,3 +300,102 @@ def test_the_codes_of_a_result_follow_its_warnings():
     assert result.warning_codes == [warning_code(warning) for warning in result.warnings]
     assert convert(buffer.getvalue(), "book.xlsx", ConvertOptions(max_chars=1)).warning_codes == ["text_limit"]
     assert convert(b"plain words", "note.txt").warning_codes == []
+
+
+class TestDetails:
+    """`warning_details`: a sentence names ten pages at most, and a program that sends the rest of a scan to OCR needs them all."""
+
+    @staticmethod
+    def _scan(pages: int) -> bytes:
+        return builder.pdf_scanned_in_strips([[]] * pages, strips=1)
+
+    def test_all_the_pages_of_a_scan(self):
+        result = convert(self._scan(14), "s.pdf", ConvertOptions(extract_images=False))
+        detail = next(detail for detail in result.warning_details if detail.code == "needs_ocr")
+
+        assert detail.pages == tuple(range(1, 15))
+        assert detail.message in result.warnings and "(1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and more)" in detail.message
+
+    def test_they_follow_the_warnings(self):
+        result = convert(self._scan(2), "s.docx", ConvertOptions(max_chars=0, page_markers=True))
+
+        assert [detail.message for detail in result.warning_details] == result.warnings
+        assert [detail.code for detail in result.warning_details] == result.warning_codes
+        assert len(result.warnings) > 1
+        assert all(type(warning) is str for warning in result.warnings)
+
+    def test_the_warnings_of_a_scan_name_each_page_once(self):
+        """Over `max_images` three warnings say that pages are empty, each of others."""
+        result = convert(self._scan(14), "s.pdf", ConvertOptions(max_images=2))
+        named = [detail.pages for detail in result.warning_details if detail.code == "needs_ocr"]
+
+        assert len(named) == 3
+        assert sorted(page for pages in named for page in pages) == list(range(1, 15))
+
+    def test_pages_past_the_memory_of_the_pictures(self):
+        from opendockit.converter import _prepare_images
+        from opendockit.models import Extraction, ImageKind, Section, SectionKind, marker_key
+
+        extraction = Extraction()
+        with marker_key("k"):
+            sections = [Section(SectionKind.PAGE, page, "", None, extraction.add_image(builder.png_bytes(400, 300, seed=page),
+                                                                                         kind=ImageKind.PAGE)) for page in range(1, 15)]
+        warnings: list[str] = []
+        _prepare_images(extraction.images, sections, ConvertOptions(max_uncompressed_bytes=1), warnings, "k", extraction.warning_pages)
+
+        assert len(warnings) == 1 and "too much memory" in warnings[0]
+        assert extraction.warning_pages == {warnings[0]: tuple(range(2, 15))}   # the first is kept whatever its size
+
+    def test_pages_described_since_are_not_named(self):
+        result = convert(self._scan(3), "s.pdf")
+        assert [detail.pages for detail in result.warning_details if detail.code == "needs_ocr"] == [(1, 2, 3)]
+
+        result.images[1].description = "words of page two"
+        described = render(result)
+
+        assert [detail.pages for detail in described.warning_details] == [(1, 3)]
+        assert set(described.warning_pages) == set(described.warnings)
+
+    def test_pages_not_described_are_named_whole_and_the_first_result_stays(self):
+        result = convert(self._scan(14), "s.pdf")
+        before = dict(result.warning_pages)
+        result.images[0].description = "words"
+        described = render(result)
+
+        assert [detail.pages for detail in described.warning_details] == [tuple(range(2, 15))]
+        assert result.warning_pages == before
+
+    def test_the_pages_are_in_order(self):
+        from opendockit.models import Extraction
+
+        extraction = Extraction(warnings=["of pages"])
+        extraction.note_pages({30, 4, 11})
+        assert extraction.warning_pages == {"of pages": (4, 11, 30)}
+
+    def test_a_result_stored_by_an_earlier_release(self):
+        """Unpickled, it lacks the field: it has no pages to give, and can still be rendered with descriptions."""
+        result = convert(self._scan(3), "s.pdf")
+        del result.warning_pages
+
+        assert [detail.pages for detail in result.warning_details if detail.code == "needs_ocr"] == [()]
+        assert next(detail.pages for detail in render(result).warning_details if detail.code == "needs_ocr") == (1, 2, 3)
+
+    def test_a_warning_that_names_none(self):
+        result = convert(b"plain words", "a.docx")
+
+        assert result.warning_details == [WarningDetail("format_mismatch", result.warnings[0], ())]
+
+    def test_every_warning_that_lists_pages_keeps_them_all(self):
+        """In the source: a sentence made with `_page_list(numbers)` is followed by `note_pages` with the same numbers."""
+        for node in ast.walk(ast.parse((_SOURCE / "extractors" / "pdf.py").read_text(encoding="utf-8"))):
+            for body in (getattr(node, "body", None), getattr(node, "orelse", None), getattr(node, "finalbody", None)):
+                for index, statement in enumerate(body if isinstance(body, list) else ()):
+                    if not isinstance(statement, ast.Expr) or "warnings.append" not in ast.unparse(statement):
+                        continue
+                    named = [ast.unparse(call.args[0]) for call in ast.walk(statement)
+                             if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_page_list"]
+                    if named:
+                        following = ast.unparse(body[index + 1]) if index + 1 < len(body) else ""
+                        assert following in {f"extraction.note_pages({name})" for name in (*named, named[0].removeprefix("sorted(")[:-1])}
+                        self._found = getattr(self, "_found", 0) + 1
+        assert self._found == 12

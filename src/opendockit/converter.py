@@ -62,6 +62,7 @@ from opendockit.models import (
     image_marker,
     image_marker_pattern,
     marker_key,
+    named_pages,
 )
 
 
@@ -283,11 +284,11 @@ def _converted(data: bytes, filename: str | None, options: ConvertOptions) -> Co
     if exceeded or not options.decode_images:
         images, fallbacks = [], _placeholders_only(extraction.images, options)
     else:
-        images, fallbacks = _prepare_images(extraction.images, sections, options, warnings, key)
+        images, fallbacks = _prepare_images(extraction.images, sections, options, warnings, key, extraction.warning_pages)
     result = ConversionResult(format=document_format, text="", sections=sections, metadata=_clean_metadata(extraction.metadata),
                               images=images, base_warnings=warnings, options=options, fallbacks=fallbacks,
                               exceeded=exceeded, counted=max(extraction.chars, text_chars) if exceeded else 0,
-                              marker_key=key, time_limited=extraction.time_limited)
+                              marker_key=key, time_limited=extraction.time_limited, warning_pages=extraction.warning_pages)
     return render(result)
 
 
@@ -473,6 +474,7 @@ def render(result: ConversionResult) -> ConversionResult:
 
     text = _assemble(sections, options)
     warnings = list(result.base_warnings)
+    named = dict(named_pages(result))
     failed = sum(1 for image in result.images if image.failed)
     if failed:
         warnings.append(f"{failed} image(s) could not be described (the vision model call failed) and were left as placeholder text.")
@@ -485,6 +487,7 @@ def render(result: ConversionResult) -> ConversionResult:
                                       [image.section_index for image in unread])
         warnings.append(f"{len(unread_pages)} page(s) whose text exists only as an image ({page_list(unread_pages)}) "
                         "are empty because they did not go through image description (OCR).")
+        named[warnings[-1]] = tuple(unread_pages)
     elif not failed and _holds_only_unread_pictures(result, images, pattern):
         warnings.append("The file holds only pictures, and what they show was not read because they did not go through "
                         "image description (OCR).")
@@ -506,11 +509,12 @@ def render(result: ConversionResult) -> ConversionResult:
     if empty:
         warnings.append("No text was extracted.")
     return replace(result, text=text, sections=sections, warnings=warnings, exceeded=exceeded, char_count=char_count,
-                   reached_sections=reached)
+                   reached_sections=reached, warning_pages={warning: named[warning] for warning in warnings if warning in named})
 
 
 def _prepare_images(raw_images: list[RawImage], sections: list[Section], options: ConvertOptions,  # noqa: C901
-                    warnings: list[str], marker: str) -> tuple[list[DocumentImage], dict[int, str]]:
+                    warnings: list[str], marker: str,
+                    named: dict[str, tuple[int, ...]] | None = None) -> tuple[list[DocumentImage], dict[int, str]]:
     """Decode and downscale, filter out small images, repeated images (logos) and duplicates, and build the list of images to
     describe and the placeholder texts.
 
@@ -677,12 +681,16 @@ def _prepare_images(raw_images: list[RawImage], sections: list[Section], options
         warnings.append(f"There are many images, so only {options.max_images} were selected for description (scanned pages first). "
                         f"{len(left_pages)} page(s) whose text exists only as an image ({page_list(left_pages)}) were left out "
                         f"and are empty{figures}.")
+        if named is not None:
+            named[warnings[-1]] = tuple(left_pages)
     elif left_figures:
         warnings.append(f"There are many images, so only {options.max_images} were selected for description (scanned pages first) "
                         f"and {left_figures} were left as placeholders only.")
     warning = _past_budget_warning(past, fallbacks, locations)
     if warning:
         warnings.append(warning)
+        if named is not None and (pages := _pages_past_budget(past, locations)):
+            named[warning] = tuple(pages)
     return images, fallbacks
 
 
@@ -691,7 +699,7 @@ def _past_budget_warning(past: list[RawImage], fallbacks: dict[int, str],
     """The one warning for the pictures left out by the budget of prepared bytes. Each picture is counted once (by its bytes);
     a scanned page left out is empty and named, as for the image limit; a picture that leaves nothing (a logo, a divider) is
     not counted, and with nothing to count there is no warning."""
-    pages = sorted({locations[raw.id][0].index if raw.id in locations else 1 for raw in past if raw.kind is ImageKind.PAGE})
+    pages = _pages_past_budget(past, locations)
     figures = len({raw.data for raw in past if raw.kind is not ImageKind.PAGE and fallbacks.get(raw.id)})
     start = "The images take too much memory once prepared (more than max_uncompressed_bytes), so "
     if not pages:
@@ -699,6 +707,10 @@ def _past_budget_warning(past: list[RawImage], fallbacks: dict[int, str],
     others = f", and {figures} other image(s) were left as placeholders only" if figures else ""
     return (f"{start}{len(pages)} page(s) whose text exists only as an image ({page_list(pages)}) were left out and are "
             f"empty{others}.")
+
+
+def _pages_past_budget(past: list[RawImage], locations: dict[int, tuple[Section, str]]) -> list[int]:
+    return sorted({locations[raw.id][0].index if raw.id in locations else 1 for raw in past if raw.kind is ImageKind.PAGE})
 
 
 def _alt_text(raw: RawImage) -> str | None:

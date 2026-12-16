@@ -1,6 +1,6 @@
 """Conversion input options and result models."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -226,6 +226,20 @@ class DocumentImage:
 
 
 @dataclass(frozen=True, slots=True)
+class WarningDetail:
+    """A warning of a conversion for a program to act on (`ConversionResult.warning_details`).
+
+    `code` is its code (`warning_codes`) and `message` its sentence. `pages` holds the number of every page it is about, as in
+    `Section.index`, in order, while the sentence lists ten at most. It is empty when the sentence names no pages. A page that gave nothing
+    may have no section.
+    """
+
+    code: str
+    message: str
+    pages: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class OutlineItem:
     """A heading or a table of a converted document, and where it is: `result.text[item.start:item.end]`.
 
@@ -292,6 +306,8 @@ class ConversionResult:
     # Over the limit, how many of `sections` the cut `text` reaches (`converter._cut_sections`); None when nothing was cut. A
     # section past the cut is kept, with its body emptied, so that rendering again after description has every original.
     reached_sections: int | None = field(default=None, repr=False)
+    # Every page a warning names, by its sentence, which lists ten at most (`warning_details`)
+    warning_pages: dict[str, tuple[int, ...]] = field(default_factory=dict, repr=False)
 
     @property
     def is_empty(self) -> bool:
@@ -324,6 +340,18 @@ class ConversionResult:
         """A stable code for each of `warnings`, in the same order: what a program branches on where a person reads the
         sentence (`opendockit.warning_codes.WARNING_CODES` lists them; docs/options.md)."""
         return [warning_code(warning) for warning in self.warnings]
+
+    @property
+    def warning_details(self) -> list[WarningDetail]:
+        """Each of `warnings` with its code and all the pages it is about, in the same order (`WarningDetail`)."""
+        pages = named_pages(self)
+        return [WarningDetail(warning_code(warning), warning, pages.get(warning, ())) for warning in self.warnings]
+
+
+def named_pages(result: ConversionResult) -> dict[str, tuple[int, ...]]:
+    """`ConversionResult.warning_pages`, empty for a result pickled by a release that had no such field
+    (Pinned by: test_warning_codes.py::TestDetails::test_a_result_stored_by_an_earlier_release)."""
+    return getattr(result, "warning_pages", {})
 
 
 def holds_nothing(text: str, sections: list[Section]) -> bool:
@@ -364,6 +392,13 @@ class Extraction:
     # again): the same file can come out differently on a less busy machine. Callers that keep results must not keep this one
     # (Pinned by: test_mcp_server.py::TestRepeatedCalls::test_result_cut_short_by_the_time_budget_is_not_kept).
     time_limited: bool = False
+    # Every page a warning names, by its sentence (`note_pages`)
+    warning_pages: dict[str, tuple[int, ...]] = field(default_factory=dict)
+
+    def note_pages(self, pages: Iterable[int]) -> None:
+        """Keep all the pages the last warning is about: its sentence lists the first ten
+        (Pinned by: test_warning_codes.py::TestDetails::test_every_warning_that_lists_pages_keeps_them_all)."""
+        self.warning_pages[self.warnings[-1]] = tuple(sorted(set(pages)))
 
     def count(self, chars: int, options: ConvertOptions) -> bool:
         """Add the number of characters just extracted. True once the limit (`options.max_chars`) is exceeded — the signal to stop extracting.

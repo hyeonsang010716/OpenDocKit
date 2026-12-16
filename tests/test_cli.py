@@ -75,8 +75,8 @@ class TestJsonSchema:
     result, so a field added to `ConversionResult` changed it with nothing to tell a reader. A key added here is documented
     there; one removed or renamed, or whose meaning or type changes, raises `JSON_SCHEMA_VERSION`."""
 
-    _TOP = ["schema_version", "format", "text", "sections", "metadata", "warnings", "warning_codes", "exceeded", "char_count",
-            "images"]
+    _TOP = ["schema_version", "format", "text", "sections", "metadata", "warnings", "warning_codes", "warning_pages", "exceeded",
+            "char_count", "images"]
     _SECTION = {"kind", "index", "text", "title"}
     _IMAGE = {"id", "data", "mime_type", "width", "height", "kind", "section_kind", "section_index", "alt", "context",
               "description", "decorative", "failed", "tiles", "cut_short"}
@@ -96,6 +96,17 @@ class TestJsonSchema:
         assert payload["schema_version"] == JSON_SCHEMA_VERSION == 1
         assert payload["sections"] and all(set(section) == self._SECTION for section in payload["sections"])
         assert payload["images"] and all(set(image) == self._IMAGE for image in payload["images"])
+
+    def test_the_pages_of_each_warning_are_all_there(self, tmp_path, monkeypatch, capsys):
+        import json
+
+        (tmp_path / "scan.pdf").write_bytes(builder.pdf_scanned_in_strips([[]] * 14, strips=1))
+        monkeypatch.setattr("sys.argv", ["opendockit", str(tmp_path / "scan.pdf"), "--json", "--no-images"])
+
+        assert main() == 0
+        payload = json.loads(capsys.readouterr().out)
+        pages = dict(zip(payload["warning_codes"], payload["warning_pages"], strict=True))
+        assert pages["needs_ocr"] == list(range(1, 15))
 
     def test_the_documentation_names_the_keys_of_the_version(self):
         import re

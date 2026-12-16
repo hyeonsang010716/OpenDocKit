@@ -168,8 +168,15 @@ in the same order, for a program to act on: send the pages of `needs_ocr` to OCR
 short, call `describe_images` again for `images_not_described`. A code names what happened to the content, not which reader said
 it, and stays the same when the sentence is reworded; a new kind of warning gets a new code. A sentence this release does
 not know (one an older OpenDocKit stored, say) is `other`. The CLI's `--json` output carries them as `warning_codes`.
-A code carries no details: the pages, sheets or files a warning is about are in its sentence, which names at most ten
-pages (`1, 2, …, 10 and more`).
+`ConversionResult.warning_details` gives each warning as a `WarningDetail` with its `code`, its sentence (`message`) and the
+numbers of all the `pages` it is about, while a sentence names at most ten (`1, 2, …, 10 and more`):
+
+```python
+scanned = [page for detail in result.warning_details if detail.code == "needs_ocr" for page in detail.pages]
+```
+
+`pages` is empty for a warning whose sentence names none, such as that of a file that holds only pictures. The sheets and files a
+warning is about are in its sentence only. In the `--json` output the pages are `warning_pages`.
 
 | Code | Meaning |
 | --- | --- |
@@ -244,6 +251,7 @@ know. Version 1:
 | `metadata` | the document's properties (`title`, `author`, `page_count`, …), strings |
 | `warnings` | the warnings, sentences for a person |
 | `warning_codes` | the code of each warning, in the same order ([Warning codes](#warning-codes)) |
+| `warning_pages` | the numbers of all the pages each warning is about, in the same order; an empty list for a warning that names none |
 | `exceeded` | whether the text was cut at `max_chars` |
 | `char_count` | the number of characters counted against `max_chars` |
 | `images` | each picture: `id`, `data` (`"<N bytes>"`, its size only), `mime_type`, `width`, `height`, `kind` (`figure`, `page`, `standalone`), `section_kind`, `section_index`, `alt`, `context`, `description`, `decorative`, `failed`, `tiles` (the size of each tile of a tall picture), `cut_short` (the model ended its answer before it was complete) |
