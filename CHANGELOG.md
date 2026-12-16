@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **`IsolatedConverter`: a worker that died while idle no longer fails the next file.** When a waiting worker was ended
+  from outside (the out-of-memory killer, an operator), the next file was refused as too large or too complex though
+  nothing had looked at it. It is now given to a new worker. A file whose own worker dies is refused as before.
+
 - Langflow: under S3 storage, a file Langflow's storage cannot read fails with "The file could not be read." and is
   left out with Silent Errors, as a local file is. A storage key that could not be parsed, a missing storage service or
   an error of the S3 client (a denied bucket) stopped the run whatever Silent Errors said, with a message naming the

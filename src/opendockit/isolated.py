@@ -174,8 +174,7 @@ class IsolatedConverter:
         try:
             if self._closed:  # closed while this file waited for a slot: its pool is shut down
                 raise RuntimeError("This IsolatedConverter is closed.")
-            future = asyncio.get_running_loop().run_in_executor(self._pools[slot], _run, data, filename, options)
-            return await asyncio.wait_for(future, self._timeout)
+            return await asyncio.wait_for(self._hand_over(slot, data, filename, options), self._timeout)
         except (TimeoutError, BrokenProcessPool) as exc:
             if self._closed:
                 # `aclose` killed the worker. That is a shutdown, not a document that is too large
@@ -195,6 +194,23 @@ class IsolatedConverter:
             raise DocumentTooLargeError(TOO_COMPLEX_MESSAGE) from exc
         finally:
             self._free.put_nowait(slot)
+
+    def _hand_over(self, slot: int, data: bytes, filename: str | None, options: ConvertOptions | None) -> "asyncio.Future[ConversionResult]":
+        """Give the file to the worker of `slot`, in a new pool when the worker died while it waited for a file.
+
+        An idle worker can be ended from outside (the out-of-memory killer, an operator), and its pool is then broken before
+        the next file comes. That file was refused as too large or too complex though nothing had looked at it, and the
+        one after it was converted. A pool known to be broken refuses the file when it is given to it, so the file has
+        reached no worker and is given to a new one. Deliberate: a pool that breaks once it has taken the file is not
+        tried again — the file may be what ended the worker. Known accepted gap: that holds too for a worker that died so
+        shortly before that its pool has not noticed yet
+        (Pinned by: test_isolated.py::TestWorkerThatDiedWhileIdle)."""
+        loop = asyncio.get_running_loop()
+        try:
+            return loop.run_in_executor(self._pools[slot], _run, data, filename, options)
+        except BrokenProcessPool:
+            self._replace(slot)
+            return loop.run_in_executor(self._pools[slot], _run, data, filename, options)
 
     def _free_slots(self) -> "asyncio.Queue[int]":
         """The queue of free slots, replaced when it is bound to an event loop that has been closed.
