@@ -120,6 +120,18 @@ print(result.char_count, result.exceeded)        # size of the output, and wheth
 start a local LibreOffice process). Pictures are collected in `result.images` and the text keeps an
 `[Image]` placeholder where each one was.
 
+### Cut it for search
+
+```python
+for chunk in result.chunks(1000):                # pieces of at most 1,000 characters
+    print(chunk.path, chunk.text)                # the headings it stands under; a piece of a table has the table's header
+
+for item in result.outline():                    # the headings and tables, and where each is in result.text
+    print(item.kind, item.level, item.title)
+```
+
+A piece never runs over a page, a slide or a sheet, and names the one it is on. See [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#outline).
+
 ### Describe images with a vision model
 
 ```python
@@ -413,7 +425,7 @@ without a vision model, so you can judge the output before installing anything.
 | | |
 | --- | --- |
 | [Formats](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/formats.md) | What is extracted from each format and how it is rendered |
-| [Options](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`, exceptions and error codes |
+| [Options](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`, outline and chunks, warning codes, command line, exceptions and error codes |
 | [Images](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md) | Extraction, filtering, vision models, custom describers |
 | [Running on a server](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) | `IsolatedConverter`, resource limits, the character budget |
 | [Integrations](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md) | LangChain, LlamaIndex, LightRAG, Langflow, the MCP server, Hermes Agent, Claude Code, OpenClaw, Dify and Open WebUI |

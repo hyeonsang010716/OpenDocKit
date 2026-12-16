@@ -4,10 +4,11 @@
     result = await aconvert(data, "report.hwp", describer=OpenAIImageDescriber())
     result.text        # Markdown to feed to the LLM (images are filled in with vision-model descriptions)
     result.sections    # per page / slide / sheet (for chunking and source attribution)
+    result.chunks()    # the text cut for search, each piece under its headings; result.outline() lists the headings and tables
     result.images      # the extracted images and their descriptions
     result.char_count  # number of characters (picture descriptions included); the basis for upload limits
     result.exceeded    # whether the conversion stopped because the text went over the character limit (500,000 by default)
-    result.warnings    # limit exceeded, scanned pages, extension mismatch, and so on
+    result.warnings    # limit exceeded, scanned pages, extension mismatch, and so on (warning_details: with code and pages)
 
 On a server, convert in a worker process with `IsolatedConverter` (so one file's runaway memory or time does not spread to
 the server). With `convert` (synchronous) alone, the images are collected in `result.images` and the body keeps only placeholder text.

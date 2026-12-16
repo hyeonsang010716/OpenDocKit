@@ -118,6 +118,18 @@ print(result.char_count, result.exceeded)        # 输出的大小，以及是�
 `convert` 是同步的、离线的，并且结果是确定的（唯一的例外：安装了 LibreOffice 时，`.doc` 和 `.ppt` 会启动本地的 LibreOffice 进程）。
 图片收集在 `result.images` 中，正文里每张图片原来的位置保留一个 `[Image]` 占位符。
 
+### 切分用于检索
+
+```python
+for chunk in result.chunks(1000):                # 每段最多 1,000 个字符
+    print(chunk.path, chunk.text)                # 所属的各级标题；表格的片段带有表头
+
+for item in result.outline():                    # 标题和表格，以及各自在 result.text 中的位置
+    print(item.kind, item.level, item.title)
+```
+
+片段不会跨越页面、幻灯片或工作表，并标明自己所在的位置。详见 [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#outline)。
+
 ### 用视觉模型描述图片
 
 ```python
@@ -401,7 +413,7 @@ opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → Ext
 | | |
 | --- | --- |
 | [格式](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/formats.md) | 每种格式提取哪些内容，以及如何呈现 |
-| [选项](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`、异常和错误码 |
+| [选项](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`、大纲与检索片段、警告代码、命令行、异常和错误码 |
 | [图片](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md) | 提取、筛选、视觉模型、自定义描述器 |
 | [在服务器上运行](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) | `IsolatedConverter`、资源限制、字符预算 |
 | [集成](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md) | LangChain、LlamaIndex、LightRAG、Langflow、MCP 服务器、Hermes Agent、Claude Code、OpenClaw、Dify 和 Open WebUI |

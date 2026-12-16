@@ -1,7 +1,7 @@
 {
   "$schema": "https://schemas.langflow.org/extension/v1.json",
   "id": "opendockit",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "name": "OpenDocKit",
   "description": "Read documents as Markdown on the Langflow server, with no model and no outside service: PDF, Word, PowerPoint, Excel, Hangul (HWP, HWPX), OpenDocument, RTF, EPUB, HTML, mail and the old .doc, .ppt and .xls.",
   "lfx": {

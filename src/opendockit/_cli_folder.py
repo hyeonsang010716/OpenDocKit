@@ -43,6 +43,7 @@ class Run:
     passed_over: dict[str, int] = field(default_factory=dict)   # extension → files that are not converted
     failures: list[tuple[str, str]] = field(default_factory=list)
     incomplete: list[tuple[str, int]] = field(default_factory=list)   # results with pictures the model gave nothing for
+    cut: list[str] = field(default_factory=list)              # documents longer than the character limit
     results_inside: str | None = None                         # the results folder, when it was passed over in the walk
     unread_pictures: bool = False
 
@@ -146,6 +147,8 @@ class Folder:
                 raise ResultsFolderFull from exc
             return False
         run.converted += 1
+        if result.exceeded:
+            run.cut.append(str(name))
         if self.lists_warnings:
             for warning in result.warnings:
                 self.say(f"[warning] {warning}")
@@ -202,6 +205,8 @@ def summary(run: Run) -> list[str]:
                      f"({', '.join(f'{kind}: {count}' for kind, count in kinds[:10])}{more}).")
     if run.results_inside:
         lines.append(f"Not looked at, as it is the folder for the results: {run.results_inside}")
+    lines.extend(f"[cut] {name}: longer than the character limit. Add --max-chars none --overwrite to convert all of it."
+                 for name in run.cut)
     lines.extend(f"[incomplete] {name}: the vision model call failed for {count} picture(s). Add --overwrite to convert it again."
                  for name, count in run.incomplete)
     lines.extend(f"[failed] {name}: {reason}" for name, reason in run.failures)

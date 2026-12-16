@@ -6,24 +6,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-17
+
+This release cuts a document for search and converts whole folders. `result.chunks()` gives pieces of a chosen size, each
+under the headings it stands under, a piece of a table with the table's header, and each with its page, slide or sheet;
+LangChain and LlamaIndex hand them on with `mode="chunks"`. `result.outline()` lists the headings and tables and where
+they are. `opendockit FOLDER -o RESULTS` converts every document of a folder, each in a process of its own, and goes on
+when one fails. What was not read is said more plainly: a file that holds only pictures, a vision model's answer that was
+cut off, and every page a warning lists (`warning_details`). The text of a conversion is the same as in 0.4.3: over 6,508
+documents of the corpora none changed and none that was read is refused; 89 that gave no text of their own now have a
+warning that says so. No default changed and no dependency was added. Python 3.14.0 to 3.14.4 hold much more memory in a
+process that converts many documents; 3.14.5 and later do not (docs/limitations.md).
+
 ### Added
 
-- `opendockit FOLDER -o RESULTS` converts every document of a folder, each to a file of its own. A file that fails does not
-  stop the others and is listed at the end; results that are there stay unless `--overwrite` is given.
+- `ConversionResult.chunks()`: the text cut into pieces for search (`Chunk`). Each begins with the headings it stands
+  under (the outermost are left out past a third of the piece), a piece of a table the converter wrote has the header of
+  the table (unless that takes more than half of the piece), and each has its page, slide or sheet and its place in
+  `text`. The size is in characters, or in whatever a `length` function counts.
 
-- `ConversionResult.warning_details`: each warning with its code and the numbers of all the pages it is about
-  (`WarningDetail`), as `warning_pages` in the `--json` output. A sentence names the first ten only. The sentences are
-  unchanged.
-
-- `ConversionResult.chunks()`: the text cut into pieces for search (`Chunk`). Each begins with the headings it stands under,
-  a piece of a table has the header of the table (unless that takes more than half of the piece), and each has its page, slide or sheet and its place in `text`. The size is
-  in characters, or in whatever a `length` function counts.
+- `ConversionResult.outline()`: the headings and tables of a result, each with its place in `text`, the headings it stands
+  under and its page, slide or sheet (`OutlineItem`).
 
 - LangChain and LlamaIndex: `mode="chunks"` gives the pieces of `ConversionResult.chunks()` as Documents, with their
   headings and place in the metadata. `max_length` and `length` set their size. The other modes are unchanged.
 
-- `ConversionResult.outline()`: the headings and tables of a result, each with its place in `text`, the headings it stands
-  under and its page, slide or sheet (`OutlineItem`). The text itself is unchanged.
+- `opendockit FOLDER -o RESULTS` converts every document of a folder, each to a file of its own. A file that fails does
+  not stop the others and is listed at the end, as is one cut at the character limit; results that are there stay unless
+  `--overwrite` is given.
+
+- `ConversionResult.warning_details`: each warning with its code and the numbers of all the pages it lists
+  (`WarningDetail`), as `warning_pages` in the `--json` output. A sentence names the first ten only. The sentences are
+  unchanged.
 
 - `DocumentImage.cut_short` and the warning code `descriptions_cut`: the vision model ended its answer for a picture before
   it was complete. `cut_short` is also in the images of the `--json` output.
@@ -42,8 +56,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **A file that holds only pictures says that they were not read.** An uploaded photo, a scan placed in a Word file, a
   deck exported as one picture per slide or a fax in TIFF gave `[Image]` and no warning; the result now has the warning
   code `needs_ocr`, as a scanned PDF does. The text is the same. A document with any text beside its pictures has no such
-  warning. On the command line, a hint after the warning names `--transcribe`.
-- LightRAG: a document that holds only pictures is marked failed as one without text. It was stored as `[Image]`.
+  warning. On the command line, a hint after this warning, also for a scanned PDF,
+  names `--transcribe` (not with `--json` or `--count`).
+
+- LightRAG: a document that holds only pictures without alternative text is marked failed as one without text. It was stored as `[Image]`.
 
 - `ConversionResult.is_empty` is true, and the warning "No text was extracted." is given, for a document whose text holds
   only what the converter writes itself: a scan read without a vision model (`<!-- Page 1 -->`), which was empty with some
@@ -2287,7 +2303,8 @@ First public release.
 - `examples/`: sample documents for every format with their converted output.
 - Optional `heic` extra for HEIC/HEIF images (kept out of the default install because its wheels bundle GPL/LGPL codecs).
 
-[Unreleased]: https://github.com/hyeonsang010716/OpenDocKit/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/hyeonsang010716/OpenDocKit/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.4
 [0.4.3]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.3
 [0.4.2]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.2
 [0.4.1]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.1

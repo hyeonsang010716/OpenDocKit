@@ -45,10 +45,11 @@ class TestResults:
             assert (tmp_path / "out" / f"{name}.md").read_bytes().decode() == capsys.readouterr().out
 
     def test_options_and_json(self, folder, tmp_path, monkeypatch, capsys):
-        code, _ = _run(monkeypatch, capsys, folder, "-o", tmp_path / "out", "--json", "--max-chars", "5")
+        code, lines = _run(monkeypatch, capsys, folder, "-o", tmp_path / "out", "--json", "--max-chars", "5")
 
         payload = json.loads((tmp_path / "out" / "보고서.docx.json").read_text(encoding="utf-8"))
         assert code == 0
+        assert sum(line.startswith("[cut] ") for line in lines) == 2 and "보고서.docx" in "".join(lines[-2:])   # note.txt is shorter
         assert payload["text"] == convert(builder.docx_bytes(), "a.docx", ConvertOptions(max_chars=5)).text and payload["exceeded"]
 
     def test_a_file_that_fails_does_not_stop_the_others(self, folder, tmp_path, monkeypatch, capsys):

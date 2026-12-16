@@ -120,6 +120,18 @@ print(result.char_count, result.exceeded)        # 출력 크기와, 제한에 �
 `.doc`와 `.ppt`는 로컬 LibreOffice 프로세스를 실행합니다). 그림은 `result.images`에 모이고, 본문에는 그림이 있던 자리마다
 `[Image]` 자리표시자가 남습니다.
 
+### 검색용으로 나누기
+
+```python
+for chunk in result.chunks(1000):                # 최대 1,000자 조각
+    print(chunk.path, chunk.text)                # 조각이 속한 제목들. 표 조각에는 표 머리글이 붙습니다
+
+for item in result.outline():                    # 제목과 표, 그리고 result.text 안의 위치
+    print(item.kind, item.level, item.title)
+```
+
+조각은 페이지, 슬라이드, 시트의 경계를 넘지 않으며 어디에 있는지 알려 줍니다. [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#outline)를 참고하세요.
+
 ### 비전 모델로 이미지 설명하기
 
 ```python
@@ -417,7 +429,7 @@ OpenDocKit이 그 문서에서 만들어 낸 Markdown이 비전 모델을 쓴 �
 | | |
 | --- | --- |
 | [형식](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/formats.md) | 형식별로 무엇을 추출하고 어떻게 표현하는지 |
-| [옵션](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`, 예외, 오류 코드 |
+| [옵션](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`, 제목 목록과 검색용 조각, 경고 코드, 명령줄, 예외, 오류 코드 |
 | [이미지](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md) | 추출, 필터링, 비전 모델, 직접 만드는 설명기 |
 | [서버에서 실행하기](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) | `IsolatedConverter`, 자원 제한, 글자 수 예산 |
 | [연동](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md) | LangChain, LlamaIndex, LightRAG, Langflow, MCP 서버, Hermes Agent, Claude Code, OpenClaw, Dify, Open WebUI |

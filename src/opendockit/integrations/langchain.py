@@ -35,7 +35,7 @@ class OpenDocKitLoader(BaseLoader):
 
     `mode="single"` (the default) gives one Document per file; `mode="sections"` one per page, slide or sheet, with
     `section_kind`, `section_index` and `section_title` in the metadata (for citations such as "page 3"). Formats without
-    physical units — DOCX, HWP, HTML — are one Document in either mode.
+    physical units — DOCX, HWP, HTML — are one Document in `single` and `sections` mode.
 
     `mode="chunks"` gives the pieces of `ConversionResult.chunks`, ready to embed: at most `max_length` (1,000) characters, or
     whatever `length` counts, each under its headings and a piece of a table with its header. Their metadata has `headings`,

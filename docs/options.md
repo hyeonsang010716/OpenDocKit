@@ -1,6 +1,6 @@
 # Options and exceptions
 
-This page is the reference for `ConvertOptions` (limits and what to include), the parameters of `OpenAIImageDescriber` and the describers of the other providers, how option values are validated, and the exceptions a conversion can raise together with their `code` values. How the limits behave in a server is explained in [server.md](server.md).
+This page is the reference for `ConvertOptions` (limits and what to include), the parameters of `OpenAIImageDescriber` and the describers of the other providers, how option values are validated, what a result gives besides its text ([outline](#outline), [chunks for search](#chunks-for-search), [warning codes](#warning-codes)), the [command line](#on-the-command-line) with its JSON output and the conversion of a folder, and the exceptions a conversion can raise together with their `code` values. How the limits behave in a server is explained in [server.md](server.md).
 
 ```python
 from opendockit import ConvertOptions, convert
@@ -140,8 +140,8 @@ for chunk in result.chunks(1000):
 - Each piece begins with the headings it stands under, which take at most a third of it (the outermost are left out first).
 - A table goes with the short line above it (a caption, a unit). One longer than a piece is cut between its rows, and each
   piece has its header, unless the header takes more than half of a piece, as that of a wide sheet can: then it is written
-  once, and a larger size keeps it. An HTML table stays a whole table in each piece, and a cell that reaches over rows of
-  two pieces is in both. A row longer than a piece is cut between or inside its
+  once, and a larger size keeps it. An HTML table the converter wrote stays a whole table in each piece, and a cell that reaches over rows of
+  two pieces is in both; one that stood in a Markdown file is cut as text. A row longer than a piece is cut between or inside its
   cells, under the cell that names it.
 - A long paragraph is cut after a line, a sentence or a word; in a PDF, whose lines end where the page did, after a sentence
   first. Each piece of a block of code has its fences.
@@ -169,13 +169,13 @@ short, call `describe_images` again for `images_not_described`. A code names wha
 it, and stays the same when the sentence is reworded; a new kind of warning gets a new code. A sentence this release does
 not know (one an older OpenDocKit stored, say) is `other`. The CLI's `--json` output carries them as `warning_codes`.
 `ConversionResult.warning_details` gives each warning as a `WarningDetail` with its `code`, its sentence (`message`) and the
-numbers of all the `pages` it is about, while a sentence names at most ten (`1, 2, …, 10 and more`):
+numbers of all the `pages` of a warning that lists pages, while its sentence lists at most ten (`1, 2, …, 10 and more`):
 
 ```python
 scanned = [page for detail in result.warning_details if detail.code == "needs_ocr" for page in detail.pages]
 ```
 
-`pages` is empty for a warning whose sentence names none, such as that of a file that holds only pictures. The sheets and files a
+`pages` is empty for every other warning: that of a file that holds only pictures, one that only counts pages (the time budget, `max_pages`), one about a page of a TIFF. The sheets and files a
 warning is about are in its sentence only. In the `--json` output the pages are `warning_pages`.
 
 | Code | Meaning |
@@ -239,10 +239,12 @@ The size limits and the picture settings for the vision model are left to a prog
 ### A folder
 
 `opendockit FOLDER -o RESULTS` converts every document of a folder and of the folders in it, each to a file of its own:
-`sub/report.hwp` becomes `RESULTS/sub/report.hwp.md`, or `.json` with `--json`. The other options are those of one file.
+`sub/report.hwp` becomes `RESULTS/sub/report.hwp.md`, or `.json` with `--json`. The other options are those of one file, without `--count`.
 
 - A file that fails is named with its reason, and the rest are converted. The failures are listed again at the end. The exit
   code is 1 when a file failed or a picture went undescribed, 130 when the run was stopped with Ctrl-C, otherwise 0.
+- A document longer than `--max-chars` (500,000) is cut, as a single file is, and counts as converted; it is listed at the end
+  too. `--max-chars none` converts all of it.
 - Each file is converted in a process of its own, which is ended after 10 minutes or at 4 GB of memory.
 - A result that is there already is left as it is, also when its document has changed since; `--overwrite` converts again and
   replaces it. So a run that was stopped goes on where it was, and leaves no half of a result. A link
