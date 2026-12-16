@@ -356,6 +356,30 @@ class TestDetails:
         assert [detail.pages for detail in described.warning_details] == [(1, 3)]
         assert set(described.warning_pages) == set(described.warnings)
 
+    def test_pages_not_described_are_named_whole_and_the_first_result_stays(self):
+        result = convert(self._scan(14), "s.pdf")
+        before = dict(result.warning_pages)
+        result.images[0].description = "words"
+        described = render(result)
+
+        assert [detail.pages for detail in described.warning_details] == [tuple(range(2, 15))]
+        assert result.warning_pages == before
+
+    def test_the_pages_are_in_order(self):
+        from opendockit.models import Extraction
+
+        extraction = Extraction(warnings=["of pages"])
+        extraction.note_pages({30, 4, 11})
+        assert extraction.warning_pages == {"of pages": (4, 11, 30)}
+
+    def test_a_result_stored_by_an_earlier_release(self):
+        """Unpickled, it lacks the field: it has no pages to give, and can still be rendered with descriptions."""
+        result = convert(self._scan(3), "s.pdf")
+        del result.warning_pages
+
+        assert [detail.pages for detail in result.warning_details if detail.code == "needs_ocr"] == [()]
+        assert next(detail.pages for detail in render(result).warning_details if detail.code == "needs_ocr") == (1, 2, 3)
+
     def test_a_warning_that_names_none(self):
         result = convert(b"plain words", "a.docx")
 
