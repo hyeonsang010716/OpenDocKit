@@ -212,14 +212,15 @@ class TestFileErrors:
         user = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
         subprocess.run(["icacls", str(denied), "/deny", f"{user}:(RD)"], check=True, capture_output=True)
         try:
-            for path in (tmp_path, denied):
+            for path, hint in ((tmp_path, "[hint] Add -o FOLDER to convert every document of a folder, each to a file there.\n"),
+                               (denied, "")):
                 monkeypatch.setattr("sys.argv", ["opendockit", str(path)])
 
                 code = main()
 
                 assert code == 1
                 assert capsys.readouterr().err == (
-                    f"Could not read the file (it may be a directory, or permission may be missing): {path}\n")
+                    f"Could not read the file (it may be a directory, or permission may be missing): {path}\n{hint}")
         finally:
             subprocess.run(["icacls", str(denied), "/remove:d", user], check=True, capture_output=True)
 

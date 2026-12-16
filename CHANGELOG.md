@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- `opendockit FOLDER -o RESULTS` converts every document of a folder, each to a file of its own. A file that fails does not
+  stop the others and is listed at the end; results that are there stay unless `--overwrite` is given.
+
 - `ConversionResult.warning_details`: each warning with its code and the numbers of all the pages it is about
   (`WarningDetail`), as `warning_pages` in the `--json` output. A sentence names the first ten only. The sentences are
   unchanged.
