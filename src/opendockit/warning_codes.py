@@ -22,7 +22,8 @@ WARNING_CODES: dict[str, str] = {
     "content_limit": "A bound of the reader left part of the content out: rows of a very large table, columns past "
                      "`max_sheet_cols`, chapters, sections, messages, pages of a TIFF, pictures past a count or a size, "
                      "parts that hold too much markup, pictures past `max_images` left undescribed.",
-    "needs_ocr": "Pages whose text exists only as a picture are empty: they were not read by a vision model.",
+    "needs_ocr": "Pages whose text exists only as a picture are empty, or the file holds nothing but pictures: they were not "
+                 "read by a vision model.",
     "pages_as_images": "Pages without body text in their text layer were handed over whole as pictures, for a vision "
                        "model to read.",
     "pages_simplified": "Pages were read with less analysis than the others (no tables or headings, or no reading "
@@ -92,6 +93,8 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
                       r"as the document has too many annotations\."),
     ("needs_ocr", r"\d+ page\(s\) whose text exists only as an image \(.*\) are empty because they did not go through "
                   r"image description \(OCR\)\."),
+    ("needs_ocr", r"The file holds only pictures, and what they show was not read because they did not go through image "
+                  r"description \(OCR\)\."),
     ("needs_ocr", r"\d+ page\(s\) \(.*\) whose text exists only as images are empty because they need OCR\."),
     ("needs_ocr", r"The images take too much memory once prepared \(more than max_uncompressed_bytes\), so \d+ "
                   r"page\(s\) whose text exists only as an image \(.*\) were left out and are empty.*"),

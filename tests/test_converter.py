@@ -22,6 +22,7 @@ from opendockit import (
     aconvert,
     convert,
     convert_file,
+    describe_images,
 )
 from opendockit.extractors import EXTRACTORS
 from opendockit.models import DocumentFormat
@@ -630,6 +631,136 @@ class TestRunningOutOfMemory:
 
         with pytest.raises(DocumentTooLargeError, match="when decompressed"):
             convert(b"hello", "a.txt")
+
+
+def _deck(*slides: tuple[str | None, bool]) -> bytes:
+    """A PPTX of slides, each with a title (or none) and with a picture or without."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    deck = Presentation()
+    for title, picture in slides:
+        slide = deck.slides.add_slide(deck.slide_layouts[5 if title else 6])
+        if title:
+            slide.shapes.title.text = title
+        if picture:
+            slide.shapes.add_picture(BytesIO(builder.png_bytes(seed=len(deck.slides))), 0, 0, Inches(3), Inches(2))
+    buffer = BytesIO()
+    deck.save(buffer)
+    return buffer.getvalue()
+
+
+def _docx_of(*parts: str | bytes) -> bytes:
+    """A DOCX of paragraphs (text) and pictures (bytes)."""
+    from docx import Document
+
+    document = Document()
+    for part in parts:
+        if isinstance(part, bytes):
+            document.add_picture(BytesIO(part))
+        else:
+            document.add_paragraph(part)
+    buffer = BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+def _scan() -> bytes:
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", (600, 800), "white").save(buffer, "PDF")
+    return buffer.getvalue()
+
+
+class TestResultsThatHoldNothing:
+    """`is_empty` and 'No text was extracted.' go by what is the document's: not by the page markers and slide numbers the
+    converter writes itself."""
+
+    def test_a_deck_of_blank_slides_is_empty(self):
+        result = convert(_deck((None, False), (None, False)), "a.pptx")
+
+        assert result.text == "## Slide 1\n\n## Slide 2"
+        assert (result.is_empty, result.warnings) == (True, ["No text was extracted."])
+
+    def test_a_slide_with_a_title_is_not(self):
+        result = convert(_deck((None, False), ("Agenda", False)), "a.pptx")
+
+        assert (result.is_empty, result.warnings) == (False, [])
+
+    @pytest.mark.parametrize("options", [{}, {"page_markers": False}, {"decode_images": False}, {"extract_images": False}])
+    def test_a_scan_is_empty_whatever_the_options(self, options):
+        """It was not with the default options, for its `<!-- Page 1 -->`, and was with any of the others."""
+        result = convert(_scan(), "a.pdf", ConvertOptions(**options))
+
+        assert (result.is_empty, result.warning_codes) == (True, ["needs_ocr", "no_text"])
+
+    def test_a_scan_that_was_read_is_not(self):
+        class Reader:
+            async def describe(self, image):
+                return "Minutes of the meeting"
+
+        result = asyncio.run(describe_images(convert(_scan(), "a.pdf"), Reader()))
+
+        assert (result.is_empty, result.warnings) == (False, [])
+
+
+class TestFilesThatHoldOnlyPictures:
+    """A file whose whole content is pictures gave `[Image]` and not a word that its content was not read, where the same
+    scan as a PDF had a warning."""
+
+    _WARNING = ("The file holds only pictures, and what they show was not read because they did not go through image "
+                "description (OCR).")
+
+    @staticmethod
+    def _html(inside: str) -> bytes:
+        return inside.replace("PICTURE", f"data:image/png;base64,{base64.b64encode(builder.png_bytes()).decode()}").encode()
+
+    @pytest.mark.parametrize("decode", [True, False])
+    @pytest.mark.parametrize(("name", "make"), [
+        ("a.docx", lambda: _docx_of(builder.png_bytes(), builder.png_bytes(seed=2))),
+        ("a.pptx", lambda: _deck((None, True), (None, True))),
+        ("a.html", lambda: TestFilesThatHoldOnlyPictures._html('<table><tr><td><img src="PICTURE"></td><td></td></tr></table>')),
+    ])
+    def test_a_document_says_so(self, name, make, decode):
+        result = convert(make(), name, ConvertOptions(decode_images=decode))
+
+        assert "[Image]" in result.text and not result.is_empty
+        assert (result.warnings, result.warning_codes) == ([self._WARNING], ["needs_ocr"])
+
+    def test_an_uploaded_picture_says_so(self):
+        assert convert(builder.png_bytes(), "photo.png").warnings == [self._WARNING]
+
+    @pytest.mark.parametrize(("name", "make"), [
+        ("a.docx", lambda: _docx_of("제3조", builder.png_bytes())),
+        ("a.pptx", lambda: _deck((None, True), ("Agenda", True))),
+        ("a.html", lambda: TestFilesThatHoldOnlyPictures._html('<img alt="Sales by region" src="PICTURE">')),
+        ("a.txt", lambda: b"[Image]"),
+        ("a.docx", lambda: _docx_of("[Image]")),
+    ], ids=["text", "a slide title", "alt text", "a text that reads [Image]", "a paragraph that reads [Image]"])
+    def test_a_word_beside_the_pictures_is_enough_for_no_warning(self, name, make):
+        assert convert(make(), name).warnings == []
+
+    def test_the_warning_goes_once_a_picture_is_described(self):
+        class Reader:
+            async def describe(self, image):
+                return "A bar chart"
+
+        result = asyncio.run(describe_images(convert(_docx_of(builder.png_bytes()), "a.docx"), Reader()))
+
+        assert result.warnings == []
+
+    def test_a_failed_description_has_its_own_warning_only(self):
+        class Broken:
+            async def describe(self, image):
+                raise RuntimeError
+
+        result = asyncio.run(describe_images(convert(builder.png_bytes(), "a.png"), Broken()))
+
+        assert result.warning_codes == ["images_not_described"]
+
+    def test_a_scan_has_one_warning_for_its_pages(self):
+        assert convert(_scan(), "a.pdf").warning_codes.count("needs_ocr") == 1
 
 
 class TestAssembly:

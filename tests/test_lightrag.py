@@ -2,6 +2,7 @@
 
 import asyncio
 from importlib.metadata import entry_points
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -135,6 +136,21 @@ class TestParse:
         """LightRAG's rule for every engine: an empty text must not enter chunking as a document that says nothing."""
         path = tmp_path / "scan.pdf"
         path.write_bytes(_scanned_pdf())
+        rag = _Rag()
+
+        with pytest.raises(ValueError, match="found no text"):
+            _parse(path, rag)
+
+        assert rag.stored == [] and archived == []
+
+    def test_a_document_of_pictures_only_fails_and_stores_nothing(self, tmp_path, registered, archived):
+        """A scan placed in a Word file was stored as `[Image]`, and counted as read."""
+        from docx import Document
+
+        path = tmp_path / "scan.docx"
+        document = Document()
+        document.add_picture(BytesIO(builder.png_bytes()))
+        document.save(path)
         rag = _Rag()
 
         with pytest.raises(ValueError, match="found no text"):

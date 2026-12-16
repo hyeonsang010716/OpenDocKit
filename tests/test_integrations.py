@@ -157,8 +157,7 @@ class TestLangChainLoader:
             for name in ("pic.png", "scan.tiff"):
                 assert langchain.OpenDocKitLoader(tmp_path / name, mode=mode).load() == []
         messages = [record.getMessage() for record in caplog.records]
-        assert len(messages) == 2 and all(message.endswith("It holds only pictures, and they were not described.")
-                                          for message in messages)
+        assert len(messages) == 2 and all("The file holds only pictures" in message for message in messages)
         assert "[Image]" in langchain.OpenDocKitLoader(tmp_path / "pics.pdf", mode=mode).load()[0].page_content
         assert "[Image: " in langchain.OpenDocKitLoader(tmp_path / "alt.docx", mode=mode).load()[0].page_content
 
@@ -178,7 +177,7 @@ class TestLangChainLoader:
 
         with caplog.at_level("WARNING", logger="opendockit.integrations"):
             assert langchain.OpenDocKitLoader(tmp_path / "photos.xlsx", mode=mode).load() == []
-        assert caplog.records[-1].getMessage().endswith("It holds only pictures, and they were not described.")
+        assert "The file holds only pictures" in caplog.records[-1].getMessage()
 
     @pytest.mark.parametrize(("text", "says_something"), [
         ("(cell C2)\n\n[Image]\n\n(cell C5)\n\n[Image]", False),

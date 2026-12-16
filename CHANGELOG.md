@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- `ConversionResult.is_empty` is true, and the warning "No text was extracted." is given, for a document whose text holds
+  only what the converter writes itself: a scan read without a vision model (`<!-- Page 1 -->`), which was empty with some
+  options and not with the default ones, and a deck of blank slides (`## Slide 1`).
+
+### Fixed
+
+- **A file that holds only pictures says that they were not read.** An uploaded photo, a scan placed in a Word file, a
+  deck exported as one picture per slide or a fax in TIFF gave `[Image]` and no warning; the result now has the warning
+  code `needs_ocr`, as a scanned PDF does. The text is the same. A document with a word beside its pictures has no such
+  warning. On the command line, a hint after the warning names `--transcribe`.
+- LightRAG: a document that holds only pictures is marked failed as one without text. It was stored as `[Image]`.
+
 ## [0.4.3] - 2026-12-16
 
 This release adds a Langflow component: installed next to Langflow 1.13 or later, OpenDocKit is in its palette with no

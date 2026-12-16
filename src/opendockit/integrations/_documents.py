@@ -6,24 +6,16 @@ way and name things the same.
 
 from collections.abc import Iterator
 import logging
-import re
 from typing import Literal, TypeAlias
 
-from opendockit.converter import section_heading
+from opendockit.converter import NOTHING_SAID, section_heading
 from opendockit.detect import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS, extension_of
-from opendockit.models import ConversionResult, ConvertOptions, SectionKind
+from opendockit.models import ConversionResult, ConvertOptions, Section, SectionKind
 
 
 Mode: TypeAlias = Literal["single", "sections"]
 MODES: tuple[str, ...] = ("single", "sections")
 _LOG = logging.getLogger("opendockit.integrations")
-# What says nothing on its own (`_says_something`): a placeholder for content that was not read — a picture with no alt text or
-# description, a chart, video or OLE object the converter could not read —, the bare cell of a sheet picture (`(cell C2)`; with
-# the text of its row, `(cell C2: 제품A)`, it says something), and a page marker. A sheet of pictures only gave a Document of
-# `(cell C2)` and `[Image]` lines (Pinned by: test_integrations.py::TestLangChainLoader::
-# test_pictures_without_a_description_give_no_document).
-_NOTHING_SAID = re.compile(r"\[(?:Image|Chart|Video|OLE object)\]|\(cell [A-Z]+\d+\)|<!-- Page \d+ -->")
-_BARE_PICTURE = re.compile(r"\[Image\]")
 
 
 # Where the conversion of one file stops unless the caller gives options. The default of `ConvertOptions` (500,000) is for a
@@ -86,8 +78,7 @@ def pieces(result: ConversionResult, source: str | None, mode: Mode) -> Iterator
     # A piece of nothing but bare picture placeholders says as little: a picture file, or a scan, with no describer gave a
     # Document of `[Image]` (Pinned by: test_integrations.py::TestLangChainLoader::
     # test_pictures_without_a_description_give_no_document). A placeholder with alt text or a description is kept.
-    kept = [section for section in reached
-            if _says_something(section.text) or (section.kind is SectionKind.SLIDE and section.title)]
+    kept = [section for section in reached if _holds_text(section)]
     count = 0
     if mode == "single" or all(section.kind is SectionKind.DOCUMENT for section in result.sections):
         # A document without physical units is one piece either way.
@@ -107,10 +98,21 @@ def pieces(result: ConversionResult, source: str | None, mode: Mode) -> Iterator
         # page, an empty workbook. The warnings have nowhere to travel, so they are logged
         # (Pinned by: test_integrations.py::TestLangChainLoader::test_file_without_any_text_gives_no_document_and_a_logged_warning).
         _LOG.warning("%s gave no text and was left out: %s", source or "A document",
-                     " ".join(result.warnings) or ("It holds only pictures, and they were not described."
-                                                   if _BARE_PICTURE.search(result.text) else "No text was extracted."))
+                     " ".join(result.warnings) or "No text was extracted.")
+
+
+def holds_text(result: ConversionResult) -> bool:
+    """Is there anything to index in the document, besides marks for what was not read?"""
+    return any(map(_holds_text, result.sections))
+
+
+def _holds_text(section: Section) -> bool:
+    return _says_something(section.text) or (section.kind is SectionKind.SLIDE and bool(section.title))
 
 
 def _says_something(text: str) -> bool:
-    """Is there text besides bare placeholders, picture cells and page markers (`_NOTHING_SAID`)?"""
-    return bool(_NOTHING_SAID.sub("", text).strip())
+    """Is there text besides bare placeholders, picture cells and page markers (`converter.NOTHING_SAID`)? The cell of a sheet
+    picture with the text of its row (`(cell C2: 제품A)`) says something. A sheet of pictures only gave a Document of
+    `(cell C2)` and `[Image]` lines (Pinned by: test_integrations.py::TestLangChainLoader::
+    test_pictures_without_a_description_give_no_document)."""
+    return bool(NOTHING_SAID.sub("", text).strip())

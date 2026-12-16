@@ -17,6 +17,7 @@ import asyncio
 import time
 
 from opendockit.converter import convert_file
+from opendockit.integrations._documents import holds_text
 from opendockit.models import ConvertOptions
 
 
@@ -57,7 +58,7 @@ class OpenDocKitParser(BaseParser):
     """Convert one document to Markdown and store it as LightRAG's raw text.
 
     A document that cannot be converted raises the `opendockit.ConversionError` that `convert_file` raises, and one that
-    holds no text (a scan) or more than `MAX_CHARS` characters raises too: LightRAG marks that document failed with the
+    holds no text (a scan, pictures only) or more than `MAX_CHARS` characters raises too: LightRAG marks that document failed with the
     message and goes on with the others.
     What the converter skipped or approximated is kept with the document (`parse_warnings`, under `opendockit`).
     """
@@ -70,7 +71,8 @@ class OpenDocKitParser(BaseParser):
             raise FileNotFoundError("The source file of the document was not found.")
         result = await asyncio.to_thread(convert_file, source, _OPTIONS)
         # Pinned by: test_lightrag.py::TestParse::test_a_document_without_text_fails_and_stores_nothing
-        if result.is_empty:
+        # (a scan, and a Word file of pictures only, which was stored as `[Image]`)
+        if not holds_text(result):
             raise ValueError(_NO_TEXT)
         # A document cut at the limit would be indexed in part, and a warning in its metadata is read by nobody
         # (Pinned by: test_lightrag.py::TestParse::test_a_document_past_the_character_limit_fails_and_stores_nothing)

@@ -255,13 +255,28 @@ class ConversionResult:
 
     @property
     def is_empty(self) -> bool:
-        return not self.text.strip()
+        """Whether nothing of the document is in `text`: it is blank, or holds only the page markers and slide numbers the
+        converter writes (`holds_nothing`). A picture's placeholder is something; `warning_codes` tells when there is nothing
+        else (`needs_ocr`)."""
+        return holds_nothing(self.text, self.sections)
 
     @property
     def warning_codes(self) -> list[str]:
         """A stable code for each of `warnings`, in the same order: what a program branches on where a person reads the
         sentence (`opendockit.warning_codes.WARNING_CODES` lists them; docs/options.md)."""
         return [warning_code(warning) for warning in self.warnings]
+
+
+def holds_nothing(text: str, sections: list[Section]) -> bool:
+    """Whether a text assembled from `sections` holds nothing of the document. What the converter writes between the
+    sections is not the document's: a scan read without a vision model is `<!-- Page 1 -->`, and a deck of blank slides
+    `## Slide 1`, so neither was empty and the deck had no warning, while the same scan read with `page_markers=False` or
+    without its pictures was. The title of a slide is in its heading and not in its body, and is the document's
+    (Pinned by: test_converter.py::TestResultsThatHoldNothing)."""
+    if not text.strip():
+        return True
+    return bool(sections) and not any(section.text.strip() or (section.kind is SectionKind.SLIDE and section.title)
+                                      for section in sections)
 
 
 @dataclass(slots=True)

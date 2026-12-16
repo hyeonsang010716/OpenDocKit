@@ -91,7 +91,7 @@ to Markdown with their tables and headings as well. One document can also be sen
 (`report.[opendockit].pdf`) or by `parse_engine="opendockit"` in an upload.
 
 The engine reads PDF, DOCX, PPTX, XLSX, HWP, HWPX, DOC, PPT, XLS, ODT, ODS, ODP, RTF, EPUB, HTML, MHTML, mail (`.eml`),
-CSV and TSV. It stores the whole document as Markdown, without page markers. A scan has no text to store, so LightRAG
+CSV and TSV. It stores the whole document as Markdown, without page markers. A scan, or a file that holds only pictures, has no text to store, so LightRAG
 marks it failed with a sentence that says so; send scans to an engine that reads images. What the converter skipped or
 approximated is kept with the document (`parse_warnings`). `.doc` and `.ppt` are read without LibreOffice (text, tables, headings, notes; no pictures); with LibreOffice on the machine they go through it, pictures included.
 
