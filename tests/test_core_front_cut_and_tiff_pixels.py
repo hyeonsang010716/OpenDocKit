@@ -82,4 +82,4 @@ class TestMultiPageTiffPixelTotal:
         result = convert(_tiff(3), "scan.tif")
 
         assert len(result.images) == 3
-        assert result.warnings == []
+        assert result.warning_codes == ["needs_ocr"]   # nobody read them; none was left out

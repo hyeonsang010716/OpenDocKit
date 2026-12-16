@@ -125,6 +125,32 @@ def test_json_output_gives_the_code_of_each_warning_after_the_warnings(tmp_path,
     assert keys[keys.index("warnings") + 1] == "warning_codes"
     assert payload["warning_codes"] == ["format_mismatch"] and len(payload["warnings"]) == 1
 
+class TestHintForPictures:
+    """After the warning that a file's pictures were not read, the command line says how to have them read."""
+
+    def _run(self, tmp_path, monkeypatch, capsys, *flags: str, name: str = "a.png", data: bytes | None = None):
+        path = tmp_path / name
+        path.write_bytes(data or builder.png_bytes())
+        monkeypatch.setattr("sys.argv", ["opendockit", str(path), *flags])
+        assert main() == 0
+        return capsys.readouterr()
+
+    def test_it_names_the_flag_the_key_and_that_it_costs_money(self, tmp_path, monkeypatch, capsys):
+        printed = self._run(tmp_path, monkeypatch, capsys)
+
+        assert printed.out == "[Image]\n"
+        warning, hint = printed.err.splitlines()
+        assert warning.startswith("[warning] The file holds only pictures")
+        assert hint.startswith("[hint] ") and all(word in hint for word in ("--transcribe", "OPENAI_API_KEY", "costs money"))
+
+    def test_a_file_with_text_has_none(self, tmp_path, monkeypatch, capsys):
+        assert self._run(tmp_path, monkeypatch, capsys, name="a.docx", data=builder.docx_with_images()).err == ""
+
+    @pytest.mark.parametrize("flag", ["--json", "--count", "--no-images"])
+    def test_it_is_for_a_person_reading_the_text(self, tmp_path, monkeypatch, capsys, flag):
+        assert "[hint]" not in self._run(tmp_path, monkeypatch, capsys, flag).err
+
+
 class TestFileErrors:
     """A path problem is reported with a one-line message and exit code 1 instead of a traceback."""
 

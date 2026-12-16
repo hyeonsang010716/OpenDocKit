@@ -110,7 +110,7 @@ pages (`1, 2, …, 10 and more`).
 | `text_limit` | The conversion stopped at the character limit (`max_chars`): the text is cut short (`exceeded`). |
 | `page_limit` | Only the first pages were converted (`max_pages`). |
 | `content_limit` | A bound of the reader left part of the content out: rows of a very large table, columns past `max_sheet_cols`, chapters, sections, messages, pages of a TIFF, pictures past a count or a size, parts that hold too much markup, pictures past `max_images` left undescribed. |
-| `needs_ocr` | Pages whose text exists only as a picture are empty: they were not read by a vision model. |
+| `needs_ocr` | Pages whose text exists only as a picture are empty, or the file holds nothing but pictures: they were not read by a vision model. |
 | `pages_as_images` | Pages without body text in their text layer were handed over whole as pictures, for a vision model to read. |
 | `pages_simplified` | Pages were read with less analysis than the others (no tables or headings, or no reading order): the time budget ran out, or a page was too crowded or failed to be analysed. |
 | `pages_unread` | Pages could not be read at all and are empty. |

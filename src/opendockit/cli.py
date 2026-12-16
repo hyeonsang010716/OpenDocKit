@@ -393,6 +393,14 @@ def _print_result(result: ConversionResult, args: argparse.Namespace, out: TextI
         print(result.text, file=out)
         for warning in result.warnings:
             _error(f"[warning] {warning}")
+        if result.images and not args.describe and "needs_ocr" in result.warning_codes:
+            # The warning says what is missing, and nothing said how to get it (Pinned by: test_cli.py::TestHintForPictures)
+            _error(_READ_PICTURES_HINT)
+
+
+# What to do about pictures nobody read, after the warning that says so.
+_READ_PICTURES_HINT = ("[hint] Add --transcribe to have a vision model read the text in the pictures. It calls OpenAI with your "
+                       "OPENAI_API_KEY, which costs money; --provider anthropic or gemini calls theirs.")
 
 
 class _DescriberUnavailable(Exception):

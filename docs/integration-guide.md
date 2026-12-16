@@ -26,6 +26,7 @@ This page is a summary for people building an upload screen on top of OpenDocKit
   - some columns were dropped because the column limit was exceeded;
   - an image could not be described;
   - pages whose text exists only as an image were not described;
+  - the file holds only pictures, and they were not described;
   - conversion stopped because the character limit was exceeded;
   - an image file was not read because `extract_images` or `decode_images` is off;
   - RTF and embedded Word document fragments in DOCX imported content (altChunk) could not be converted.
@@ -338,7 +339,7 @@ OpenDocument spreadsheets (`.ods`) follow the same rules for sheets, several tab
 
 ### What is dropped or changed
 
-- **Converted without a vision model, the text is only `[Image]`** → `char_count` is almost 0.
+- **Converted without a vision model, the text is only `[Image]`**, with a warning (`needs_ocr`) → `char_count` is almost 0.
 - When the vision model returns an empty answer it is a failed description, with a warning (it can be retried).
 - Description costs money on every call.
 

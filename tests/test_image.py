@@ -1730,7 +1730,9 @@ class TestMultiPageTiff:
 
         assert (len(split.pages), split.stopped_at, split.too_many_pixels) == (2, 3, True)
         assert len(split_tiff_pages(buffer.getvalue(), max_bytes=None).pages) == 4
-        assert result.warnings == ["The pages of the TIFF are too large in total, so only the first 2 page(s) were read as images."]
+        assert result.warnings == ["The pages of the TIFF are too large in total, so only the first 2 page(s) were read as images.",
+                                   "The file holds only pictures, and what they show was not read because they did not go "
+                                   "through image description (OCR)."]
 
     def test_describer_sees_every_page(self):
         describer = FakeDescriber()
@@ -1782,7 +1784,7 @@ class TestMultiPageTiff:
 
             assert result.text == "[Image]"
             assert len(result.images) == 1
-            assert not result.warnings
+            assert result.warning_codes == ["needs_ocr"]   # nobody read it; no frame is said to be left out
 
 
 class TestSamePictureTwice:
@@ -2917,7 +2919,7 @@ class TestPreparedImageBudget:
         result = convert(builder.png_bytes(400, 300), "a.png", ConvertOptions(max_uncompressed_bytes=100))
 
         assert len(result.images) == 1
-        assert result.warnings == []
+        assert result.warning_codes == ["needs_ocr"]   # nobody read it; it is not said to be too large
 
 
 def _chunks(data: bytes) -> list[tuple[bytes, bytes, bool]]:

@@ -11,7 +11,7 @@ from typing import Literal, TypeAlias
 
 from opendockit.converter import section_heading
 from opendockit.detect import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS, extension_of
-from opendockit.models import ConversionResult, ConvertOptions, SectionKind
+from opendockit.models import ConversionResult, ConvertOptions, Section, SectionKind
 
 
 Mode: TypeAlias = Literal["single", "sections"]
@@ -23,7 +23,6 @@ _LOG = logging.getLogger("opendockit.integrations")
 # `(cell C2)` and `[Image]` lines (Pinned by: test_integrations.py::TestLangChainLoader::
 # test_pictures_without_a_description_give_no_document).
 _NOTHING_SAID = re.compile(r"\[(?:Image|Chart|Video|OLE object)\]|\(cell [A-Z]+\d+\)|<!-- Page \d+ -->")
-_BARE_PICTURE = re.compile(r"\[Image\]")
 
 
 # Where the conversion of one file stops unless the caller gives options. The default of `ConvertOptions` (500,000) is for a
@@ -32,7 +31,6 @@ _BARE_PICTURE = re.compile(r"\[Image\]")
 # (Pinned by: test_integrations.py::TestLangChainLoader::test_a_long_document_is_read_whole_without_options).
 MAX_CHARS = 10_000_000
 _WITHOUT_DECODING = SUPPORTED_EXTENSIONS - {".pdf"}
-
 
 def needs_decoding(filename: str | None) -> bool:
     """Whether the pictures of a file have to be decoded for its text alone. Not where the format says itself that a picture
@@ -86,8 +84,7 @@ def pieces(result: ConversionResult, source: str | None, mode: Mode) -> Iterator
     # A piece of nothing but bare picture placeholders says as little: a picture file, or a scan, with no describer gave a
     # Document of `[Image]` (Pinned by: test_integrations.py::TestLangChainLoader::
     # test_pictures_without_a_description_give_no_document). A placeholder with alt text or a description is kept.
-    kept = [section for section in reached
-            if _says_something(section.text) or (section.kind is SectionKind.SLIDE and section.title)]
+    kept = [section for section in reached if _holds_text(section)]
     count = 0
     if mode == "single" or all(section.kind is SectionKind.DOCUMENT for section in result.sections):
         # A document without physical units is one piece either way.
@@ -107,8 +104,16 @@ def pieces(result: ConversionResult, source: str | None, mode: Mode) -> Iterator
         # page, an empty workbook. The warnings have nowhere to travel, so they are logged
         # (Pinned by: test_integrations.py::TestLangChainLoader::test_file_without_any_text_gives_no_document_and_a_logged_warning).
         _LOG.warning("%s gave no text and was left out: %s", source or "A document",
-                     " ".join(result.warnings) or ("It holds only pictures, and they were not described."
-                                                   if _BARE_PICTURE.search(result.text) else "No text was extracted."))
+                     " ".join(result.warnings) or "No text was extracted.")
+
+
+def holds_text(result: ConversionResult) -> bool:
+    """Is there anything to index in the document, besides marks for what was not read?"""
+    return any(map(_holds_text, result.sections))
+
+
+def _holds_text(section: Section) -> bool:
+    return _says_something(section.text) or (section.kind is SectionKind.SLIDE and bool(section.title))
 
 
 def _says_something(text: str) -> bool:
