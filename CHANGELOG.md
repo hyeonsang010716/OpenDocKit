@@ -87,8 +87,8 @@ changed, and no dependency of a plain install was added.
   sub`), so GitHub and chat hosts draw it nested; with two spaces it was drawn as a separate list at the top level.
 
 - Markdown: two ranges with a tilde in one sentence (`40~60대에서 … 10~20대`, common in Korean documents) are no longer
-  shown struck through by GitHub and chat hosts: such tildes are written `\~`. A single range, `~~` and code are left as
-  they are.
+  shown struck through by GitHub and chat hosts: such tildes are written `\~`. A single range, `~~`, code and equations
+  (`$…$`, a dollar of the text inside one, `\$`, included) are left as they are.
 
 - HTML: relative links are written with their address when the page has a `<base href>` (an `http` or `https` one that
   names a host). Without one they keep only their text, as before.
