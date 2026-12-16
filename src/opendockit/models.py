@@ -230,7 +230,8 @@ class WarningDetail:
     """A warning of a conversion for a program to act on (`ConversionResult.warning_details`).
 
     `code` is its code (`warning_codes`) and `message` its sentence. `pages` holds the number of every page it is about, as in
-    `Section.index`, in order, while the sentence lists ten at most. It is empty when the sentence names no pages.
+    `Section.index`, in order, while the sentence lists ten at most. It is empty when the sentence names no pages. A page that gave nothing
+    may have no section.
     """
 
     code: str
@@ -343,7 +344,14 @@ class ConversionResult:
     @property
     def warning_details(self) -> list[WarningDetail]:
         """Each of `warnings` with its code and all the pages it is about, in the same order (`WarningDetail`)."""
-        return [WarningDetail(warning_code(warning), warning, self.warning_pages.get(warning, ())) for warning in self.warnings]
+        pages = named_pages(self)
+        return [WarningDetail(warning_code(warning), warning, pages.get(warning, ())) for warning in self.warnings]
+
+
+def named_pages(result: ConversionResult) -> dict[str, tuple[int, ...]]:
+    """`ConversionResult.warning_pages`, empty for a result pickled by a release that had no such field
+    (Pinned by: test_warning_codes.py::TestDetails::test_a_result_stored_by_an_earlier_release)."""
+    return getattr(result, "warning_pages", {})
 
 
 def holds_nothing(text: str, sections: list[Section]) -> bool:
