@@ -17,6 +17,7 @@ from lfx.io import DropdownInput, Output
 from lfx.schema.data import Data
 from lfx.services.deps import get_settings_service
 from lfx.utils.async_helpers import delegates_to, run_until_complete
+from lfx.utils.file_path_security import LocalFileAccessError
 
 from opendockit.converter import convert, read_limited
 from opendockit.detect import SUPPORTED_EXTENSIONS
@@ -147,14 +148,17 @@ class OpenDocKitComponent(BaseFileComponent):
         # limit, so that a file over it is refused without reading all of it (Pinned by: test_langflow.py::TestLangflowStillDecides,
         # TestFailures::test_a_file_over_the_size_limit_is_refused_without_being_read_whole).
         if get_settings_service().settings.storage_type == "s3":
-            return await read_file_bytes(str(path))
+            return await _from_storage(path)
         return await asyncio.to_thread(_read_local, path, options.max_file_bytes)
 
     def _failed(self, name: str, reason: str) -> list[Data]:
         message = f"{name}: {reason}"
         self.log(message)
         if not self.silent_errors:
-            raise ValueError(message)
+            # Without what it was raised from: Langflow shows the trace of a failed component and logs it, and the error a file
+            # failed with names its path, its bucket or its key (Pinned by: test_langflow.py::TestLangflowStillDecides::
+            # test_a_storage_failure_is_a_fixed_sentence_and_silent_errors_skip_it).
+            raise ValueError(message) from None
         return []
 
 
@@ -187,6 +191,27 @@ def _same_keys(rows: list[Data]) -> None:
     for row in rows:
         for key, value in empty.items():
             row.data.setdefault(key, value)
+
+
+async def _from_storage(path: Path) -> bytes:
+    """The file under a storage key, or an `OSError` that says only that it could not be read.
+
+    Langflow's storage raises more than `OSError`: a `ValueError` for a key it cannot parse, a `RuntimeError` when no storage
+    service is there, and the S3 client's own errors (a denied or unreachable bucket) as they are. Their messages name the
+    bucket, the key or the server, and they went past Silent Errors and into the run's error. Each is a file that could not
+    be read, and only the name of the error is logged. A path Langflow refuses (`LocalFileAccessError`) is its own decision
+    and is raised as it is, and so is an error of code calling code wrongly (`TypeError`, `AttributeError`, `NameError`): a
+    `read_file_bytes` that changed would otherwise leave out every file under Silent Errors without a word
+    (Pinned by: test_langflow.py::TestLangflowStillDecides::test_a_storage_failure_is_a_fixed_sentence_and_silent_errors_skip_it,
+    test_a_storage_key_langflow_refuses_is_not_skipped, test_a_fault_of_the_code_reading_the_storage_is_raised).
+    """
+    try:
+        return await read_file_bytes(str(path))
+    except (LocalFileAccessError, OSError, TypeError, AttributeError, NameError):
+        raise
+    except Exception as exc:   # any other failure of the storage is a file that could not be read
+        _LOG.warning("Langflow's storage could not read %s (%s).", path.name, type(exc).__name__)
+        raise OSError("The storage could not read the file.") from exc
 
 
 def _read_local(path: Path, limit: int) -> bytes:
