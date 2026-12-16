@@ -148,7 +148,7 @@ Langflow 1.12 reports the bundle as failing to import (it lacks an API the compo
 
 The LangChain loader and parser and the LlamaIndex reader take `options=ConvertOptions(...)` ([options.md](options.md)) — `max_chars`, `keep_links`, `include_speaker_notes`
 and the rest work as they do for `convert`. Without options a file is read up to 10,000,000 characters (a document cut by `max_chars` has
-`exceeded` in its metadata and is logged) and its pictures are not decoded, which no text needs. A file that cannot be converted raises the same `ConversionError` subclasses
+`exceeded` in its metadata and is logged) and the pictures of a file are not decoded where its text does not need them (a PDF's still are). A file that cannot be converted raises the same `ConversionError` subclasses
 `convert_file` raises; the adapters skip nothing silently. (`SimpleDirectoryReader` itself prints and skips a file that
 fails unless you pass `raise_on_error=True`.) A file that converts but has no text to hand on — a scanned PDF, an empty
 workbook, a picture file, a sheet of pictures only — gives no document, and a warning naming the file is logged on the `opendockit.integrations` logger. Conversion is offline: pictures stay `[Image]` placeholders. To have

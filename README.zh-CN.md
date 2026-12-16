@@ -146,8 +146,8 @@ async with IsolatedConverter(workers=2) as converter:      # 默认每个文件 
         print(exc.code, exc)                               # 稳定的错误码 + 可以直接展示给用户的消息
 ```
 
-一个有问题的文件只会结束一个工作进程，你的服务器和下一个上传照常运行。在脚本中请把这段代码放在
-`if __name__ == "__main__":` 之下，因为工作进程会重新导入主模块。
+一个有问题的文件只会结束一个工作进程，你的服务器和下一个上传照常运行。工作进程不会运行脚本的主模块；
+不过把这段代码放在 `if __name__ == "__main__":` 之下仍是稳妥的做法。
 详见 [docs/server.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md)。
 
 ### 命令行
