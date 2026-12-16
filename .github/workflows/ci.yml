@@ -53,7 +53,12 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
+      # The 3.14 the Ubuntu image brings is 3.14.4, whose garbage collector (taken back in 3.14.5) lets memory grow: one test
+      # module took 2.9 GB there and 0.5 GB on 3.14.11, and the runner was lost in the middle of the suite. uv's own build is a
+      # later one. The native reader's job stays on the image's, so that 3.14.4 is still run. `managed` is the default of uv.
       - run: uv sync --locked --python ${{ matrix.python }}
+        env:
+          UV_PYTHON_PREFERENCE: ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.14' && 'only-managed' || 'managed' }}
       # The .doc / .ppt tests that start a real LibreOffice run only where it is installed: one Linux job, and one Windows
       # job, whose way of ending LibreOffice (a job object), removing its folder and finding the program (the registry,
       # for an MCP server started without PROGRAMFILES) is its own and is only proven against the real program.
