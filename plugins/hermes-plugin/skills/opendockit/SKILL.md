@@ -1,7 +1,7 @@
 ---
 name: opendockit
 description: "Read a local document as Markdown with the OpenDocKit MCP server: PDF, Word, PowerPoint, Excel, CSV, HWP/HWPX, OpenDocument, RTF, EPUB, HTML and email. Use it when the user points at a document file and wants it read, summarised, searched or quoted. Covers reading a long document in parts (outline first, then pages, slides or sheets by number) and what to do with scanned pages and warnings."
-version: 0.4.2
+version: 0.4.3
 author: hyeonsang010716
 license: MIT
 metadata:
@@ -29,7 +29,7 @@ written.
 ## Prerequisites
 
 - The `opendockit` plugin installed and enabled, then a NEW Hermes session so the tools load.
-- The server is `opendockit-mcp` from `opendockit[mcp]==0.4.2`, started with `uvx`. The first start
+- The server is `opendockit-mcp` from `opendockit[mcp]==0.4.3`, started with `uvx`. The first start
   downloads the package from PyPI, and Python 3.11.5 or newer if this machine has none, so the first
   call of a session can take a while on a slow connection.
 - Legacy `.doc` and `.ppt` are read without their pictures unless LibreOffice is installed (a warning says so). `.docx` and `.pptx` need nothing.
@@ -50,8 +50,8 @@ The tools are `mcp__opendockit__document_outline` and `mcp__opendockit__convert_
      outline showed. Read the parts the question needs, not the whole file.
 4. If the answer ends with a note that the document was cut, do not raise `max_chars` by reflex.
    Read the outline and ask for the `sections` you still need. A document that is not divided into
-   pages, slides or sheets (the note and the outline say so) cannot be read by `sections`: raise
-   `max_chars` to read more of it.
+   pages, slides or sheets (the note and the outline say so) cannot be read by `sections`: call again
+   with the `start` its note gives to read on.
 5. Read the `Warnings:` lines after the text. They say what was skipped or approximated (a scanned
    page, a picture, a chart that could not be read). Tell the user when a warning affects the answer.
 
@@ -60,7 +60,7 @@ The tools are `mcp__opendockit__document_outline` and `mcp__opendockit__convert_
 | Tool | Arguments | Returns |
 | --- | --- | --- |
 | `document_outline` | `path` | Format, title, size, numbered pages / slides / sheets with titles and lengths |
-| `convert_document` | `path`, `sections` (optional, `"3"` or `"2-5"`), `max_chars` (optional, default 100000) | Markdown of the file or of the sections asked for, then a note if it was cut, then warnings |
+| `convert_document` | `path`, `sections` (optional, `"3"` or `"2-5"`), `max_chars` (optional, default 100000), `start` (optional, where the note of a cut answer says to read on) | Markdown of the file or of the sections asked for, then a note if it was cut, then warnings |
 
 Section numbers are the ones the outline prints. They can have gaps (an empty first sheet is not
 listed), so take them from the outline and do not count by hand.

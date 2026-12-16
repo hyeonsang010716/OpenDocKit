@@ -48,20 +48,20 @@ No account and no API key.
 | Tool | What it returns |
 | --- | --- |
 | `document_outline(path)` | Format, title, size, and the numbered pages / slides / sheets with their titles and lengths — no text |
-| `convert_document(path, sections=None, max_chars=100000)` | The Markdown of the file, or of the pages / slides / sheets asked for (`"3"` or `"2-5"`), followed by the converter's warnings |
+| `convert_document(path, sections=None, max_chars=100000, start=0)` | The Markdown of the file, or of the pages / slides / sheets asked for (`"3"` or `"2-5"`), followed by the converter's warnings |
 
 Hermes exposes them as `mcp__opendockit__document_outline` and `mcp__opendockit__convert_document`. Both are marked
 read-only.
 
 One call returns at most `max_chars` characters of the document. A longer one is cut with a note that tells the agent
 to read the outline and ask for sections, which is what the bundled skill teaches it to do first; a document without
-pages, slides or sheets has nothing to ask for, and its note says to raise `max_chars` instead.
+pages, slides or sheets has nothing to ask for, and its note gives the `start` to read on from instead.
 
 ## What it does on your machine
 
-- **Runs a local process.** `uvx --python ">=3.11.5" --exclude-newer 2026-12-11T17:49:00Z --no-build-package cryptography --from "opendockit[mcp]==0.4.2" opendockit-mcp`, over stdio, for as
+- **Runs a local process.** `uvx --python ">=3.11.5" --exclude-newer 2026-12-16T01:33:00Z --no-build-package cryptography --from "opendockit[mcp]==0.4.3" opendockit-mcp`, over stdio, for as
   long as the session lives. `uvx` is the one Hermes manages.
-- **Downloads once.** The first start fetches `opendockit` 0.4.2 and its dependencies from PyPI into uv's cache, and a
+- **Downloads once.** The first start fetches `opendockit` 0.4.3 and its dependencies from PyPI into uv's cache, and a
   Python 3.11.5 or newer if the machine has none. The `opendockit` version is pinned, and `--exclude-newer` keeps its
   dependencies at the releases that existed on that date, so every install resolves the same set.
 - **Reads files, writes none.** By default the server can read any file your user can read, like the agent's own file
@@ -84,7 +84,7 @@ pages, slides or sheets has nothing to ask for, and its note says to raise `max_
 ## Health check without Hermes
 
 ```bash
-uvx --python ">=3.11.5" --exclude-newer 2026-12-11T17:49:00Z --no-build-package cryptography --from "opendockit[mcp]==0.4.2" opendockit-mcp <<'EOF'
+uvx --python ">=3.11.5" --exclude-newer 2026-12-16T01:33:00Z --no-build-package cryptography --from "opendockit[mcp]==0.4.3" opendockit-mcp <<'EOF'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}
 EOF
 ```
@@ -93,7 +93,7 @@ A line of JSON naming the server `opendockit` means it starts.
 
 ## Version pinning
 
-`mcp.json` pins `opendockit[mcp]==0.4.2` and resolves its dependencies as of 2026-12-11. A newer OpenDocKit, or a
+`mcp.json` pins `opendockit[mcp]==0.4.3` and resolves its dependencies as of 2026-12-16. A newer OpenDocKit, or a
 newer release of a dependency, reaches catalog installs only through a commit here that
 moves the pin, followed by a reviewed SHA bump in the
 [Hermes plugin catalog](https://github.com/NousResearch/hermes-agent/tree/main/plugin-catalog). The package never
