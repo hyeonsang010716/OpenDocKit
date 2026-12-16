@@ -405,6 +405,136 @@ def _transcriber(provider: str, *answers):
     return GeminiImageDescriber(client, transcribe=True), lambda: [call["contents"][0] for call in client.calls]
 
 
+class TestAnswersCutShort:
+    """An answer the model ended before it was complete (its length limit, a filter) was written into the text as if it were
+    whole, with no warning, whichever provider gave it."""
+
+    _PART = "Row 1\nRow 2 of a page cut in the mid"
+
+    @staticmethod
+    def _langchain(metadata: dict | None, *answers):
+        pytest.importorskip("langchain_core")
+        model = _ChatModel(*answers)
+        ask = model.ainvoke
+
+        async def ainvoke(messages):
+            answer = await ask(messages)
+            return SimpleNamespace(text=answer.text, response_metadata=metadata)
+
+        model.ainvoke = ainvoke
+        return OpenAIImageDescriber(model)
+
+    @staticmethod
+    def _gemini(reason: object, *answers):
+        pytest.importorskip("google.genai")
+        client = _GeminiClient(*answers)
+        generate = client.aio.models.generate_content
+
+        async def generate_content(**arguments):
+            answer = await generate(**arguments)
+            return SimpleNamespace(text=answer.text, candidates=[SimpleNamespace(finish_reason=reason)])
+
+        client.aio.models.generate_content = generate_content
+        return GeminiImageDescriber(client)
+
+    def _described(self, describer, data: bytes | None = None, filename: str = "a.png"):
+        return asyncio.run(describe_images(convert(data or builder.png_bytes(), filename), describer))
+
+    def _assert_cut(self, result):
+        assert "Row 2 of a page cut in the mid" in result.text   # what was read is kept
+        assert result.warning_codes == ["descriptions_cut"]
+        assert result.warnings == ["The description of 1 image(s) is incomplete: the vision model's answer was cut off before its end."]
+        assert [(image.cut_short, image.failed) for image in result.images] == [(True, False)]
+
+    @pytest.mark.parametrize("reason", ["max_tokens", "model_context_window_exceeded"])
+    def test_by_anthropic(self, reason):
+        self._assert_cut(self._described(AnthropicImageDescriber(_AnthropicClient(self._PART, stop_reason=reason))))
+
+    @pytest.mark.parametrize("reason", ["MAX_TOKENS", "SAFETY", "RECITATION"])
+    def test_by_gemini(self, reason):
+        pytest.importorskip("google.genai")
+        from google.genai import types
+
+        self._assert_cut(self._described(self._gemini(types.FinishReason[reason], self._PART)))
+
+    @pytest.mark.parametrize("metadata", [
+        {"finish_reason": "length"},   # OpenAI and the servers that speak its protocol
+        {"finish_reason": "content_filter"},
+        {"finish_reason": "incomplete", "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}},   # Responses API
+        {"stop_reason": "max_tokens"}, {"stopReason": "max_tokens"},   # Anthropic, Bedrock
+        {"finish_reason": "MAX_TOKENS"}, {"done_reason": "length"}])   # Gemini, Ollama
+    def test_by_a_langchain_model(self, metadata):
+        self._assert_cut(self._described(self._langchain(metadata, self._PART)))
+
+    @pytest.mark.parametrize("metadata", [{"finish_reason": "stop"}, {"stop_reason": "end_turn"}, {"status": "completed",
+                                          "incomplete_details": None}, {"finish_reason": ["length"]}, {}, None])
+    def test_a_whole_answer_has_no_warning(self, metadata):
+        result = self._described(self._langchain(metadata, "A whole answer"))
+        assert (result.warnings, result.images[0].cut_short) == ([], False)
+
+    def test_a_whole_answer_of_gemini_and_anthropic_has_no_warning(self):
+        assert self._described(AnthropicImageDescriber(_AnthropicClient("A whole answer"))).warnings == []
+        assert self._described(self._gemini("STOP", "A whole answer")).warnings == []
+
+    def test_a_cut_answer_without_text_is_a_failure(self):
+        """The model spent the whole limit before its first word (on thinking): there is nothing to keep."""
+        result = self._described(AnthropicImageDescriber(_AnthropicClient("", stop_reason="max_tokens")))
+        assert result.warning_codes[0] == "images_not_described"
+        assert (result.images[0].failed, result.images[0].cut_short) == (True, False)
+
+    def test_the_picture_is_not_asked_about_again(self):
+        client = _AnthropicClient(self._PART, stop_reason="max_tokens")
+        result = self._described(AnthropicImageDescriber(client))
+        self._assert_cut(asyncio.run(describe_images(result, AnthropicImageDescriber(client))))
+        assert len(client.calls) == 1
+
+    @pytest.mark.parametrize(("stops", "answers", "cut"), [
+        # The text of the second look stands in place of an answer that read nothing: only its own end counts
+        (("max_tokens", "end_turn"), ("(illegible)", "Sales 120"), False),
+        (("end_turn", "max_tokens"), ("(illegible)", "Sales 120"), True),
+        # Both stand in the description
+        (("max_tokens", "end_turn"), ("Sales 120, rest illegible", "Sales 120 135"), True),
+        (("end_turn", "max_tokens"), ("Sales 120, rest illegible", "Sales 120 135"), True),
+        # What the second look gave is in the first answer, but what it did not get to may not be
+        (("end_turn", "max_tokens"), ("Sales 120, rest illegible", "Sales 120"), True),
+        (("end_turn", "end_turn"), ("Sales 120, rest illegible", "Sales 120"), False),
+        # An answer cut in its middle had read something, whatever the second look says; one that had not is decoration
+        (("max_tokens", "end_turn"), ("Sales table Q1 120, Q2 illegible, Q3", "NONE"), True),
+        (("max_tokens", "end_turn"), ("(illegible)", "NONE"), False)])
+    def test_after_a_second_look_the_answers_that_are_kept_count(self, stops, answers, cut):
+        client = _AnthropicClient(*answers)
+        create, left = client.messages.create, list(stops)
+
+        async def in_turn(**arguments):
+            client._stop_reason = left.pop(0)
+            return await create(**arguments)
+
+        client.messages.create = in_turn
+        result = self._described(AnthropicImageDescriber(client), builder.docx_with_images(), "a.docx")
+        assert left == []
+        assert ("descriptions_cut" in result.warning_codes, result.images[0].cut_short) == (cut, cut)
+
+    @pytest.mark.parametrize(("answers", "state"), [
+        (("SKIP", "NONE"), (None, True, False)), (("", ""), (None, False, True)), (("The whole table",), ("The whole table", False, False))])
+    def test_the_mark_goes_when_the_picture_is_asked_about_again(self, answers, state):
+        describer = AnthropicImageDescriber(_AnthropicClient(self._PART, stop_reason="max_tokens"))
+        result = self._described(describer, builder.docx_with_images(), "a.docx")
+        assert result.images[0].cut_short
+        result.images[0].description = None
+
+        image = asyncio.run(describe_images(result, AnthropicImageDescriber(_AnthropicClient(*answers)))).images[0]
+
+        assert (image.description, image.decorative, image.failed) == state and not image.cut_short
+
+    def test_when_only_the_text_is_asked_for(self):
+        client = _AnthropicClient(self._PART, stop_reason="max_tokens")
+        self._assert_cut(self._described(AnthropicImageDescriber(client, transcribe=True)))
+
+    def test_the_answer_is_text_to_whoever_calls_the_describer(self):
+        answer = asyncio.run(AnthropicImageDescriber(_AnthropicClient("Part", stop_reason="max_tokens")).describe(_image()))
+        assert answer == "Part" and isinstance(answer, str)
+
+
 @pytest.mark.parametrize("provider", ["openai", "anthropic", "gemini"])
 class TestTranscribe:
     """`transcribe=True`: the text of a picture and nothing else, from any provider."""

@@ -118,6 +118,24 @@ _UNKNOWN_PROVIDER = "The vision provider must be one of: openai, anthropic, gemi
 # The longest answer asked of Anthropic's model for one picture: a dense page is a few thousand tokens, and the request is
 # not streamed, so the answer has to come within the HTTP timeout
 _ANTHROPIC_MAX_TOKENS = 16000
+# Why a model ended an answer before it was complete, as the providers and their LangChain models name it (in lower case):
+# the limit on its length or the context window, or a filter or a refusal that stopped it in the middle
+_ENDED_EARLY = frozenset((
+    "length", "max_tokens", "max_output_tokens", "model_length", "model_context_window_exceeded", "continuation",
+    "content_filter", "content_filtered", "safety", "recitation", "language", "blocklist", "prohibited_content", "spii",
+    "other", "refusal", "guardrail_intervened",
+))
+
+
+class _CutAnswer(str):
+    """An answer the model ended before it was complete (`_ENDED_EARLY`). A `str`, so that whoever calls `describe` gets the text
+    it always got; `describe_images` marks the picture with it (`DocumentImage.cut_short`)."""
+
+
+def _answer(text: str, reason: object) -> str:
+    """The text of an answer, as a `_CutAnswer` when `reason` (a name, or the member of an SDK's enum) says it was cut."""
+    name = getattr(reason, "name", None) or reason
+    return _CutAnswer(text) if isinstance(name, str) and name.lower() in _ENDED_EARLY else text
 
 
 class ImageDescriber(Protocol):
@@ -169,7 +187,15 @@ class _TwoPassDescriber:
         text = await self._ask(TEXT_CHECK_PROMPT, image)
         if _is_blank(text) or (is_no_content(text) and _is_blank(answer)):
             return ""
-        return "SKIP" if is_no_content(text) else _merge_second_look(answer, text)
+        if is_no_content(text):
+            # An answer cut in its middle had read something: it is not removed as decoration on the other's word
+            return answer if isinstance(answer, _CutAnswer) and not is_no_content(answer) else "SKIP"
+        merged = _merge_second_look(answer, text)
+        # A cut text check leaves open what else the picture says, also when all it gave is in the first answer. A cut first
+        # answer does not count once the text of the check stands in its place
+        # (Pinned by: test_image_providers.py::TestAnswersCutShort::test_after_a_second_look_the_answers_that_are_kept_count).
+        cut = isinstance(text, _CutAnswer) or (isinstance(answer, _CutAnswer) and merged is not text)
+        return _CutAnswer(merged) if cut else merged
 
     async def _transcribed(self, image: DocumentImage) -> str:
         """The text of a picture and nothing else.
@@ -183,11 +209,10 @@ class _TwoPassDescriber:
         removed on one answer and never the word written into the document
         (Pinned by: test_image_providers.py::TestTranscribe::test_a_picture_is_without_text_only_when_two_answers_say_so,
         test_answers_that_disagree_are_no_answer)."""
-        # Judged as `describe_images` will read it: without code fences and characters that cannot be seen
-        answer = clean_text(_strip_code_fence(await self._ask(TRANSCRIBE_PROMPT, image) or ""))
+        answer = _as_read(await self._ask(TRANSCRIBE_PROMPT, image))
         if not answer or not (_holds_the_word(answer) or needs_second_look(answer)):
             return answer
-        again = clean_text(_strip_code_fence(await self._ask(TRANSCRIBE_PROMPT, image) or ""))
+        again = _as_read(await self._ask(TRANSCRIBE_PROMPT, image))
         if not again:
             return ""
         if _says_no_text(again):
@@ -283,7 +308,18 @@ class OpenAIImageDescriber(_TwoPassDescriber):
                                                   "detail": self._detail}} for picture in pictures),
         ])
         response = await self._chat_model().ainvoke([message])
-        return response.text
+        return _answer(response.text, _langchain_stop(getattr(response, "response_metadata", None)))
+
+
+def _langchain_stop(metadata: object) -> object:
+    """Why the model behind a LangChain chat model ended its answer, from the `response_metadata` of the message. Each
+    integration hands on its provider's own name for it; the Responses API of OpenAI says it of the whole response."""
+    if not isinstance(metadata, dict):
+        return None
+    details = metadata.get("incomplete_details")
+    if isinstance(details, dict) and details.get("reason"):
+        return details["reason"]
+    return next((metadata[key] for key in ("finish_reason", "stop_reason", "stopReason", "done_reason") if metadata.get(key)), None)
 
 
 class AnthropicImageDescriber(_TwoPassDescriber):
@@ -349,7 +385,7 @@ class AnthropicImageDescriber(_TwoPassDescriber):
             ]}])
         if response.stop_reason == "refusal":
             return ""
-        return "".join(block.text for block in response.content if block.type == "text")
+        return _answer("".join(block.text for block in response.content if block.type == "text"), response.stop_reason)
 
 
 class GeminiImageDescriber(_TwoPassDescriber):
@@ -411,7 +447,8 @@ class GeminiImageDescriber(_TwoPassDescriber):
         response = await self._gemini().aio.models.generate_content(
             model=self._model_name,
             contents=[prompt, *(types.Part.from_bytes(data=picture, mime_type=image.mime_type) for picture in pictures)])
-        return response.text or ""
+        candidates = getattr(response, "candidates", None)
+        return _answer(response.text or "", getattr(candidates[0], "finish_reason", None) if candidates else None)
 
 
 async def _close_gemini(client: Any) -> None:
@@ -506,9 +543,10 @@ async def describe_images(result: ConversionResult, describer: ImageDescriber, *
 
     async def answered(image: DocumentImage) -> DocumentImage:
         try:
-            text = _answer_text(await describer.describe(image))
+            answer = await describer.describe(image)
+            text = _answer_text(answer)
         except Exception:  # noqa: BLE001 — description is best-effort. Leave the placeholder text and report it with a warning.
-            return replace(image, failed=True)
+            return replace(image, failed=True, cut_short=False)
         except asyncio.CancelledError:
             # A CancelledError the describer (a library inside it) raised by itself is a failure of this picture. Propagated
             # as is, it killed the whole aconvert although the outside was not cancelled, losing the descriptions of the
@@ -518,7 +556,7 @@ async def describe_images(result: ConversionResult, describer: ImageDescriber, *
             current = asyncio.current_task()
             if current is None or current.cancelling():
                 raise
-            return replace(image, failed=True)
+            return replace(image, failed=True, cut_short=False)
 
         text = clean_text(_strip_code_fence(text))
         if not text or (image.kind is not ImageKind.FIGURE and is_no_content(text)):
@@ -529,10 +567,13 @@ async def describe_images(result: ConversionResult, describer: ImageDescriber, *
             # (Pinned by: test_image.py::TestDescribeImages::test_completely_empty_answer_for_a_figure_is_a_failure_not_a_decoration,
             # test_skip_answer_for_an_uploaded_image_is_a_failure, test_skip_answer_for_a_scanned_page_is_a_failure,
             # TestStandaloneImage::test_empty_answer_for_uploaded_image_is_reported_as_failed).
-            return replace(image, failed=True)
+            return replace(image, failed=True, cut_short=False)
         if image.kind is ImageKind.FIGURE and is_no_content(text):
-            return replace(image, decorative=True, failed=False)
-        return replace(image, description=text, failed=False)
+            return replace(image, decorative=True, failed=False, cut_short=False)
+        # What was read is kept: the limit may be one the caller set on their own model, and a page read for the most part
+        # is worth more than none of it. Only the warning of `render` tells it is not all
+        # (Pinned by: test_image_providers.py::TestAnswersCutShort).
+        return replace(image, description=text, failed=False, cut_short=isinstance(answer, _CutAnswer))
 
     tasks = [asyncio.ensure_future(run(image)) for image in result.images if _is_pending(image)]
     try:
@@ -599,6 +640,13 @@ def needs_second_look(text: str) -> bool:
     return is_no_content(stripped) or (len(stripped) <= _EMPTY_CLAIM_MAX_CHARS and bool(_EMPTY_CLAIM.search(stripped)))
 
 
+def _as_read(answer: str | None) -> str:
+    """An answer as `describe_images` will read it: without code fences and characters that cannot be seen. A cut one stays
+    marked as cut."""
+    text = clean_text(_strip_code_fence(answer or ""))
+    return _CutAnswer(text) if isinstance(answer, _CutAnswer) else text
+
+
 def _letters(text: str) -> str:
     return re.sub(r"[\W_]+", "", text).upper()
 
@@ -648,7 +696,7 @@ def _merge_second_look(first: str, text: str) -> str:
     and the summary was lost (Pinned by: test_image.py::TestNoContentSecondOpinion::
     test_substantive_first_answer_is_not_replaced_by_the_text_check, test_text_check_adds_what_a_substantive_first_answer_missed).
     Known accepted gap: when the text check says NONE, the result is SKIP whatever the first answer was (except a blank answer —
-    a failure); both are taken to have said there is no text.
+    a failure, and one cut in its middle — kept); both are taken to have said there is no text.
     """
     first_words = _words(first)
     found = _words(text)

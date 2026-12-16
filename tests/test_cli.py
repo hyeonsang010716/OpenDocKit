@@ -79,7 +79,7 @@ class TestJsonSchema:
             "images"]
     _SECTION = {"kind", "index", "text", "title"}
     _IMAGE = {"id", "data", "mime_type", "width", "height", "kind", "section_kind", "section_index", "alt", "context",
-              "description", "decorative", "failed", "tiles"}
+              "description", "decorative", "failed", "tiles", "cut_short"}
 
     def test_the_keys_are_those_of_the_version(self, tmp_path, monkeypatch, capsys):
         import json

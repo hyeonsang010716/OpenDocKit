@@ -127,6 +127,15 @@ better: a search for what a chart shows needs the description.
 
 **Conversion succeeds even when description fails.** An image whose vision-model call failed is left as its placeholder text and a warning is added (`DocumentImage.failed` is set). Calling `await describe_images(result, describer)` again on the returned result retries **only the failed images**, and the warning disappears once they succeed.
 
+**An answer that was cut off is kept, with a warning.** When the model ends its answer before it is complete — its limit on the
+length of an answer, or a filter in the middle of it — the text it gave stays in the document, `DocumentImage.cut_short` is
+set and the result has a warning (code `descriptions_cut`). Such a picture is not asked about again: the same limit would
+cut the same answer. An answer cut by a limit you set on a LangChain model of your own (`max_tokens`) is whole with a higher
+one: convert again with it, or set `description` to `None` on that image and call `describe_images` with it.
+`AnthropicImageDescriber` always allows 16,000 tokens and `GeminiImageDescriber` what its model allows by default; another
+model or provider is the way there, and for an answer stopped by a filter. What ended the answer is read from what the
+provider reports, for a LangChain model from `response_metadata`; a describer of your own has no way to report it.
+
 Description also respects the character limit: after each image finishes the length is counted again, and the remaining calls are cancelled once the limit is certainly exceeded. See [server.md](server.md#character-limit).
 
 **Other OpenAI-compatible endpoints.** `OpenAIImageDescriber()` builds a `langchain_openai.ChatOpenAI`, which reads
