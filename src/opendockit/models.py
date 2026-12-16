@@ -9,7 +9,7 @@ from functools import lru_cache
 import math
 import re
 import threading
-from typing import Final
+from typing import Final, Literal
 import unicodedata
 import warnings
 
@@ -225,6 +225,25 @@ class DocumentImage:
     cut_short: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class OutlineItem:
+    """A heading or a table of a converted document, and where it is: `result.text[item.start:item.end]`.
+
+    `title` and `level` are those of a heading, its title as it is written in the text (marks of emphasis and links
+    included); a table has neither. `path` holds the titles of the headings it stands under, the outermost first, without
+    its own. `section_kind` and `section_index` name the page, slide or sheet, as in `ConversionResult.sections`.
+    """
+
+    kind: Literal["heading", "table"]
+    title: str | None
+    level: int | None
+    path: tuple[str, ...]
+    start: int
+    end: int
+    section_kind: SectionKind
+    section_index: int
+
+
 @dataclass(slots=True)
 class ConversionResult:
     """The conversion result. `text` is the final string to feed to the LLM."""
@@ -262,6 +281,13 @@ class ConversionResult:
         converter writes (`holds_nothing`). A picture's placeholder is something; `warning_codes` tells when there is nothing
         else (`needs_ocr`)."""
         return holds_nothing(self.text, self.sections)
+
+    def outline(self) -> list[OutlineItem]:
+        """The headings and tables of `text`, in order, each with its place in it and the headings it stands under
+        (`OutlineItem`). Read from `text` as it is now, on each call: ask again after pictures were described."""
+        from opendockit.outline import outline
+
+        return outline(self)
 
     @property
     def warning_codes(self) -> list[str]:

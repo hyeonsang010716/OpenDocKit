@@ -39,6 +39,7 @@ from opendockit.models import (
     DocumentFormat,
     DocumentImage,
     ImageKind,
+    OutlineItem,
     Section,
     SectionKind,
 )
@@ -65,6 +66,7 @@ __all__ = [
     "ImageKind",
     "IsolatedConverter",
     "OpenAIImageDescriber",
+    "OutlineItem",
     "SUPPORTED_EXTENSIONS",
     "Section",
     "SectionKind",

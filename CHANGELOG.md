@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- `ConversionResult.outline()`: the headings and tables of a result, each with its place in `text`, the headings it stands
+  under and its page, slide or sheet (`OutlineItem`). The text itself is unchanged.
+
 - `DocumentImage.cut_short` and the warning code `descriptions_cut`: the vision model ended its answer for a picture before
   it was complete. `cut_short` is also in the images of the `--json` output.
 
