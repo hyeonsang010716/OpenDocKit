@@ -513,6 +513,72 @@ class TestIsolatedConverter:
         assert "둘째 문단" in result.text
 
 
+class TestWorkerThatDiedWhileIdle:
+    """A worker ended from outside while it waited for a file (the out-of-memory killer, an operator) failed the next
+    file as too large or too complex, though nothing had looked at it; the file after that one was converted."""
+
+    @staticmethod
+    async def _end_idle_workers(converter: IsolatedConverter) -> None:
+        for pool in converter._pools:
+            if not pool._processes:   # a pool that has had no file yet has started no worker
+                continue
+            for pid in list(pool._processes):
+                _hard_kill(pid)
+            for _ in range(1000):
+                if pool._broken:
+                    break
+                await asyncio.sleep(0.01)
+            assert pool._broken, "the pool did not notice that its worker was gone"
+
+    @pytest.mark.parametrize("workers", [1, 2])
+    def test_the_next_file_is_converted(self, workers):
+        async def scenario():
+            async with IsolatedConverter(workers=workers) as converter:
+                await asyncio.gather(*(converter.convert(_SMALL_TEXT, "a.txt") for _ in range(workers)))
+                await _wait_for_worker(converter)
+                await self._end_idle_workers(converter)
+                # Every slot once, and once more on the workers that took the place of the dead ones
+                return [await asyncio.gather(*(converter.convert(_SMALL_TEXT, "a.txt") for _ in range(workers)))
+                        for _ in range(2)]
+
+        for results in asyncio.run(scenario()):
+            assert ["둘째 문단" in result.text for result in results] == [True] * workers
+
+    def test_a_file_whose_worker_dies_is_not_given_to_another(self, monkeypatch):
+        """It may be what ended the worker: tried again, a file that takes a worker down would take two."""
+        given = []
+        hand_over = IsolatedConverter._hand_over
+
+        async def scenario():
+            async with IsolatedConverter() as converter:
+                replaced = []
+                replace = converter._replace
+                monkeypatch.setattr(converter, "_replace", lambda slot: (replaced.append(slot), replace(slot)))
+                task = asyncio.ensure_future(converter.convert(_SLOW_CSV, "a.csv", _NO_LIMIT))
+                for pid in await _wait_for_worker(converter):
+                    _hard_kill(pid)
+                with pytest.raises(DocumentTooLargeError):
+                    await task
+                return replaced
+
+        monkeypatch.setattr(IsolatedConverter, "_hand_over",
+                            lambda self, *args: (given.append(args[0]), hand_over(self, *args))[1])
+        assert asyncio.run(scenario()) == [0]   # the dead pool, replaced for the next file
+        assert given == [0]
+
+    def test_a_converter_closed_meanwhile_still_refuses(self):
+        async def scenario():
+            converter = IsolatedConverter()
+            await converter.convert(_SMALL_TEXT, "a.txt")
+            await _wait_for_worker(converter)
+            await self._end_idle_workers(converter)
+            await converter.aclose()
+            await converter.convert(_SMALL_TEXT, "a.txt")
+
+        with pytest.raises(RuntimeError, match="closed"):
+            asyncio.run(scenario())
+
+
 class TestConvertIsolated:
     """`convert_isolated` and `convert_file_isolated`: the isolated conversion for a program without an event loop."""
 

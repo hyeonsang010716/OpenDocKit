@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- **`IsolatedConverter`: a worker that died while idle no longer fails the next file.** When a waiting worker was ended
+  from outside (the out-of-memory killer, an operator), the next file was refused as too large or too complex though
+  nothing had looked at it. It is now given to a new worker. A file whose own worker dies is refused as before.
+
 ## [0.4.3] - 2026-12-16
 
 This release adds a Langflow component: installed next to Langflow 1.13 or later, OpenDocKit is in its palette with no
