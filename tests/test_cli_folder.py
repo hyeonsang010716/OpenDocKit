@@ -76,6 +76,24 @@ class TestResults:
         assert code == 1 and "Converted: 2. Failed: 1." in lines
         assert "note.txt" in lines[-1]
 
+    def test_a_reader_that_cannot_be_imported_fails_its_files_only(self, folder, tmp_path, monkeypatch, capsys):
+        real = _cli_folder.IsolatedConverter.convert
+
+        async def broken(self, data, filename=None, options=None, **more):
+            if filename == "note.txt":
+                raise ImportError("A library is missing.")
+            return await real(self, data, filename, options, **more)
+
+        monkeypatch.setattr(_cli_folder.IsolatedConverter, "convert", broken)
+        code, lines = _run(monkeypatch, capsys, folder, "-o", tmp_path / "out")
+
+        assert code == 1 and "Converted: 2. Failed: 1." in lines and lines[-1].endswith("note.txt: A library is missing.")
+
+    def test_half_a_character_is_written_as_a_question_mark(self, tmp_path):
+        """As standard output and `-o FILE` do; UTF-8 has no form for it."""
+        assert _cli_folder._write_whole(str(tmp_path / "a.md"), "a\ud800b", replace=False)
+        assert (tmp_path / "a.md").read_bytes() == b"a?b"
+
     def test_what_is_there_stays_unless_told(self, folder, tmp_path, monkeypatch, capsys):
         out = tmp_path / "out"
         out.mkdir()
