@@ -95,6 +95,33 @@ Values are checked when `ConvertOptions` is created.
 - A whole number written as a float (`max_chars=5e5`) is accepted as an integer.
 - NaN and infinity (`float("nan")`, `float("inf")`) raise `ValueError`. To remove the time limit use `pdf_time_budget=None`.
 
+## Outline
+
+`result.outline()` gives the headings and the tables of `result.text`, in order, as `OutlineItem`s:
+
+```python
+result = convert(data, "report.hwp")
+for item in result.outline():
+    print(item.kind, item.level, item.title, item.path, item.section_index)
+    result.text[item.start:item.end]   # the heading or the whole table, as it stands in the text
+```
+
+| Field | What it holds |
+| --- | --- |
+| `kind` | `heading` or `table` |
+| `title`, `level` | of a heading: its title as it is written in the text (marks of links and emphasis included) and its level, 1 to 6; `None` for a table |
+| `path` | the titles of the headings it stands under, the outermost first. On a slide or a sheet the first is the slide's or the sheet's own (`Slide 2: Goals`, `Sheet: Sales`) |
+| `start`, `end` | its place in `result.text` |
+| `section_kind`, `section_index` | the page, slide or sheet it is on, as in `result.sections` |
+
+A text that is no longer what `result.sections` give (you replaced `result.text`) is read as one document: `document`, 1.
+
+The places are those of the text as it is at the call: call it again on the result `describe_images` returns. A heading is one
+only where the text has one, so a document whose titles were not recognised has none here either. Plain text (TXT, code)
+has no outline. Headings inside the description of a picture are not listed (those of a scanned page are). In a Markdown
+file, a title underlined with hyphens is not listed. A plain-text part of a mail that also has an HTML part is read as HTML is, so
+a line of it that starts with `# ` is listed.
+
 ## Warning codes
 
 `ConversionResult.warnings` are sentences for a person to read. `ConversionResult.warning_codes` gives one code for each,
