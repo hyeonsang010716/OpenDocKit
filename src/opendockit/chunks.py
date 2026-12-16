@@ -39,12 +39,16 @@ _LONGEST_HEADER = 3   # rows of an HTML table that are taken for its header, whe
 
 def chunks(result: ConversionResult, max_length: int, length: Length) -> list[Chunk]:
     """`ConversionResult.chunks`."""
+    check_max_length(max_length)
+    # A common estimate of tokens is a fraction of the characters
+    return list(_Packer(result, max_length, length if length is len else lambda text: math.ceil(length(text))).pack())
+
+
+def check_max_length(max_length: int) -> None:
     if isinstance(max_length, bool) or not isinstance(max_length, int):
         raise TypeError(f"max_length must be an integer (got {max_length!r}).")
     if max_length < 1:
         raise ValueError(f"max_length must be at least 1 (got {max_length!r}).")
-    # A common estimate of tokens is a fraction of the characters
-    return list(_Packer(result, max_length, length if length is len else lambda text: math.ceil(length(text))).pack())
 
 
 class _Piece(NamedTuple):

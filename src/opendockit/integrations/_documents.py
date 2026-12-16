@@ -1,21 +1,23 @@
-"""What every adapter hands on: the text and metadata of a conversion result, whole or one piece per section.
+"""What every adapter hands on: the text and metadata of a conversion result, whole, one piece per section or cut for search.
 
 Kept free of any framework so that the LangChain loader, the LlamaIndex reader and the MCP server cut a document the same
 way and name things the same.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import logging
 import re
 from typing import Literal, TypeAlias
 
+from opendockit.chunks import check_max_length
 from opendockit.converter import section_heading
 from opendockit.detect import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS, extension_of
 from opendockit.models import ConversionResult, ConvertOptions, Section, SectionKind
 
 
-Mode: TypeAlias = Literal["single", "sections"]
-MODES: tuple[str, ...] = ("single", "sections")
+Mode: TypeAlias = Literal["single", "sections", "chunks"]
+MODES: tuple[str, ...] = ("single", "sections", "chunks")
+CHUNK_LENGTH = 1000
 _LOG = logging.getLogger("opendockit.integrations")
 # What says nothing on its own (`_says_something`): a placeholder for content that was not read — a picture with no alt text or
 # description, a chart, video or OLE object the converter could not read —, the bare cell of a sheet picture (`(cell C2)`; with
@@ -48,13 +50,20 @@ def text_options(filename: str | None) -> ConvertOptions:
     return ConvertOptions(max_chars=MAX_CHARS, decode_images=needs_decoding(filename))
 
 
-def check_mode(mode: str) -> None:
+def check_mode(mode: str, max_length: int | None = None, length: Callable[[str], int] | None = None) -> None:
+    """Refuse what cannot work when the adapter is made, not at the first file."""
     if mode not in MODES:
-        raise ValueError(f"mode must be 'single' or 'sections', not {mode!r}")
+        raise ValueError(f"mode must be 'single', 'sections' or 'chunks', not {mode!r}")
+    if mode != "chunks" and (max_length is not None or length is not None):
+        raise ValueError("max_length and length are for mode='chunks'")
+    if max_length is not None:
+        check_max_length(max_length)
 
 
-def pieces(result: ConversionResult, source: str | None, mode: Mode) -> Iterator[tuple[str, dict[str, str | int | bool]]]:
-    """`(text, metadata)` for the whole document (`single`) or for every page, slide or sheet that has text (`sections`).
+def pieces(result: ConversionResult, source: str | None, mode: Mode, max_length: int | None = None,
+           length: Callable[[str], int] | None = None) -> Iterator[tuple[str, dict[str, str | int | bool]]]:
+    """`(text, metadata)` for the whole document (`single`), for every page, slide or sheet that has text (`sections`), or for
+    every piece of `ConversionResult.chunks` (`chunks`), which `max_length` and `length` are handed to.
 
     Metadata values are plain strings, integers and booleans, because vector stores reject anything else: the warnings are
     one string with a line per warning. A piece of a slide or sheet starts with the heading the full text gives it
@@ -86,7 +95,19 @@ def pieces(result: ConversionResult, source: str | None, mode: Mode) -> Iterator
     # test_pictures_without_a_description_give_no_document). A placeholder with alt text or a description is kept.
     kept = [section for section in reached if _holds_text(section)]
     count = 0
-    if mode == "single" or all(section.kind is SectionKind.DOCUMENT for section in result.sections):
+    if mode == "chunks":
+        titles = {(section.kind, section.index): section.title for section in result.sections}
+        for chunk in result.chunks(CHUNK_LENGTH if max_length is None else max_length, length=length or len):
+            metadata = {**base, "start": chunk.start, "end": chunk.end}
+            if chunk.path:
+                metadata["headings"] = " > ".join(chunk.path)
+            if chunk.section_kind is not SectionKind.DOCUMENT:
+                metadata |= {"section_kind": chunk.section_kind.value, "section_index": chunk.section_index}
+                if title := titles.get((chunk.section_kind, chunk.section_index)):
+                    metadata["section_title"] = title
+            count += 1
+            yield chunk.text, metadata
+    elif mode == "single" or all(section.kind is SectionKind.DOCUMENT for section in result.sections):
         # A document without physical units is one piece either way.
         if kept and _says_something(result.text):
             count = 1

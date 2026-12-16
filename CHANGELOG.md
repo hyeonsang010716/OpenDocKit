@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   a piece of a table has the header of the table (unless that takes more than half of the piece), and each has its page, slide or sheet and its place in `text`. The size is
   in characters, or in whatever a `length` function counts.
 
+- LangChain and LlamaIndex: `mode="chunks"` gives the pieces of `ConversionResult.chunks()` as Documents, with their
+  headings and place in the metadata. `max_length` and `length` set their size. The other modes are unchanged.
+
 - `ConversionResult.outline()`: the headings and tables of a result, each with its place in `text`, the headings it stands
   under and its page, slide or sheet (`OutlineItem`). The text itself is unchanged.
 

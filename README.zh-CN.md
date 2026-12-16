@@ -171,6 +171,7 @@ from opendockit.integrations.llama_index import OpenDocKitReader
 
 docs = OpenDocKitLoader("report.pdf", mode="sections").load()       # 每页 / 每张幻灯片 / 每个工作表一个 Document
 docs = OpenDocKitReader(mode="sections").load_data("report.pdf")
+docs = OpenDocKitLoader("report.pdf", mode="chunks").load()         # 为检索切分：每块带有标题，表格带有表头
 ```
 
 ```bash
@@ -190,7 +191,7 @@ opendockit-mcp --root ~/Documents     # MCP 服务器：让 Claude、Cursor 等�
 }
 ```
 
-使用 `mode="sections"` 时，每一页、每张幻灯片或每个工作表各成为一个 Document，其编号保存在元数据中，可用于标注出处。
+使用 `mode="sections"` 时，每一页、每张幻灯片或每个工作表各成为一个 Document，其编号保存在元数据中，可用于标注出处。使用 `mode="chunks"` 时，得到可直接用于嵌入的文本块：默认最多 1,000 个字符，每块都带有其上级标题（[切分方式](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#chunks-for-search)；不使用框架时可调用 `result.chunks()`）。
 详见 [docs/integrations.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md)。
 
 [![hyeonsang010716/OpenDocKit MCP server](https://glama.ai/mcp/servers/hyeonsang010716/OpenDocKit/badges/score.svg)](https://glama.ai/mcp/servers/hyeonsang010716/OpenDocKit)

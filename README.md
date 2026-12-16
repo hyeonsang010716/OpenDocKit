@@ -173,6 +173,7 @@ from opendockit.integrations.llama_index import OpenDocKitReader
 
 docs = OpenDocKitLoader("report.pdf", mode="sections").load()       # one Document per page / slide / sheet
 docs = OpenDocKitReader(mode="sections").load_data("report.pdf")
+docs = OpenDocKitLoader("report.pdf", mode="chunks").load()         # cut for search: each piece with its headings, tables with their header
 ```
 
 ```bash
@@ -192,7 +193,7 @@ To let the client start the server itself, with nothing installed beforehand, ad
 }
 ```
 
-With `mode="sections"` each page, slide or sheet is its own Document, with its number in the metadata for citations. See [docs/integrations.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md).
+With `mode="sections"` each page, slide or sheet is its own Document, with its number in the metadata for citations. With `mode="chunks"` the pieces are ready to embed: at most 1,000 characters unless you say otherwise, each under its headings ([how they are cut](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#chunks-for-search); `result.chunks()` gives the same without a framework). See [docs/integrations.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md).
 
 [![hyeonsang010716/OpenDocKit MCP server](https://glama.ai/mcp/servers/hyeonsang010716/OpenDocKit/badges/score.svg)](https://glama.ai/mcp/servers/hyeonsang010716/OpenDocKit)
 
