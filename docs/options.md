@@ -241,14 +241,19 @@ The size limits and the picture settings for the vision model are left to a prog
 `opendockit FOLDER -o RESULTS` converts every document of a folder and of the folders in it, each to a file of its own:
 `sub/report.hwp` becomes `RESULTS/sub/report.hwp.md`, or `.json` with `--json`. The other options are those of one file.
 
-- A file that fails is named with its reason, and the rest are converted. The failures are listed again at the end, and the exit
-  code is 1 when there is one, otherwise 0.
+- A file that fails is named with its reason, and the rest are converted. The failures are listed again at the end. The exit
+  code is 1 when a file failed or a picture went undescribed, 130 when the run was stopped with Ctrl-C, otherwise 0.
 - Each file is converted in a process of its own, which is ended after 10 minutes or at 4 GB of memory.
 - A result that is there already is left as it is, also when its document has changed since; `--overwrite` converts again and
-  replaces it. So a run that was stopped goes on where it was, and leaves no half of a result.
+  replaces it. So a run that was stopped goes on where it was, and leaves no half of a result. A link
+  with the name of a result is replaced itself; what it leads to stays as it is.
+- The folder for the results may be inside the folder of the documents, and is then not looked at for documents. It cannot be the
+  folder itself, and no result is written among the documents, where it could take the place of one.
 - Files of other kinds are counted, not converted. So are pictures unless `--describe` or `--transcribe` reads them. Hidden
-  files and folders and the lock files of Office (`~$report.docx`) are passed over, and links to folders are not followed.
+  files and folders (a name that starts with a dot), `desktop.ini` and the lock files of Office (`~$report.docx`) are passed over, and links to folders are not followed.
 - `--describe` and `--transcribe` call the model for the pictures of every document that is converted, which costs money.
+  A document whose calls all fail gets no result, so the next run tries it again; one some of whose calls fail is listed at
+  the end. After a run without them, add `--overwrite` too, or the results that are there stay without their pictures.
 
 ### JSON output
 

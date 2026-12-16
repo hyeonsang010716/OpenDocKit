@@ -86,7 +86,9 @@ def main() -> int:
     options = _conversion_options(args)
     path = Path(args.path)
     target = Path(args.output) if args.output is not None else None
-    if target is not None and os.path.isdir(_openable(path)):
+    # An empty argument (an unset variable of a script) names no folder; `Path("")` would be the current one
+    # (Pinned by: test_cli_folder.py::TestArguments::test_an_empty_argument_is_not_the_current_folder)
+    if target is not None and args.path and os.path.isdir(_openable(path)):
         return _convert_folder(path, target, args, options, parser)
     if args.overwrite:
         # A file given with -o is always replaced, as before the option
@@ -153,22 +155,25 @@ def _unreadable(path: Path) -> str:
 def _convert_folder(source: Path, target: Path, args: argparse.Namespace, options: ConvertOptions | None,
                     parser: argparse.ArgumentParser) -> int:
     """Convert every document of `source` into `target` (`_cli_folder`); 0 when none failed."""
-    from opendockit._cli_folder import Folder, Run, summary
+    from opendockit._cli_folder import Folder, ResultsFolderFull, Run, check_writable, summary
 
     if args.count:
         try:
             parser.error("argument --count: is for one file")
         finally:
             _flush_errors()
-    try:
-        os.makedirs(_openable(target), exist_ok=True)
-    except OSError:
-        _error(f"Could not make the folder for the results (a file may have its name, or permission may be missing): {target}")
+    if not args.output:
+        _error("The folder for the results has no name (-o).")
         return 1
     if _same_file(source, target):
         # The results would be taken for documents by the next run
         # (Pinned by: test_cli_folder.py::TestArguments::test_the_folder_itself_is_not_for_the_results)
         _error(f"The results need a folder of their own, not the one being converted: {target}")
+        return 1
+    try:
+        check_writable(target)   # before anything is converted, or a model is paid
+    except OSError:
+        _error(f"Could not write in the folder for the results (a file may have its name, or permission may be missing): {target}")
         return 1
 
     def describer() -> Any:
@@ -184,27 +189,34 @@ def _convert_folder(source: Path, target: Path, args: argparse.Namespace, option
     run = Run()
     folder = Folder(source=source, target=target, suffix=".json" if args.json else ".md", overwrite=args.overwrite, options=options,
                     describe=(lambda result: _describe(result, describer())) if args.describe else None, body=body,
-                    lists_warnings=not args.json, say=_error, unreadable=_unreadable, openable=lambda path: _openable(path))
+                    lists_warnings=not args.json, say=_error, unreadable=_unreadable,
+                    unwritable=lambda path: f"Could not write the result ({_why_unwritable(path)}).")
 
-    async def convert_all() -> None:
-        if args.describe:
-            await _check_describer(describer())   # before the first file, not at the first picture
-        await folder.convert(run)
+    if args.describe:
+        try:
+            asyncio.run(_check_describer(describer()))   # before the first file, not at the first picture
+        except _DescriberUnavailable as exc:
+            _error(f"Cannot use {'--transcribe' if args.transcribe else '--describe'}: {exc}")
+            return 1
 
-    stopped = False
+    code = 0
     try:
-        asyncio.run(convert_all())
+        asyncio.run(folder.convert(run))
     except _DescriberUnavailable as exc:
         _error(f"Cannot use {'--transcribe' if args.transcribe else '--describe'}: {exc}")
-        return 1
+        code = 1
+    except ResultsFolderFull:
+        _error("Stopped: nothing more can be written in the folder for the results.")
+        code = 1
     except KeyboardInterrupt:
-        stopped = True
         _error("Stopped.")
-    for line in summary(run):
-        _error(line)
+        code = 130
+    finally:   # also when the program itself fails: what was done before is known
+        for line in summary(run):
+            _error(line)
     if run.unread_pictures and not args.describe:
-        _error(_READ_PICTURES_HINT)
-    return 130 if stopped else 1 if run.failures else 0
+        _error(f"{_READ_PICTURES_HINT} Add --overwrite too: the results are there now.")
+    return code or (1 if run.failures or run.incomplete else 0)
 
 
 # The version of the shape of the `--json` output (docs/options.md, JSON output). Raised when a key is removed or renamed, or
@@ -325,12 +337,15 @@ def _write_file(target: Path, print_output: Callable[[TextIO], None]) -> int:
         _error(f"Could not write the output file ({_FOLDER_MISSING}): {target}")
         return 1
     except OSError:
-        if _windows is not None and _windows.held_by_another_program(str(target), for_writing=True):
-            _error(f"Could not write the output file (another program has it open; close it there and try again): {target}")
-        else:
-            _error(f"Could not write the output file ({_NOT_WRITABLE}): {target}")
+        _error(f"Could not write the output file ({_why_unwritable(target)}): {target}")
         return 1
     return 0
+
+
+def _why_unwritable(target: Path) -> str:
+    if _windows is not None and _windows.held_by_another_program(str(target), for_writing=True):
+        return "another program has it open; close it there and try again"
+    return _NOT_WRITABLE
 
 
 def _write(print_output: Callable[[], None]) -> int:

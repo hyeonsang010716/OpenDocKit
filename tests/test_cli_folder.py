@@ -1,5 +1,6 @@
 """`opendockit FOLDER -o RESULTS`: every document of a folder to a file of its own, whatever becomes of the others."""
 
+import errno
 import json
 import os
 from pathlib import Path
@@ -112,23 +113,71 @@ class TestResults:
         code, lines = _run(monkeypatch, capsys, folder, "-o", out, "--overwrite")
 
         assert code == 1 and "Converted: 2. Failed: 1." in lines
-        assert "Could not write the result" in lines[-1]
+        assert "A folder has the name of its result." in lines[-1]
         assert _files(out) == {"하위/공고.hwpx.md", "하위/deep/note.txt.md"}
 
-    def test_two_names_that_are_one_for_the_system(self, folder, tmp_path, monkeypatch, capsys):
-        """A folder that tells `A.txt` from `a.txt`, and one for the results that does not."""
-        run = _cli_folder.Run()
-        (tmp_path / "one.txt").write_text("1", encoding="utf-8")
-        (tmp_path / "ONE.txt").write_text("2", encoding="utf-8")
-        real = os.path.lexists
-        written = []
-        monkeypatch.setattr(_cli_folder.Folder, "_documents", lambda self, run: iter([Path("one.txt"), Path("ONE.txt")]))
-        monkeypatch.setattr(_cli_folder.os.path, "lexists", lambda path: bool(written) or real(path))
-        monkeypatch.setattr(_cli_folder, "_write_whole", lambda target, text: written.append(target))
-        code, lines = _run(monkeypatch, capsys, tmp_path, "-o", tmp_path / "out", "--overwrite")
+    @pytest.mark.parametrize("one_file", [False, True], ids=["two files", "one file"])
+    def test_two_names_that_differ_in_case(self, tmp_path, monkeypatch, capsys, one_file):
+        """Two results on Linux, which a second run with `--overwrite` makes again, and one on most Macs and Windows, where the
+        second would take the place of the first. What the file system says is stood in for, so both run everywhere."""
+        source = tmp_path / "in"
+        for folder, content in (("a", "first"), ("b", "second")):
+            (source / folder).mkdir(parents=True)
+            (source / folder / "x.txt").write_text(content, encoding="utf-8")
+        monkeypatch.setattr(_cli_folder, "_folded", lambda name: name.name)   # a/x.txt and b/x.txt: one folded name
+        if one_file:
+            monkeypatch.setattr(_cli_folder, "_is", lambda one, other: os.path.basename(one) == os.path.basename(other) == "x.txt.md")
+        for _ in range(2):
+            code, lines = _run(monkeypatch, capsys, source, "-o", tmp_path / "out", "--overwrite")
+            if one_file:
+                assert code == 1 and "Converted: 1. Failed: 1." in lines and "Another document has the same name" in lines[-1]
+            else:
+                assert code == 0 and lines[-1] == "Converted: 2. Failed: 0."
 
-        assert code == 1 and len(written) == 1 and "ONE.txt: Another file" in lines[-1]
-        assert run.converted == 0
+    @pytest.mark.parametrize("name", ["A.txt", "\u1112\u1161\u11ab.txt"], ids=["case", "decomposed"])
+    def test_names_are_compared_without_case_and_composed(self, name):
+        assert _cli_folder._folded(Path(name)) == _cli_folder._folded(Path({"A.txt": "a.TXT"}.get(name, "\ud55c.txt")))
+
+    def test_a_file_that_appears_during_the_conversion_is_kept(self, folder, tmp_path, monkeypatch, capsys):
+        out = tmp_path / "out"
+        real = _cli_folder.IsolatedConverter.convert
+
+        async def meanwhile(self, data, filename=None, options=None, **more):
+            result = await real(self, data, filename, options, **more)
+            (out / "보고서.docx.md").write_text("mine", encoding="utf-8")
+            return result
+
+        monkeypatch.setattr(_cli_folder.IsolatedConverter, "convert", meanwhile)
+        code, lines = _run(monkeypatch, capsys, folder, "-o", out)
+
+        assert code == 1 and "appeared meanwhile, and is kept" in lines[-1]
+        assert (out / "보고서.docx.md").read_text(encoding="utf-8") == "mine"
+
+    def test_a_full_disk_ends_the_run_with_what_was_done(self, folder, tmp_path, monkeypatch, capsys):
+        def full(*_, **__):
+            raise OSError(errno.ENOSPC, "full")
+
+        monkeypatch.setattr(_cli_folder, "_write_whole", full)
+        code, lines = _run(monkeypatch, capsys, folder, "-o", tmp_path / "out")
+
+        assert code == 1 and "Converted: 0. Failed: 1." in lines
+        assert "Stopped: nothing more can be written in the folder for the results." in lines
+
+    def test_warnings_and_the_hint_are_said(self, tmp_path, monkeypatch, capsys):
+        (tmp_path / "in").mkdir()
+        (tmp_path / "in" / "scan.pdf").write_bytes(builder.pdf_scanned_in_strips([[]], strips=1))
+        code, lines = _run(monkeypatch, capsys, tmp_path / "in", "-o", tmp_path / "out")
+
+        assert code == 0 and any(line.startswith("[warning] ") for line in lines)
+        assert lines[-1].startswith("[hint] Add --transcribe") and "Add --overwrite too" in lines[-1]
+
+    def test_the_limits_of_one_file(self, folder, tmp_path, monkeypatch, capsys):
+        asked = {}
+        real = _cli_folder.IsolatedConverter.__init__
+        monkeypatch.setattr(_cli_folder.IsolatedConverter, "__init__", lambda self, **given: (asked.update(given), real(self, **given))[1])
+        _run(monkeypatch, capsys, folder, "-o", tmp_path / "out")
+
+        assert asked == {"timeout": 600.0, "memory_limit": 4 * 1024**3}
 
     @pytest.mark.skipif(os.name == "nt", reason="the permissions of POSIX")
     def test_the_results_have_the_permissions_of_any_new_file(self, folder, tmp_path, monkeypatch, capsys):
@@ -164,26 +213,131 @@ class TestWhatIsConverted:
         assert lines[-1].startswith("[failed] nowhere.docx: Could not read the file")
         assert (tmp_path / "out" / "linked.txt.md").read_text(encoding="utf-8") == "other\n"
 
+    def test_the_folder_for_the_results_is_named_when_it_is_passed_over(self, folder, monkeypatch, capsys):
+        """It may hold documents of its own."""
+        code, lines = _run(monkeypatch, capsys, folder, "-o", folder / "하위")
+
+        assert code == 0 and "Converted: 1. Failed: 0." in lines
+        assert lines[-1] == "Not looked at, as it is the folder for the results: 하위"
+
+    @pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="permissions do not hold here")
+    def test_a_folder_that_cannot_be_read_is_a_failure(self, folder, tmp_path, monkeypatch, capsys):
+        (folder / "하위").chmod(0)
+        try:
+            code, lines = _run(monkeypatch, capsys, folder, "-o", tmp_path / "out")
+        finally:
+            (folder / "하위").chmod(0o755)
+
+        assert code == 1 and lines[-1] == "[failed] 하위: Could not read the folder."
+
+
+class TestDocumentsAreSafe:
+    """A document can have the name of a result, and `--overwrite` replaces what has it."""
+
+    @pytest.mark.parametrize("flags", [[], ["--overwrite"]], ids=["plain", "overwrite"])
+    def test_results_above_the_documents(self, tmp_path, monkeypatch, capsys, flags):
+        """`x/x/a.txt` converted from `x` into the folder above it would be written as `x/a.txt.md`."""
+        (tmp_path / "x" / "x").mkdir(parents=True)
+        (tmp_path / "x" / "x" / "a.txt").write_text("doc", encoding="utf-8")
+        (tmp_path / "x" / "a.txt.md").write_text("notes", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        code, lines = _run(monkeypatch, capsys, "x", "-o", ".", *flags)
+
+        assert code == 1 and "would be written among the documents" in lines[-1]
+        assert _files(tmp_path / "x") == {"x/a.txt", "a.txt.md"}
+        assert (tmp_path / "x" / "a.txt.md").read_text(encoding="utf-8") == "notes"
+        assert (tmp_path / "a.txt.md.md").exists()   # the others are converted
+
+    @pytest.mark.skipif(os.name == "nt", reason="links need a permission there")
+    @pytest.mark.parametrize("inside", [False, True])
+    def test_a_link_back_to_the_documents(self, tmp_path, monkeypatch, capsys, inside):
+        source = tmp_path / "src"
+        (source / "sub").mkdir(parents=True)
+        (source / "sub" / "a.txt").write_text("doc", encoding="utf-8")
+        (source / "sub" / "a.txt.md").write_text("notes", encoding="utf-8")
+        out = (source if inside else tmp_path) / "out"
+        out.mkdir()
+        (out / "sub").symlink_to(source / "sub")
+        code, lines = _run(monkeypatch, capsys, source, "-o", out, "--overwrite")
+
+        assert code == 1 and "Converted: 0. Failed: 2." in lines
+        assert _files(source / "sub") == {"a.txt", "a.txt.md"}
+        assert (source / "sub" / "a.txt.md").read_text(encoding="utf-8") == "notes"
+
+
+    @pytest.mark.skipif(os.name == "nt", reason="there a `..` is taken away before the system sees it")
+    def test_the_folder_above_a_link(self, tmp_path, monkeypatch, capsys):
+        (tmp_path / "far" / "docs").mkdir(parents=True)
+        (tmp_path / "far" / "b.txt").write_text("b", encoding="utf-8")
+        (tmp_path / "link").symlink_to(tmp_path / "far" / "docs")
+        monkeypatch.chdir(tmp_path)
+        code, _ = _run(monkeypatch, capsys, "link/..", "-o", "out")
+
+        assert code == 0 and _files(tmp_path / "out") == {"b.txt.md"}
+
+
+class _Describer:
+    """Answers for a picture as many times as `answers` says, then fails."""
+
+    asked = 0
+    answers = 99
+
+    def check(self):
+        pass
+
+    async def describe(self, image, context=None):
+        type(self).asked += 1
+        if type(self).asked > type(self).answers:
+            raise RuntimeError("no quota")
+        return "a red square"
+
+    async def aclose(self):
+        pass
+
+
+class TestDescribing:
+    @pytest.fixture(autouse=True)
+    def _model(self, monkeypatch):
+        monkeypatch.setattr(_Describer, "asked", 0)
+        monkeypatch.setattr(_Describer, "answers", 99)
+        monkeypatch.setattr(cli, "image_describer", lambda *_, **__: _Describer())
+
     def test_pictures_are_converted_when_a_model_describes_them(self, folder, tmp_path, monkeypatch, capsys):
-        class Describer:
-            asked = 0
-
-            def check(self):
-                pass
-
-            async def describe(self, image, context=None):
-                Describer.asked += 1
-                return "a red square"
-
-            async def aclose(self):
-                pass
-
         (folder / "photo.png").write_bytes(builder.png_bytes(400, 300))
-        monkeypatch.setattr(cli, "image_describer", lambda *_, **__: Describer())
         code, _ = _run(monkeypatch, capsys, folder, "-o", tmp_path / "out", "--describe")
 
-        assert code == 0 and Describer.asked
+        assert code == 0 and _Describer.asked
         assert "a red square" in (tmp_path / "out" / "photo.png.md").read_text(encoding="utf-8")
+
+    def test_a_file_whose_calls_all_fail_has_no_result(self, tmp_path, monkeypatch, capsys):
+        """A result without a word of its pictures stayed, and the next run left it as it was."""
+        (tmp_path / "in").mkdir()
+        (tmp_path / "in" / "photo.png").write_bytes(builder.png_bytes(400, 300))
+        monkeypatch.setattr(_Describer, "answers", 0)
+        code, lines = _run(monkeypatch, capsys, tmp_path / "in", "-o", tmp_path / "out", "--describe")
+        assert code == 1 and "The vision model call failed for every picture" in lines[-1]
+        assert _files(tmp_path / "out") == set()
+
+        monkeypatch.setattr(_Describer, "answers", 99)
+        code, lines = _run(monkeypatch, capsys, tmp_path / "in", "-o", tmp_path / "out", "--describe")
+        assert code == 0 and "Converted: 1. Failed: 0." in lines
+
+    def test_a_file_some_of_whose_calls_fail_is_named(self, tmp_path, monkeypatch, capsys):
+        (tmp_path / "in").mkdir()
+        (tmp_path / "in" / "two.pdf").write_bytes(builder.pdf_scanned_in_strips([[]] * 2, strips=1))
+        monkeypatch.setattr(_Describer, "answers", 1)
+        code, lines = _run(monkeypatch, capsys, tmp_path / "in", "-o", tmp_path / "out", "--describe")
+
+        assert code == 1 and "Converted: 1. Failed: 0." in lines
+        assert lines[-1].startswith("[incomplete] two.pdf: the vision model call failed for 1 picture(s).")
+
+    def test_no_model_is_called_for_a_folder_that_cannot_be_written(self, tmp_path, monkeypatch, capsys):
+        (tmp_path / "in").mkdir()
+        (tmp_path / "in" / "photo.png").write_bytes(builder.png_bytes(400, 300))
+        (tmp_path / "out").write_text("a file", encoding="utf-8")
+        code, _ = _run(monkeypatch, capsys, tmp_path / "in", "-o", tmp_path / "out", "--describe")
+
+        assert code == 1 and _Describer.asked == 0
 
 
 class TestArguments:
@@ -198,8 +352,17 @@ class TestArguments:
         (tmp_path / "out").write_text("mine", encoding="utf-8")
         code, lines = _run(monkeypatch, capsys, folder, "-o", tmp_path / "out")
 
-        assert code == 1 and "Could not make the folder" in lines[-1]
+        assert code == 1 and "Could not write in the folder for the results" in lines[-1]
         assert (tmp_path / "out").read_text(encoding="utf-8") == "mine"
+
+    @pytest.mark.parametrize("arguments", [["", "-o", "out"], ["FOLDER", "-o", ""]], ids=["documents", "results"])
+    def test_an_empty_argument_is_not_the_current_folder(self, folder, tmp_path, monkeypatch, capsys, arguments):
+        """An unset variable of a script converted everything below the current folder."""
+        monkeypatch.chdir(tmp_path)
+        before = _files(tmp_path)
+        code, _ = _run(monkeypatch, capsys, *(argument.replace("FOLDER", str(folder)) for argument in arguments))
+
+        assert code == 1 and _files(tmp_path) == before
 
     def test_a_folder_without_one_for_the_results(self, folder, monkeypatch, capsys):
         code, lines = _run(monkeypatch, capsys, folder)

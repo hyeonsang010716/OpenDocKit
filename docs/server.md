@@ -37,7 +37,7 @@ opendockit file.pdf --count --describe    # "18232" or "555222 exceeded"
 - Excel is not cut by row count. The only size limit is the character count.
 - To remove the limit: `ConvertOptions(max_chars=None)`. Without it the size of the result is not bounded by the size of the file: a 2 MB workbook whose 100,000 cells all point at one shared string of a million characters is 100 GB of text, and converting it takes that much memory (one such file of the Apache POI test collection held 17 GB after ten minutes; with the default limit it is cut after 0.3 s). Remove the limit only for files you trust, or convert in an `IsolatedConverter` ([Resource limits](#resource-limits)), whose time limit ends the worker.
 - Page images of a scanned PDF are all rendered before description starts (around 0.1 s per page). If description stops midway, rendering has already been done.
-- For a total over several files, the caller adds up each file's `char_count`. This library does not handle batches.
+- For a total over several files, the caller adds up each file's `char_count`. The library converts one document a call; the command line takes a folder ([options.md](options.md#a-folder)).
 
 ## FastAPI
 
