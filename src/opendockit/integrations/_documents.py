@@ -6,9 +6,10 @@ way and name things the same.
 
 from collections.abc import Iterator
 import logging
+import re
 from typing import Literal, TypeAlias
 
-from opendockit.converter import NOTHING_SAID, section_heading
+from opendockit.converter import section_heading
 from opendockit.detect import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS, extension_of
 from opendockit.models import ConversionResult, ConvertOptions, Section, SectionKind
 
@@ -16,6 +17,12 @@ from opendockit.models import ConversionResult, ConvertOptions, Section, Section
 Mode: TypeAlias = Literal["single", "sections"]
 MODES: tuple[str, ...] = ("single", "sections")
 _LOG = logging.getLogger("opendockit.integrations")
+# What says nothing on its own (`_says_something`): a placeholder for content that was not read — a picture with no alt text or
+# description, a chart, video or OLE object the converter could not read —, the bare cell of a sheet picture (`(cell C2)`; with
+# the text of its row, `(cell C2: 제품A)`, it says something), and a page marker. A sheet of pictures only gave a Document of
+# `(cell C2)` and `[Image]` lines (Pinned by: test_integrations.py::TestLangChainLoader::
+# test_pictures_without_a_description_give_no_document).
+_NOTHING_SAID = re.compile(r"\[(?:Image|Chart|Video|OLE object)\]|\(cell [A-Z]+\d+\)|<!-- Page \d+ -->")
 
 
 # Where the conversion of one file stops unless the caller gives options. The default of `ConvertOptions` (500,000) is for a
@@ -24,7 +31,6 @@ _LOG = logging.getLogger("opendockit.integrations")
 # (Pinned by: test_integrations.py::TestLangChainLoader::test_a_long_document_is_read_whole_without_options).
 MAX_CHARS = 10_000_000
 _WITHOUT_DECODING = SUPPORTED_EXTENSIONS - {".pdf"}
-
 
 def needs_decoding(filename: str | None) -> bool:
     """Whether the pictures of a file have to be decoded for its text alone. Not where the format says itself that a picture
@@ -111,8 +117,5 @@ def _holds_text(section: Section) -> bool:
 
 
 def _says_something(text: str) -> bool:
-    """Is there text besides bare placeholders, picture cells and page markers (`converter.NOTHING_SAID`)? The cell of a sheet
-    picture with the text of its row (`(cell C2: 제품A)`) says something. A sheet of pictures only gave a Document of
-    `(cell C2)` and `[Image]` lines (Pinned by: test_integrations.py::TestLangChainLoader::
-    test_pictures_without_a_description_give_no_document)."""
-    return bool(NOTHING_SAID.sub("", text).strip())
+    """Is there text besides bare placeholders, picture cells and page markers (`_NOTHING_SAID`)?"""
+    return bool(_NOTHING_SAID.sub("", text).strip())

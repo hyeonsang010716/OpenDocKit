@@ -736,10 +736,40 @@ class TestFilesThatHoldOnlyPictures:
         ("a.pptx", lambda: _deck((None, True), ("Agenda", True))),
         ("a.html", lambda: TestFilesThatHoldOnlyPictures._html('<img alt="Sales by region" src="PICTURE">')),
         ("a.txt", lambda: b"[Image]"),
-        ("a.docx", lambda: _docx_of("[Image]")),
-    ], ids=["text", "a slide title", "alt text", "a text that reads [Image]", "a paragraph that reads [Image]"])
+        ("a.docx", lambda: _docx_of("[Image]", builder.png_bytes())),
+        ("a.docx", lambda: _docx_of(builder.png_bytes(), "<그림 1. 분기별 매출>")),
+        ("a.html", lambda: TestFilesThatHoldOnlyPictures._html('<p>&lt;Figure 1&gt;</p><img src="PICTURE">')),
+        ("a.html", lambda: TestFilesThatHoldOnlyPictures._html(
+            '<table><tr><td colspan=2><img src="PICTURE"></td></tr><tr><td>&lt;1&gt;</td><td></td></tr></table>')),
+        ("a.docx", lambda: _docx_of("★★★☆", builder.png_bytes())),
+    ], ids=["text", "a slide title", "alt text", "a text that reads [Image]", "a paragraph that reads [Image]",
+            "a caption in angle brackets", "the same in HTML", "a cell in angle brackets", "symbols"])
     def test_a_word_beside_the_pictures_is_enough_for_no_warning(self, name, make):
         assert convert(make(), name).warnings == []
+
+    @pytest.mark.parametrize("inside", ['<ol><li><img src="PICTURE"></li></ol>', '<ul><li><img src="PICTURE"></li></ul>',
+                                        '<table><tr><td colspan=2><img src="PICTURE"></td></tr><tr><td></td><td><img src="PICTURE"></td></tr></table>',
+                                        '<a href="https://example.com/a"><img src="PICTURE"></a>'])
+    def test_marks_the_converter_writes_around_a_picture_are_no_text(self, inside):
+        assert convert(self._html(inside), "a.html").warnings == [self._WARNING]
+
+    @pytest.mark.parametrize("describe", [False, True])
+    def test_a_picture_no_model_can_be_asked_about_has_its_own_warning_only(self, describe):
+        """A picture that cannot be decoded is not handed to a describer: 'did not go through image description' was said of
+        it after a description, too."""
+        class Reader:
+            async def describe(self, image):
+                raise AssertionError
+
+        buffer = BytesIO()
+        with zipfile.ZipFile(BytesIO(_docx_of(builder.png_bytes()))) as source, zipfile.ZipFile(buffer, "w") as target:
+            for name in source.namelist():
+                target.writestr(name, b"not a picture" if name.endswith(".png") else source.read(name))
+        result = convert(buffer.getvalue(), "a.docx")
+        if describe:
+            result = asyncio.run(describe_images(result, Reader()))
+
+        assert (result.text, result.images, result.warning_codes) == ("[Image]", [], ["images_not_read"])
 
     def test_the_warning_goes_once_a_picture_is_described(self):
         class Reader:

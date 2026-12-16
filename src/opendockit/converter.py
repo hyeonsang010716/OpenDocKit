@@ -482,7 +482,7 @@ def render(result: ConversionResult) -> ConversionResult:
                                       [image.section_index for image in unread])
         warnings.append(f"{len(unread_pages)} page(s) whose text exists only as an image ({page_list(unread_pages)}) "
                         "are empty because they did not go through image description (OCR).")
-    elif not failed and _holds_only_unread_pictures(result.sections, images, result.fallbacks, pattern):
+    elif not failed and _holds_only_unread_pictures(result, images, pattern):
         warnings.append("The file holds only pictures, and what they show was not read because they did not go through "
                         "image description (OCR).")
 
@@ -784,38 +784,49 @@ def _has_text(sections: list[Section], marker: str) -> bool:
     return any(section.title or pattern.sub("", section.template).strip() for section in sections)
 
 
-# What says nothing of the document where it stands alone: a placeholder for content that was not read (a picture without alt
-# text or description, a chart, a video, an OLE object), the bare cell of a sheet picture, a page marker
-NOTHING_SAID = re.compile(r"\[(?:Image|Chart|Video|OLE object)\]|\(cell [A-Z]+\d+\)|<!-- Page \d+ -->")
-_TAGS = re.compile(r"<[^<>]*>")
+# What stands around a picture without being a word of the document: the bare cell of a sheet picture, the table markup the
+# converter writes, the rules and bars of a Markdown table, and the mark of a list item or a quotation. Only the
+# converter's own tags: `<Figure 1>` is a caption
+_PICTURE_CELL = re.compile(r"\(cell [A-Z]+\d+\)")
+_TABLE_TAG = re.compile(r'</?(?:table|tr|t[dh](?: (?:row|col)span="\d+")*)>|<br>')
+_TABLE_RULES = re.compile(r"[|:\-]")
+_LINE_MARKS = re.compile(r"\s*(?:(?:[-*+>]|\d{1,3}[.)])(?:\s+|$))+")
 _LINES = re.compile(r"[^\n]+")
 
 
-def _holds_only_unread_pictures(sections: list[Section], images: dict[int, DocumentImage], fallbacks: dict[int, str],
-                                pattern: re.Pattern[str]) -> bool:
-    """Whether the document holds pictures nobody read and not one word beside them: no letter or digit outside their
-    places (a table around them has none), no slide title, no alt text and no description.
+def _holds_only_unread_pictures(result: ConversionResult, images: dict[int, DocumentImage], pattern: re.Pattern[str]) -> bool:
+    """Whether the document holds pictures nobody read and nothing beside them: no text, no slide title, no alt text and no
+    description.
 
     An uploaded photo, a scan placed in a Word file, a deck exported as one picture per slide, a fax of several pages: each
     gave `[Image]` for a text, with nothing to say that its content was missing, where the same scan as a PDF had a warning.
     Deliberate: the whole document only. A slide or a page that is a photo between others with text is ordinary, and a
-    warning for each would be noise. The places are looked for in the originals, so a text that reads `[Image]` is text.
-    The first line with a word ends the search, so it costs nothing where there is text
-    (Pinned by: test_converter.py::TestFilesThatHoldOnlyPictures)."""
+    warning for each would be noise. Only pictures a vision model can be asked about count: one that could not be decoded
+    has a warning of its own, and no description is to be had of it. The places are looked for in the originals, so a text
+    that reads `[Image]` is text. A document without such a picture is not looked through, and the first line with text ends
+    the search (Pinned by: test_converter.py::TestFilesThatHoldOnlyPictures)."""
+    bare = _image_fallback(None)
+    decoded = result.options.decode_images
+    unread = {image_id for image_id, placeholder in result.fallbacks.items() if placeholder == bare and (
+        not (image.description or image.decorative) if (image := images.get(image_id)) else not decoded)}
+    if not unread:
+        return False
     found = False
-    for section in sections:
+    for section in result.sections:
         if section.kind is SectionKind.SLIDE and section.title:
             return False
-        for line in _LINES.finditer(section.template):
-            beside = _TAGS.sub("", NOTHING_SAID.sub("", pattern.sub("", line.group())))
-            if any(char.isalnum() for char in beside):
+        for match in _LINES.finditer(section.template):
+            line = match.group()
+            beside = _TABLE_TAG.sub("", _PICTURE_CELL.sub("", pattern.sub("", line)))
+            if line.lstrip().startswith("|"):
+                beside = _TABLE_RULES.sub("", beside)
+            if _LINE_MARKS.sub("", beside, count=1).strip():
                 return False
-            for image_id in map(int, pattern.findall(line.group())):
+            for image_id in map(int, pattern.findall(line)):
                 image = images.get(image_id)
-                placeholder = "" if _erased(image) else fallbacks.get(image_id, "")
-                if (image is not None and image.description) or placeholder not in ("", _image_fallback(None)):
+                if (image is not None and image.description) or result.fallbacks.get(image_id, "") not in ("", bare):
                     return False
-                found = found or bool(placeholder)
+                found = found or image_id in unread
     return found
 
 
