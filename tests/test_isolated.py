@@ -2,6 +2,7 @@
 worker, end as a failure of that file only?"""
 
 import asyncio
+from contextlib import suppress
 import json
 import os
 import signal
@@ -519,14 +520,15 @@ class TestWorkerThatDiedWhileIdle:
 
     @staticmethod
     async def _end_idle_workers(converter: IsolatedConverter) -> None:
+        """End the waiting worker of every pool (each has converted a file). The one that converted it is on its way out, and
+        ended then it is replaced as ever and breaks nothing: whichever worker is there is ended until the pool is broken."""
         for pool in converter._pools:
-            if not pool._processes:   # a pool that has had no file yet has started no worker
-                continue
-            for pid in list(pool._processes):
-                _hard_kill(pid)
             for _ in range(1000):
                 if pool._broken:
                     break
+                for pid in list(pool._processes or ()):
+                    with suppress(ProcessLookupError, PermissionError):   # gone already (Windows: on its way out)
+                        _hard_kill(pid)
                 await asyncio.sleep(0.01)
             assert pool._broken, "the pool did not notice that its worker was gone"
 
@@ -535,7 +537,6 @@ class TestWorkerThatDiedWhileIdle:
         async def scenario():
             async with IsolatedConverter(workers=workers) as converter:
                 await asyncio.gather(*(converter.convert(_SMALL_TEXT, "a.txt") for _ in range(workers)))
-                await _wait_for_worker(converter)
                 await self._end_idle_workers(converter)
                 # Every slot once, and once more on the workers that took the place of the dead ones
                 return [await asyncio.gather(*(converter.convert(_SMALL_TEXT, "a.txt") for _ in range(workers)))
@@ -570,7 +571,6 @@ class TestWorkerThatDiedWhileIdle:
         async def scenario():
             converter = IsolatedConverter()
             await converter.convert(_SMALL_TEXT, "a.txt")
-            await _wait_for_worker(converter)
             await self._end_idle_workers(converter)
             await converter.aclose()
             await converter.convert(_SMALL_TEXT, "a.txt")
