@@ -119,10 +119,11 @@ _UNKNOWN_PROVIDER = "The vision provider must be one of: openai, anthropic, gemi
 # not streamed, so the answer has to come within the HTTP timeout
 _ANTHROPIC_MAX_TOKENS = 16000
 # Why a model ended an answer before it was complete, as the providers and their LangChain models name it (in lower case):
-# the limit on its length or the context window, or a filter that stopped it in the middle
+# the limit on its length or the context window, or a filter or a refusal that stopped it in the middle
 _ENDED_EARLY = frozenset((
-    "length", "max_tokens", "max_output_tokens", "model_length", "model_context_window_exceeded",
-    "content_filter", "content_filtered", "safety", "recitation", "language", "blocklist", "prohibited_content", "spii", "other",
+    "length", "max_tokens", "max_output_tokens", "model_length", "model_context_window_exceeded", "continuation",
+    "content_filter", "content_filtered", "safety", "recitation", "language", "blocklist", "prohibited_content", "spii",
+    "other", "refusal", "guardrail_intervened",
 ))
 
 
@@ -187,11 +188,14 @@ class _TwoPassDescriber:
         if _is_blank(text) or (is_no_content(text) and _is_blank(answer)):
             return ""
         if is_no_content(text):
-            return "SKIP"
+            # An answer cut in its middle had read something: it is not removed as decoration on the other's word
+            return answer if isinstance(answer, _CutAnswer) and not is_no_content(answer) else "SKIP"
         merged = _merge_second_look(answer, text)
-        if merged is answer or merged is text:   # one of the two as it came, marked as cut when it was
-            return merged
-        return _CutAnswer(merged) if isinstance(answer, _CutAnswer) or isinstance(text, _CutAnswer) else merged
+        # A cut text check leaves open what else the picture says, also when all it gave is in the first answer. A cut first
+        # answer does not count once the text of the check stands in its place
+        # (Pinned by: test_image_providers.py::TestAnswersCutShort::test_after_a_second_look_the_answers_that_are_kept_count).
+        cut = isinstance(text, _CutAnswer) or (isinstance(answer, _CutAnswer) and merged is not text)
+        return _CutAnswer(merged) if cut else merged
 
     async def _transcribed(self, image: DocumentImage) -> str:
         """The text of a picture and nothing else.
@@ -542,7 +546,7 @@ async def describe_images(result: ConversionResult, describer: ImageDescriber, *
             answer = await describer.describe(image)
             text = _answer_text(answer)
         except Exception:  # noqa: BLE001 — description is best-effort. Leave the placeholder text and report it with a warning.
-            return replace(image, failed=True)
+            return replace(image, failed=True, cut_short=False)
         except asyncio.CancelledError:
             # A CancelledError the describer (a library inside it) raised by itself is a failure of this picture. Propagated
             # as is, it killed the whole aconvert although the outside was not cancelled, losing the descriptions of the
@@ -552,7 +556,7 @@ async def describe_images(result: ConversionResult, describer: ImageDescriber, *
             current = asyncio.current_task()
             if current is None or current.cancelling():
                 raise
-            return replace(image, failed=True)
+            return replace(image, failed=True, cut_short=False)
 
         text = clean_text(_strip_code_fence(text))
         if not text or (image.kind is not ImageKind.FIGURE and is_no_content(text)):
@@ -563,9 +567,9 @@ async def describe_images(result: ConversionResult, describer: ImageDescriber, *
             # (Pinned by: test_image.py::TestDescribeImages::test_completely_empty_answer_for_a_figure_is_a_failure_not_a_decoration,
             # test_skip_answer_for_an_uploaded_image_is_a_failure, test_skip_answer_for_a_scanned_page_is_a_failure,
             # TestStandaloneImage::test_empty_answer_for_uploaded_image_is_reported_as_failed).
-            return replace(image, failed=True)
+            return replace(image, failed=True, cut_short=False)
         if image.kind is ImageKind.FIGURE and is_no_content(text):
-            return replace(image, decorative=True, failed=False)
+            return replace(image, decorative=True, failed=False, cut_short=False)
         # What was read is kept: the limit may be one the caller set on their own model, and a page read for the most part
         # is worth more than none of it. Only the warning of `render` tells it is not all
         # (Pinned by: test_image_providers.py::TestAnswersCutShort).
@@ -692,7 +696,7 @@ def _merge_second_look(first: str, text: str) -> str:
     and the summary was lost (Pinned by: test_image.py::TestNoContentSecondOpinion::
     test_substantive_first_answer_is_not_replaced_by_the_text_check, test_text_check_adds_what_a_substantive_first_answer_missed).
     Known accepted gap: when the text check says NONE, the result is SKIP whatever the first answer was (except a blank answer —
-    a failure); both are taken to have said there is no text.
+    a failure, and one cut in its middle — kept); both are taken to have said there is no text.
     """
     first_words = _words(first)
     found = _words(text)

@@ -495,8 +495,12 @@ class TestAnswersCutShort:
         # Both stand in the description
         (("max_tokens", "end_turn"), ("Sales 120, rest illegible", "Sales 120 135"), True),
         (("end_turn", "max_tokens"), ("Sales 120, rest illegible", "Sales 120 135"), True),
-        # The second look found nothing the first did not have
-        (("end_turn", "max_tokens"), ("Sales 120, rest illegible", "Sales 120"), False)])
+        # What the second look gave is in the first answer, but what it did not get to may not be
+        (("end_turn", "max_tokens"), ("Sales 120, rest illegible", "Sales 120"), True),
+        (("end_turn", "end_turn"), ("Sales 120, rest illegible", "Sales 120"), False),
+        # An answer cut in its middle had read something, whatever the second look says; one that had not is decoration
+        (("max_tokens", "end_turn"), ("Sales table Q1 120, Q2 illegible, Q3", "NONE"), True),
+        (("max_tokens", "end_turn"), ("(illegible)", "NONE"), False)])
     def test_after_a_second_look_the_answers_that_are_kept_count(self, stops, answers, cut):
         client = _AnthropicClient(*answers)
         create, left = client.messages.create, list(stops)
@@ -509,6 +513,18 @@ class TestAnswersCutShort:
         result = self._described(AnthropicImageDescriber(client), builder.docx_with_images(), "a.docx")
         assert left == []
         assert ("descriptions_cut" in result.warning_codes, result.images[0].cut_short) == (cut, cut)
+
+    @pytest.mark.parametrize(("answers", "state"), [
+        (("SKIP", "NONE"), (None, True, False)), (("", ""), (None, False, True)), (("The whole table",), ("The whole table", False, False))])
+    def test_the_mark_goes_when_the_picture_is_asked_about_again(self, answers, state):
+        describer = AnthropicImageDescriber(_AnthropicClient(self._PART, stop_reason="max_tokens"))
+        result = self._described(describer, builder.docx_with_images(), "a.docx")
+        assert result.images[0].cut_short
+        result.images[0].description = None
+
+        image = asyncio.run(describe_images(result, AnthropicImageDescriber(_AnthropicClient(*answers)))).images[0]
+
+        assert (image.description, image.decorative, image.failed) == state and not image.cut_short
 
     def test_when_only_the_text_is_asked_for(self):
         client = _AnthropicClient(self._PART, stop_reason="max_tokens")
