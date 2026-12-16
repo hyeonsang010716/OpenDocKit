@@ -122,6 +122,38 @@ has no outline. Headings inside the description of a picture are not listed (tho
 file, a title underlined with hyphens is not listed. A plain-text part of a mail that also has an HTML part is read as HTML is, so
 a line of it that starts with `# ` is listed.
 
+## Chunks for search
+
+`result.chunks()` cuts `result.text` into pieces to embed or index, in order:
+
+```python
+result = convert(data, "report.hwp")
+for chunk in result.chunks(1000):
+    chunk.text                                  # ready to embed: its headings, then its content
+    chunk.path                                  # ("2. Budget", "2.1 Staff")
+    chunk.section_kind, chunk.section_index     # the page, slide or sheet, to cite
+    result.text[chunk.start:chunk.end]          # where the content is from
+```
+
+- A piece ends between paragraphs, tables or sections where that is possible, and never reaches over a page, a slide or a sheet.
+  A heading goes with what is under it.
+- Each piece begins with the headings it stands under, which take at most a third of it (the outermost are left out first).
+- A table longer than a piece is cut between its rows, and each piece has its header. An HTML table stays a whole table in
+  each piece, and a cell that reaches over rows of two pieces is in both. A row longer than a piece is cut between or inside its
+  cells, under the cell that names it.
+- A long paragraph is cut after a line, a sentence or a word. Each piece of a block of code has its fences.
+- Everything in `text` is in some piece, except page markers, placeholders such as `[Image]` that stand alone, and the bare
+  `Slide 3` of a slide with nothing else on it. Pieces of one long row all have the place of the row.
+
+The size is the longest a piece can be, in characters. To count tokens, give the counter of your model:
+`result.chunks(512, length=lambda text: len(encoding.encode(text)))`. The parts of a piece are counted one by one and added
+up, so a tokenizer that joins characters over a blank line can come out slightly different. A size of a few characters, which a
+single word or the frame of a table does not fit in, is exceeded.
+
+What it changes: in BM25 searches over 60 documents a format, questions in the words of the text found their place as often as
+with a splitter that counts characters; questions that also name the heading or the column did so clearly more often (PDF 70 % →
+85 %, DOCX 57 % → 90 %, rows of XLSX sheets 56 % → 70 % among the first three pieces).
+
 ## Warning codes
 
 `ConversionResult.warnings` are sentences for a person to read. `ConversionResult.warning_codes` gives one code for each,

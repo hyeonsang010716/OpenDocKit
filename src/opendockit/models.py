@@ -1,6 +1,6 @@
 """Conversion input options and result models."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -244,6 +244,23 @@ class OutlineItem:
     section_index: int
 
 
+@dataclass(frozen=True, slots=True)
+class Chunk:
+    """A piece of a converted document for search (`ConversionResult.chunks`).
+
+    `text` is the piece ready to be indexed: the headings it stands under, then its content, a piece of a table with the
+    header of the table. `path` holds the titles of the headings all of it stands under, the outermost first. The content is
+    from `result.text[start:end]`, on the page, slide or sheet `section_kind` and `section_index` name.
+    """
+
+    text: str
+    path: tuple[str, ...]
+    start: int
+    end: int
+    section_kind: SectionKind
+    section_index: int
+
+
 @dataclass(slots=True)
 class ConversionResult:
     """The conversion result. `text` is the final string to feed to the LLM."""
@@ -288,6 +305,18 @@ class ConversionResult:
         from opendockit.outline import outline
 
         return outline(self)
+
+    def chunks(self, max_length: int = 1000, *, length: Callable[[str], int] = len) -> list[Chunk]:
+        """`text` cut into pieces of at most `max_length` for search, in order (`Chunk`): between paragraphs, tables and
+        sections where that is possible, a table cut between its rows with its header on each piece, and each piece under
+        the headings it stands under. No piece reaches over a page, a slide or a sheet, and none repeats text of another but
+        for headings, the header of a table and the cell that names a row.
+
+        `length` measures a text: characters by default, or tokens with the counter of your model. The parts of a piece are
+        measured one by one and added up."""
+        from opendockit.chunks import chunks
+
+        return chunks(self, max_length, length)
 
     @property
     def warning_codes(self) -> list[str]:
