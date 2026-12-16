@@ -121,6 +121,7 @@ pages (`1, 2, …, 10 and more`).
 | `hidden_content` | Hidden content was left out (hidden sheets, `include_hidden_sheets`). |
 | `images_not_read` | Pictures could not be read or were not extracted and stay as placeholders. |
 | `images_not_described` | The vision model call failed for some pictures, which stay as placeholders: `describe_images` may be asked again. |
+| `descriptions_cut` | The vision model ended its answer for some pictures before it was complete (its length limit, a filter): the text holds what it gave (`DocumentImage.cut_short`). |
 | `formulas_not_evaluated` | Formula results are not stored in the workbook: formulas are written as written, or their cells left blank. |
 | `encoding_uncertain` | The character encoding of the text was guessed or some bytes could not be decoded. |
 | `format_mismatch` | The file extension names another format than the content: the file was read as its content. |
@@ -179,7 +180,7 @@ know. Version 1:
 | `warning_codes` | the code of each warning, in the same order ([Warning codes](#warning-codes)) |
 | `exceeded` | whether the text was cut at `max_chars` |
 | `char_count` | the number of characters counted against `max_chars` |
-| `images` | each picture: `id`, `data` (`"<N bytes>"`, its size only), `mime_type`, `width`, `height`, `kind` (`figure`, `page`, `standalone`), `section_kind`, `section_index`, `alt`, `context`, `description`, `decorative`, `failed`, `tiles` (the size of each tile of a tall picture) |
+| `images` | each picture: `id`, `data` (`"<N bytes>"`, its size only), `mime_type`, `width`, `height`, `kind` (`figure`, `page`, `standalone`), `section_kind`, `section_index`, `alt`, `context`, `description`, `decorative`, `failed`, `tiles` (the size of each tile of a tall picture), `cut_short` (the model ended its answer before it was complete) |
 
 ## Exceptions
 

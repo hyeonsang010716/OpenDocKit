@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- `DocumentImage.cut_short` and the warning code `descriptions_cut`: the vision model ended its answer for a picture before
+  it was complete. `cut_short` is also in the images of the `--json` output.
+
+### Fixed
+
+- **A vision model's answer that was cut off is no longer taken for a whole one.** An answer ended by the model's length
+  limit, or by a filter in the middle of it, was written into the text with no warning, whichever provider gave it. The
+  text is kept, as before, and the result now has a warning that the description is incomplete.
+
 ## [0.4.3] - 2026-12-16
 
 This release adds a Langflow component: installed next to Langflow 1.13 or later, OpenDocKit is in its palette with no

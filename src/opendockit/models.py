@@ -220,6 +220,9 @@ class DocumentImage:
     # format as `data`). An empty tuple for an ordinary picture. `data` is still the downscaled whole picture, so a describer that
     # knows nothing about tiles can use it (`image._tile_boxes`).
     tiles: tuple[bytes, ...] = field(default=(), repr=False)
+    # The vision model ended its answer before it was complete (its length limit, a filter): `description` holds what it gave.
+    # Not `failed`: describe_images does not ask for it again.
+    cut_short: bool = False
 
 
 @dataclass(slots=True)

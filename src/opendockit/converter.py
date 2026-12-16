@@ -475,6 +475,9 @@ def render(result: ConversionResult) -> ConversionResult:
     failed = sum(1 for image in result.images if image.failed)
     if failed:
         warnings.append(f"{failed} image(s) could not be described (the vision model call failed) and were left as placeholder text.")
+    cut = sum(1 for image in result.images if image.cut_short and image.description)
+    if cut:
+        warnings.append(f"The description of {cut} image(s) is incomplete: the vision model's answer was cut off before its end.")
     unread = [image for image in result.images if image.kind is ImageKind.PAGE and not image.description]
     if unread:
         unread_pages = _pages_holding(result.sections, {image.id for image in unread}, pattern,
