@@ -173,6 +173,7 @@ from opendockit.integrations.llama_index import OpenDocKitReader
 
 docs = OpenDocKitLoader("report.pdf", mode="sections").load()       # 페이지 / 슬라이드 / 시트마다 Document 하나
 docs = OpenDocKitReader(mode="sections").load_data("report.pdf")
+docs = OpenDocKitLoader("report.pdf", mode="chunks").load()         # 검색용 조각: 조각마다 제목이, 표에는 머리글이 붙음
 ```
 
 ```bash
@@ -192,7 +193,7 @@ opendockit-mcp --root ~/Documents     # MCP 서버: Claude, Cursor 등의 에이
 }
 ```
 
-`mode="sections"`를 주면 페이지, 슬라이드, 시트가 각각 하나의 Document가 되고, 그 번호가 메타데이터에 들어 있어 출처 표기에 쓸 수 있습니다.
+`mode="sections"`를 주면 페이지, 슬라이드, 시트가 각각 하나의 Document가 되고, 그 번호가 메타데이터에 들어 있어 출처 표기에 쓸 수 있습니다. `mode="chunks"`를 주면 바로 임베딩할 수 있는 조각이 나옵니다. 따로 정하지 않으면 최대 1,000자이고, 조각마다 상위 제목이 붙습니다([자르는 방식](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#chunks-for-search), 프레임워크 없이는 `result.chunks()`).
 [docs/integrations.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md)를 참고하세요.
 
 [![hyeonsang010716/OpenDocKit MCP server](https://glama.ai/mcp/servers/hyeonsang010716/OpenDocKit/badges/score.svg)](https://glama.ai/mcp/servers/hyeonsang010716/OpenDocKit)

@@ -268,7 +268,7 @@ class TestLangChainLoader:
             langchain.OpenDocKitLoader(broken).load()
 
     def test_unknown_mode_is_rejected_when_the_loader_is_made(self, files):
-        with pytest.raises(ValueError, match="'single' or 'sections'"):
+        with pytest.raises(ValueError, match="'single', 'sections' or 'chunks'"):
             langchain.OpenDocKitLoader(files["report.docx"], mode="pages")
 
     def test_blob_parser_reads_bytes_and_keeps_the_blob_metadata(self, files):
@@ -313,6 +313,63 @@ class TestLangChainLoader:
         documents = langchain.OpenDocKitParser().parse(Blob.from_data("plain note", path="note.txt"))
 
         assert [document.page_content for document in documents] == ["plain note"]
+
+
+class TestChunksMode:
+    """`mode="chunks"`: the pieces of `ConversionResult.chunks` as Documents, the same from every adapter."""
+
+    def test_the_documents_are_the_chunks_of_the_file(self, files):
+        for name in ("report.docx", "book.xlsx", "deck.pptx", "paper.pdf", "notice.hwpx"):
+            chunks = convert_file(files[name]).chunks(80)
+            documents = langchain.OpenDocKitLoader(files[name], mode="chunks", max_length=80).load()
+
+            assert [document.page_content for document in documents] == [chunk.text for chunk in chunks]
+            assert [(document.metadata["start"], document.metadata["end"]) for document in documents] == [(c.start, c.end) for c in chunks]
+            assert [document.metadata.get("headings", "") for document in documents] == [" > ".join(chunk.path) for chunk in chunks]
+            assert all(isinstance(value, (str, int, bool)) for document in documents for value in document.metadata.values())
+
+    def test_the_page_slide_or_sheet_is_named_as_in_sections_mode(self, files):
+        keys = ("section_kind", "section_index", "section_title", "format", "source")
+        for name in ("book.xlsx", "deck.pptx", "paper.pdf", "report.docx"):
+            def units(mode: str) -> set:
+                return {tuple(document.metadata.get(key) for key in keys) for document in langchain.OpenDocKitLoader(files[name], mode=mode).load()}
+
+            assert units("chunks") and units("chunks") <= units("sections")
+
+    def test_the_parser_and_the_reader_give_the_same(self, files):
+        options = {"mode": "chunks", "max_length": 60, "length": lambda text: len(text) / 2}
+        expected = langchain.OpenDocKitLoader(files["report.docx"], **options).load()
+        blob = langchain.Blob.from_path(files["report.docx"])
+        parsed = langchain.OpenDocKitParser(**options).parse(blob)
+        read = llama_index.OpenDocKitReader(**options).load_data(files["report.docx"])
+
+        assert len(expected) > 1 and max(len(document.page_content) for document in expected) > 60
+        assert [(d.page_content, d.metadata) for d in parsed] == [(d.page_content, d.metadata) for d in expected]
+        assert [(d.text, d.metadata) for d in read] == [(d.page_content, d.metadata) for d in expected]
+
+    def test_what_is_in_the_text_is_not_put_before_it_again(self, files):
+        from llama_index.core.schema import MetadataMode
+
+        for document in llama_index.OpenDocKitReader(mode="chunks").load_data(files["report.docx"]):
+            for mode in (MetadataMode.EMBED, MetadataMode.LLM):
+                assert not any(f"{key}:" in document.get_content(mode) for key in ("headings", "start", "end"))
+
+    def test_a_file_without_text_gives_none_and_is_logged(self, tmp_path, caplog):
+        (tmp_path / "empty.txt").write_text(" \n")
+
+        with caplog.at_level("WARNING", logger="opendockit.integrations"):
+            assert langchain.OpenDocKitLoader(tmp_path / "empty.txt", mode="chunks").load() == []
+        assert "gave no text" in caplog.text
+
+    @pytest.mark.parametrize("make", [lambda **options: langchain.OpenDocKitLoader("a.pdf", **options), langchain.OpenDocKitParser,
+                                      llama_index.OpenDocKitReader])
+    def test_what_cannot_work_is_refused_when_it_is_made(self, make):
+        with pytest.raises(ValueError, match="for mode='chunks'"):
+            make(mode="sections", max_length=500)
+        with pytest.raises(ValueError, match="for mode='chunks'"):
+            make(length=len)
+        with pytest.raises(ValueError, match="at least 1"):
+            make(mode="chunks", max_length=0)
 
 
 class TestLlamaIndexReader:
@@ -375,8 +432,8 @@ class TestLlamaIndexReader:
         assert "file_name" in through_directory[0].excluded_embed_metadata_keys   # the directory reader adds its own
 
     def test_unknown_mode_is_rejected(self):
-        with pytest.raises(ValueError, match="'single' or 'sections'"):
-            llama_index.OpenDocKitReader(mode="chunks")
+        with pytest.raises(ValueError, match="'single', 'sections' or 'chunks'"):
+            llama_index.OpenDocKitReader(mode="pages")
 
     def test_file_system_given_by_the_directory_reader_is_used(self, files):
         """`SimpleDirectoryReader(fs=...)` passes its fsspec file system to the reader. The file here exists only in an

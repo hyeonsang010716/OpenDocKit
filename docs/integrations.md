@@ -16,12 +16,16 @@ The loaders of LangChain and LlamaIndex, the Langflow component, the Dify plugin
 the same way and use the same metadata, so an index built with one cites the same pages as an index built with another. LightRAG is given
 the whole document and cuts it itself.
 
-## One piece per file, or per page / slide / sheet
+## One piece per file, per page / slide / sheet, or cut for search
 
 `mode="single"` (the default) gives one piece per file, holding the full Markdown. `mode="sections"` gives one piece per
 page (PDF, multi-page TIFF), slide (PPTX, ODP, PPT) or sheet (XLSX, XLS, ODS). Formats without physical units — DOCX, HWP,
-HWPX, ODT, RTF, EPUB, HTML, mail, text — are one piece in either mode; split those by their headings with your
-framework's Markdown splitter.
+HWPX, ODT, RTF, EPUB, HTML, mail, text — are one piece in either mode.
+
+`mode="chunks"` (LangChain and LlamaIndex) gives the pieces of [`result.chunks()`](options.md#chunks-for-search), ready to
+embed: each begins with the headings it stands under, and a piece of a long table has its header. They are at most
+`max_length` characters (1,000 unless given), or whatever `length` counts. Do not put a text splitter after it: one that
+counts characters would take the headings and table headers off again.
 
 In `sections` mode a slide or a sheet starts with the heading the full text gives it (`## Slide 2: Goals`,
 `## Sheet: Sales`), so the piece says what it is when it is read alone. A page has no marker in its text: its number is
@@ -32,12 +36,13 @@ in the metadata.
 | `source` | The path that was given |
 | `format` | `pdf`, `docx`, `hwp`, … (detected from the content) |
 | `title`, `author`, `page_count`, `slide_count`, `sheet_count`, `encoding`, … | What the document says about itself, when it does |
-| `section_kind`, `section_index`, `section_title` | In `sections` mode: `page` / `slide` / `sheet`, its number from 1, and its title when it has one. A page, sheet or slide without text is left out (a slide that is only a title is kept), so the numbers can have gaps |
+| `section_kind`, `section_index`, `section_title` | In `sections` and `chunks` mode: `page` / `slide` / `sheet`, its number from 1, and its title when it has one. A page, sheet or slide without text is left out (a slide that is only a title is kept), so the numbers can have gaps |
+| `headings`, `start`, `end` | In `chunks` mode: the titles of the headings it stands under, joined with ` > ` (absent when there are none), and the place of its content in the Markdown of the whole file |
 | `warnings` | One line per warning the converter raised (a hidden sheet left out, a scanned page without text, …): the first 200 of a document, then one line that counts the rest. Absent when there are none |
 | `exceeded` | `True` when `max_chars` stopped the conversion. Absent otherwise |
 
 Every value is a string, an integer or a boolean, because vector stores reject anything else. The LlamaIndex reader
-keeps `warnings` and `exceeded` out of the text LlamaIndex embeds and sends to the LLM with each node, and `source` out of
+keeps `warnings`, `exceeded`, `headings`, `start` and `end` out of the text LlamaIndex embeds and sends to the LLM with each node, and `source` out of
 the embedded text (`excluded_embed_metadata_keys`, `excluded_llm_metadata_keys`): many warnings made the metadata longer
 than a chunk.
 
@@ -48,6 +53,7 @@ from opendockit.integrations.langchain import OpenDocKitLoader
 
 docs = OpenDocKitLoader("report.hwp").load()                              # one Document
 docs = OpenDocKitLoader(["a.pdf", "b.xlsx"], mode="sections").load()      # one per page and per sheet
+docs = OpenDocKitLoader("report.hwp", mode="chunks", max_length=800).load()   # cut for search, ready to embed
 ```
 
 `lazy_load()` converts each file only when it is reached. For bytes that are not on disk, or with LangChain's blob
