@@ -1,6 +1,7 @@
 """Command-line entry point for trying a conversion.
 
     opendockit <file> [--count | --json] [--describe | --transcribe] [--provider NAME] [--model NAME] [-o OUT]
+    opendockit <folder> -o <folder for the results> [--overwrite] [--json] [...]
     opendockit --version
 
 `--describe` has a vision model describe the images (this costs money): OpenAI's by default, Anthropic's or Google's with
@@ -48,7 +49,7 @@ def main() -> int:
     _write_output_as_utf8_lines()
     parser = argparse.ArgumentParser(description="Convert a document to Markdown ready for LLM input.", add_help=False)
     parser.add_argument("-h", "--help", action=_Help, nargs=0, help="show this help message and exit")
-    parser.add_argument("path")
+    parser.add_argument("path", help="the document, or a folder to convert every document of (with -o)")
     # Given both, only --count was honored and --json was silently ignored
     # (Pinned by: test_cli.py::TestArguments::test_count_and_json_cannot_be_used_together).
     output = parser.add_mutually_exclusive_group()
@@ -68,7 +69,10 @@ def main() -> int:
                              ", ".join(f"{model} for {name}" for name, (_, model) in sorted(PROVIDERS.items())) + ")")
     parser.add_argument("-o", "--output", metavar="FILE",
                         help="write the output to FILE instead of standard output, as UTF-8 with LF line ends whatever the "
-                             "shell (Windows PowerShell 5.1 re-encodes what a program prints)")
+                             "shell (Windows PowerShell 5.1 re-encodes what a program prints). For a folder, the folder for "
+                             "the results: report.hwp becomes report.hwp.md there")
+    parser.add_argument("--overwrite", action="store_true",
+                        help="with a folder: also convert what already has a result, and replace it")
     _add_conversion_options(parser)
     # As `opendockit-mcp` and `opendockit-open-webui` have it; the bug report form asks for the version
     # (Pinned by: test_cli.py::TestArguments::test_version_is_printed_without_a_file).
@@ -82,6 +86,14 @@ def main() -> int:
     options = _conversion_options(args)
     path = Path(args.path)
     target = Path(args.output) if args.output is not None else None
+    if target is not None and os.path.isdir(_openable(path)):
+        return _convert_folder(path, target, args, options, parser)
+    if args.overwrite:
+        # A file given with -o is always replaced, as before the option
+        try:
+            parser.error("argument --overwrite: is for a folder, with -o")
+        finally:
+            _flush_errors()
     if target is not None and _same_file(path, target):
         # Checked before converting: the output would replace the document it was made from
         # (Pinned by: test_cli.py::TestOutputFile::test_the_document_itself_is_never_the_output).
@@ -120,17 +132,79 @@ def main() -> int:
         _error(f"File not found: {path}")
         return 1
     except OSError:
-        if _windows is not None and _windows.held_by_another_program(str(path)):
-            # The likeliest reason on Windows, which the generic sentence left out: another program holds the file open
-            # without sharing it (Pinned by: test_cli.py::TestFileErrors::test_a_file_another_program_holds_open_says_so).
-            _error(f"Could not read the file (another program has it open; close it there and try again): {path}")
-        else:
-            _error(f"Could not read the file (it may be a directory, or permission may be missing): {path}")
+        _error(f"{_unreadable(path)}: {path}")
+        if os.path.isdir(_openable(path)):
+            _error("[hint] Add -o FOLDER to convert every document of a folder, each to a file there.")
         return 1
 
     if target is not None:
         return _write_file(target, lambda stream: _print_result(result, args, stream))
     return _write(lambda: _print_result(result, args))
+
+
+def _unreadable(path: Path) -> str:
+    if _windows is not None and _windows.held_by_another_program(str(path)):
+        # The likeliest reason on Windows, which the generic sentence left out: another program holds the file open
+        # without sharing it (Pinned by: test_cli.py::TestFileErrors::test_a_file_another_program_holds_open_says_so).
+        return "Could not read the file (another program has it open; close it there and try again)"
+    return "Could not read the file (it may be a directory, or permission may be missing)"
+
+
+def _convert_folder(source: Path, target: Path, args: argparse.Namespace, options: ConvertOptions | None,
+                    parser: argparse.ArgumentParser) -> int:
+    """Convert every document of `source` into `target` (`_cli_folder`); 0 when none failed."""
+    from opendockit._cli_folder import Folder, Run, summary
+
+    if args.count:
+        try:
+            parser.error("argument --count: is for one file")
+        finally:
+            _flush_errors()
+    try:
+        os.makedirs(_openable(target), exist_ok=True)
+    except OSError:
+        _error(f"Could not make the folder for the results (a file may have its name, or permission may be missing): {target}")
+        return 1
+    if _same_file(source, target):
+        # The results would be taken for documents by the next run
+        # (Pinned by: test_cli_folder.py::TestArguments::test_the_folder_itself_is_not_for_the_results)
+        _error(f"The results need a folder of their own, not the one being converted: {target}")
+        return 1
+
+    def describer() -> Any:
+        return image_describer(args.provider, model_name=args.model, **({"transcribe": True} if args.transcribe else {}))
+
+    def body(result: ConversionResult) -> str:
+        if not args.json:
+            return f"{result.text}\n"
+        buffer = io.StringIO()
+        _print_result(result, args, buffer)
+        return buffer.getvalue()
+
+    run = Run()
+    folder = Folder(source=source, target=target, suffix=".json" if args.json else ".md", overwrite=args.overwrite, options=options,
+                    describe=(lambda result: _describe(result, describer())) if args.describe else None, body=body,
+                    lists_warnings=not args.json, say=_error, unreadable=_unreadable, openable=lambda path: _openable(path))
+
+    async def convert_all() -> None:
+        if args.describe:
+            await _check_describer(describer())   # before the first file, not at the first picture
+        await folder.convert(run)
+
+    stopped = False
+    try:
+        asyncio.run(convert_all())
+    except _DescriberUnavailable as exc:
+        _error(f"Cannot use {'--transcribe' if args.transcribe else '--describe'}: {exc}")
+        return 1
+    except KeyboardInterrupt:
+        stopped = True
+        _error("Stopped.")
+    for line in summary(run):
+        _error(line)
+    if run.unread_pictures and not args.describe:
+        _error(_READ_PICTURES_HINT)
+    return 130 if stopped else 1 if run.failures else 0
 
 
 # The version of the shape of the `--json` output (docs/options.md, JSON output). Raised when a key is removed or renamed, or
@@ -406,6 +480,15 @@ _READ_PICTURES_HINT = ("[hint] Add --transcribe to have a vision model read the 
 
 class _DescriberUnavailable(Exception):
     """The vision model could not be set up (missing extra, missing API key)."""
+
+
+async def _check_describer(describer: Any) -> None:
+    try:
+        describer.check()
+    except Exception as exc:
+        raise _DescriberUnavailable(str(exc)) from exc
+    finally:
+        await describer.aclose()
 
 
 async def _describe(result: ConversionResult, describer: Any) -> ConversionResult:

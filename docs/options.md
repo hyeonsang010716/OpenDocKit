@@ -236,6 +236,20 @@ error (exit code 2).
 
 The size limits and the picture settings for the vision model are left to a program that calls the library.
 
+### A folder
+
+`opendockit FOLDER -o RESULTS` converts every document of a folder and of the folders in it, each to a file of its own:
+`sub/report.hwp` becomes `RESULTS/sub/report.hwp.md`, or `.json` with `--json`. The other options are those of one file.
+
+- A file that fails is named with its reason, and the rest are converted. The failures are listed again at the end, and the exit
+  code is 1 when there is one, otherwise 0.
+- Each file is converted in a process of its own, which is ended after 10 minutes or at 4 GB of memory.
+- A result that is there already is left as it is, also when its document has changed since; `--overwrite` converts again and
+  replaces it. So a run that was stopped goes on where it was, and leaves no half of a result.
+- Files of other kinds are counted, not converted. So are pictures unless `--describe` or `--transcribe` reads them. Hidden
+  files and folders and the lock files of Office (`~$report.docx`) are passed over, and links to folders are not followed.
+- `--describe` and `--transcribe` call the model for the pictures of every document that is converted, which costs money.
+
 ### JSON output
 
 `opendockit FILE --json` prints one JSON object. `schema_version` is raised when a key below is removed or renamed, or
