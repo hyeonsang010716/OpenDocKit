@@ -56,6 +56,29 @@ def _check(result: ConversionResult, size: int, length=len) -> list[Chunk]:
     return chunks
 
 
+def _grid(table: str) -> list[list[str]]:
+    """The rows of an HTML table with each cell in every column and row it reaches over."""
+    over: dict[int, tuple[str, int]] = {}
+    grid = []
+    for row in re.findall(r"<tr>(.*)</tr>", table):
+        cells = re.findall(r'<t[dh]((?: \w+="\d+")*)>(.*?)</t[dh]>', row)
+        line: dict[int, str] = {}
+        column = 0
+        for spans, text in cells:
+            while column in over:
+                column += 1
+            span = {name: int(number) for name, number in re.findall(r'(\w+)="(\d+)"', spans)}
+            for at in range(column, column + span.get("colspan", 1)):
+                line[at] = text
+                if span.get("rowspan", 1) > 1:
+                    over[at] = text, span["rowspan"]
+            column += span.get("colspan", 1)
+        line.update({at: text for at, (text, _) in over.items()})
+        over = {at: (text, rows - 1) for at, (text, rows) in over.items() if rows > 1}
+        grid.append([line.get(at, "") for at in range(max(line, default=-1) + 1)])
+    return grid
+
+
 class TestWhole:
     def test_a_short_document_is_one_chunk(self):
         result = _document("# A\n\ntext\n\n| a | b |\n| --- | --- |\n| 1 | 2 |")
@@ -132,11 +155,23 @@ class TestHeadings:
 
         assert [chunk.text for chunk in result.chunks()] == ["## Slide 1: Our plan\n\n[Image]"]
 
+    def test_a_heading_begins_a_new_chunk_once_one_is_half_full(self):
+        result = _document(f"# A\n\n{'a ' * 60}\n\n# B\n\nb\n\n# C\n\n{'c ' * 20}")
+
+        assert [chunk.path for chunk in result.chunks(230)] == [("A",), ()]
+        assert len(result.chunks(300)) == 1
+
+    def test_a_title_that_reads_like_the_number_of_a_slide(self):
+        assert [chunk.text for chunk in _document("# Plan\n\n## Sheet 1\n\n## Slide 4").chunks()] == ["# Plan\n\n## Sheet 1\n\n## Slide 4"]
+
     def test_headings_take_at_most_a_third(self):
         """The outermost are left out, and then are in a chunk of their own."""
         chunks = _check(_document(f"# {'a' * 50}\n\n## B\n\n{'word ' * 40}"), 100)
 
         assert chunks[0].text == f"# {'a' * 50}"
+        assert all(chunk.text.startswith("# a") for chunk in _document(f"# {'a' * 28}\n\n{'word ' * 60}").chunks(100))
+        assert _document(f"# {'a' * 25}\n\n## {'b' * 12}\n\ntext").chunks(100)[0].text.startswith("# ")
+        assert all(chunk.text.startswith("## b") for chunk in _document(f"# {'a' * 25}\n\n## {'b' * 12}\n\n{'word ' * 60}").chunks(100)[1:])
         assert all(chunk.text.startswith("## B\n\nword") and chunk.path == ("a" * 50, "B") for chunk in chunks[1:])
 
 
@@ -186,6 +221,80 @@ class TestTables:
         for chunk in chunks:
             assert re.search(r'<td(?: rowspan="\d+")?>Sales</td><td>item', chunk.text.split("\n")[2])
 
+    def test_every_value_stays_in_its_row_and_column(self):
+        """Also where a cell of the header reaches below it: the name of a person stood beside the work of another."""
+        pick = random.Random(5)
+        for _ in range(300):
+            columns, rows = pick.randint(2, 5), pick.randint(8, 25)
+            taken: set[tuple[int, int]] = set()
+            lines = []
+            for row in range(rows):
+                line = ""
+                column = 0
+                while column < columns:
+                    if (row, column) in taken:
+                        column += 1
+                        continue
+                    down, across = pick.choice((1, 1, 1, 2, 3, 6)), pick.choice((1, 1, 1, 2))
+                    down = min(down, rows - row)
+                    if column + across > columns or (row, column + across - 1) in taken:
+                        across = 1
+                    taken |= {(row + y, column + x) for y in range(down) for x in range(across)}
+                    tag = "th" if not row else "td"
+                    line += (f"<{tag}" + (f' rowspan="{down}"' if down > 1 else "") + (f' colspan="{across}"' if across > 1 else "")
+                             + f">v{row}.{column}</{tag}>")
+                    column += across
+                lines.append(f"<tr>{line}</tr>")
+            text = "<table>\n" + "\n".join(lines) + "\n</table>"
+            whole = _grid(text)
+            chunks = _check(_document(text), 420)
+            assert len(chunks) > 1 or len(text) <= 420
+            for chunk in chunks:
+                assert all(not line or line in whole for line in _grid(chunk.text))
+
+    def test_the_header_comes_back_after_a_row_there_was_no_room_for(self):
+        """One long first row took the header from all the pieces after it."""
+        header = f"| {'name ' * 24}| b |\n| --- | --- |"
+        chunks = _check(_document(f"{header}\n| {'z ' * 160}| w |\n" + "| x | y |\n" * 40 + "| x | y |"), 310)
+
+        assert chunks[0].text.startswith(header)
+        assert all(chunk.text.startswith(header) for chunk in chunks if "| x | y |" in chunk.text)
+
+    def test_the_caption_goes_with_its_table(self):
+        table = f"{_HEADER}\n{_rows(30)}"
+        chunks = _check(_document(f"# A\n\n{'word ' * 60}.\n\nTable 1: Teams\n\n{table}"), 900)
+
+        assert [chunk.text.split("\n\n", 1)[1][:15] for chunk in chunks] == ["word word word ", "Table 1: Teams\n"]
+        assert chunks[1].text == f"# A\n\nTable 1: Teams\n\n{table}"
+
+    def test_a_caption_under_headings_with_nothing_under_them(self):
+        """The table does not fit with all of that: the caption is given once, and not taken over for ever."""
+        chunks = _check(_document(f"# {'a' * 30}\n\n# {'b' * 30}\n\nTable 1\n\n{_HEADER}\n{_rows(5)}"), 200)
+
+        assert [chunk.text.count("Table 1") for chunk in chunks] == [1, 0]
+
+    def test_tall_cells_do_not_multiply_the_text(self):
+        tall = "".join(f'<td rowspan="61">{str(n) * 100}</td>' for n in range(9))
+        rows = "\n".join(f"<tr><td>v{n}</td></tr>" for n in range(60))
+        text = f"<table>\n<tr>{tall}<td>w</td></tr>\n{rows}\n</table>"
+
+        assert len("".join(chunk.text for chunk in _check(_document(text), 1000))) < 4 * len(text)
+
+    def test_a_row_written_as_text_has_its_own_cells_only(self):
+        """Those of rows above that reach over it are in the pieces of their row."""
+        tall = "".join(f'<td rowspan="4">tall{n}</td>' for n in range(8))
+        rows = "\n".join(f"<tr><td>{f'low{n} ' * 50}</td></tr>" for n in range(3))
+        chunks = _check(_document(f"<table>\n<tr>{tall}<td>w</td></tr>\n{rows}\n</table>"), 120)
+
+        assert not any("tall" in chunk.text and "low" in chunk.text for chunk in chunks)
+
+    def test_a_table_in_a_cell_that_is_cut_becomes_lines(self):
+        inner = "<table><tr><td>a</td><td>1</td></tr>" + "<tr><td>bb</td><td>22</td></tr>" * 20 + "</table>"
+        chunks = _check(_document(f"<table>\n<tr><td>x</td><td>{inner}</td></tr>\n</table>"), 150)
+
+        assert chunks[0].text.startswith("<table>\n<tr><td>x</td><td>a 1<br>bb 22<br>bb 22")
+        assert all(chunk.text.count("<table>") == 1 for chunk in chunks)
+
     def test_a_cell_is_not_cut_at_an_escaped_bar(self):
         chunks = _check(_document(f"| a | c |\n| --- | --- |\n| {'x ' * 40}\\| y | 2 |"), 70)
 
@@ -198,6 +307,38 @@ class TestTables:
         assert all(len(chunk.text) % 2 == 0 for chunk in chunks[:-1])
 
 
+class TestPlaces:
+    def test_the_content_is_from_there(self):
+        """And from nowhere else: the words of each piece, each written once in the document."""
+        words = iter(f"w{number}" for number in range(10_000))
+        prose = " ".join(next(words) for _ in range(90))
+        bars = f"| {next(words)} | {next(words)} |\n| --- | --- |\n" + "\n".join(f"| {next(words)} | {next(words)} |" for _ in range(40))
+        tags = "<table>\n" + "\n".join(f"<tr><td>{next(words)}</td><td>{next(words)}</td></tr>" for _ in range(30)) + "\n</table>"
+        code = "```\n" + "\n".join(next(words) for _ in range(60)) + "\n```"
+        result = _document("\n\n".join((prose, bars, tags, code)))
+        header = set(re.findall(r"w\d+", bars.split("\n")[0]))
+        chunks = _check(result, 200)
+
+        assert len(chunks) > 12
+        assert all(one.end <= other.start for one, other in zip(chunks, chunks[1:], strict=False))
+        for chunk in chunks:
+            assert set(re.findall(r"w\d+", result.text[chunk.start:chunk.end])) == set(re.findall(r"w\d+", chunk.text)) - (
+                header if chunk.start > result.text.index(bars) else set())
+
+
+    def test_parts_of_one_row_have_its_place(self):
+        text = f"{_HEADER}\n| a | 1 | 2 |\n| {'long ' * 60}| 3 | 4 |\n| {'more ' * 60}| 5 | 6 |"
+        rows = [(text.index("| long"), text.index("\n| more")), (text.index("| more"), len(text))]
+        chunks = _check(_document(text), 150)
+
+        assert chunks[0].end == rows[0][0] - 1
+        assert {(chunk.start, chunk.end) for chunk in chunks[1:]} == set(rows)
+
+        first, *others = _check(_document(f"{_HEADER}\n| {'long ' * 60}| 3 | 4 |"), 150)
+        assert first.start == 0
+        assert {chunk.start for chunk in others} == {len(_HEADER) + 1}
+
+
 class TestText:
     def test_cut_after_a_sentence(self):
         chunks = _document("One two three four. " * 20).chunks(100)
@@ -206,6 +347,20 @@ class TestText:
 
     def test_cut_after_a_korean_or_japanese_sentence(self):
         assert all(chunk.text.endswith("。") for chunk in _document("これは文です。" * 40).chunks(50))
+
+    def test_the_lines_of_a_pdf_are_no_ends(self):
+        """They end where the page did. Items of a list do."""
+        text = "One two three four\nfive six. Seven eight\nnine ten. " * 12
+        items = "- one two three four\n- five six seven\n" * 12
+
+        assert all(chunk.text.endswith(".") for chunk in _check(_document(text.strip(), DocumentFormat.PDF), 100))
+        assert all(chunk.text.startswith("- ") for chunk in _check(_document(items.strip(), DocumentFormat.PDF), 100))
+
+    @pytest.mark.parametrize("unit", ["<br>", "&lt;", "e\u0301", "\u1112\u1161\u11ab", "\U0001f469\u200d\U0001f680", "\\*"])
+    def test_not_cut_inside_what_is_one(self, unit):
+        for size in range(40, 48):
+            for chunk in _check(_document(f"x{unit * 80}"), size):
+                assert not chunk.text.removeprefix("x").replace(unit, "")
 
     def test_code_is_fenced_in_each_piece(self):
         chunks = _check(_document("```\n" + "x = 1\n\n    y = 2\n" * 40 + "```"), 120)
@@ -236,6 +391,11 @@ class TestLength:
 
         assert min(words(chunk.text) for chunk in chunks[:-1]) > 30
 
+    def test_a_measure_that_is_a_fraction(self):
+        chunks = _document(f"# A\n\n{'word ' * 600}\n\n{_HEADER}\n{_rows(90)}").chunks(100, length=lambda text: len(text) / 4)
+
+        assert 300 < max(len(chunk.text) for chunk in chunks) <= 400
+
     @pytest.mark.parametrize("size", [1, 2, 5])
     def test_a_size_nothing_fits_in_ends(self, size):
         result = _document(f"# A\n\ntext of some words\n\n{_HEADER}\n{_rows(3)}\n\n```\ncode\n```\n\n<table>\n<tr><td>a</td></tr>\n</table>")
@@ -253,9 +413,19 @@ class TestTime:
     @pytest.mark.parametrize("part", [
         "a", "word ", "\n", "# a\n\n", "## a\n\n### b\n\n", ".", "!\"", " ", "<br>", "\\", "| a | b |\n", "|", "> ", "```\n", "<tr><td>a</td></tr>\n", "[Image]\n\n"])
     @pytest.mark.parametrize("frame", ["{}", "| a | b |\n| --- | --- |\n| {} | c |", "<table>\n<tr><td>{}</td></tr>\n</table>",
+                                       "<table>\n<tr>" + '<td rowspan="999">t</td>' * 300 + "</tr>\n{}</table>",
                                        "<table>\n<tr><td rowspan=\"9999\">a</td><td>b</td></tr>\n{}</table>"])
     @pytest.mark.parametrize("length", [len, lambda text: text.count("a") + len(text) // 3 + 1], ids=["characters", "counted"])
     def test_linear(self, part, frame, length):
         small, large = (_document(frame.format(part * (size // len(part)))) for size in (30_000, 240_000))
 
         assert fastest(lambda: large.chunks(300, length=length)) < 8 * 3 * fastest(lambda: small.chunks(300, length=length)) + 0.1
+
+    def test_many_tall_cells(self):
+        """Each row would have been written with all the cells that reach over it."""
+        def table(count: int) -> ConversionResult:
+            rows = "<tr><td>b</td></tr>\n" * count
+            return _document(f"<table>\n<tr>{f'<td rowspan={chr(34)}{count + 1}{chr(34)}>t</td>' * count}</tr>\n{rows}</table>")
+
+        small, large = table(500), table(4000)
+        assert fastest(lambda: large.chunks(300)) < 8 * 3 * fastest(lambda: small.chunks(300)) + 0.1

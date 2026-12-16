@@ -7,8 +7,10 @@ headings it stands under. Nothing here runs unless it is asked for.
 """
 
 from collections.abc import Callable, Iterator
+import math
 import re
 from typing import NamedTuple, Protocol, TypeAlias
+import unicodedata
 
 from opendockit.models import Chunk, ConversionResult, DocumentFormat, SectionKind
 from opendockit.outline import Block, with_paths
@@ -20,8 +22,14 @@ Part: TypeAlias = tuple[str, int, int]   # what is written of a block, and from 
 # What says nothing on its own: a placeholder for content that was not read, the bare cell of a sheet picture, a mark
 _NOTHING_SAID = re.compile(r"\[(?:Image|Chart|Video|OLE object)\]|\(cell [A-Z]+\d+\)|<!-- Text read from image -->")
 _NUMBER_ONLY = re.compile(r"(?:Slide|Sheet) \d+")   # the heading of a slide or a sheet without a title
-# Where running text is cut, the best place first: after a line, a sentence, a word
-_ENDS = (re.compile(r"\n|<br>"), re.compile(r"(?<=[.!?…])[\"'”’)\]]*\s+|(?<=[。！？])[」』”’）]*"), re.compile(r"\s+"))
+# Where running text is cut, the best place first: after a line, a sentence, a word. The lines of a PDF end where the page
+# did, mostly inside a sentence, so there only the lines before an item of a list come first
+_SENTENCE = r"(?<=[.!?…])[\"'”’)\]]*\s+|(?<=[。！？])[」』”’）]*"
+_LINE, _WORD = re.compile(r"\n|<br>"), re.compile(r"\s+")
+_ENDS = (_LINE, re.compile(_SENTENCE), _WORD)
+_WRAPPED_ENDS = (re.compile(rf"\n(?=[ \t]*(?:[-*+•]|\d{{1,9}}[.)])[ \t])|<br>|{_SENTENCE}"), _LINE, _WORD)
+_UNIT = re.compile(r"<br>|&#?\w{1,10};")   # not cut inside
+_JOINERS = "\u200d\ufe0f"   # zero width joiner, variation selector
 _FENCE = re.compile(r"`{3,}|~{3,}")
 _BAR = re.compile(r"(?<!\\)\|")
 _HTML_TAG = re.compile(r'<(/?)(table|tr|t[dh])((?: (?:row|col)span="\d+")*)>')
@@ -35,7 +43,8 @@ def chunks(result: ConversionResult, max_length: int, length: Length) -> list[Ch
         raise TypeError(f"max_length must be an integer (got {max_length!r}).")
     if max_length < 1:
         raise ValueError(f"max_length must be at least 1 (got {max_length!r}).")
-    return list(_Packer(result, max_length, length).pack())
+    # A common estimate of tokens is a fraction of the characters
+    return list(_Packer(result, max_length, length if length is len else lambda text: math.ceil(length(text))).pack())
 
 
 class _Piece(NamedTuple):
@@ -60,9 +69,10 @@ class _Packer:
         self._result = result
         self._text = result.text
         self._max = max_length
-        self._cutter = _Cutter(length)
+        self._cutter = _Cutter(length, _WRAPPED_ENDS if result.format is DocumentFormat.PDF else _ENDS)
         self._length = length
         self._blank = length("\n\n")
+        self._line_end = length("\n")
         self._pieces: list[_Piece] = []    # what the chunk being filled holds
         self._used = 0                     # its length, with the headings it begins with
         self._titled = False               # it begins with a title written nowhere before
@@ -96,7 +106,12 @@ class _Packer:
                 # Too long for any chunk: what is above it, a caption or a unit, stays with its beginning
                 yield from self._add_parts(piece, left)
                 return
+            caption = self._take_caption(piece, size)
             yield from self._close()
+            if caption:
+                yield from self._add(caption)
+                yield from self._add(piece)
+                return
         if self._begins_with_headings(piece, size):
             return
         yield from self._give_waiting(piece.path)
@@ -104,6 +119,22 @@ class _Packer:
             self._append(piece, size)
         else:
             yield from self._add_parts(piece, self._room(piece.path))
+
+    def _take_caption(self, table: _Piece, size: int) -> _Piece | None:
+        """The short line right above a table, taken out of the chunk being filled to go into the next one with the table."""
+        caption = self._pieces[-1]
+        if (table.block.kind not in ("table", "html_table") or self._waiting or len(self._pieces) < 2 or caption.block.kind != "text"
+                or "\n" in caption.text or self._length(caption.text) > self._max // 8
+                or self._length(caption.text) + self._blank + size > self._room(caption.path)):
+            return None
+        first = len(self._pieces) - 1
+        while first and self._pieces[first - 1].block.kind == "heading":
+            first -= 1
+        if not first:   # nothing but headings is above it: the next chunk would be this one again
+            return None
+        self._waiting = self._pieces[first:-1]
+        del self._pieces[first:]
+        return caption
 
     def _add_parts(self, piece: _Piece, first: int) -> Iterator[Chunk]:
         parts = _parts(piece, self._cutter, first, self._room(piece.path), authored=self._result.format is DocumentFormat.MARKDOWN)
@@ -186,9 +217,13 @@ class _Packer:
         past that the outermost are left out, which say the least of it."""
         key = tuple(heading.start for heading in path)
         if key not in self._contexts:
-            kept, size = path, 0
-            while kept and (size := self._length(_headings(kept))) > self._max // 3:
-                kept, size = kept[1:], 0
+            first, size = len(path), 0
+            while first:
+                line = self._length(_headings(path[first - 1:first])) + (self._line_end if size else 0)
+                if size + line > self._max // 3:
+                    break
+                first, size = first - 1, size + line
+            kept = path[first:]
             self._contexts[key] = kept, size
         return self._contexts[key]
 
@@ -218,15 +253,16 @@ def _headings(path: tuple[Block, ...]) -> str:
 
 def _says_something(piece: _Piece) -> bool:
     if piece.block.kind == "heading":
-        return not _NUMBER_ONLY.fullmatch(piece.block.title)
+        return piece.block.rank > 0 or not _NUMBER_ONLY.fullmatch(piece.block.title)   # rank 0: the converter wrote it
     return bool(_NOTHING_SAID.sub("", piece.text).strip())
 
 
 class _Cutter:
     """Cuts running text into spans of a measured length."""
 
-    def __init__(self, length: Length) -> None:
+    def __init__(self, length: Length, ends: tuple[re.Pattern[str], ...]) -> None:
         self.length = length
+        self._ends = ends
 
     def spans(self, text: str, first: int, room: int, *, blank: str = r"\s*") -> Iterator[tuple[int, int]]:
         """(start, end) of pieces of at most `room` (the first of at most `first`), without the white space between them.
@@ -245,12 +281,19 @@ class _Cutter:
         if reach == len(text):
             return reach
         half = start + (reach - start) // 2
-        for places in _ENDS:
+        for places in self._ends:
             # White space that stands after what fits is not written
             ends = [match.end() for match in places.finditer(text, half, reach + 1)
                     if match.end() > half and len(text[half:match.end()].rstrip()) <= reach - half]
             if ends:
                 return ends[-1]
+        for unit in _UNIT.finditer(text, max(start + 1, reach - 12), reach + 12):
+            if unit.start() < reach < unit.end():
+                return unit.start()
+        for end in range(reach, max(start, reach - 16), -1):   # nor between a letter and its marks
+            if not _joined(text, end):
+                reach = end
+                break
         signs = reach - start - len(text[start:reach].rstrip("\\"))
         return reach - 1 if signs % 2 and reach > start + 1 else reach   # not between a backslash and what it escapes
 
@@ -268,6 +311,13 @@ class _Cutter:
             middle = (fits + over) // 2
             fits, over = (middle, over) if self.length(text[start:middle]) <= limit else (fits, middle)
         return max(fits, start + 1)
+
+
+def _joined(text: str, end: int) -> bool:
+    """Whether the characters on both sides of `end` are one for a reader: a letter and its accent, the parts of a Korean
+    syllable or of an emoji."""
+    after = text[end]
+    return bool(unicodedata.combining(after)) or "\u1160" <= after <= "\u11ff" or after in _JOINERS or text[end - 1] == "\u200d"
 
 
 def _parts(piece: _Piece, cutter: _Cutter, first: int, room: int, *, authored: bool) -> Iterator[Part]:
@@ -305,10 +355,10 @@ class _Table(Protocol):
     places: list[tuple[int, int]]   # from where to where in the block each row is
 
     def wrap(self, rows: list[str]) -> str: ...          # the rows as a table, with the header
-    def drop_header(self) -> None: ...                   # the rows of the header are rows like the others
     def row(self, index: int) -> str: ...                # as it is written
     def opening(self, index: int) -> str: ...            # as the first row of a part
     def cells(self, index: int) -> list[str]: ...        # what its cells hold
+    def own(self, index: int) -> list[str]: ...          # the same without the cells of rows above that reach over it
     def render(self, index: int, cells: list[str]) -> str: ...   # the row with other contents in its cells
 
 
@@ -331,10 +381,9 @@ def _table_parts(table: _Table, cutter: _Cutter, first: int, room: int) -> Itera
             yield table.wrap(rows), start, table.places[index - 1][1]
         elif limit >= room:
             if index == table.first > 0 and _is_frame(table, index, cutter, room, frame):
-                # The header was to be written with the first row, and there is no room for both: it is a row like the others
-                table.drop_header()
-                index, frame = 0, length(table.wrap([])) + line_end
-                continue
+                # The row is written without the header, so that is given before it: no other row may come to hold it
+                yield table.wrap([]), start, table.places[index - 1][1]
+                start = table.places[index][0]
             for text in _cut_row(table, index, cutter, room, frame):
                 yield text, start, table.places[index][1]
                 start = table.places[index][0]
@@ -358,7 +407,7 @@ def _cut_row(table: _Table, index: int, cutter: _Cutter, room: int, frame: int) 
     cells = table.cells(index)
     empty = [""] * len(cells)
     if _is_frame(table, index, cutter, room, frame):
-        text = "\n".join(filter(None, cells))
+        text = "\n".join(filter(None, table.own(index)))
         yield from (text[start:end] for start, end in cutter.spans(text, room, room))
         return
     frame += length(table.render(index, empty))
@@ -404,11 +453,8 @@ class _BarTable:
         self._header = "\n".join(self._rows[:2])
         self.first = 2
         if cutter.length(self._header) > room // 2 or len(lines) == 2:
-            self.drop_header()
-
-    def drop_header(self) -> None:
-        self._header, self.first = "", 0
-        del self._rows[1], self.places[1]   # the rule under it
+            self._header, self.first = "", 0
+            del self._rows[1], self.places[1]   # the rule under it
 
     def wrap(self, rows: list[str]) -> str:
         return "\n".join([self._header, *rows] if self._header else rows)
@@ -424,6 +470,8 @@ class _BarTable:
             row = row[:-1]
         return [cell.strip() for cell in _BAR.split(row)]
 
+    own = cells
+
     def render(self, index: int, cells: list[str]) -> str:
         return "| " + " | ".join(cells) + " |"
 
@@ -437,14 +485,18 @@ class _Cell(NamedTuple):
 
 class _HtmlTable:
     """A table the converter wrote in HTML. A cell that reaches over rows of two parts is written in both, with the rows it has
-    there, so the cells after it stay in their columns."""
+    there, so the cells after it stay in their columns. Their texts take at most a quarter of a part, and past that the cells
+    are empty. Known accepted gap: where more cells reach over a row than a part has room for, they are left out
+    (Pinned by: test_chunks.py::TestTables::test_tall_cells_do_not_multiply_the_text, TestTime)."""
 
     def __init__(self, text: str, cutter: _Cutter, room: int) -> None:
         lines = text.split("\n")
         closed = lines[-1].lstrip(" \t>").startswith("</") or len(lines) == 1
         self.places = _line_places(lines)[1:len(lines) - closed]
         self._rows = [line.lstrip(" \t>") for line in lines[1:len(lines) - closed]]
-        self._short = room // 8
+        self._repeated = room // 4
+        self._most = max(room // 8, 8)
+        self._crowded = False
         self._length = cutter.length
         self._over: dict[int, tuple[_Cell, int]] = {}   # column → the cell that reaches over it and the first row it does not
         self._next = 0                                  # the row the columns are known up to
@@ -455,13 +507,11 @@ class _HtmlTable:
         if top and all(cell.tag == "th" for cell in top):
             count = max(cell.rows for cell in top)
             count = count if count <= _LONGEST_HEADER and count < len(self._rows) else 1
-            header = [_html_row([cell._replace(rows=min(cell.rows, count)) for cell in top]), *self._rows[1:count]]
+            # A cell that reaches below the header is written again in the first row of each part (`opening`)
+            header = [_html_row([cell._replace(rows=min(cell.rows, count - index)) for cell in _html_cells(row)])
+                      for index, row in enumerate(self._rows[:count])]
             if len(self._rows) > count and cutter.length("\n".join(header)) <= room // 2:
                 self._header, self.first = header, count
-
-    def drop_header(self) -> None:
-        self._header, self.first = [], 0
-        self._over, self._next, self._last = {}, 0, (-1, [])
 
     def wrap(self, rows: list[str]) -> str:
         return "\n".join(["<table>", *self._header, *rows, "</table>"])
@@ -480,6 +530,9 @@ class _HtmlTable:
     def render(self, index: int, cells: list[str]) -> str:
         return _html_row([cell._replace(rows=1, text=text) for cell, text in zip(self._opened(index), cells, strict=True)])
 
+    def own(self, index: int) -> list[str]:
+        return [_flat(cell.text) for cell in _html_cells(self._rows[index])]
+
     def _opened(self, index: int) -> list[_Cell]:
         if self._last[0] != index:
             self.opening(index)
@@ -487,15 +540,22 @@ class _HtmlTable:
 
     def _with_those_over(self, index: int) -> tuple[list[_Cell], bool]:
         """The cells of a row with those of rows above that reach over it, in the order of their columns."""
-        while self._next < index:
+        while self._next < index and not self._crowded:
             for column, cell in self._placed(self._next):
                 if cell.rows > 1:
-                    self._over[column] = cell, self._next + cell.rows
+                    text = cell.text if self._length(cell.text) <= self._repeated else ""   # measured once when it is long
+                    self._over[column] = cell._replace(text=text), self._next + cell.rows
             self._next += 1
-        over = [(column, cell._replace(rows=end - index, text=cell.text if self._length(cell.text) <= self._short else ""))
-                for column, (cell, end) in self._over.items() if end > index]
-        placed = sorted([*over, *self._placed(index)], key=lambda place: place[0])
-        return [cell for _, cell in placed], bool(over)
+            if len(self._over) > self._most:
+                self._crowded, self._over = True, {}
+        placed = self._placed(index)
+        over, left = [], self._repeated
+        for column, (cell, end) in sorted(self._over.items()):
+            size = self._length(cell.text)
+            fits = size <= left
+            left -= size if fits else 0
+            over.append((column, cell._replace(rows=end - index, text=cell.text if fits else "")))
+        return [cell for _, cell in sorted([*over, *placed], key=lambda place: place[0])], bool(over)
 
     def _placed(self, index: int) -> list[tuple[int, _Cell]]:
         self._over = {column: (cell, end) for column, (cell, end) in self._over.items() if end > index}
