@@ -703,30 +703,38 @@ def _add_reading_warnings(extraction: Extraction, budget: _InflateBudget, pages:
     if apart.dense:
         extraction.warnings.append(f"{len(apart.dense)} PDF page(s) ({_page_list(sorted(apart.dense))}) have too many text "
                                    "pieces and were read without text-box reading-order analysis (the order may be off).")
+        extraction.note_pages(apart.dense)
     if budget.unruled_pages:
         extraction.warnings.append(f"{len(budget.unruled_pages)} PDF page(s) ({_page_list(sorted(budget.unruled_pages))}) have too "
                                    "many ruling lines, so ruled tables were not looked for on them (their text is read as if the "
                                    "lines were not drawn).")
+        extraction.note_pages(budget.unruled_pages)
     if apart.refused:
         extraction.warnings.append(f"{len(apart.refused)} PDF page(s) ({_page_list(apart.refused)}){_REPEATED_FORMS_SKIPPED}")
+        extraction.note_pages(apart.refused)
     if apart.crowded:
         extraction.warnings.append(f"{len(apart.crowded)} PDF page(s) ({_page_list(apart.crowded)}) have too many drawing "
                                    "elements and were read with simple extraction (no tables or headings).")
+        extraction.note_pages(apart.crowded)
     if apart.failed:
         extraction.warnings.append(f"Structure analysis failed for {len(apart.failed)} PDF page(s) ({_page_list(apart.failed)}), "
                                    "so they were read with simple extraction (no tables or headings).")
+        extraction.note_pages(apart.failed)
     if simple_form_values.skipped:
         skipped = simple_form_values.skipped
         extraction.warnings.append(f"The form field values of {len(skipped)} PDF page(s) ({_page_list(skipped)}) read with simple "
                                    "extraction were not read, as the document has too many annotations.")
+        extraction.note_pages(skipped)
     outlined = [page.number for page in pages if page.letter_shapes >= _LETTER_SHAPES_MIN]
     if outlined:
         extraction.warnings.append(f"{len(outlined)} PDF page(s) ({_page_list(outlined)}) draw some of their characters as shapes "
                                    "and not as text, so those characters (often digits or Latin letters) are missing.")
+        extraction.note_pages(outlined)
     undecodable = [page.number for page in pages if page.undecodable]
     if undecodable:
         extraction.warnings.append(f"The content of {len(undecodable)} PDF page(s) ({_page_list(undecodable)}) could not be decoded "
                                    "(the file may be corrupted).")
+        extraction.note_pages(undecodable)
 
 
 def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, float | None, int]]], options: ConvertOptions,
@@ -820,17 +828,21 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
         extraction.warnings.append(
             f"{len(handed)} PDF page(s) ({_page_list(handed)}) appear to have no body text in their "
             "text layer (no Hangul and sparse characters), so each whole page was handed over as an image.")
+        extraction.note_pages(handed)
     if unrendered:
         extraction.warnings.append(
             f"{len(unrendered)} PDF page(s) ({_page_list(unrendered)}) appear to have no body text in their text layer, but "
             "there were too many pictures to hand them over as images, so only their text layer was read.")
+        extraction.note_pages(unrendered)
     if undrawable:
         extraction.warnings.append(
             f"{len(undrawable)} PDF page(s) ({_page_list(undrawable)}) appear to have no body text in their text layer, but "
             "they could not be rendered as images, so only their text layer was read.")
+        extraction.note_pages(undrawable)
     if scanned:
         extraction.warnings.append(
             f"{len(scanned)} page(s) ({_page_list(scanned)}) whose text exists only as images are empty because they need OCR.")
+        extraction.note_pages(scanned)
     if has_cid:
         extraction.warnings.append("Some characters have no Unicode mapping table in their font, so some characters may be missing.")
 

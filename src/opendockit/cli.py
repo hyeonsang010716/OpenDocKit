@@ -372,13 +372,14 @@ def _print_result(result: ConversionResult, args: argparse.Namespace, out: TextI
             _error(f"[warning] {warning}")
     elif args.json:
         payload = asdict(result)
-        for key in ("base_warnings", "options", "fallbacks", "counted", "marker_key", "time_limited", "reached_sections"):
+        for key in ("base_warnings", "options", "fallbacks", "counted", "marker_key", "time_limited", "reached_sections", "warning_pages"):
             payload.pop(key)
         ordered: dict[str, Any] = {"schema_version": JSON_SCHEMA_VERSION}
         for name, item in payload.items():
             ordered[name] = item
             if name == "warnings":
                 ordered["warning_codes"] = result.warning_codes  # the code of each warning (docs/options.md, Warning codes)
+                ordered["warning_pages"] = [list(detail.pages) for detail in result.warning_details]
         payload = ordered
         for section in payload["sections"]:
             section.pop("template")
