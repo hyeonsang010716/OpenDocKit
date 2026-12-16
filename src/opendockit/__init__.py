@@ -34,6 +34,7 @@ from opendockit.exceptions import (
 )
 from opendockit.isolated import TOO_COMPLEX_MESSAGE, IsolatedConverter, convert_file_isolated, convert_isolated
 from opendockit.models import (
+    Chunk,
     ConversionResult,
     ConvertOptions,
     DocumentFormat,
@@ -52,6 +53,7 @@ except PackageNotFoundError:  # running from a source tree that was never instal
 
 __all__ = [
     "AnthropicImageDescriber",
+    "Chunk",
     "ConversionError",
     "ConversionResult",
     "ConvertOptions",

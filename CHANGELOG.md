@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- `ConversionResult.chunks()`: the text cut into pieces for search (`Chunk`). Each begins with the headings it stands under,
+  a piece of a table has the header of the table (unless that takes more than half of the piece), and each has its page, slide or sheet and its place in `text`. The size is
+  in characters, or in whatever a `length` function counts.
+
 - `ConversionResult.outline()`: the headings and tables of a result, each with its place in `text`, the headings it stands
   under and its page, slide or sheet (`OutlineItem`). The text itself is unchanged.
 

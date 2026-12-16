@@ -50,7 +50,8 @@ _SECTION_RANK, _MESSAGE_RANK, _FORWARDED_RANK = 0, 1, 2
 def outline(result: ConversionResult) -> list[OutlineItem]:
     """The headings and tables of `result.text`, in order (`ConversionResult.outline`)."""
     items = []
-    for block, path in with_paths(result):
+    for block, above in with_paths(result):
+        path = tuple(heading.title for heading in above)
         if block.kind not in ("heading", "table", "html_table"):
             continue
         kind, index = SectionKind.DOCUMENT, 1
@@ -63,8 +64,8 @@ def outline(result: ConversionResult) -> list[OutlineItem]:
     return items
 
 
-def with_paths(result: ConversionResult) -> Iterator[tuple[Block, tuple[str, ...]]]:
-    """Each block of the text with the titles of the headings it stands under, the outermost first. A heading on one page of a
+def with_paths(result: ConversionResult) -> Iterator[tuple[Block, tuple[Block, ...]]]:
+    """Each block of the text with the headings it stands under, the outermost first. A heading on one page of a
     PDF holds on the next; one on a slide or a sheet, or in a message of a mailbox, ends with it, and everything there
     stands under the heading the converter gave it, whatever the levels. A heading in a quotation holds to its end
     (Pinned by: test_outline.py::TestPaths)."""
@@ -75,7 +76,7 @@ def with_paths(result: ConversionResult) -> Iterator[tuple[Block, tuple[str, ...
         if block.kind == "heading":
             while above and above[-1].quotes == block.quotes and above[-1].rank >= block.rank:
                 above.pop()
-        yield block, tuple(heading.title for heading in above)
+        yield block, tuple(above)
         if block.kind == "heading":
             above.append(block)
 

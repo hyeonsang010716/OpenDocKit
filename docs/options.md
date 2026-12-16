@@ -122,6 +122,45 @@ has no outline. Headings inside the description of a picture are not listed (tho
 file, a title underlined with hyphens is not listed. A plain-text part of a mail that also has an HTML part is read as HTML is, so
 a line of it that starts with `# ` is listed.
 
+## Chunks for search
+
+`result.chunks()` cuts `result.text` into pieces to embed or index, in order:
+
+```python
+result = convert(data, "report.hwp")
+for chunk in result.chunks(1000):
+    chunk.text                                  # ready to embed: its headings, then its content
+    chunk.path                                  # ("2. Budget", "2.1 Staff")
+    chunk.section_kind, chunk.section_index     # the page, slide or sheet, to cite
+    result.text[chunk.start:chunk.end]          # where the content is from
+```
+
+- A piece ends between paragraphs, tables or sections where that is possible, and never reaches over a page, a slide or a sheet.
+  A heading goes with what is under it.
+- Each piece begins with the headings it stands under, which take at most a third of it (the outermost are left out first).
+- A table goes with the short line above it (a caption, a unit). One longer than a piece is cut between its rows, and each
+  piece has its header, unless the header takes more than half of a piece, as that of a wide sheet can: then it is written
+  once, and a larger size keeps it. An HTML table stays a whole table in each piece, and a cell that reaches over rows of
+  two pieces is in both. A row longer than a piece is cut between or inside its
+  cells, under the cell that names it.
+- A long paragraph is cut after a line, a sentence or a word; in a PDF, whose lines end where the page did, after a sentence
+  first. Each piece of a block of code has its fences.
+- `start` and `end` are the place of the content, without the headings written before it. `path` is what the paragraphs and
+  tables of the piece all stand under.
+- Everything in `text` is in some piece, except page markers, the mark or number of a list before a heading, placeholders such as `[Image]` that stand alone, and the bare
+  `Slide 3` of a slide with nothing else on it. Pieces of one long row all have the place of the row.
+
+The size is the longest a piece can be, in characters. To count tokens, give the counter of your model:
+`result.chunks(512, length=lambda text: len(encoding.encode(text)))`. The parts of a piece are counted one by one and added
+up, so a tokenizer that joins characters over a blank line can come out slightly different, and one that adds special tokens
+to each text (turn that off) leaves pieces half empty. A size of a few characters, which a
+single word or the frame of a table does not fit in, is exceeded.
+
+What it changes, in BM25 searches with pieces of 1,000 characters: questions in the words of the text find their place about as
+often as with a splitter that counts characters (PDF 94 % and 95 % among the first three pieces), and so do questions for a row of
+a table. Questions that also name the heading find it more often: PDF 84 % against 66 %, HWPX 82 % against 74 %. With small
+pieces (400), a long row is cut under its header more often than with such a splitter, and is then not found as a whole.
+
 ## Warning codes
 
 `ConversionResult.warnings` are sentences for a person to read. `ConversionResult.warning_codes` gives one code for each,
