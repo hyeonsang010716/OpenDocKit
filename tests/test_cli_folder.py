@@ -386,7 +386,8 @@ class TestArguments:
         code, lines = _run(monkeypatch, capsys, folder)
 
         assert code == 1
-        assert lines[0].startswith("Could not read the file (it may be a directory") and lines[1].startswith("[hint] Add -o FOLDER")
+        assert lines == [f"Could not read the file (it may be a directory, or permission may be missing): {folder}",
+                         "[hint] Add -o FOLDER to convert every document of a folder, each to a file there."]
 
     @pytest.mark.parametrize("arguments", [["FOLDER", "-o", "out", "--count"], ["FOLDER/보고서.docx", "--overwrite"]])
     def test_what_does_not_go_together(self, folder, tmp_path, monkeypatch, capsys, arguments):
