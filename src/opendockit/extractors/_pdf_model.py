@@ -225,6 +225,11 @@ class _Line:
     # ends without one, None when it draws none or was built from other lines. A generator that writes the space a line was
     # broken at leaves none where it broke the line inside a word (`_pdf_paragraphs._breaks_inside_a_word`).
     space_at_end: bool | None = None
+    # The letters of the line as it was read from the page, those a font of formulas draws, and its digits (`_letters_of`);
+    # 0 for a line built from other lines, whose own lines are counted instead (`_pdf_aligned_tables._set_in_math_fonts`)
+    letters: int = 0
+    math_letters: int = 0
+    digits: int = 0
     # The first word of the line and how wide its characters stand on the page (`_first_word`); None where the line reads
     # from the right, was built from other lines, or does not begin with the characters its text begins with. Says whether
     # the word would have fit on the line above (`_pdf_paragraphs._ends_its_paragraph`).
@@ -373,6 +378,33 @@ def _is_italic_line(chars: list[dict]) -> bool:
     return slanted >= len(letters) * _BOLD_LINE_RATIO
 
 
+# Fonts that draw the letters of a formula: the math italic, the symbols (calligraphic capitals) and the alphabets (blackboard,
+# fraktur, script) of TeX and of the fonts made for it, as the name starts after the subset prefix ('ABCDEF+CMMI10',
+# 'LMMathItalic10-Regular', 'NewTXMI', 'rtxmi', 'LibertineMathMI7')
+_MATH_LETTER_FONT = re.compile(r"CMMI|CMBSY|CMSY|LMMath(?:Italic|Symbols)|LibertineMath(?:MI|SY)|NewTX(?:MI|SY)|ntx(?:mi|sy)|r?tx(?:mi|sy)"
+                               r"|MSBM|EUFM|EUSM|RSFS")
+
+
+@lru_cache(maxsize=1024)
+def _draws_formula_letters(fontname: str) -> bool:
+    """Whether the name of a font, after its subset prefix, starts with the name of a font of formulas (`_MATH_LETTER_FONT`)."""
+    return bool(_MATH_LETTER_FONT.match(_SUBSET_PREFIX.sub("", fontname)))
+
+
+def _letters_of(chars: list[dict]) -> tuple[int, int, int]:
+    """The letters of a line's characters, how many of them a font of formulas draws (`_draws_formula_letters`) or are
+    mathematical letters (U+1D400 to U+1D7FF, the italic and bold letters of the OpenType math fonts), and its digits."""
+    letters = math = digits = 0
+    for char in chars:
+        text = char.get("text", "")
+        if text.isalpha():
+            letters += 1
+            math += "\U0001d400" <= text <= "\U0001d7ff" or _draws_formula_letters(str(char.get("fontname", "")))
+        elif text.isdigit():
+            digits += 1
+    return letters, math, digits
+
+
 def _original_lines_of(line: _Line) -> tuple[_Line, ...]:
     """The line, the line it was split from (`source`), the lines joined into it (`joined`) and the lines those were split
     from: every line of the body flow it stands for.
@@ -428,6 +460,9 @@ class _Table:
     # The table is read from right to left: `rows` and `spans` keep the order of the page, its text is written with the
     # rightmost column first (`_pdf_paragraphs._read_tables_from_the_right`, `_table_text`).
     from_the_right: bool = False
+    # A displayed formula set in the fonts of formulas, found as a borderless table (`_pdf_aligned_tables._set_in_math_fonts`):
+    # it keeps its place and its lines as a table does, and is written as its rows, one line each (`_formula_text`)
+    formula: bool = False
 
 
 @dataclass(slots=True)

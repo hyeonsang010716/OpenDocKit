@@ -263,7 +263,8 @@ def _carry_table_headers(pages: list[_Page]) -> None:
             continue
         last = max(previous.tables, key=lambda table: table.bottom)
         first = min(page.tables, key=lambda table: table.top)
-        if not (last.rows and first.rows and last.spans):
+        # A formula (`_Table.formula`) is no part of a table, and has no header to give or take
+        if not (last.rows and first.rows and last.spans) or last.formula or first.formula:
             continue
         if (any(line.top > last.bottom and not _in_margin(line, previous) for line in previous.lines)
                 or any(figure[1] > last.bottom for figure in previous.figures)

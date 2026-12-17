@@ -98,7 +98,7 @@ def _extract_tables(page: _Page) -> None:
         page.tables.append(_Table(top=header[0].top, text=render_table(grid), bottom=max(line.bottom for line in cells),
                                   x0=min(line.x0 for line in cells), x1=max(line.x1 for line in cells), rows=grid,
                                   spans=tuple((min(line.x0 for line in lines), max(line.x1 for line in lines)) for lines in placed),
-                                  lines=run))
+                                  lines=run, formula=_set_in_math_fonts(run, grid, page.rules)))
         # for split pieces (_split_merged_cells) the original line is removed, and for a joined cell its original lines
         used.update(id(original) for line in cells for original in _original_lines_of(line))
     if used:
@@ -708,6 +708,60 @@ def _is_formula(run: list[list[_Line]]) -> bool:
     signs = sum(1 for piece in pieces if _FORMULA_SIGN.search(piece) and not _SIGNED_VALUE.fullmatch(piece))
     short = sum(1 for piece in pieces if len(piece) <= _FORMULA_SHORT_CHARS)
     return signs >= len(pieces) * _FORMULA_SIGN_SHARE and short >= len(pieces) * _FORMULA_SHORT_SHARE
+
+
+# A borderless table set in the fonts of formulas (`_set_in_math_fonts`): at least this many letters, at least this share of
+# them drawn by a font of formulas, and no more digits than letters
+_MATH_LETTERS_MIN, _MATH_LETTER_SHARE = 4, 0.6
+
+
+def _set_in_math_fonts(run: list[list[_Line]], grid: list[list[str]], rules: list[tuple[float, float, float]]) -> bool:
+    """Whether a borderless table is a displayed formula by its fonts: of the letters of the lines it was read from (each
+    counted once, `_original_lines_of`; a line built from others counts none of its own), at least `_MATH_LETTERS_MIN`,
+    at least `_MATH_LETTER_SHARE` drawn by a font of formulas (`_pdf_model._letters_of`), no more digits than letters,
+    a cell of its `grid` left empty, and not drawn between two `rules` of the page (`_between_rules`). Such a table is
+    written as a formula (`_Table.formula`); it keeps its place and its lines, so nothing else on the page is read
+    otherwise.
+
+    Deliberate: TeX writes the variables of a formula as plain letters ('x', 'r', 'f') in its math italic, so a matrix, a
+    fraction over three rows or an aligned system of equations held none of the signs `_is_formula` counts and was written
+    as a table of empty cells. Of 1,055 tables found in 130 arXiv papers, 160 are formulas so set, and none is a table of
+    the papers: a table names its rows and columns in the text font and sets '±', a symbol and not a letter, in the math
+    font, so of the letters of a table of results at most 36 % were drawn so. A table of values named by symbols ('| α = 2 |
+    2.86 | 10.92 |') holds more digits than letters and stays a table, as a matrix of numbers does; one with every cell
+    filled stays a table too: the truth table of a logic of four values ('| b | t | f | n |', 3,719 PDFs of the web and
+    of other projects) and a table of parameters whose names are symbols ('| Model | r_in | r_max |') hold their values
+    in the math italic, and a formula pieced into rows leaves cells empty, but for 8 of the 160. A table whose every cell
+    is a formula ('| n_r ≥ 1, ∀r | ∀r : | n ↦ n − e_r | µ_r |', a table of state transitions; the neutral truth of tables)
+    is set in the math fonts all through and leaves cells empty too, but it is drawn between the rules of a table, as
+    none of the formulas of the papers is. Letting the lines of such a formula go back to the body, as `_is_formula`
+    does, was tried and not taken: its pieces came out as a paragraph each, and on a page of two columns a heading beside
+    it was joined to them and lost (Pinned by: test_pdf_borderless_split_rows.py::TestFormulasSetInMathFonts)."""
+    lines = {id(original): original for row in run for line in row for original in _original_lines_of(line)}
+    letters = sum(line.letters for line in lines.values())
+    math = sum(line.math_letters for line in lines.values())
+    digits = sum(line.digits for line in lines.values())
+    return (letters >= _MATH_LETTERS_MIN and math >= letters * _MATH_LETTER_SHARE and digits <= letters
+            and not all(cell for row in grid for cell in row) and not _between_rules(list(lines.values()), rules))
+
+
+# How far over its first line and under its last a rule of a table is looked for, in sizes of its text: a header row may
+# stand between the top rule and the rows found (`_between_rules`)
+_FRAME_REACH = 3
+# The share of the width of the rows a rule spans to be a rule of their table, and not a fraction bar or an underline
+_FRAME_SPAN = 0.7
+
+
+def _between_rules(lines: list[_Line], rules: list[tuple[float, float, float]]) -> bool:
+    """Whether a thin rule as wide as the `lines` (`_FRAME_SPAN` of their width) runs over them and another under them,
+    each within `_FRAME_REACH` of their size: the rules a table is drawn between (`\\hline`, `\\toprule`)."""
+    if not lines or not rules:
+        return False
+    top, bottom = min(line.top for line in lines), max(line.bottom for line in lines)
+    left, right = min(line.x0 for line in lines), max(line.x1 for line in lines)
+    reach = max(line.size for line in lines) * _FRAME_REACH
+    wide = [height for height, start, end in rules if min(end, right) - max(start, left) >= (right - left) * _FRAME_SPAN]
+    return any(top - reach <= height <= top + 1 for height in wide) and any(bottom - 1 <= height <= bottom + reach for height in wide)
 
 
 def _reads_as_prose_columns(run: list[list[_Line]], order: dict[int, int], lines: list[_Line]) -> bool:
