@@ -81,6 +81,7 @@ src/opendockit/
 ├── markdown.py      clean_text, render_table, TableGrid — shared by every format
 ├── image.py         decode, filter, downscale and re-encode images
 ├── describe.py      vision-model descriptions; the only module that uses the network
+├── tables.py        the tables of a PDF corrected by a vision model, through the clients of describe.py
 ├── models.py        ConvertOptions, ConversionResult, Section, DocumentImage
 ├── exceptions.py    ConversionError and its subclasses
 ├── cli.py           the `opendockit` command (`__main__.py`: `python -m opendockit`)
@@ -133,7 +134,7 @@ character limit belong to `converter.py`. The details are in [docs/decisions/cor
   dependencies must be MIT / BSD / Apache-style and should ship wheels for Linux, macOS and Windows. Check what a
   wheel *bundles*, not only its own license: `pillow-heif` is BSD but ships GPL/LGPL codecs, which is why it lives
   behind the optional `heic` extra.
-- **`convert` never touches the network** and is deterministic. Network access lives only in `describe.py` (the servers,
+- **`convert` never touches the network** and is deterministic. Network access lives only in `describe.py`, whose clients `tables.py` uses (the servers,
   `mcp_server.py` and `open_webui.py`, only answer the requests they are sent). The
   one process it starts is LibreOffice for `.doc` / `.ppt` (`extractors/legacy.py`), with network access switched off.
 - **Untrusted input.** Never trust a size, count, span or offset stored in a file. Bound it, and add a test with a

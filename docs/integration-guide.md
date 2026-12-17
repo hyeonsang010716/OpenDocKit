@@ -27,6 +27,7 @@ This page is a summary for people building an upload screen on top of OpenDocKit
   - an image could not be described;
   - pages whose text exists only as an image were not described;
   - the file holds only pictures, and they were not described;
+  - a vision model was to correct the tables of some pages and did not answer;
   - conversion stopped because the character limit was exceeded;
   - an image file was not read because `extract_images` or `decode_images` is off;
   - RTF and embedded Word document fragments in DOCX imported content (altChunk) could not be converted.

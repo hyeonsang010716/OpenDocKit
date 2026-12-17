@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **The tables of a PDF corrected by a vision model, when asked for**: `aconvert(data, name, refiner=OpenAITableRefiner())`, or Anthropic's or
+  Gemini's, and `opendockit file.pdf --refine-tables [--provider NAME] [--table-pages 3,5-7]`. Tables set without lines gain the most. The model only arranges the
+  text of the page: a correction that loses, adds or changes a word or a number is thrown away. One paid call for each page with text, whose picture and text are sent to the provider. Off by
+  default, when the output is the one it was ([docs/tables.md](docs/tables.md)). New: `refine_tables`, `table_refiner`, `ConvertOptions.page_pictures`, `ConversionResult.refined_pages` (also in `--json`), the warning code `tables_not_refined`.
+
 - `opendockit FOLDER -o RESULTS` converts every document of a folder, each to a file of its own. A file that fails does not
   stop the others and is listed at the end; results that are there stay unless `--overwrite` is given.
 

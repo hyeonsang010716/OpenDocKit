@@ -76,7 +76,7 @@ class TestJsonSchema:
     there; one removed or renamed, or whose meaning or type changes, raises `JSON_SCHEMA_VERSION`."""
 
     _TOP = ["schema_version", "format", "text", "sections", "metadata", "warnings", "warning_codes", "warning_pages", "exceeded",
-            "char_count", "images"]
+            "char_count", "images", "refined_pages"]
     _SECTION = {"kind", "index", "text", "title"}
     _IMAGE = {"id", "data", "mime_type", "width", "height", "kind", "section_kind", "section_index", "alt", "context",
               "description", "decorative", "failed", "tiles", "cut_short"}

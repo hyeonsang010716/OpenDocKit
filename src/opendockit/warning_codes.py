@@ -40,6 +40,8 @@ WARNING_CODES: dict[str, str] = {
     "images_not_read": "Pictures could not be read or were not extracted and stay as placeholders.",
     "images_not_described": "The vision model call failed for some pictures, which stay as placeholders: "
                             "`describe_images` may be asked again.",
+    "tables_not_refined": "The vision model was to correct the tables of these pages and gave no answer, or the page could not be "
+                          "drawn: they are as the conversion read them, and `refine_tables` may be asked again.",
     "descriptions_cut": "The vision model ended its answer for some pictures before it was complete (its length limit, a "
                         "filter): the text holds what it gave (`DocumentImage.cut_short`).",
     "formulas_not_evaluated": "Formula results are not stored in the workbook: formulas are written as written, or "
@@ -188,6 +190,8 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
     ("images_not_read", r"This is an image file, but .+ is turned off, so its content was not read\."),
     ("images_not_described", r"\d+ image\(s\) could not be described \(the vision model call failed\) and were left as "
                              r"placeholder text\."),
+    ("tables_not_refined", r"The tables of \d+ page\(s\) \(.*\) were not looked at by the vision model \(its call failed or the "
+                           r"page could not be drawn\) and are as the conversion read them\."),
     ("descriptions_cut", r"The description of \d+ image\(s\) is incomplete: the vision model's answer was cut off "
                          r"before its end\."),
     ("content_limit", r"There are many images, so only \d+ were selected for description \(scanned pages "

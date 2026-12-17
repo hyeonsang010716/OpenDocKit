@@ -42,7 +42,7 @@ class Run:
     there: int = 0                                            # left as they are, without `--overwrite`
     passed_over: dict[str, int] = field(default_factory=dict)   # extension → files that are not converted
     failures: list[tuple[str, str]] = field(default_factory=list)
-    incomplete: list[tuple[str, int]] = field(default_factory=list)   # results with pictures the model gave nothing for
+    incomplete: list[tuple[str, str]] = field(default_factory=list)   # results with something the model gave nothing for, and what
     results_inside: str | None = None                         # the results folder, when it was passed over in the walk
     unread_pictures: bool = False
 
@@ -53,7 +53,8 @@ class ResultsFolderFull(Exception):
 
 @dataclass
 class Folder:
-    """The folder to convert and how. `describe` fills in the pictures; `body` is what is written of a result; `say` prints a
+    """The folder to convert and how. `ask` has the vision models correct the tables and, with
+    `pictures`, describe the pictures; `body` is what is written of a result; `say` prints a
     line for the person; `unreadable` and `unwritable` say why a file could not be read or written."""
 
     source: Path
@@ -61,7 +62,8 @@ class Folder:
     suffix: str
     overwrite: bool
     options: ConvertOptions | None
-    describe: Callable[[ConversionResult], Awaitable[ConversionResult]] | None
+    ask: Callable[[ConversionResult], Awaitable[ConversionResult]] | None
+    pictures: bool
     body: Callable[[ConversionResult], str]
     lists_warnings: bool
     say: Callable[[str], None]
@@ -127,15 +129,11 @@ class Folder:
             return self._fail(run, name, str(exc))
         except OSError:
             return self._fail(run, name, "The process that converts it could not be started.")
-        if self.describe is not None and result.images:
-            result = await self.describe(result)
-            unanswered = sum(1 for image in result.images if image.failed)
-            if unanswered == len(result.images):
-                # Written, it would stay: the next run leaves a result that is there as it is
-                # (Pinned by: test_cli_folder.py::TestDescribing::test_a_file_whose_calls_all_fail_has_no_result)
-                return self._fail(run, name, "The vision model call failed for every picture, so no result was written.")
-            if unanswered:
-                run.incomplete.append((str(name), unanswered))
+        if self.ask is not None and (result.page_pictures or (self.pictures and result.images)):
+            pages = sum(1 for page in result.page_pictures if page.data)
+            result = await self.ask(result)
+            if (reason := self._unanswered(run, name, pages, result)) is not None:
+                return self._fail(run, name, reason)
         try:
             os.makedirs(os.path.dirname(target), exist_ok=True)
             if not _write_whole(target, self.body(result), replace=self.overwrite):
@@ -152,6 +150,25 @@ class Folder:
         run.unread_pictures |= bool(result.images) and "needs_ocr" in result.warning_codes
         return True
 
+    def _unanswered(self, run: Run, name: Path, pages: int, result: ConversionResult) -> str | None:
+        """Why nothing is written for a file of which no call was answered: written, it would stay, as the next run leaves a
+        result that is there as it is (Pinned by: test_cli_folder.py::TestDescribing::test_a_file_whose_calls_all_fail_has_no_result).
+        What was answered is paid for, so one answer is enough to write it, and what is missing is said
+        (Pinned by: test_tables.py::TestCommandLine::test_a_folder_keeps_what_was_answered).
+        `pages`: the pages that could be asked about. One that could not be drawn is no failed call."""
+        refined = pages - sum(1 for page in result.page_pictures if page.data)
+        unrefined = sum(1 for page in result.page_pictures if page.failed and page.data)
+        undescribed = sum(1 for image in result.images if image.failed) if self.pictures else 0
+        described = len(result.images) - undescribed if self.pictures else 0
+        if (unrefined or undescribed) and not refined and not described:
+            what = "page" if not undescribed else "picture" if not unrefined else "page and picture"
+            return f"The vision model call failed for every {what}, so no result was written."
+        if unrefined:
+            run.incomplete.append((str(name), f"the tables of {unrefined} page(s)"))
+        if undescribed:
+            run.incomplete.append((str(name), f"{undescribed} picture(s)"))
+        return None
+
     def _fail(self, run: Run, name: Path, reason: str) -> bool:
         run.failures.append((str(name), reason))
         self.say(f"[failed] {name}: {reason}")
@@ -161,7 +178,7 @@ class Folder:
         """The files to convert, as paths below the folder, in the order of their names. Links to folders are not followed, and
         hidden files and those Office and Windows keep for themselves (`~$report.docx`, `desktop.ini`) are not looked at.
         Pictures are converted only when a model describes them: nothing else of them would be text."""
-        wanted = SUPPORTED_EXTENSIONS | IMAGE_EXTENSIONS if self.describe is not None else SUPPORTED_EXTENSIONS
+        wanted = SUPPORTED_EXTENSIONS | IMAGE_EXTENSIONS if self.pictures else SUPPORTED_EXTENSIONS
         top, results = _system(self.source), _system(self.target)
 
         def unreadable(error: OSError) -> None:
@@ -202,8 +219,8 @@ def summary(run: Run) -> list[str]:
                      f"({', '.join(f'{kind}: {count}' for kind, count in kinds[:10])}{more}).")
     if run.results_inside:
         lines.append(f"Not looked at, as it is the folder for the results: {run.results_inside}")
-    lines.extend(f"[incomplete] {name}: the vision model call failed for {count} picture(s). Add --overwrite to convert it again."
-                 for name, count in run.incomplete)
+    lines.extend(f"[incomplete] {name}: the vision model call failed for {what}. Add --overwrite to convert it again."
+                 for name, what in run.incomplete)
     lines.extend(f"[failed] {name}: {reason}" for name, reason in run.failures)
     return lines
 

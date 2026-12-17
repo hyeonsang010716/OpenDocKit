@@ -137,6 +137,21 @@ with no summary added.
 `OpenAIImageDescriber(model)` accepts any LangChain chat model, and anything with an
 `async describe(image) -> str` method works as a describer. See [docs/images.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md).
 
+### Correct the tables of a PDF with a vision model
+
+Tables set without lines are the hardest part of a PDF for rules. If you ask for it, a vision model looks at each page and puts
+its tables right:
+
+```python
+from opendockit import OpenAITableRefiner, aconvert
+
+result = await aconvert(data, "report.pdf", refiner=OpenAITableRefiner())   # or AnthropicTableRefiner, GeminiTableRefiner
+```
+
+The model only arranges the text of the page. A correction that loses, adds or changes a word or a number is thrown away. It costs one
+call for each page with text, and the pages are sent to the provider. It helps with reports, papers and web PDFs, not with PDFs made by Hangul.
+See [docs/tables.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/tables.md).
+
 ### Serve it
 
 ```python
@@ -164,6 +179,7 @@ opendockit report.pdf --max-chars none --no-images   # options of the conversion
 opendockit scan.pdf --describe        # describe images with a vision model (uses OPENAI_API_KEY)
 opendockit scan.pdf --describe --provider gemini   # or anthropic: Gemini (GEMINI_API_KEY), Claude (ANTHROPIC_API_KEY)
 opendockit scan.pdf --transcribe      # only the text in the images, no description (takes --provider too)
+opendockit report.pdf --refine-tables # a vision model corrects the tables of a PDF (takes --provider too)
 ```
 
 ### LangChain, LlamaIndex and MCP
@@ -415,6 +431,7 @@ without a vision model, so you can judge the output before installing anything.
 | [Formats](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/formats.md) | What is extracted from each format and how it is rendered |
 | [Options](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`, exceptions and error codes |
 | [Images](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md) | Extraction, filtering, vision models, custom describers |
+| [Tables by a vision model](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/tables.md) | Correcting the tables of a PDF: when it helps, models, cost, checks |
 | [Running on a server](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) | `IsolatedConverter`, resource limits, the character budget |
 | [Integrations](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md) | LangChain, LlamaIndex, LightRAG, Langflow, the MCP server, Hermes Agent, Claude Code, OpenClaw, Dify and Open WebUI |
 | [Integration guide](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integration-guide.md) | What an upload UI should tell its users |

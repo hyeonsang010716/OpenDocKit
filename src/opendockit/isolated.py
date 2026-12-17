@@ -38,13 +38,24 @@ if os.name == "nt":
 else:
     _windows = None
 
-from opendockit.converter import TOO_COMPLEX_MESSAGE, _check_arguments, _content_bytes, _ran_out_of_memory, check_size, convert, read_file
+from opendockit.converter import (
+    TOO_COMPLEX_MESSAGE,
+    _check_arguments,
+    _content_bytes,
+    _ran_out_of_memory,
+    ask_models,
+    check_size,
+    convert,
+    read_file,
+    with_page_pictures,
+)
 from opendockit.exceptions import ConversionError, DocumentTooLargeError
 from opendockit.models import ConversionResult, ConvertOptions
 
 
 if TYPE_CHECKING:
     from opendockit.describe import ImageDescriber
+    from opendockit.tables import TableRefiner
 
 
 _DEFAULT_MEMORY_LIMIT = 2 * 1024**3
@@ -107,7 +118,7 @@ class IsolatedConverter:
 
     async def convert(self, data: bytes | bytearray | memoryview, filename: str | None = None,
                       options: ConvertOptions | None = None, *, describer: "ImageDescriber | None" = None,
-                      max_concurrency: int = 8) -> ConversionResult:
+                      refiner: "TableRefiner | None" = None, max_concurrency: int = 8) -> ConversionResult:
         """Same as `aconvert`, but the conversion runs in a worker process. With no free slot, wait until an earlier conversion ends.
 
         Exceeding the time limit, hitting the memory limit, or the worker dying raises `DocumentTooLargeError`
@@ -142,13 +153,10 @@ class IsolatedConverter:
             self._pools = [self._new_pool() for _ in self._pools]
             self._server = os.getpid()
 
+        if refiner is not None:
+            options = with_page_pictures(options)
         result = await self._convert_in_worker(data, filename, options)
-        if describer is None or not result.images:
-            return result
-
-        from opendockit.describe import describe_images
-
-        return await describe_images(result, describer, max_concurrency=max_concurrency)
+        return await ask_models(result, describer, refiner, max_concurrency)
 
     async def aclose(self) -> None:
         """Terminate every worker. Files being converted are cut off (call this at application shutdown): they, and the files

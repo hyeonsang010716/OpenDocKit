@@ -29,7 +29,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
-from opendockit import aconvert, convert, describe_images, image_describer
+from opendockit import aconvert, convert, describe_images, image_describer, table_refiner
 from opendockit.describe import PROVIDERS
 
 
@@ -268,3 +268,35 @@ class TestFailures:
         monkeypatch.setenv(KEY, real_key)
         retried = asyncio.run(with_key(None))
         assert "6071" in retried.text and not any("could not be described" in warning for warning in retried.warnings)
+
+
+class TestTables:
+    def test_a_table_without_lines_is_put_together(self):
+        """Its rows stand far apart, and the values between the two lines of each label: the rules read one row and then paragraphs."""
+        rows = [("Northern region", "sea and land", "1,250", "17"), ("Southern region", "land only", "980", "23"), ("Islands", "sea only", "415", "8")]
+        buffer = BytesIO()
+        page = canvas.Canvas(buffer, pagesize=A4)
+        page.setFont("Helvetica-Bold", 10)
+        for x, title in ((72, "Region"), (230, "Shipments"), (420, "Days")):
+            page.drawString(x, 700, title)
+        page.setFont("Helvetica", 10)
+        for index, (name, kind, count, days) in enumerate(rows):
+            y = 675 - 90 * index
+            page.drawString(72, y, name)
+            page.drawString(72, y - 14, kind)
+            page.drawString(230, y - 6, count)
+            page.drawString(420, y - 6, days)
+        page.save()
+
+        async def run():
+            refiner = table_refiner(PROVIDER, model_name=os.environ.get("OPENDOCKIT_LIVE_MODEL"))
+            try:
+                return await aconvert(buffer.getvalue(), "a.pdf", refiner=refiner)
+            finally:
+                await refiner.aclose()
+
+        assert not any("Southern region" in line and "980" in line for line in convert(buffer.getvalue(), "a.pdf").text.splitlines())
+        result = asyncio.run(run())
+        assert result.refined_pages == (1,) and result.warnings == []
+        row = next(line for line in result.text.splitlines() if "Southern region" in line and "980" in line)
+        assert "23" in row and "1,250" not in row

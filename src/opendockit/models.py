@@ -3,13 +3,13 @@
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from enum import StrEnum
 from functools import lru_cache
 import math
 import re
 import threading
-from typing import Final, Literal
+from typing import Any, Final, Literal
 import unicodedata
 import warnings
 
@@ -83,7 +83,7 @@ _OPTIONAL_OPTIONS = frozenset(("max_chars", "max_pages", "max_images", "pdf_time
 # a mix-up with a limit (Pinned by: test_converter.py::TestLimits::test_switch_of_the_wrong_type_is_rejected_when_options_are_made).
 _BOOLEAN_OPTIONS = frozenset(("include_speaker_notes", "include_hidden_sheets", "include_headers_footers", "include_footnotes",
                               "keep_links", "keep_emphasis", "remove_repeated_page_lines", "page_markers", "extract_images",
-                              "decode_images"))
+                              "decode_images", "page_pictures"))
 
 
 def _checked_number(name: str, value: object) -> object:
@@ -165,6 +165,10 @@ class ConvertOptions:
     image_max_side: int = 2048
     # Scale for rendering a PDF to an image (1.0 = 72dpi). 2.0 (144dpi) is enough for OCR of body text.
     pdf_render_scale: float = 2.0
+    # Keep a picture of each page of a PDF that has text (`ConversionResult.page_pictures`), drawn at `pdf_render_scale` within
+    # `image_max_side`: what `refine_tables` shows the model. `aconvert(..., refiner=...)` turns it on by itself. Off: no page is
+    # drawn for it, and the conversion is the one it was.
+    page_pictures: bool = False
 
     def __post_init__(self) -> None:
         for name in _BOOLEAN_OPTIONS:
@@ -223,6 +227,24 @@ class DocumentImage:
     # The vision model ended its answer before it was complete (its length limit, a filter): `description` holds what it gave.
     # Not `failed`: describe_images does not ask for it again.
     cut_short: bool = False
+
+
+@dataclass(slots=True)
+class PagePicture:
+    """A page of a PDF as it looks, for a vision model to correct its tables by (`opendockit.tables.refine_tables`).
+
+    `section_index` is the number of the page, as in `Section.index`, and `data` the picture, as `mime_type` says. `data` is
+    empty when the page could not be drawn.
+    """
+
+    section_index: int
+    data: bytes = field(repr=False)
+    mime_type: str = "image/png"
+    # The words of the page and where each stands: (text without spaces, left, top, right, bottom). Not sent to the model: what it
+    # answers is checked against them. Empty for a page read with simple extraction.
+    words: tuple[tuple[str, float, float, float, float], ...] = field(default=(), repr=False)
+    # The model gave no answer that could be read, or the page could not be drawn. `refine_tables` asks again for these.
+    failed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -308,6 +330,23 @@ class ConversionResult:
     reached_sections: int | None = field(default=None, repr=False)
     # Every page a warning names, by its sentence, which lists ten at most (`warning_details`)
     warning_pages: dict[str, tuple[int, ...]] = field(default_factory=dict, repr=False)
+    # The pages whose tables a vision model has not been asked about yet (`ConvertOptions.page_pictures`). `refine_tables` takes
+    # a page out once its answer was read.
+    page_pictures: list[PagePicture] = field(default_factory=list, repr=False)
+    # The numbers of the pages of which a vision model corrected a table (`refine_tables`): what stands there is the text of the
+    # document, put into rows and columns by the model.
+    refined_pages: tuple[int, ...] = ()
+
+    def __setstate__(self, state: tuple[None, dict[str, Any]]) -> None:
+        """Read a pickled result. One stored by an earlier release lacks the fields that came later: they get their defaults,
+        or it could not be rendered or described (Pinned by: test_tables.py::TestStoredResults)."""
+        for item in fields(self):
+            if item.default is not MISSING:
+                setattr(self, item.name, item.default)
+            elif item.default_factory is not MISSING:
+                setattr(self, item.name, item.default_factory())
+        for name, value in state[1].items():
+            setattr(self, name, value)
 
     @property
     def is_empty(self) -> bool:
@@ -394,6 +433,7 @@ class Extraction:
     time_limited: bool = False
     # Every page a warning names, by its sentence (`note_pages`)
     warning_pages: dict[str, tuple[int, ...]] = field(default_factory=dict)
+    page_pictures: list[PagePicture] = field(default_factory=list)
 
     def note_pages(self, pages: Iterable[int]) -> None:
         """Keep all the pages the last warning is about: its sentence lists the first ten

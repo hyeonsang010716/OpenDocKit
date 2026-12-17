@@ -1,6 +1,6 @@
 """Command-line entry point for trying a conversion.
 
-    opendockit <file> [--count | --json] [--describe | --transcribe] [--provider NAME] [--model NAME] [-o OUT]
+    opendockit <file> [--count | --json] [--describe | --transcribe] [--refine-tables] [--provider NAME] [--model NAME] [-o OUT]
     opendockit <folder> -o <folder for the results> [--overwrite] [--json] [...]
     opendockit --version
 
@@ -8,6 +8,7 @@
 `--provider anthropic` or `--provider gemini`. The key is read from the provider's environment variable (`OPENAI_API_KEY`,
 `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`), and each needs its optional extra: `pip install "opendockit[openai]"`,
 `"opendockit[anthropic]"` or `"opendockit[gemini]"`. `--transcribe` asks the same model for the text in the images only.
+`--refine-tables` has a vision model of the provider correct the tables of a PDF, one paid call for each page with text.
 """
 
 import argparse
@@ -27,11 +28,17 @@ from opendockit import (
     ConversionError,
     ConversionResult,
     ConvertOptions,
+    DocumentFormat,
     __version__,
     convert_file,
     describe_images,
+    refine_tables,
+    table_refiner,
 )
+from opendockit._compat import sum
+from opendockit.converter import with_page_pictures
 from opendockit.describe import PROVIDERS, image_describer
+from opendockit.tables import TABLE_PROVIDERS
 
 
 if os.name == "nt":
@@ -62,11 +69,17 @@ def main() -> int:
     parser.add_argument("--transcribe", action="store_true",
                         help="as --describe, but only the text in the images is read: no summary and no account of a "
                              "picture without text")
+    parser.add_argument("--refine-tables", action="store_true",
+                        help="have a vision model correct the tables of a PDF by the pictures of its pages. One paid call for each page "
+                             "with text; the words stay the document's, only their place in a table changes")
+    parser.add_argument("--table-pages", type=_pages, default=None, metavar="PAGES",
+                        help="the only pages --refine-tables asks about, as 3 or 2,5-8 (default: every page with text)")
     parser.add_argument("--provider", choices=sorted(PROVIDERS), default="openai",
-                        help="whose vision model --describe calls (default openai)")
+                        help="whose vision model --describe and --refine-tables call (default openai)")
     parser.add_argument("--model", default=None,
-                        help="model to use for --describe (default: " +
-                             ", ".join(f"{model} for {name}" for name, (_, model) in sorted(PROVIDERS.items())) + ")")
+                        help="model to use for --describe and --refine-tables (default: " + "; ".join(
+                            f"{what} {', '.join(f'{model} for {name}' for name, (_, model) in sorted(providers.items()))}"
+                            for what, providers in (("--describe", PROVIDERS), ("--refine-tables", TABLE_PROVIDERS))) + ")")
     parser.add_argument("-o", "--output", metavar="FILE",
                         help="write the output to FILE instead of standard output, as UTF-8 with LF line ends whatever the "
                              "shell (Windows PowerShell 5.1 re-encodes what a program prints). For a folder, the folder for "
@@ -83,7 +96,14 @@ def main() -> int:
         _flush_errors()   # argparse's usage error: it ignores a failed write, and the message was flushed only at exit
 
     args.describe = args.describe or args.transcribe   # --transcribe alone is enough
+    if args.table_pages is not None and not args.refine_tables:
+        try:
+            parser.error("argument --table-pages: is for --refine-tables")
+        finally:
+            _flush_errors()
     options = _conversion_options(args)
+    if args.refine_tables:
+        options = with_page_pictures(options)
     path = Path(args.path)
     target = Path(args.output) if args.output is not None else None
     # An empty argument (an unset variable of a script) names no folder; `Path("")` would be the current one
@@ -103,22 +123,25 @@ def main() -> int:
             parser.error("argument -o/--output: names the document being converted, which it would replace")
         finally:
             _flush_errors()
-    if target is not None and args.describe:
-        # --describe calls a vision model that is paid for by the call, and the file is written only after it: a FILE that
-        # cannot be written for certain is said before converting, as the write would say it, and nothing is touched
+    if target is not None and (args.describe or args.refine_tables):
+        # --describe and --refine-tables call a vision model that is paid for by the call, and the file is written only
+        # after it: a FILE that cannot be written for certain is said before converting, as the write would say it, and
+        # nothing is touched
         # (Pinned by: test_cli.py::TestOutputFile::test_with_describe_a_file_that_cannot_be_written_is_said_before_converting).
         reason = _certainly_unwritable(target)
         if reason is not None:
             _error(f"Could not write the output file ({reason}): {target}")
             return 1
-    describer = (image_describer(args.provider, model_name=args.model, **({"transcribe": True} if args.transcribe else {}))
-                 if args.describe else None)
+    describer, refiner = _describer(args), _refiner(args)
+    sent = False
     try:
         # convert_file refuses a regular file over the limit from its size before reading it, and reads anything else (a
         # pipe, /dev/stdin) only up to the limit, so a file over the limit is never read whole.
         result = convert_file(path, options)
-        if describer is not None and result.images:
-            result = asyncio.run(_describe(result, describer))
+        if (describer is not None and result.images) or (refiner is not None and result.page_pictures):
+            sent = any(page.data and (args.table_pages is None or page.section_index in args.table_pages)
+                       for page in result.page_pictures)
+            result = asyncio.run(_ask_models(result, describer, refiner, args.table_pages))
     except ConversionError as exc:
         _error(f"[{exc.code}] {exc}")
         return 1
@@ -127,8 +150,8 @@ def main() -> int:
         # test_cli.py::TestFileErrors::test_reader_library_that_cannot_be_imported_prints_a_message)
         _error(str(exc))
         return 1
-    except _DescriberUnavailable as exc:
-        _error(f"Cannot use {'--transcribe' if args.transcribe else '--describe'}: {exc}")
+    except _ModelUnavailable as exc:
+        _error(f"Cannot use {exc}")
         return 1
     except FileNotFoundError:
         _error(f"File not found: {path}")
@@ -139,6 +162,8 @@ def main() -> int:
             _error("[hint] Add -o FOLDER to convert every document of a folder, each to a file there.")
         return 1
 
+    if refiner is not None:
+        _error(_refined_line(result, sent))
     if target is not None:
         return _write_file(target, lambda stream: _print_result(result, args, stream))
     return _write(lambda: _print_result(result, args))
@@ -176,9 +201,6 @@ def _convert_folder(source: Path, target: Path, args: argparse.Namespace, option
         _error(f"Could not write in the folder for the results (a file may have its name, or permission may be missing): {target}")
         return 1
 
-    def describer() -> Any:
-        return image_describer(args.provider, model_name=args.model, **({"transcribe": True} if args.transcribe else {}))
-
     def body(result: ConversionResult) -> str:
         if not args.json:
             return f"{result.text}\n"
@@ -188,22 +210,22 @@ def _convert_folder(source: Path, target: Path, args: argparse.Namespace, option
 
     run = Run()
     folder = Folder(source=source, target=target, suffix=".json" if args.json else ".md", overwrite=args.overwrite, options=options,
-                    describe=(lambda result: _describe(result, describer())) if args.describe else None, body=body,
+                    ask=((lambda result: _ask_models(result, _describer(args), _refiner(args), args.table_pages))
+                         if args.describe or args.refine_tables else None), pictures=args.describe, body=body,
                     lists_warnings=not args.json, say=_error, unreadable=_unreadable,
                     unwritable=lambda path: f"Could not write the result ({_why_unwritable(path)}).")
 
-    if args.describe:
-        try:
-            asyncio.run(_check_describer(describer()))   # before the first file, not at the first picture
-        except _DescriberUnavailable as exc:
-            _error(f"Cannot use {'--transcribe' if args.transcribe else '--describe'}: {exc}")
-            return 1
+    try:
+        asyncio.run(_check_models(_describer(args), _refiner(args)))   # before the first file, not at the first picture
+    except _ModelUnavailable as exc:
+        _error(f"Cannot use {exc}")
+        return 1
 
     code = 0
     try:
         asyncio.run(folder.convert(run))
-    except _DescriberUnavailable as exc:
-        _error(f"Cannot use {'--transcribe' if args.transcribe else '--describe'}: {exc}")
+    except _ModelUnavailable as exc:
+        _error(f"Cannot use {exc}")
         code = 1
     except ResultsFolderFull:
         _error("Stopped: nothing more can be written in the folder for the results.")
@@ -274,6 +296,18 @@ def _limit(minimum: int, kind: type = int) -> Callable[[str], int | float | None
             raise argparse.ArgumentTypeError(f"must be a finite number, or 'none' for no limit: {text!r}")
         return value
     return parse
+
+
+def _pages(text: str) -> frozenset[int]:
+    """The pages of `--table-pages`: numbers and ranges with commas between them."""
+    pages: set[int] = set()
+    for part in text.split(","):
+        first, dash, last = (value.strip() for value in part.partition("-"))
+        last = last if dash else first
+        if not (first.isascii() and first.isdigit() and last.isascii() and last.isdigit()) or not 1 <= int(first) <= int(last) <= 1_000_000:
+            raise argparse.ArgumentTypeError(f"not pages, as 3 or 2,5-8: {text!r}")
+        pages.update(range(int(first), int(last) + 1))
+    return frozenset(pages)
 
 
 def _conversion_options(args: argparse.Namespace) -> ConvertOptions | None:
@@ -461,7 +495,8 @@ def _print_result(result: ConversionResult, args: argparse.Namespace, out: TextI
             _error(f"[warning] {warning}")
     elif args.json:
         payload = asdict(result)
-        for key in ("base_warnings", "options", "fallbacks", "counted", "marker_key", "time_limited", "reached_sections", "warning_pages"):
+        for key in ("base_warnings", "options", "fallbacks", "counted", "marker_key", "time_limited", "reached_sections", "warning_pages",
+                    "page_pictures"):
             payload.pop(key)
         ordered: dict[str, Any] = {"schema_version": JSON_SCHEMA_VERSION}
         for name, item in payload.items():
@@ -493,33 +528,79 @@ _READ_PICTURES_HINT = ("[hint] Add --transcribe to have a vision model read the 
                        "OPENAI_API_KEY, which costs money; --provider anthropic or gemini calls theirs.")
 
 
-class _DescriberUnavailable(Exception):
-    """The vision model could not be set up (missing extra, missing API key)."""
+class _ModelUnavailable(Exception):
+    """A vision model could not be set up (missing extra, missing API key): the option that asked for it, and why."""
 
 
-async def _check_describer(describer: Any) -> None:
+def _describer(args: argparse.Namespace) -> Any:
+    """What `--describe` or `--transcribe` asks the pictures of; None without them."""
+    if not args.describe:
+        return None
+    describer = image_describer(args.provider, model_name=args.model, **({"transcribe": True} if args.transcribe else {}))
+    describer.option = "--transcribe" if args.transcribe else "--describe"
+    return describer
+
+
+def _refiner(args: argparse.Namespace) -> Any:
+    """What `--refine-tables` asks; None without it."""
+    if not args.refine_tables:
+        return None
+    refiner = table_refiner(args.provider, model_name=args.model)
+    refiner.option = "--refine-tables"
+    return refiner
+
+
+def _check(model: Any) -> None:
     try:
-        describer.check()
+        model.check()
     except Exception as exc:
-        raise _DescriberUnavailable(str(exc)) from exc
-    finally:
-        await describer.aclose()
+        raise _ModelUnavailable(f"{model.option}: {exc}") from exc
 
 
-async def _describe(result: ConversionResult, describer: Any) -> ConversionResult:
-    """Close the HTTP client the describer created in this loop before the loop ends.
+async def _check_models(*models: Any) -> None:
+    for model in models:
+        if model is not None:
+            try:
+                _check(model)
+            finally:
+                await model.aclose()
 
-    The model is built first: without the provider's extra or an API key every image would otherwise just come back as
-    "could not be described" with exit code 0 (Pinned by: test_cli.py::TestDescribeSetup).
+
+async def _ask_models(result: ConversionResult, describer: Any, refiner: Any, pages: frozenset[int] | None) -> ConversionResult:
+    """Have the tables corrected and then the images described, as far as asked for and as there are any.
+
+    Each model is built first: without the provider's extra or an API key every image would otherwise just come back as
+    "could not be described" with exit code 0 (Pinned by: test_cli.py::TestDescribeSetup), and both before the first call, which is
+    paid. The HTTP client a model made in this loop is closed before the loop ends.
     """
+    describer = describer if result.images else None
+    refiner = refiner if result.page_pictures else None
     try:
-        try:
-            describer.check()
-        except Exception as exc:
-            raise _DescriberUnavailable(str(exc)) from exc
-        return await describe_images(result, describer)
+        for model in (refiner, describer):
+            if model is not None:
+                _check(model)
+        if refiner is not None:
+            result = await refine_tables(result, refiner, pages=pages)
+        if describer is not None:
+            result = await describe_images(result, describer)
+        return result
     finally:
-        await describer.aclose()
+        for model in (refiner, describer):
+            if model is not None:
+                await model.aclose()
+
+
+def _refined_line(result: ConversionResult, sent: bool) -> str:
+    """What came of `--refine-tables`: nobody can see in the text which tables the model put together."""
+    if result.format is not DocumentFormat.PDF:
+        return "[tables] --refine-tables is for PDFs: nothing of this document was sent."
+    if not sent:
+        return "[tables] No page was sent: none of those asked for has text and could be drawn, or the text is over the limit."
+    failed = sum(1 for page in result.page_pictures if page.failed and page.data)
+    missed = f" The call failed for {failed} page(s)." if failed else ""
+    if not result.refined_pages:
+        return f"[tables] No table was corrected.{missed}"
+    return f"[tables] Corrected by the vision model on page(s) {', '.join(map(str, result.refined_pages))}.{missed}"
 
 
 if __name__ == "__main__":
