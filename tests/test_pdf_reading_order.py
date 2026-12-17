@@ -457,10 +457,10 @@ class TestEquationNumbersBesideAColumn:
 
         return _drawn_page(draw)
 
-    def _justified(self, pdf, x: float, y: float, text: str) -> None:
+    def _justified(self, pdf, x: float, y: float, text: str, width: float = _WIDTH) -> None:
         from reportlab.pdfbase.pdfmetrics import stringWidth
 
-        space = (self._WIDTH - stringWidth(text, "Helvetica", 10)) / text.count(" ")
+        space = (width - stringWidth(text, "Helvetica", 10)) / text.count(" ")
         line = pdf.beginText(x, y)
         line.setFont("Helvetica", 10)
         line.setWordSpace(space)
@@ -1254,6 +1254,399 @@ class TestRightColumnReadFirst:
         marks = ["왼쪽 단 1번 문단 1번째", "왼쪽 단 3번 문단 5번째", "오른쪽 단 1번 문단 1번째", "오른쪽 단 3번 문단 5번째"]
         order = [text.index(mark) for mark in marks]
         assert order == sorted(order)
+
+
+class TestColumnsOfRunningTextWithPiecesInThem:
+    """Lines side by side in a column kept a page that was read column by turns as it was read: they may be the cells of a
+    table. In two columns of running text they are the pieces of a formula or the marks of a chart, and the columns are read
+    in turn. A page that is not proven to be two columns of running text stays as read."""
+
+    _WORDS = "the order of the lines in a column is the one in which they were set and no line of it is a cell".split()
+
+    def _text(self, monkeypatch, draw, key) -> str:
+        from tests.test_pdf import TestWidelySpacedColumns
+
+        TestWidelySpacedColumns._read_in_order(monkeypatch, key)
+        return convert(_drawn_page(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+    def _column(self, pdf, name: str, x: float, width: float, rows, top: float = 740) -> None:
+        """Lines of `width` (justified) at 10pt, 12pt apart, named '<name> <row>', each with words of its own."""
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+
+        for row in rows:
+            text, number = f"{name} {row:02d}", row * 5 + len(name)
+            while stringWidth(f"{text} {self._WORDS[number % len(self._WORDS)]}", "Helvetica", 10) <= width:
+                text += f" {self._WORDS[number % len(self._WORDS)]}"
+                number += 1
+            TestEquationNumbersBesideAColumn._justified(self, pdf, x, top - 12 * row, text, width)
+
+    @staticmethod
+    def _pieces(pdf, x: float, rows, top: float = 740) -> None:
+        """Three short pieces side by side on each of `rows`, as the parts of a formula or the cells of a small table."""
+        for row in rows:
+            for number, piece in enumerate(("k = 1", "x + y", "n")):
+                pdf.drawString(x + 70 * number, top - 12 * row, f"{piece} {row}")
+
+    @staticmethod
+    def _left_column_in_two(line) -> tuple:
+        """The order of the layout analysis that mixes the columns: the top of the left one, the right one, the rest of the left."""
+        return (line.x0 < 300 and line.top > 300, line.x0 >= 300, line.top, line.x0)
+
+    @staticmethod
+    def _in_order(text: str, *marks: str) -> bool:
+        places = [text.index(mark) for mark in marks]
+        return places == sorted(places)
+
+    def test_columns_with_the_pieces_of_formulas_are_read_in_turn(self, monkeypatch):
+        def draw(pdf):
+            self._column(pdf, "left", 54, 244, [*range(12), *range(16, 40)])
+            self._pieces(pdf, 80, (13, 14))
+            self._column(pdf, "right", 315, 244, range(40))
+
+        text = self._text(monkeypatch, draw, self._left_column_in_two)
+
+        assert self._in_order(text, "left 00", "left 11", "k = 1 13", "left 16", "left 39", "right 00", "right 39")
+
+    @pytest.mark.parametrize("few", ["left", "right", "both"])
+    def test_a_column_of_few_lines_is_no_running_text(self, monkeypatch, few):
+        """A form has its fields beside each other and few lines that run on: it stays where the layout analysis read it."""
+        rows = {side: range(10 if few in (side, "both") else 30) for side in ("left", "right")}
+
+        def draw(pdf):
+            self._column(pdf, "left", 54, 244, rows["left"])
+            self._column(pdf, "right", 315, 244, rows["right"])
+            self._pieces(pdf, 80, (len(rows["left"]) + 1, len(rows["left"]) + 2))
+
+        text = self._text(monkeypatch, draw, lambda line: (line.x0 < 300 and line.top > 100, line.x0 >= 300, line.top, line.x0))
+
+        assert self._in_order(text, "left 04", "right 00", f"right {rows['right'][-1]:02d}", "left 05")
+
+    def test_lines_set_apart_from_each_other_are_no_running_text(self, monkeypatch):
+        """The days of a calendar, each a line as wide as its column, a blank line between them."""
+        def draw(pdf):
+            self._column(pdf, "left", 54, 244, range(0, 40, 3))
+            self._pieces(pdf, 80, (13, 22))
+            self._column(pdf, "right", 315, 244, range(0, 40, 3))
+
+        text = self._text(monkeypatch, draw, self._left_column_in_two)
+
+        assert self._in_order(text, "left 00", "right 00", "right 39", "left 39")
+
+    @pytest.mark.parametrize("columns", [
+        (("one", 36, 155), ("two", 206, 155), ("three", 410, 155)),   # two columns on the left of the gap
+        (("one", 36, 155), ("two", 240, 155), ("three", 410, 155)),   # and two on the right of it
+        (("one", 36, 170), ("two", 221, 170), ("three", 406, 170)),   # the middle one at the centre of the page
+    ])
+    def test_three_columns_are_not_read_as_two(self, monkeypatch, columns):
+        """Two articles of three columns under each other, the last column of the upper one a little longer: it is read before
+        the lower article begins, and not after the first column of it."""
+        def draw(pdf):
+            for number, (name, x, width) in enumerate(columns):
+                above = range(18 if name == "three" else 14)
+                self._column(pdf, name, x, width, [*above, *range(len(above) + 2, 44 if name == "two" else 40)], top=740 - 3 * number)
+            self._pieces(pdf, 40, (46, 47))
+
+        def key(line):
+            number = sum(line.x0 >= x - 5 for _, x, _ in columns[1:])
+            return (line.top > 52 + 12 * (18.5 if number == 2 else 14.5), number, line.top, line.x0)
+
+        text = self._text(monkeypatch, draw, key)
+
+        assert self._in_order(text, "one 00", "one 13", "two 00", "two 13", "three 00", "three 17", "one 16", "one 39", "two 16",
+                              "two 39", "three 20", "three 39")
+
+    def test_a_middle_column_under_titles_that_reach_over_it_is_seen(self, monkeypatch):
+        """A title over the first two columns and one over the last two leave a gap of a few points between them at the middle of the
+        page, and the middle column is on neither side of it."""
+        columns = (("one", 36, 170), ("two", 221, 170), ("three", 406, 170))
+
+        def draw(pdf):
+            self._column(pdf, "title", 36, 262, [-2])
+            self._column(pdf, "box", 303, 273, [-4])
+            for number, (name, x, width) in enumerate(columns):
+                above = range(18 if name == "three" else 14)
+                self._column(pdf, name, x, width, [*above, *range(len(above) + 2, 40)], top=700 - 3 * number)
+            self._pieces(pdf, 40, (41, 42), top=700)
+
+        def key(line):
+            number = sum(line.x0 >= x - 5 for _, x, _ in columns[1:])
+            return (line.top > 80, line.top > 92 + 12 * (18.5 if number == 2 else 14.5), number, line.top, line.x0)
+
+        text = self._text(monkeypatch, draw, key)
+
+        assert self._in_order(text, "one 00", "one 13", "two 00", "two 13", "three 00", "three 17", "one 16", "one 39", "two 16")
+
+    def _clauses(self, monkeypatch, clauses: int, short: int | None = None, lower: float = 0) -> str:
+        """A contract in two languages: each clause of four lines beside its translation, read clause by clause; clause `short`
+        is a single line, and the translations stand `lower` points lower."""
+        def lines(clause):
+            return range(clause * 5, clause * 5 + (1 if clause == short else 4))
+
+        def draw(pdf):
+            for name, x, top in (("left", 54, 740), ("right", 315, 740 - lower)):
+                self._column(pdf, name, x, 244, [row for clause in range(clauses) for row in lines(clause)], top=top)
+            self._pieces(pdf, 80, (clauses * 5 + 1, clauses * 5 + 2))
+
+        return self._text(monkeypatch, draw, lambda line: ((line.top - 42) // 60, line.x0 >= 300, line.top, line.x0))
+
+    def test_clauses_in_two_languages_stay_side_by_side(self, monkeypatch):
+        assert self._in_order(self._clauses(monkeypatch, 6), "left 00", "right 00", "left 05", "right 05", "left 25", "right 25")
+
+    @pytest.mark.parametrize(("clauses", "short", "lower"), [(4, None, 0), (6, 2, 0), (6, None, 7)])
+    def test_paragraphs_that_start_level_by_chance_do_not_belong_together(self, monkeypatch, clauses, short, lower):
+        text = self._clauses(monkeypatch, clauses, short, lower)
+
+        assert self._in_order(text, "left 00", "left 05", "right 00", "right 05")
+
+    @staticmethod
+    def _lines(x: float, rows: int = 20, *, width: float = 244, pitch: float = 12, text: str = "running text", indented: int | None = None):
+        from opendockit.extractors._pdf_model import _Line
+
+        return [_Line(top=pitch * row, bottom=pitch * row + 10, x0=x + 10 * (row == indented), x1=x + width, text=text, size=10)
+                for row in range(rows)]
+
+    @pytest.mark.parametrize(("left", "right", "running"), [
+        ({}, {}, True),
+        ({"rows": 10}, {}, False),
+        ({"rows": 11}, {"rows": 11, "indented": 5}, True),     # the first line of a paragraph
+        ({}, {"pitch": 19}, True),
+        ({}, {"pitch": 24}, False),                            # a blank line after every line
+        ({}, {"x": 340}, True),                                # 42pt apart on a page of 612pt
+        ({}, {"x": 380}, False),
+        ({"text": "\u05d8\u05e7\u05e1\u05d8"}, {"text": "\u05d8\u05e7\u05e1\u05d8"}, False),   # Hebrew is not read from the left
+    ])
+    def test_what_running_text_is(self, left, right, running):
+        from opendockit.extractors._pdf_reading_order import _are_running_text
+
+        assert _are_running_text(self._lines(**{"x": 54, **left}), self._lines(**{"x": 315, **right}), 612) is running
+
+    @pytest.mark.parametrize(("rows", "width", "two"), [(5, 100, True), (4, 100, False), (9, 60, False)])
+    def test_what_two_columns_on_one_side_are(self, rows, width, two):
+        """Pieces as narrow as the parts of a formula or the marks of a chart are no columns, however many rows they have."""
+        from opendockit.extractors._pdf_reading_order import _holds_two_columns
+
+        assert _holds_two_columns([*self._lines(54, rows, width=width), *self._lines(180, rows, width=width)], 612) is two
+
+
+class TestRowsAcrossTwoColumns:
+    """Fields, a small table or signatures across a page of two columns of running text. Their own cells are lines side by side,
+    so that the page had been left as read; read in turn, the left half of the fields came out before the whole left column and
+    the right half after it."""
+
+    _column, _WORDS = TestColumnsOfRunningTextWithPiecesInThem._column, TestColumnsOfRunningTextWithPiecesInThem._WORDS
+    _in_order = staticmethod(TestColumnsOfRunningTextWithPiecesInThem._in_order)
+    _FIELDS = (("Customer no.", "Order no.", "Delivery date", "Our reference"), ("40021", "A-7731", "12 March 2026", "KL/mm"),
+               ("40022", "A-7732", "13 March 2026", "KL/nn"))
+
+    def _text(self, monkeypatch, draw, key) -> str:
+        return TestColumnsOfRunningTextWithPiecesInThem._text(self, monkeypatch, draw, key)
+
+    def _fields(self, pdf, top: float, rows: int) -> None:
+        for number, row in enumerate(self._FIELDS[:rows]):
+            for x, cell in zip((54, 144, 315, 434), row, strict=True):
+                pdf.drawString(x, top - 17 * number, cell)
+
+    @pytest.mark.parametrize(("place", "rows"), [("over", 2), ("under", 2), ("between", 2), ("between", 3)])
+    def test_fields_across_the_page_are_not_cut_in_two(self, monkeypatch, place, rows):
+        first, second = {"over": (None, 700), "under": (740, None), "between": (740, 480)}[place]
+        strip = {"over": 740, "under": 480, "between": 540}[place]
+
+        def draw(pdf):
+            for name, x in (("left", 54), ("right", 315)):
+                if first:
+                    self._column(pdf, name, x, 244, range(14 if second else 20), top=first)
+                if second:
+                    self._column(pdf, name, x, 244, range(20, 40), top=second + 240)
+            self._fields(pdf, strip, rows)
+
+        def key(line):
+            y = 792 - line.top
+            part = 1 if strip - 30 < y < strip + 12 else 0 if y > strip else 2
+            # Each part column by column, the strip row by row, as the layout analysis gives them
+            return (part, line.x0 >= 300 if part != 1 else 0, line.top, line.x0)
+
+        text = self._text(monkeypatch, draw, key)
+        fields = [cell for row in self._FIELDS[:rows] for cell in row]
+        above = ("left 00", "left 13", "right 00", "right 13") if first else ()
+        below = ("left 20", "left 39", "right 20", "right 39") if second else ()
+
+        assert self._in_order(text, *above, *fields, *below)
+
+    @pytest.mark.parametrize(("places", "rows", "shift", "size", "across"), [
+        ((54, 315), 3, 0, 10, True), ((54, 315), 3, 0.3, 10, True),
+        ((54, 315), 2, 0, 10, False),                    # headings of two lines beside each other in the two columns
+        ((54, 144, 315, 434), 2, 0, 10, True),           # a table of two rows
+        ((54, 144, 315), 2, 0, 10, False),
+        ((54, 144, 315, 434), 1, 0, 10, False),          # two formulas beside each other
+        ((54, 315), 3, 2, 10, False), ((54, 315), 3, 0, 8, False),   # the letterings of two charts: not on one baseline, not of one size
+    ])
+    def test_what_a_row_across_the_columns_is(self, places, rows, shift, size, across):
+        from opendockit.extractors._pdf_model import _Line, _Page
+        from opendockit.extractors._pdf_reading_order import _crossings
+
+        lines = [_Line(top=top, bottom=top + 10, x0=x, x1=x + 244, text="running text", size=10)
+                 for x in (54, 315) for top in (*range(0, 240, 12), *range(400, 640, 12))]
+        pieces = [_Line(top=290 + 17 * row + (x > 300) * shift + 10 - height, bottom=300 + 17 * row + (x > 300) * shift, x0=x, x1=x + 40,
+                        text="cell", size=height)
+                  for row in range(rows) for x in places for height in (size if x > 300 else 10,)]
+        cells = [_Line(top=700 + 17 * row, bottom=710 + 17 * row, x0=x, x1=x + 40, text="n", size=10) for row in range(2) for x in (54, 144, 230)]
+        page = _Page(number=1, width=612, height=792, lines=[*lines, *pieces, *cells], tables=[], has_images=False, view=(0, 0, 612, 792))
+
+        assert _crossings(page, 298, 315)[0] == ({id(piece) for piece in pieces} if across else set())
+
+    @pytest.mark.parametrize(("size", "gap", "x1", "across"), [
+        (10, 8, 120, False),      # '2 Background' beside '2.3 Problem statement': each heads its column
+        (10, 8, 298, False),
+        (8, 8, 120, True),        # the running head of the page, set smaller than the text
+        (10, 30, 120, True),      # far from the text
+    ])
+    def test_headings_at_the_top_of_both_columns_are_no_row(self, size, gap, x1, across):
+        from opendockit.extractors._pdf_model import _Line, _Page
+        from opendockit.extractors._pdf_reading_order import _crossings
+
+        lines = [_Line(top=top, bottom=top + 10, x0=x, x1=x + 244, text="running text", size=10)
+                 for x in (54, 315) for top in range(100, 400, 12)]
+        heads = [_Line(top=100 - gap - size, bottom=100 - gap, x0=x, x1=x + x1 - 54, text="Heading", size=size) for x in (54, 315)]
+        cells = [_Line(top=500 + 17 * row, bottom=510 + 17 * row, x0=x, x1=x + 40, text="n", size=10) for row in range(2) for x in (54, 144)]
+        page = _Page(number=1, width=612, height=792, lines=[*heads, *lines, *cells], tables=[], has_images=False, view=(0, 0, 612, 792))
+
+        assert _crossings(page, 298, 315)[0] == ({id(line) for line in heads} if across else set())
+
+    def test_the_entries_of_a_bibliography_are_text(self):
+        """Each starts to the left of its other lines, and the last of those is short: none of them stands off the text."""
+        from opendockit.extractors._pdf_model import _Line
+        from opendockit.extractors._pdf_reading_order import _running_lines
+
+        lines = [_Line(top=12 * row, bottom=12 * row + 10, x0=54 if row % 4 == 0 else 80, x1=160 if row % 4 == 3 else 298, text="entry", size=10)
+                 for row in range(24)]
+
+        assert _running_lines(lines, 612) == lines
+
+    @pytest.mark.parametrize(("starts", "ends", "text"), [
+        ((54, 80), (298, 298), True),      # one right edge
+        ((54, 54), (270, 298), True),      # one left edge, ragged right
+        ((54, 80), (270, 298), False),     # neither: pieces that stand under each other
+    ])
+    def test_lines_of_a_text_share_an_edge(self, starts, ends, text):
+        from opendockit.extractors._pdf_model import _Line
+        from opendockit.extractors._pdf_reading_order import _running_lines
+
+        lines = [_Line(top=12 * row, bottom=12 * row + 10, x0=starts[row % 2], x1=ends[row % 2], text="line", size=10) for row in range(12)]
+
+        assert _running_lines(lines, 612) == (lines if text else [])
+
+    @staticmethod
+    def _page(*parts):
+        """A page of two columns of 25 lines each (a 10pt line every 12pt from 100 on), with the cells of a table in the left one,
+        read in the order of `parts`: 'L0-9' the lines 0 to 9 of the left column, a tuple a line (x0, x1, top, bold or size). The
+        text of each line is the number of its part."""
+        from opendockit.extractors._pdf_model import _Line, _Page
+
+        lines = []
+        for number, part in enumerate(parts):
+            if isinstance(part, tuple):
+                x0, x1, top, weight = part
+                size = 10 if isinstance(weight, bool) else weight
+                lines.append(_Line(top=top, bottom=top + 10, x0=x0, x1=x1, text=str(number), size=size, bold=weight is True))
+                continue
+            x = 54 if part[0] == "L" else 315
+            first, last = map(int, part[1:].split("-"))
+            lines += [_Line(top=100 + 12 * row, bottom=110 + 12 * row, x0=x, x1=x + 244, text=str(number), size=10) for row in range(first, last + 1)]
+        lines += [_Line(top=600 + 17 * row, bottom=610 + 17 * row, x0=x, x1=x + 40, text="", size=10) for row in range(2) for x in (54, 144)]
+        return _Page(number=1, width=612, height=792, lines=lines, tables=[], has_images=False, view=(0, 0, 612, 792))
+
+    def _read(self, *parts) -> tuple:
+        """The numbers of the parts (`_page`) in the order the page is read in."""
+        from opendockit.extractors._pdf_reading_order import _read_paragraph_columns_in_turn
+
+        page = self._page(*parts)
+        _read_paragraph_columns_in_turn(page)
+        order = [int(line.text) for line in page.lines if line.text]
+        return tuple(number for index, number in enumerate(order) if not index or order[index - 1] != number)
+
+    def test_a_line_over_the_gap_ends_the_columns_only_where_it_parts_the_text(self):
+        """A formula of the right column that reaches over the gap, on a page read right column first: the column was cut there, and
+        the whole left one came in between."""
+        formula = (290, 420, 220, False)
+
+        assert self._read("R0-9", formula, "R11-24", "L0-24") == (3, 0, 1, 2)
+        assert self._read("R0-24", "L0-9", formula, "L11-24") == (1, 2, 3, 0)
+        assert self._read("L0-9", "R0-9", formula, "L11-24", "R11-24") == (0, 1, 2, 3, 4)
+
+    def test_a_page_with_many_lines_joined_over_the_gap_stays_as_read(self):
+        def parts(joined):
+            return ("L0-9", "R0-9", *((54, 559, 100 + 12 * row, False) for row in range(20, 20 + joined)), "L10-18", "R10-18")
+
+        assert self._read(*parts(3)) != (0, 1, 2, 3, 4, 5, 6)
+        assert self._read(*parts(4)) == (0, 1, 2, 3, 4, 5, 6, 7)
+
+    def test_a_heading_between_two_sections_ends_the_columns(self):
+        """'2. Terms' at the left edge under two columns, and two more under it, with no more space than under a paragraph."""
+        def heading(bold):
+            return (54, 120, 220, bold)
+
+        assert self._read("L0-9", "R0-9", heading(True), "L11-24", "R11-24") == (0, 1, 2, 3, 4)
+        assert self._read("L0-9", "R0-9", heading(13), "L11-24", "R11-24") == (0, 1, 2, 3, 4)
+        assert self._read("L0-9", "R0-9", heading(False), "L11-24", "R11-24") == (0, 2, 3, 1, 4)
+        assert self._read("L0-9", "R0-14", heading(True), "L11-24", "R15-24") == (0, 2, 3, 1, 4)   # in the left column beside the right
+        assert self._read("R0-11", "L0-11", (54, 120, 244, True), "L13-24") == (1, 2, 3, 0)   # the left column runs on under the right one
+
+    def test_a_row_over_the_text_is_one_however_it_was_read(self):
+        """The two halves of a running head, each read with its column, not in one piece as a row between paragraphs must be."""
+        from opendockit.extractors._pdf_reading_order import _crossings
+
+        def crossings(top):
+            page = self._page("L0-24", (54, 120, top, False), "R0-24", (315, 380, top, False))
+            return {line.text for line in page.lines if id(line) in _crossings(page, 298, 315)[0]} - {""}
+
+        assert crossings(40) == {"1", "3"}
+        page = self._page("L0-9", "R0-9", (54, 120, 235, False), "L14-15", (315, 380, 235, False), "R16-24", "L16-24")
+        assert not {line.text for line in page.lines if id(line) in _crossings(page, 298, 315)[0]} - {""}
+
+    def test_a_low_row_read_in_one_piece_is_one_row(self):
+        """The two sides of a formula as wide as the page; two headings that stand level are not. (Right above the text, within
+        one and a half lines, it is taken for two headings whatever its weight.)"""
+        def row(bold=False):
+            return (100, 250, 225, bold), (330, 480, 225, bold)
+
+        assert self._read("L0-9", "R0-9", *row(), "L13-24", "R13-24") == (0, 1, 2, 3, 4, 5)
+        assert self._read("L0-9", "R0-9", *row(True), "L13-24", "R13-24") == (0, 2, 1, 3, 4, 5)
+        left, right = row()
+        assert self._read("L0-9", left, "R0-9", right, "L13-24", "R13-24") == (0, 1, 4, 2, 3, 5)
+        assert self._read("L0-9", "R0-9", *row(), "L12-24", "R12-24") == (0, 2, 1, 3, 4, 5)
+
+    def test_a_page_of_very_many_lines_stays_as_read(self, monkeypatch):
+        from opendockit.extractors import _pdf_reading_order
+
+        parts = ("L0-9", "R0-9", "L10-24", "R10-24")
+        assert self._read(*parts) == (0, 2, 1, 3)
+        monkeypatch.setattr(_pdf_reading_order, "_RUNNING_PAGE_LINES_MAX", 50)
+        assert self._read(*parts) == (0, 1, 2, 3)
+
+    def test_lines_without_a_finite_place_are_no_row(self):
+        from opendockit.extractors._pdf_model import _Line
+        from opendockit.extractors._pdf_reading_order import _rows_on_one_baseline
+
+        endless = _Line(top=0, bottom=float("inf"), x0=54, x1=94, text="", size=10)
+        _rows_on_one_baseline([endless], [_Line(top=0, bottom=10, x0=315, x1=355, text="", size=10)])  # no error
+
+    def test_one_row_under_the_columns_is_read_where_it_stands(self, monkeypatch):
+        """Two signatures under columns that are read in turn because of the pieces of a formula in one of them."""
+        def draw(pdf):
+            self._column(pdf, "left", 54, 244, [*range(12), *range(16, 40)])
+            TestColumnsOfRunningTextWithPiecesInThem._pieces(pdf, 80, (13, 14))
+            self._column(pdf, "right", 315, 244, range(40))
+            pdf.drawString(54, 240, "Seller:")
+            pdf.drawString(315, 240, "Buyer:")
+
+        def key(line):
+            if line.top > 540:  # the last row, from left to right
+                return (True, line.x0)
+            return (False, *TestColumnsOfRunningTextWithPiecesInThem._left_column_in_two(line))
+
+        text = self._text(monkeypatch, draw, key)
+
+        assert self._in_order(text, "left 00", "left 39", "right 00", "right 39", "Seller:", "Buyer:")
 
 
 class TestTwoPagesOnASheet:

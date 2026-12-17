@@ -30,6 +30,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **PDF: a paper of two columns is read column by column also when formulas, charts or small tables stand in them.** Such a
+  page stayed in the order of the layout analysis, which could put '5.1' before '5' or a paragraph of the right column
+  inside a sentence of the left one. Fields, signatures or a small table across both columns stay where they stand, and
+  a page that is not clearly two columns of running text, such as a form, a calendar or a page of three columns, is left
+  as it was.
+
 - PDF: the number of an equation at the right edge of a column, '(1)', is no longer written in front of the line of the next
   column that stands at its height.
 
