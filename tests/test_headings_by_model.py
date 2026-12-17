@@ -304,6 +304,8 @@ class TestEntryPoints:
 
     def test_the_question_about_levels_has_no_picture(self):
         """Each provider is sent the text alone."""
+        pytest.importorskip("langchain_core")
+        pytest.importorskip("google.genai")
         calls = []
 
         class Chat:
