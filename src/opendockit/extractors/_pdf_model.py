@@ -452,6 +452,9 @@ class _Page:
     # The lines (by `id`) that are the numbered title of a section at the size of the text, each with its level
     # (`_pdf_paragraphs._numbered_lines`, found once for the document by `_heading_levels`: the numbers go on over pages).
     section_heads: dict[int, int] = field(default_factory=dict)
+    # The headings `_render_page` wrote, and how many of them the bookmarks of the document name (`Extraction.headings_stated`)
+    headings: int = 0
+    headings_stated: int = 0
     # Has many curves that look like characters converted to outlines (_OUTLINE_MIN_POINTS).
     has_outlines: bool = False
     # Page read with pdfium's simple extraction. It has no line positions or font sizes, so it is left out of header removal and

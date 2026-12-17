@@ -29,7 +29,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
-from opendockit import aconvert, convert, describe_images, image_describer, table_refiner
+from opendockit import aconvert, convert, describe_images, image_describer, page_refiner
 from opendockit.describe import PROVIDERS
 
 
@@ -289,7 +289,7 @@ class TestTables:
         page.save()
 
         async def run():
-            refiner = table_refiner(PROVIDER, model_name=os.environ.get("OPENDOCKIT_LIVE_MODEL"))
+            refiner = page_refiner(PROVIDER, model_name=os.environ.get("OPENDOCKIT_LIVE_MODEL"))
             try:
                 return await aconvert(buffer.getvalue(), "a.pdf", refiner=refiner)
             finally:
@@ -297,6 +297,6 @@ class TestTables:
 
         assert not any("Southern region" in line and "980" in line for line in convert(buffer.getvalue(), "a.pdf").text.splitlines())
         result = asyncio.run(run())
-        assert result.refined_pages == (1,) and result.warnings == []
+        assert result.refined_table_pages == (1,) and result.warnings == []
         row = next(line for line in result.text.splitlines() if "Southern region" in line and "980" in line)
         assert "23" in row and "1,250" not in row

@@ -824,6 +824,7 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
             if renderer and options.page_pictures and text.strip() and page.words and not _is_scanned(page):
                 extraction.page_pictures.append(_page_picture(page, renderer, options.image_max_side, room))
                 room -= len(extraction.page_pictures[-1].data)
+        extraction.headings_stated = 0 < sum(page.headings for page in pages) == sum(page.headings_stated for page in pages)
     finally:
         _DATES_HEAD_SECTIONS.reset(dates)
         _WORDS.reset(words)
@@ -1283,7 +1284,7 @@ _KEEP_LINKS: ContextVar[bool] = ContextVar("_KEEP_LINKS", default=False)
 # Whether they get their words and where these stand (`ConvertOptions.page_pictures`, `_Page.words`)
 _KEEP_WORDS: ContextVar[bool] = ContextVar("_KEEP_WORDS", default=False)
 # The bytes the pictures of the pages of one document take at most (`ConvertOptions.page_pictures`). A page of text is about
-# 0.2 MB, so more than a thousand pages; those past it are named in the warning of `refine_tables` as pages not looked at
+# 0.2 MB, so more than a thousand pages; those past it are named in the warning of `refine_pages` as pages not looked at
 _MAX_PAGE_PICTURES_BYTES = 256 * 1024 * 1024
 
 

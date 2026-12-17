@@ -134,19 +134,20 @@ result = await aconvert(data, "report.pdf", describer=GeminiImageDescriber())   
 `OpenAIImageDescriber(model)` 接受任意 LangChain 聊天模型；任何带有 `async describe(image) -> str`
 方法的对象都可以作为描述器。详见 [docs/images.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md)。
 
-### 用视觉模型修正 PDF 中的表格
+### 用视觉模型修正 PDF 中的表格和标题
 
-没有边框线的表格是规则最难读对的部分。在你要求时，视觉模型会查看每一页，并把表格修正过来：
+没有边框线的表格，以及看起来像正文的标题，是规则最难读对的部分。在你要求时，视觉模型会查看每一页，并把它们修正过来：
 
 ```python
-from opendockit import OpenAITableRefiner, aconvert
+from opendockit import OpenAIRefiner, aconvert
 
-result = await aconvert(data, "report.pdf", refiner=OpenAITableRefiner())   # 或 AnthropicTableRefiner、GeminiTableRefiner
+result = await aconvert(data, "report.pdf", refiner=OpenAIRefiner())   # 或 AnthropicRefiner、GeminiRefiner
 ```
 
-模型只负责排列页面上已有的文字：只要丢失、增加或改动了任何一个词或数字，该修正就会被丢弃。每个有文字的页面调用一次，
-这些页面会发送给所选的提供商。它对报告、论文和网络上的 PDF 有帮助，对由 Hangul（韩文办公软件）生成的 PDF 没有帮助。
-详见 [docs/tables.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/tables.md)。
+模型只负责排列页面上已有的文字，并指出哪些行是标题：只要丢失、增加或改动了任何一个词或数字，该修正就会被丢弃。每个有文字的页面调用一次，
+每个文档再调用一次，这些页面会发送给所选的提供商。在 244 个未用于开发的网络 PDF 和韩国机构 PDF 中，标题识别得分（F1）分别从 0.68 升到 0.88，
+从 0.71 升到 0.85。
+详见 [docs/refine.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/refine.md)。
 
 ### 在服务器上使用
 
@@ -176,7 +177,7 @@ opendockit report.pdf --max-chars none --no-images   # 转换选项（opendockit
 opendockit scan.pdf --describe        # 用视觉模型描述图片（使用 OPENAI_API_KEY）
 opendockit scan.pdf --describe --provider gemini   # 或 anthropic：Gemini（GEMINI_API_KEY）、Claude（ANTHROPIC_API_KEY）
 opendockit scan.pdf --transcribe      # 只读取图片中的文字，不作描述（同样可加 --provider）
-opendockit report.pdf --refine-tables # 用视觉模型修正 PDF 中的表格（同样可加 --provider）
+opendockit report.pdf --refine-tables --refine-headings   # 用视觉模型修正 PDF 中的表格和标题
 ```
 
 ### LangChain、LlamaIndex 和 MCP
@@ -418,7 +419,7 @@ opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → Ext
 | [格式](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/formats.md) | 每种格式提取哪些内容，以及如何呈现 |
 | [选项](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`、异常和错误码 |
 | [图片](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md) | 提取、筛选、视觉模型、自定义描述器 |
-| [用视觉模型修正表格](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/tables.md) | 修正 PDF 的表格：适用情形、模型、费用、检查 |
+| [用视觉模型修正表格和标题](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/refine.md) | 修正 PDF 的表格和标题：适用情形、模型、费用、检查 |
 | [在服务器上运行](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) | `IsolatedConverter`、资源限制、字符预算 |
 | [集成](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md) | LangChain、LlamaIndex、LightRAG、Langflow、MCP 服务器、Hermes Agent、Claude Code、OpenClaw、Dify 和 Open WebUI |
 | [集成指南](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integration-guide.md) | 上传界面应该告诉用户什么 |

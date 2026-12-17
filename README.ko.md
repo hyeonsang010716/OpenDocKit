@@ -136,19 +136,20 @@ result = await aconvert(data, "report.pdf", describer=GeminiImageDescriber())   
 `OpenAIImageDescriber(model)`에는 어떤 LangChain 채팅 모델이든 넣을 수 있고, `async describe(image) -> str`
 메서드만 있으면 무엇이든 설명기로 쓸 수 있습니다. [docs/images.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md)를 참고하세요.
 
-### 비전 모델로 PDF 표 바로잡기
+### 비전 모델로 PDF 표와 제목 바로잡기
 
-선이 없는 표는 규칙만으로 읽기 가장 어려운 부분입니다. 원할 때만 켜면, 비전 모델이 페이지를 보고 표를 바로잡습니다.
+선이 없는 표와 본문처럼 생긴 제목은 규칙만으로 읽기 가장 어려운 부분입니다. 원할 때만 켜면, 비전 모델이 페이지를 보고 바로잡습니다.
 
 ```python
-from opendockit import OpenAITableRefiner, aconvert
+from opendockit import OpenAIRefiner, aconvert
 
-result = await aconvert(data, "report.pdf", refiner=OpenAITableRefiner())   # 또는 AnthropicTableRefiner, GeminiTableRefiner
+result = await aconvert(data, "report.pdf", refiner=OpenAIRefiner())   # 또는 AnthropicRefiner, GeminiRefiner
 ```
 
-모델은 페이지에 있는 글자를 배치만 합니다. 단어나 숫자가 하나라도 빠지거나 더해지거나 바뀐 수정은 버립니다. 글자가 있는 페이지마다
-한 번씩 호출하고, 그 페이지는 제공사로 전송됩니다. 보고서, 논문, 웹에서 받은 PDF에 도움이 되고, 한글에서 만든 PDF에는 도움이 되지 않습니다.
-[docs/tables.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/tables.md)를 참고하세요.
+모델은 페이지에 있는 글자를 배치하고 어느 줄이 제목인지만 정합니다. 단어나 숫자가 하나라도 빠지거나 더해지거나 바뀐 수정은 버립니다. 글자가 있는 페이지마다
+한 번, 문서마다 한 번 호출하고, 그 페이지는 제공사로 전송됩니다. 개발에 쓰지 않은 웹 PDF와 한국 기관 PDF 244개 가운데서 제목을 찾은 점수(F1)가
+각각 0.68에서 0.88로, 0.71에서 0.85로 올랐습니다.
+[docs/refine.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/refine.md)를 참고하세요.
 
 ### 서버에서 사용하기
 
@@ -178,7 +179,7 @@ opendockit report.pdf --max-chars none --no-images   # 변환 옵션 (opendockit
 opendockit scan.pdf --describe        # 비전 모델로 이미지 설명 (OPENAI_API_KEY 사용)
 opendockit scan.pdf --describe --provider gemini   # 또는 anthropic: Gemini (GEMINI_API_KEY), Claude (ANTHROPIC_API_KEY)
 opendockit scan.pdf --transcribe      # 설명 없이 이미지 속 글자만 (--provider도 함께 쓸 수 있음)
-opendockit report.pdf --refine-tables # 비전 모델로 PDF의 표 바로잡기 (--provider도 함께 쓸 수 있음)
+opendockit report.pdf --refine-tables --refine-headings   # 비전 모델로 PDF의 표와 제목 바로잡기
 ```
 
 ### LangChain, LlamaIndex, MCP
@@ -434,7 +435,7 @@ OpenDocKit이 그 문서에서 만들어 낸 Markdown이 비전 모델을 쓴 �
 | [형식](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/formats.md) | 형식별로 무엇을 추출하고 어떻게 표현하는지 |
 | [옵션](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`, 예외, 오류 코드 |
 | [이미지](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md) | 추출, 필터링, 비전 모델, 직접 만드는 설명기 |
-| [비전 모델로 표 바로잡기](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/tables.md) | PDF 표 수정: 도움이 되는 경우, 모델, 비용, 검사 |
+| [비전 모델로 표와 제목 바로잡기](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/refine.md) | PDF 표와 제목 수정: 도움이 되는 경우, 모델, 비용, 검사 |
 | [서버에서 실행하기](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) | `IsolatedConverter`, 자원 제한, 글자 수 예산 |
 | [연동](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integrations.md) | LangChain, LlamaIndex, LightRAG, Langflow, MCP 서버, Hermes Agent, Claude Code, OpenClaw, Dify, Open WebUI |
 | [연동 가이드](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/integration-guide.md) | 업로드 화면에서 사용자에게 알려야 할 것 |

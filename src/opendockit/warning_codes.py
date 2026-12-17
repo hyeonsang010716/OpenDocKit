@@ -40,8 +40,10 @@ WARNING_CODES: dict[str, str] = {
     "images_not_read": "Pictures could not be read or were not extracted and stay as placeholders.",
     "images_not_described": "The vision model call failed for some pictures, which stay as placeholders: "
                             "`describe_images` may be asked again.",
-    "tables_not_refined": "The vision model was to correct the tables of these pages and gave no answer, or the page could not be "
-                          "drawn: they are as the conversion read them, and `refine_tables` may be asked again.",
+    "pages_not_refined": "The vision model was to correct the tables or headings of these pages and gave no answer, or the page could "
+                         "not be drawn: they are as the conversion read them, and `refine_pages` may be asked again.",
+    "heading_levels_missing": "The vision model chose the headings of the document and gave no levels for some: `refine_pages` may be "
+                              "asked again.",
     "descriptions_cut": "The vision model ended its answer for some pictures before it was complete (its length limit, a "
                         "filter): the text holds what it gave (`DocumentImage.cut_short`).",
     "formulas_not_evaluated": "Formula results are not stored in the workbook: formulas are written as written, or "
@@ -190,8 +192,10 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
     ("images_not_read", r"This is an image file, but .+ is turned off, so its content was not read\."),
     ("images_not_described", r"\d+ image\(s\) could not be described \(the vision model call failed\) and were left as "
                              r"placeholder text\."),
-    ("tables_not_refined", r"The tables of \d+ page\(s\) \(.*\) were not looked at by the vision model \(its call failed or the "
-                           r"page could not be drawn\) and are as the conversion read them\."),
+    ("pages_not_refined", r"\d+ page\(s\) \(.*\) were to be corrected by the vision model and are as the conversion read them "
+                          r"\(its call failed or the page could not be drawn\)\."),
+    ("heading_levels_missing", r"The vision model gave no levels for some of the headings \(its call failed\): those it found stand "
+                               r"at level 2\."),
     ("descriptions_cut", r"The description of \d+ image\(s\) is incomplete: the vision model's answer was cut off "
                          r"before its end\."),
     ("content_limit", r"There are many images, so only \d+ were selected for description \(scanned pages "

@@ -166,7 +166,7 @@ class ConvertOptions:
     # Scale for rendering a PDF to an image (1.0 = 72dpi). 2.0 (144dpi) is enough for OCR of body text.
     pdf_render_scale: float = 2.0
     # Keep a picture of each page of a PDF that has text (`ConversionResult.page_pictures`), drawn at `pdf_render_scale` within
-    # `image_max_side`: what `refine_tables` shows the model. `aconvert(..., refiner=...)` turns it on by itself. Off: no page is
+    # `image_max_side`: what `refine_pages` shows the model. `aconvert(..., refiner=...)` turns it on by itself. Off: no page is
     # drawn for it, and the conversion is the one it was.
     page_pictures: bool = False
 
@@ -231,7 +231,7 @@ class DocumentImage:
 
 @dataclass(slots=True)
 class PagePicture:
-    """A page of a PDF as it looks, for a vision model to correct its tables by (`opendockit.tables.refine_tables`).
+    """A page of a PDF as it looks, for a vision model to correct its tables by (`opendockit.refine.refine_pages`).
 
     `section_index` is the number of the page, as in `Section.index`, and `data` the picture, as `mime_type` says. `data` is
     empty when the page could not be drawn.
@@ -243,7 +243,7 @@ class PagePicture:
     # The words of the page and where each stands: (text without spaces, left, top, right, bottom). Not sent to the model: what it
     # answers is checked against them. Empty for a page read with simple extraction.
     words: tuple[tuple[str, float, float, float, float], ...] = field(default=(), repr=False)
-    # The model gave no answer that could be read, or the page could not be drawn. `refine_tables` asks again for these.
+    # The model gave no answer that could be read, or the page could not be drawn. `refine_pages` asks again for these.
     failed: bool = False
 
 
@@ -330,12 +330,20 @@ class ConversionResult:
     reached_sections: int | None = field(default=None, repr=False)
     # Every page a warning names, by its sentence, which lists ten at most (`warning_details`)
     warning_pages: dict[str, tuple[int, ...]] = field(default_factory=dict, repr=False)
-    # The pages whose tables a vision model has not been asked about yet (`ConvertOptions.page_pictures`). `refine_tables` takes
-    # a page out once its answer was read.
+    # The pages a vision model has not been asked about yet (`ConvertOptions.page_pictures`). `refine_pages` takes a page out once
+    # its answer was read.
     page_pictures: list[PagePicture] = field(default_factory=list, repr=False)
-    # The numbers of the pages of which a vision model corrected a table (`refine_tables`): what stands there is the text of the
+    # The numbers of the pages of which a vision model corrected a table (`refine_pages`): what stands there is the text of the
     # document, put into rows and columns by the model.
-    refined_pages: tuple[int, ...] = ()
+    refined_table_pages: tuple[int, ...] = ()
+    # The numbers of the pages on which a vision model chose other headings or other levels than the rules (`refine_pages`)
+    refined_heading_pages: tuple[int, ...] = ()
+    # Every heading found in a PDF is one its bookmarks name: `refine_pages` leaves them as they are.
+    headings_stated: bool = False
+    # A vision model chose the headings and gave no levels for some (`refine_pages`, which asks for them when it is called again)
+    heading_levels_missing: bool = False
+    # The pages of which it chose the headings: the levels are asked for over these
+    heading_pages_answered: tuple[int, ...] = field(default=(), repr=False)
 
     def __setstate__(self, state: tuple[None, dict[str, Any]]) -> None:
         """Read a pickled result. One stored by an earlier release lacks the fields that came later: they get their defaults,
@@ -434,6 +442,8 @@ class Extraction:
     # Every page a warning names, by its sentence (`note_pages`)
     warning_pages: dict[str, tuple[int, ...]] = field(default_factory=dict)
     page_pictures: list[PagePicture] = field(default_factory=list)
+    # The author of a PDF named every heading found in it, by the bookmarks (`ConversionResult.headings_stated`)
+    headings_stated: bool = False
 
     def note_pages(self, pages: Iterable[int]) -> None:
         """Keep all the pages the last warning is about: its sentence lists the first ten

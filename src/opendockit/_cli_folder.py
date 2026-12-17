@@ -164,7 +164,9 @@ class Folder:
             what = "page" if not undescribed else "picture" if not unrefined else "page and picture"
             return f"The vision model call failed for every {what}, so no result was written."
         if unrefined:
-            run.incomplete.append((str(name), f"the tables of {unrefined} page(s)"))
+            run.incomplete.append((str(name), f"{unrefined} page(s)"))
+        if result.heading_levels_missing:
+            run.incomplete.append((str(name), "the levels of the headings"))
         if undescribed:
             run.incomplete.append((str(name), f"{undescribed} picture(s)"))
         return None

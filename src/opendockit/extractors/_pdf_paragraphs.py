@@ -128,6 +128,8 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
             level = page.section_heads.get(id(paragraph.lines[0]), level)  # a numbered title at the size of the text
         if all(line.outline_level for line in paragraph.lines):
             level = min(line.outline_level for line in paragraph.lines)  # the author's own heading (`_pdf_outline`)
+            page.headings_stated += index not in bars
+        page.headings += bool(bars[index] if index in bars else level)
         if index in bars:
             if not bars[index]:
                 continue  # the title of a bar, written with its label
@@ -136,6 +138,7 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
             # a numbered title set at the spacing of its text is a line of the paragraph (`_numbered_lines`)
             for piece in _cut_at_titles(paragraph, page.section_heads):
                 head = page.section_heads.get(id(piece.lines[0]), 0)
+                page.headings += head > 0
                 items.append((piece.top, f"{'#' * head} {_linked(_paragraph_text(piece, ' '), piece)}" if head
                               else _linked(_paragraph_text(piece, whole=paragraph.lines), piece, escape=True), False))
                 spans.append((min(line.x0 for line in piece.lines), max(line.x1 for line in piece.lines)))
@@ -165,6 +168,7 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
                                                        page.link_entries, from_the_right=table.from_the_right,
                                                        cells=_link_cells(table)))
               for table in page.tables]
+    page.headings += sum(1 for table in page.tables if _bar_of_table(table))
     blocks += images
     follows = _picture_rows(images)
     # pictures joined as a row are placed left to right at the height of the row's first picture

@@ -46,13 +46,13 @@ from opendockit.models import (
     SectionKind,
     WarningDetail,
 )
-from opendockit.tables import (
-    AnthropicTableRefiner,
-    GeminiTableRefiner,
-    OpenAITableRefiner,
-    TableRefiner,
-    refine_tables,
-    table_refiner,
+from opendockit.refine import (
+    AnthropicRefiner,
+    GeminiRefiner,
+    OpenAIRefiner,
+    PageRefiner,
+    page_refiner,
+    refine_pages,
 )
 
 
@@ -63,7 +63,7 @@ except PackageNotFoundError:  # running from a source tree that was never instal
 
 __all__ = [
     "AnthropicImageDescriber",
-    "AnthropicTableRefiner",
+    "AnthropicRefiner",
     "Chunk",
     "ConversionError",
     "ConversionResult",
@@ -74,19 +74,19 @@ __all__ = [
     "DocumentTooLargeError",
     "EncryptedDocumentError",
     "GeminiImageDescriber",
-    "GeminiTableRefiner",
+    "GeminiRefiner",
     "IMAGE_EXTENSIONS",
     "ImageDescriber",
     "ImageKind",
     "IsolatedConverter",
     "OpenAIImageDescriber",
-    "OpenAITableRefiner",
+    "OpenAIRefiner",
     "OutlineItem",
     "PagePicture",
     "SUPPORTED_EXTENSIONS",
     "Section",
     "SectionKind",
-    "TableRefiner",
+    "PageRefiner",
     "WarningDetail",
     "TOO_COMPLEX_MESSAGE",
     "UnsupportedFormatError",
@@ -99,7 +99,7 @@ __all__ = [
     "describe_images",
     "detect_format",
     "image_describer",
-    "refine_tables",
+    "refine_pages",
     "render",
-    "table_refiner",
+    "page_refiner",
 ]

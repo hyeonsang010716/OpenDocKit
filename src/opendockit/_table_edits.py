@@ -4,7 +4,7 @@ The model sees the picture of a page and its text in numbered blocks, and answer
 table". Nothing it writes is trusted (`corrected`): an edit may change where the text of its blocks stands and nothing
 else, and whatever fails a check leaves the text of the rules as it was. The checks read the correction as it will
 stand in the document, after it was written again by `TableGrid` like every other table, so nothing the writing does is
-out of their sight. No network and no model here (`opendockit.tables` has those).
+out of their sight. No network and no model here (`opendockit.refine` has those).
 """
 
 from collections import Counter
@@ -105,6 +105,8 @@ class Applied(NamedTuple):
     text: str
     taken: list[Edit]
     mistakes: list[Mistake]
+    # Where each block of the old text stands in `text`: one that went into an edit, where the whole of the edit does
+    places: dict[int, tuple[int, int]]
 
 
 def apply_edits(text: str, edits: Iterable[Edit], words: Sequence[Word], untouchable: re.Pattern[str]) -> Applied:
@@ -115,6 +117,7 @@ def apply_edits(text: str, edits: Iterable[Edit], words: Sequence[Word], untouch
     places = split_blocks(text)
     used: set[int] = set()
     new: dict[int, str] = {}
+    home: dict[int, int] = {}   # the first block of the edit each block went into
     taken: list[Edit] = []
 
     def text_of(blocks: Iterable[int]) -> str:
@@ -129,6 +132,7 @@ def apply_edits(text: str, edits: Iterable[Edit], words: Sequence[Word], untouch
         used.update(blocks)
         new.update(dict.fromkeys(blocks, ""))
         new[blocks[0]] = written
+        home.update(dict.fromkeys(blocks, blocks[0]))
         return True
 
     refused = []
@@ -152,18 +156,24 @@ def apply_edits(text: str, edits: Iterable[Edit], words: Sequence[Word], untouch
     mistakes = [mistake for blocks, markdown in refused
                 if not untouchable.search(old := text_of(blocks)) and (mistake := _mistake(blocks, old, markdown)) is not None]
     if not new:
-        return Applied(text, [], mistakes)
-    out, at = [], 0
+        return Applied(text, [], mistakes, dict(enumerate(places)))
+    out, at, length = [], 0, 0
+    stands: dict[int, tuple[int, int]] = {}
     for block, (start, end) in enumerate(places):
         if block not in new:
+            stands[block] = (length + start - at, length + end - at)
             continue
+        out += [text[at:start], new[block]]
+        length += start - at + len(new[block])
         if new[block]:
-            out += [text[at:start], new[block]]
+            stands[block] = (length - len(new[block]), length)
             at = end
         else:   # the block went into another: the blank lines after it go with it
-            out.append(text[at:start])
             at = places[block + 1][0] if block + 1 < len(places) else len(text)
-    return Applied("".join([*out, text[at:]]).strip("\n"), taken, mistakes)
+    written = "".join([*out, text[at:]])
+    cut = len(written) - len(written.lstrip("\n"))
+    stands = {block: (max(start - cut, 0), max(end - cut, 0)) for block, (start, end) in stands.items()}
+    return Applied(written.strip("\n"), taken, mistakes, {**stands, **{block: stands[first] for block, first in home.items()}})
 
 
 def _mistake(blocks: list[int], old: str, markdown: str) -> Mistake | None:

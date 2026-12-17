@@ -1,7 +1,8 @@
-"""`refine_tables`: the tables of a PDF corrected by a vision model, which is a fake here (docs/decisions/tables-by-model.md)."""
+"""`refine_pages` asked about tables: the tables of a PDF corrected by a vision model, which is a fake here (docs/decisions/tables-by-model.md)."""
 
 import asyncio
 import base64
+from functools import partial
 from io import BytesIO
 import json
 import pickle
@@ -12,40 +13,41 @@ from PIL import Image
 import pytest
 
 from opendockit import (
-    AnthropicTableRefiner,
+    AnthropicRefiner,
     ConversionResult,
     ConvertOptions,
     DocumentFormat,
-    GeminiTableRefiner,
+    GeminiRefiner,
     IsolatedConverter,
-    OpenAITableRefiner,
+    OpenAIRefiner,
     PagePicture,
     aconvert,
     cli,
     convert,
     describe_images,
-    refine_tables,
-    table_refiner,
+    page_refiner,
+    refine_pages,
 )
 from opendockit.describe import _CutAnswer
 from opendockit.extractors import _pdf_figures
 from opendockit.extractors import pdf as pdf_extractor
-from opendockit.tables import (
-    DEFAULT_ANTHROPIC_TABLE_MODEL,
-    DEFAULT_GEMINI_TABLE_MODEL,
-    DEFAULT_OPENAI_TABLE_MODEL,
+from opendockit.refine import (
+    DEFAULT_ANTHROPIC_REFINER_MODEL,
+    DEFAULT_GEMINI_REFINER_MODEL,
+    DEFAULT_OPENAI_REFINER_MODEL,
     TABLES_PROMPT,
 )
 from tests import builder
 
 
+refine_tables = partial(refine_pages, what="tables")   # the headings are in test_headings_by_model.py
 _CELLS = ("Region", "Sales", "North", "1,250", "South", "980")
 _TABLE = "| Region | Sales |\n| --- | --- |\n| North | 1,250 |\n| South | 980 |"
 _WORDS = ("apple orchard in bloom", "stone bridge over water", "night train to the coast", "seven quiet gardens", "old maps of the north",
           "paper lanterns at dusk")
 _WITH_PICTURES = ConvertOptions(page_pictures=True)
-_FAILED = "The tables of 1 page(s) (2) were not looked at by the vision model (its call failed or the page could not be drawn) and are " \
-          "as the conversion read them."
+_FAILED = "1 page(s) (2) were to be corrected by the vision model and are as the conversion read them (its call failed or the page " \
+          "could not be drawn)."
 
 
 def _pdf(pages: int = 1, *, photo: bool = False, size: tuple[float, float] = (595, 842)) -> bytes:
@@ -180,15 +182,15 @@ class TestPagePictures:
         refiner = _Refiner()
         result = _refined(refiner, data)
 
-        assert refiner.asked == [1] and result.refined_pages == (1,)
-        assert result.warning_codes == ["tables_not_refined"] and result.warning_details[0].pages == (2, 3)
+        assert refiner.asked == [1] and result.refined_table_pages == (1,)
+        assert result.warning_codes == ["pages_not_refined"] and result.warning_details[0].pages == (2, 3)
 
     def test_a_document_that_must_not_be_drawn(self, monkeypatch):
         monkeypatch.setattr(_pdf_figures, "stops_the_renderer", lambda data: True)
         refiner = _Refiner()
         result = _refined(refiner)
 
-        assert refiner.asked == [] and result.warning_codes == ["tables_not_refined"]
+        assert refiner.asked == [] and result.warning_codes == ["pages_not_refined"]
 
 
 class TestRefining:
@@ -197,9 +199,9 @@ class TestRefining:
         result = asyncio.run(refine_tables(before, _Refiner()))
 
         assert result.text == f"<!-- Page 1 -->\n\nThe sales of the year 2001 are listed below.\n\n{_TABLE}"
-        assert result.refined_pages == (1,) and result.page_pictures == [] and result.warnings == []
+        assert result.refined_table_pages == (1,) and result.page_pictures == [] and result.warnings == []
         assert result.char_count == len(result.text)
-        assert "| Region |" not in before.text and before.refined_pages == () and len(before.page_pictures) == 1
+        assert "| Region |" not in before.text and before.refined_table_pages == () and len(before.page_pictures) == 1
         assert [item.kind for item in result.outline()] == ["table"]
 
     def test_the_question_is_the_measured_one_with_the_text_in_numbered_blocks(self):
@@ -217,23 +219,23 @@ class TestRefining:
         before = convert(_pdf(), "a.pdf", _WITH_PICTURES)
         result = asyncio.run(refine_tables(before, Wrong()))
 
-        assert result.text == before.text and result.refined_pages == () and result.page_pictures == [] and result.warnings == []
+        assert result.text == before.text and result.refined_table_pages == () and result.page_pictures == [] and result.warnings == []
 
     def test_values_under_the_name_of_another_column_are_not_taken(self):
         class Wrong(_Refiner):
             async def refine(self, prompt, page):
                 return _answer(prompt, "| Region | Sales |\n| --- | --- |\n| 1,250 | North |\n| 980 | South |")
 
-        assert _refined(Wrong()).refined_pages == ()
+        assert _refined(Wrong()).refined_table_pages == ()
 
     def test_only_the_pages_asked_for(self):
         refiner = _Refiner()
         result = _refined(refiner, _pdf(3), pages=[2, 9])
 
-        assert refiner.asked == [2] and result.refined_pages == (2,) and result.warnings == []
+        assert refiner.asked == [2] and result.refined_table_pages == (2,) and result.warnings == []
         assert [page.section_index for page in result.page_pictures] == [1, 3]
         result = asyncio.run(refine_tables(result, refiner))
-        assert refiner.asked == [2, 1, 3] and result.refined_pages == (1, 2, 3)
+        assert refiner.asked == [2, 1, 3] and result.refined_table_pages == (1, 2, 3)
 
     def test_pages_are_numbers(self):
         with pytest.raises(TypeError, match="pages must be the numbers of pages"):
@@ -261,7 +263,7 @@ class TestRefining:
                 return await super().refine(prompt, page)
 
         refiner = Counting()
-        assert _refined(refiner, _pdf(6), max_concurrency=2).refined_pages == (1, 2, 3, 4, 5, 6)
+        assert _refined(refiner, _pdf(6), max_concurrency=2).refined_table_pages == (1, 2, 3, 4, 5, 6)
         assert refiner.most == 2
 
 
@@ -270,11 +272,11 @@ class TestFailures:
         refiner = _Refiner(fails=(2,))
         result = _refined(refiner, _pdf(3))
 
-        assert result.refined_pages == (1, 3) and result.warnings == [_FAILED]
-        assert result.warning_codes == ["tables_not_refined"] and result.warning_details[0].pages == (2,)
+        assert result.refined_table_pages == (1, 3) and result.warnings == [_FAILED]
+        assert result.warning_codes == ["pages_not_refined"] and result.warning_details[0].pages == (2,)
         refiner.fails, refiner.asked = set(), []
         result = asyncio.run(refine_tables(result, refiner))
-        assert refiner.asked == [2] and result.refined_pages == (1, 2, 3) and result.warnings == []
+        assert refiner.asked == [2] and result.refined_table_pages == (1, 2, 3) and result.warnings == []
 
     @pytest.mark.parametrize("answer", ["", "   ", "I cannot help with that.", '{"edits": [{"blo', _CutAnswer('{"edits": []}'), None, 5])
     def test_an_answer_that_cannot_be_read_or_was_cut_is_a_failure(self, answer):
@@ -282,21 +284,21 @@ class TestFailures:
             async def refine(self, prompt, page):
                 return answer
 
-        assert _refined(Says()).warning_codes == ["tables_not_refined"]
+        assert _refined(Says()).warning_codes == ["pages_not_refined"]
 
     def test_an_error_of_the_checks_costs_one_page(self, monkeypatch):
-        from opendockit import tables
+        from opendockit import refine
 
-        real = tables.apply_edits
+        real = refine.apply_edits
 
         def broken(text, *arguments):
             if "2002" in text:
                 raise RuntimeError("a bug")
             return real(text, *arguments)
 
-        monkeypatch.setattr(tables, "apply_edits", broken)
+        monkeypatch.setattr(refine, "apply_edits", broken)
         result = _refined(_Refiner(), _pdf(3))
-        assert result.refined_pages == (1, 3) and result.warnings == [_FAILED]
+        assert result.refined_table_pages == (1, 3) and result.warnings == [_FAILED]
 
     def test_a_cancelled_call_leaves_no_task(self):
         async def run() -> int:
@@ -321,7 +323,7 @@ class TestFailures:
             async def refine(self, prompt, page):
                 raise asyncio.CancelledError
 
-        assert _refined(Cancels()).warning_codes == ["tables_not_refined"]
+        assert _refined(Cancels()).warning_codes == ["pages_not_refined"]
 
 
 class TestASecondQuestion:
@@ -340,16 +342,16 @@ class TestASecondQuestion:
 
     def test_a_blank_answer_is_asked_for_once_more(self):
         refiner = self._Says("", _TABLE)
-        assert _refined(refiner).refined_pages == (1,) and refiner.prompts[0] == refiner.prompts[1]
+        assert _refined(refiner).refined_table_pages == (1,) and refiner.prompts[0] == refiner.prompts[1]
         refiner = self._Says("", "no")
-        assert _refined(refiner).warning_codes == ["tables_not_refined"] and len(refiner.asked) == 2
+        assert _refined(refiner).warning_codes == ["pages_not_refined"] and len(refiner.asked) == 2
 
     def test_a_lost_word_is_named(self):
         wrong = _TABLE.replace("| 980 |", "| |")
         refiner = self._Says(wrong, _TABLE)
         result = _refined(refiner)
 
-        assert _TABLE in result.text and result.refined_pages == (1,) and result.warnings == []
+        assert _TABLE in result.text and result.refined_table_pages == (1,) and result.warnings == []
         assert refiner.prompts[1].startswith(refiner.prompts[0])
         assert 'The edit of blocks [1, 2, 3, 4, 5, 6] was thrown away' in refiner.prompts[1] and 'Missing: ["980"]' in refiner.prompts[1]
 
@@ -358,7 +360,7 @@ class TestASecondQuestion:
         for second in (wrong, "", "no answer"):
             refiner = self._Says(wrong, second)
             result = _refined(refiner)
-            assert len(refiner.asked) == 2 and result.refined_pages == () and result.warnings == [] and result.page_pictures == []
+            assert len(refiner.asked) == 2 and result.refined_table_pages == () and result.warnings == [] and result.page_pictures == []
 
     def test_what_passed_the_first_time_stays(self):
         async def run():
@@ -381,14 +383,14 @@ class TestStoredResults:
     def _of_an_earlier_release(result):
         blank, state = object.__new__(type(result)), result.__reduce_ex__(4)[2]
         blank.__setstate__((None, {name: value for name, value in state[1].items()
-                                   if name not in ("page_pictures", "refined_pages", "warning_pages")}))
+                                   if name not in ("page_pictures", "refined_table_pages", "warning_pages")}))
         return blank
 
     def test_one_of_an_earlier_release_is_described_as_before(self):
         result = convert(_pdf(photo=True), "a.pdf")
         stored = self._of_an_earlier_release(result)
 
-        assert stored == result and stored.page_pictures == [] and stored.refined_pages == ()
+        assert stored == result and stored.page_pictures == [] and stored.refined_table_pages == ()
         assert asyncio.run(describe_images(stored, _Describer())).text == asyncio.run(describe_images(result, _Describer())).text
 
     def test_one_with_pictures_of_its_pages_is_refined_later(self):
@@ -410,8 +412,8 @@ class TestWithPictures:
             return result
 
         result = asyncio.run(run())
-        assert _TABLE in result.text and "a red square" in result.text and result.refined_pages == (1,)
-        assert result.text == asyncio.run(aconvert(_pdf(photo=True), "a.pdf", describer=_Describer(), refiner=_Refiner())).text
+        assert _TABLE in result.text and "a red square" in result.text and result.refined_table_pages == (1,)
+        assert result.text == asyncio.run(aconvert(_pdf(photo=True), "a.pdf", describer=_Describer(), refiner=_Refiner(), refine="tables")).text
 
     def test_a_description_is_not_sent(self):
         refiner = _Refiner()
@@ -424,23 +426,23 @@ class TestWithPictures:
 
 class TestEntryPoints:
     def test_aconvert_turns_the_pictures_on(self):
-        result = asyncio.run(aconvert(_pdf(), "a.pdf", ConvertOptions(page_markers=True), refiner=_Refiner()))
+        result = asyncio.run(aconvert(_pdf(), "a.pdf", ConvertOptions(page_markers=True), refiner=_Refiner(), refine="tables"))
 
-        assert _TABLE in result.text and result.refined_pages == (1,) and result.options.page_markers
+        assert _TABLE in result.text and result.refined_table_pages == (1,) and result.options.page_markers
 
     def test_aconvert_of_another_format(self):
         refiner = _Refiner()
 
-        assert asyncio.run(aconvert(builder.docx_bytes(), "a.docx", refiner=refiner)).text == convert(builder.docx_bytes(), "a.docx").text
+        assert asyncio.run(aconvert(builder.docx_bytes(), "a.docx", refiner=refiner, refine="tables")).text == convert(builder.docx_bytes(), "a.docx").text
         assert refiner.asked == []
 
     def test_in_a_worker(self):
         async def run():
             async with IsolatedConverter(workers=1) as converter:
-                return await converter.convert(_pdf(2), "a.pdf", refiner=_Refiner())
+                return await converter.convert(_pdf(2), "a.pdf", refiner=_Refiner(), refine="tables")
 
         result = asyncio.run(run())
-        assert result.refined_pages == (1, 2) and result.text == asyncio.run(aconvert(_pdf(2), "a.pdf", refiner=_Refiner())).text
+        assert result.refined_table_pages == (1, 2) and result.text == asyncio.run(aconvert(_pdf(2), "a.pdf", refiner=_Refiner(), refine="tables")).text
 
 
 class _Anthropic:
@@ -478,7 +480,7 @@ class TestProviders:
     def test_openai_or_any_langchain_model(self):
         pytest.importorskip("langchain_core")
         model = _Chat()
-        result = _refined(OpenAITableRefiner(model))
+        result = _refined(OpenAIRefiner(model))
 
         assert _TABLE in result.text
         picture = model.calls[0][0].content[1]["image_url"]
@@ -486,41 +488,41 @@ class TestProviders:
 
     def test_anthropic(self):
         client = _Anthropic()
-        result = _refined(AnthropicTableRefiner(client))
+        result = _refined(AnthropicRefiner(client))
 
         assert _TABLE in result.text
         (call,) = client.calls
-        assert call["model"] == DEFAULT_ANTHROPIC_TABLE_MODEL
+        assert call["model"] == DEFAULT_ANTHROPIC_REFINER_MODEL
         source = call["messages"][0]["content"][0]["source"]
         assert source["media_type"] == "image/png" and base64.b64decode(source["data"]).startswith(b"\x89PNG")
 
     @pytest.mark.parametrize("reason", ["refusal", "max_tokens"])
     def test_an_answer_anthropic_did_not_finish_is_a_failure(self, reason):
-        assert _refined(AnthropicTableRefiner(_Anthropic(reason))).warning_codes == ["tables_not_refined"]
+        assert _refined(AnthropicRefiner(_Anthropic(reason))).warning_codes == ["pages_not_refined"]
 
     def test_gemini(self):
         pytest.importorskip("google.genai")
         client = _Gemini()
 
-        assert _TABLE in _refined(GeminiTableRefiner(client)).text
-        assert client.calls[0]["model"] == DEFAULT_GEMINI_TABLE_MODEL
+        assert _TABLE in _refined(GeminiRefiner(client)).text
+        assert client.calls[0]["model"] == DEFAULT_GEMINI_REFINER_MODEL
 
     @pytest.mark.parametrize(("provider", "kind", "model"), [
-        ("openai", OpenAITableRefiner, DEFAULT_OPENAI_TABLE_MODEL),
-        ("anthropic", AnthropicTableRefiner, DEFAULT_ANTHROPIC_TABLE_MODEL),
-        ("gemini", GeminiTableRefiner, DEFAULT_GEMINI_TABLE_MODEL),
+        ("openai", OpenAIRefiner, DEFAULT_OPENAI_REFINER_MODEL),
+        ("anthropic", AnthropicRefiner, DEFAULT_ANTHROPIC_REFINER_MODEL),
+        ("gemini", GeminiRefiner, DEFAULT_GEMINI_REFINER_MODEL),
     ])
     def test_one_by_the_name_of_its_provider(self, provider, kind, model):
-        refiner = table_refiner(provider)
+        refiner = page_refiner(provider)
         assert type(refiner) is kind and refiner._describer._model_name == model and refiner._describer._timeout == 300.0
 
-        refiner = table_refiner(provider, model_name="another", timeout=5.0, max_retries=0)
+        refiner = page_refiner(provider, model_name="another", timeout=5.0, max_retries=0)
         described = refiner._describer
         assert (described._model_name, described._timeout, described._max_retries) == ("another", 5.0, 0)
 
     def test_an_unknown_provider(self):
         with pytest.raises(ValueError, match="openai"):
-            table_refiner("another")
+            page_refiner("another")
 
     @pytest.mark.parametrize(("provider", "module"), [("openai", "langchain_openai"), ("anthropic", "anthropic"), ("gemini", "google.genai")])
     def test_a_missing_extra_is_said_by_check(self, provider, module, monkeypatch):
@@ -531,7 +533,7 @@ class TestProviders:
             monkeypatch.setitem(sys.modules, "google", None)
 
         async def run() -> None:
-            table_refiner(provider).check()
+            page_refiner(provider).check()
 
         with pytest.raises(ImportError, match=rf"opendockit\[{provider}\]"):
             asyncio.run(run())
@@ -559,7 +561,7 @@ class TestCommandLine:
             refiner.made.append((provider, model_name))
             return refiner
 
-        monkeypatch.setattr(cli, "table_refiner", make)
+        monkeypatch.setattr(cli, "page_refiner", make)
         return refiner
 
     @staticmethod
@@ -584,10 +586,10 @@ class TestCommandLine:
 
     def test_json_names_the_pages_and_has_no_pictures_of_them(self, refiner, tmp_path, monkeypatch, capsys):
         (tmp_path / "a.pdf").write_bytes(_pdf(2))
-        _, out, _ = self._run(monkeypatch, capsys, tmp_path / "a.pdf", "--refine-tables", "--table-pages", "2", "--json")
+        _, out, _ = self._run(monkeypatch, capsys, tmp_path / "a.pdf", "--refine-tables", "--refine-pages", "2", "--json")
 
         payload = json.loads(out)
-        assert payload["refined_pages"] == [2] and "page_pictures" not in payload and refiner.asked == [2]
+        assert payload["refined_table_pages"] == [2] and "page_pictures" not in payload and refiner.asked == [2]
 
     def test_another_format_is_said_and_nothing_is_sent(self, refiner, tmp_path, monkeypatch, capsys):
         (tmp_path / "a.docx").write_bytes(builder.docx_bytes())
@@ -611,12 +613,12 @@ class TestCommandLine:
     @pytest.mark.parametrize("value", ["", "0", "5-2", "a", "1,", "-3", "1-", "٣", "1-99999999999"])
     def test_what_is_no_page(self, value, tmp_path, monkeypatch, capsys):
         with pytest.raises(SystemExit) as exited:
-            self._run(monkeypatch, capsys, tmp_path, "--refine-tables", f"--table-pages={value}")
+            self._run(monkeypatch, capsys, tmp_path, "--refine-tables", f"--refine-pages={value}")
         assert exited.value.code == 2 and "not pages" in capsys.readouterr().err
 
     def test_pages_without_the_option(self, tmp_path, monkeypatch, capsys):
         with pytest.raises(SystemExit) as exited:
-            self._run(monkeypatch, capsys, tmp_path / "a.pdf", "--table-pages", "2")
+            self._run(monkeypatch, capsys, tmp_path / "a.pdf", "--refine-pages", "2")
         assert exited.value.code == 2 and "--refine-tables" in capsys.readouterr().err
 
     def test_a_folder(self, refiner, tmp_path, monkeypatch, capsys):
@@ -638,13 +640,13 @@ class TestCommandLine:
 
         assert code == 1 and [path.name for path in (tmp_path / "out").iterdir()] == ["two.pdf.md"]
         assert "[failed] one.pdf: The vision model call failed for every page, so no result was written." in err
-        assert "[incomplete] two.pdf: the vision model call failed for the tables of 1 page(s)." in err
+        assert "[incomplete] two.pdf: the vision model call failed for 1 page(s)." in err
 
     def test_a_folder_whose_asked_pages_all_fail(self, refiner, tmp_path, monkeypatch, capsys):
         (tmp_path / "in").mkdir()
         (tmp_path / "in" / "a.pdf").write_bytes(_pdf(3))
         refiner.fails = {2}
-        code, _, err = self._run(monkeypatch, capsys, tmp_path / "in", "-o", tmp_path / "out", "--refine-tables", "--table-pages", "2")
+        code, _, err = self._run(monkeypatch, capsys, tmp_path / "in", "-o", tmp_path / "out", "--refine-tables", "--refine-pages", "2")
 
         assert code == 1 and "[failed] a.pdf: The vision model call failed for every page" in err
 
@@ -657,7 +659,7 @@ class TestCommandLine:
         refiner.fails = {1}
         code, _, err = self._run(monkeypatch, capsys, tmp_path / "in", "-o", tmp_path / "out", "--refine-tables", "--describe")
 
-        assert code == 1 and "[incomplete] a.pdf: the vision model call failed for the tables of 1 page(s)." in err
+        assert code == 1 and "[incomplete] a.pdf: the vision model call failed for 1 page(s)." in err
         assert "a red square" in (tmp_path / "out" / "a.pdf.md").read_text(encoding="utf-8")
 
     def test_a_folder_with_a_pdf_that_must_not_be_drawn(self, refiner, tmp_path, monkeypatch, capsys):
@@ -674,6 +676,6 @@ class TestCommandLine:
 
     def test_pages_the_document_does_not_have(self, refiner, tmp_path, monkeypatch, capsys):
         (tmp_path / "a.pdf").write_bytes(_pdf())
-        code, _, err = self._run(monkeypatch, capsys, tmp_path / "a.pdf", "--refine-tables", "--table-pages", "77")
+        code, _, err = self._run(monkeypatch, capsys, tmp_path / "a.pdf", "--refine-tables", "--refine-pages", "77")
 
         assert code == 0 and refiner.asked == [] and "[tables] No page was sent" in err

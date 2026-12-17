@@ -11,6 +11,7 @@ rationale and measurements are in docs/server.md.
 """
 
 import asyncio
+from collections.abc import Collection
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 import ctypes
@@ -44,6 +45,7 @@ from opendockit.converter import (
     _content_bytes,
     _ran_out_of_memory,
     ask_models,
+    check_refined,
     check_size,
     convert,
     read_file,
@@ -55,7 +57,7 @@ from opendockit.models import ConversionResult, ConvertOptions
 
 if TYPE_CHECKING:
     from opendockit.describe import ImageDescriber
-    from opendockit.tables import TableRefiner
+    from opendockit.refine import PageRefiner
 
 
 _DEFAULT_MEMORY_LIMIT = 2 * 1024**3
@@ -118,7 +120,8 @@ class IsolatedConverter:
 
     async def convert(self, data: bytes | bytearray | memoryview, filename: str | None = None,
                       options: ConvertOptions | None = None, *, describer: "ImageDescriber | None" = None,
-                      refiner: "TableRefiner | None" = None, max_concurrency: int = 8) -> ConversionResult:
+                      refiner: "PageRefiner | None" = None, refine: Collection[str] = ("tables", "headings"),
+                      max_concurrency: int = 8) -> ConversionResult:
         """Same as `aconvert`, but the conversion runs in a worker process. With no free slot, wait until an earlier conversion ends.
 
         Exceeding the time limit, hitting the memory limit, or the worker dying raises `DocumentTooLargeError`
@@ -155,8 +158,9 @@ class IsolatedConverter:
 
         if refiner is not None:
             options = with_page_pictures(options)
+            check_refined(refine)
         result = await self._convert_in_worker(data, filename, options)
-        return await ask_models(result, describer, refiner, max_concurrency)
+        return await ask_models(result, describer, refiner, max_concurrency, refine)
 
     async def aclose(self) -> None:
         """Terminate every worker. Files being converted are cut off (call this at application shutdown): they, and the files

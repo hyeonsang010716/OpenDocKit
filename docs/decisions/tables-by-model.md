@@ -1,7 +1,7 @@
 # Decisions on tables corrected by a model
 
-Deliberate decisions of `refine_tables` (`tables.py`) and its checks (`_table_edits.py`): a vision model corrects the tables of a PDF after the
-rules, when it is asked to. For users: [tables.md](../tables.md). The rule is the same as in [extractors.md](extractors.md): do not revert a decision
+Deliberate decisions of `refine_pages` (`refine.py`) and its checks (`_table_edits.py`): a vision model corrects the tables of a PDF after the
+rules, when it is asked to. For users: [refine.md](../refine.md). The rule is the same as in [extractors.md](extractors.md): do not revert a decision
 without a new document that justifies it.
 
 TEDS below is that of the tables two readings agree on ("clear") in PDFs from the web, 45 in 40 documents of the development half and 127 in
@@ -30,7 +30,7 @@ TEDS below is that of the tables two readings agree on ("clear") in PDFs from th
 | A page is asked about a second time when the answer was blank, or when an edit had the wrong text, which is then named. What passed the first time stays (`_refined_text`) | About 3 pages in 100. On the development half, with the looser checks before `_table_content`, no document fell by it, and TEDS rose from 0.644 to 0.675 (`gpt-6-luna`) and from 0.722 to 0.777 (`claude-sonnet-5-5`) | `test_tables.py::TestASecondQuestion` |
 | A block with a picture in it is never edited | Moved or dropped, its description would stand elsewhere | `test_table_edits.py::TestApply::test_a_block_with_a_picture_is_left_alone` |
 | The tables are written again by `TableGrid`, and a line the model made a heading is text | `outline` and `chunks` know the form of the converter only; 7 of 226 accepted answers had another. The headings looked at were false | `test_table_edits.py::TestTaken` |
-| The pages are drawn by the conversion, in its worker and under its guards, and kept in the result (`ConvertOptions.page_pictures`) | A hostile PDF is opened in one place. `refine_tables` needs no file, and a stored result can be refined later | `test_tables.py::TestPagePictures`, `TestEntryPoints::test_in_a_worker` |
+| The pages are drawn by the conversion, in its worker and under its guards, and kept in the result (`ConvertOptions.page_pictures`) | A hostile PDF is opened in one place. `refine_pages` needs no file, and a stored result can be refined later | `test_tables.py::TestPagePictures`, `TestEntryPoints::test_in_a_worker` |
 | A page picture over 2 MB as a PNG is a JPEG | Eight pages of photographs out of 2,168 were refused by the provider as too large | `test_tables.py::TestPagePictures::test_a_page_of_photographs_is_a_jpeg` |
 | Known accepted gap: where the model writes two tables side by side as two and the truth has one, the score falls with every value in its place | Two press releases that share a table (156789929, 156789932), page 8. Korean holdout 0.969 to 0.956 | – |
 
