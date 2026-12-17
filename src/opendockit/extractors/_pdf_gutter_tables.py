@@ -8,7 +8,7 @@ import re
 from statistics import median
 
 from opendockit._compat import sum
-from opendockit.extractors._pdf_aligned_tables import _is_formula, _table_columns
+from opendockit.extractors._pdf_aligned_tables import _is_formula, _set_in_math_fonts, _table_columns
 from opendockit.extractors._pdf_banded_tables import _FILLED_MIN, _GUTTER_MIN, _columns, _pieces
 from opendockit.extractors._pdf_model import (
     _BREAKS_ANYWHERE,
@@ -87,7 +87,7 @@ def _extract_gutter_tables(page: _Page) -> None:
     start = tried = 0
     while start < len(rows):
         end = _block_end(rows, start)
-        found = _gutter_table(rows[start:end]) if end - start >= _MIN_LINES else None
+        found = _gutter_table(rows[start:end], page.rules) if end - start >= _MIN_LINES else None
         if found is not None and page_columns is not None and found.x0 < page_columns[0] and found.x1 > page_columns[1]:
             found = None
         if found is not None:
@@ -171,7 +171,7 @@ def _ended(above: tuple[float, float, str], below: tuple[float, float, str], wid
     return above[1] - above[0] <= width * _SHORT_LINE or not _wrapped(above, below, width)
 
 
-def _gutter_table(block: list[list[_Line]]) -> _Table | None:
+def _gutter_table(block: list[list[_Line]], rules: list[tuple[float, float, float]]) -> _Table | None:
     lines = [line for row in block for line in row]
     columns = _columns(lines)
     if len(columns) < _MIN_COLUMNS:
@@ -222,7 +222,8 @@ def _gutter_table(block: list[list[_Line]]) -> _Table | None:
     # The lines of a cell are one text broken where it did not fit, so they are joined by a space, not kept as lines
     drawn = [_cells(row) for row in grid]
     return _Table(top=min(line.top for line in lines), text=render_table(drawn), bottom=max(line.bottom for line in lines),
-                  x0=min(line.x0 for line in lines), x1=max(line.x1 for line in lines), rows=drawn, spans=tuple(columns))
+                  x0=min(line.x0 for line in lines), x1=max(line.x1 for line in lines), rows=drawn, spans=tuple(columns),
+                  formula=_set_in_math_fonts(block, drawn, rules))
 
 
 def _cells(lines: list[list[str]]) -> list[str]:

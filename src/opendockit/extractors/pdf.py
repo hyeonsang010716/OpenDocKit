@@ -129,6 +129,7 @@ from opendockit.extractors._pdf_model import (
     _is_bold_line,
     _is_italic_line,
     _is_marked_line,
+    _letters_of,
     _Line,
     _Page,
     _space_at_end,
@@ -1659,11 +1660,12 @@ def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -
         sizes = [char["size"] for char in inside if char["text"].strip()]
         size = _small_caps_size(inside) or (statistics.median(sizes) if sizes else 0.0)
         text = _drawn_text(text)
+        letters, math_letters, digits = _letters_of(inside)
         lines.append(_Line(top=top, bottom=bottom, x0=line["x0"], x1=line["x1"], text=text,
                            size=size, parts=_gap_parts(inside, text, size),
                            fine_parts=_gap_parts(inside, text, size, _UNSPACED_GAP_RATIO),
                            bold=_is_bold_line(inside), italic=_is_italic_line(inside), space_at_end=_space_at_end(inside),
-                           marked=_is_marked_line(inside),
+                           marked=_is_marked_line(inside), letters=letters, math_letters=math_letters, digits=digits,
                            first_word=None if leftwards else _first_word(inside, text)))
         line_owners.append(owner)
     lines = _place_xobject_lines(lines, line_owners)
