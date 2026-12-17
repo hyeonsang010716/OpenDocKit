@@ -97,7 +97,7 @@ class TestWhatIsLeftAlone:
 
         made = []
         original = _pdf_gutter_tables._gutter_table
-        _pdf_gutter_tables._gutter_table = lambda block: made.append(original(block)) or made[-1]
+        _pdf_gutter_tables._gutter_table = lambda block, rules: made.append(original(block, rules)) or made[-1]
         try:
             text = convert(_pdf(rows, _LEFTS, _WIDTHS, leading=16), "a.pdf", _PLAIN).text
         finally:
@@ -105,3 +105,21 @@ class TestWhatIsLeftAlone:
 
         assert "| Item | Quantity | Price |\n| --- | --- | --- |\n| Apples | 12 | 3,200 |" in text
         assert not any(made)
+
+
+class TestFormulas:
+    def test_a_table_set_in_the_math_italic_is_written_as_its_rows(self):
+        """Its letters drawn by a font of formulas, the table is a formula that wraps (`_set_in_math_fonts`): it keeps its
+        place, and is written as its rows, one line each."""
+        widths = b" ".join([b"500"] * 224)
+        font = (b"/BaseFont /CMMI10 /FirstChar 32 /LastChar 255 /Widths [%s] /FontDescriptor << /Type /FontDescriptor "
+                b"/FontName /CMMI10 /Flags 32 /FontBBox [0 -200 1000 800] /ItalicAngle 0 /Ascent 800 /Descent -200 "
+                b"/CapHeight 700 /StemV 80 >>" % widths)
+        data = _pdf([*_ROWS, ["", "Total", "27,143"]], _LEFTS, _WIDTHS).replace(b"/BaseFont /Helvetica", font)
+
+        text = convert(data, "a.pdf", _PLAIN).text
+
+        assert "|" not in text
+        assert ("No. Name of organization Number of accredited observers\n"
+                "1 Union of Youth Federations of Cambodia (UYFC) 17,266\n") in text
+        assert text.index(_INTRO) < text.index("No. Name") < text.index(_AFTER)

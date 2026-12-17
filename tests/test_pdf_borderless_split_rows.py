@@ -700,3 +700,198 @@ def _pieces_pdf_cid(pieces: list[tuple[float, float, str]]) -> bytes:
     pdf.drawString(72, 600, "These values hold for every run of the model that is reported in this section.")
     pdf.save()
     return buffer.getvalue()
+
+
+def _fonts_pdf(runs: list[tuple[float, float, str, str]], *more: list[tuple[float, float, str, str]], framed: bool = True,
+               rules: tuple[tuple[float, float, float], ...] = ()) -> bytes:
+    """A page with a sentence above and below in Helvetica (`framed`), and each (x, y, text, font) run in between, 10pt,
+    and a page for each of `more`: the fonts are Type 1 fonts named as given (the name pdfminer reads is the /FontName of
+    the descriptor), without a program, each glyph 0.5 of the size wide. The first page draws each (left, right, height)
+    of `rules` as a line 0.5pt wide."""
+    pages = [runs, *more]
+    names = sorted({font for page in pages for _, _, _, font in page})
+    contents = []
+    for page in pages:
+        content = b"BT /H 10 Tf 72 760 Td (The equations of motion are written as follows in the text.) Tj ET\n" if framed else b""
+        for x, y, text, font in page:
+            content += b"BT /F%d 10 Tf %g %g Td (%s) Tj ET\n" % (names.index(font), x, y, text.encode("latin-1"))
+        if page is runs:
+            content += b"".join(b"0.5 w %g %g m %g %g l S\n" % (left, height, right, height) for left, right, height in rules)
+        if framed:
+            content += b"BT /H 10 Tf 72 600 Td (These hold for every path the system is allowed to take at each moment.) Tj ET\n"
+        contents.append(content)
+    widths = b" ".join([b"500"] * 224)
+    fonts = [b"<< /Type /Font /Subtype /Type1 /BaseFont /%s /FirstChar 32 /LastChar 255 /Widths [%s] /Encoding /WinAnsiEncoding "
+             b"/FontDescriptor << /Type /FontDescriptor /FontName /%s /Flags 32 /FontBBox [0 -200 1000 800] /ItalicAngle 0 "
+             b"/Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >> >>" % (name.encode(), widths, name.encode()) for name in names]
+    first = 4 + 2 * len(pages)  # catalog, pages, Helvetica, then a page and its content for each page, then the fonts
+    resources = b" ".join(b"/F%d %d 0 R" % (index, first + index) for index in range(len(names)))
+    kids = b" ".join(b"%d 0 R" % (4 + 2 * index) for index in range(len(pages)))
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, len(pages)),
+               b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"]
+    for index, content in enumerate(contents):
+        objects += [b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents %d 0 R "
+                    b"/Resources << /Font << /H 3 0 R %s >> >> >>" % (5 + 2 * index, resources),
+                    b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content)]
+    objects += fonts
+    data, offsets = b"%PDF-1.7\n", []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(data))
+        data += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    xref = len(data)
+    data += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1) + b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    return data + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+
+
+def _grid_runs(rows: list[tuple[str, ...]], fonts: list[tuple[str, ...]], *, width: float = 70) -> list[tuple]:
+    """The cells of `rows` as runs at the same places row after row, each in the font of the same place in `fonts`."""
+    return [(150 + column * width, 700 - row * 14, text, fonts[row][column])
+            for row, cells in enumerate(rows) for column, text in enumerate(cells) if text]
+
+
+class TestFormulasSetInMathFonts:
+    """A displayed formula whose letters a font of formulas draws (TeX's math italic) is written as its rows, not as a
+    table; a table whose letters are in a text font, or that holds more digits than letters, stays a table."""
+
+    _ROWS = [("dp", "rc", "Gm", "xa"), ("dr", "= r", "+ pq", ""), ("rf", "wz", "sh", "yb")]
+
+    def test_a_formula_in_the_math_italic_is_written_as_its_rows(self):
+        fonts = [("CMMI10",) * 4, ("CMMI10", "CMR10", "CMR10", "CMMI10"), ("CMMI10",) * 4]
+        text = convert(_fonts_pdf(_grid_runs(self._ROWS, fonts)), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "|" not in text
+        assert "dp rc Gm xa\ndr = r + pq\nrf wz sh yb" in text
+        assert text.index("written as follows") < text.index("dp rc") < text.index("These hold")
+
+    def test_a_formula_whose_rows_were_read_as_one_line_each_is_counted_by_those_lines(self):
+        """Its cells 14pt apart, the second row is one line the table search cuts into pieces: its letters are counted
+        from that line (`_original_lines_of`). 13 of the 21 letters are in the math italic, 3 of them on that line."""
+        fonts = [("CMMI10",) * 4, ("CMMI10",) * 4, ("Times-Roman",) * 4]
+        text = convert(_fonts_pdf(_grid_runs(self._ROWS, fonts, width=24)), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "|" not in text and "dp rc Gm xa\ndr = r + pq\nrf wz sh yb" in text
+
+    @pytest.mark.parametrize(("rules", "table"), [
+        (((140, 380, 718), (140, 380, 660)), True),  # a rule over the rows and one under them, as wide: a table
+        (((140, 380, 730), (140, 380, 660)), True),  # the rule over them a header row off
+        (((150, 330, 718), (150, 330, 660)), True),  # rules over most of their width
+        (((140, 380, 718),), False),  # a rule over them only
+        (((140, 380, 740), (140, 380, 660)), False),  # the rule over them farther off than three lines
+        (((140, 290, 718), (140, 290, 660)), False),  # rules over half of them: bars of fractions or underlines
+    ])
+    def test_rows_drawn_between_the_rules_of_a_table_stay_a_table(self, rules, table):
+        """A table of state transitions has a formula in every cell, and is drawn between the rules of a table, as no
+        displayed formula is."""
+        fonts = [("CMMI10",) * 4, ("CMMI10", "CMR10", "CMR10", "CMMI10"), ("CMMI10",) * 4]
+        text = convert(_fonts_pdf(_grid_runs(self._ROWS, fonts), rules=rules), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert ("| dr | = r | + pq | |" in text) is table
+        assert ("dp rc Gm xa\ndr = r + pq\nrf wz sh yb" in text) is not table
+
+    def test_the_same_rows_in_a_text_font_stay_a_table(self):
+        fonts = [("Times-Roman",) * 4] * 3
+        text = convert(_fonts_pdf(_grid_runs(self._ROWS, fonts)), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "| dr | = r | + pq | |" in text
+
+    @pytest.mark.parametrize("font", ["ABCDEF+CMMI10", "LMMathItalic10-Regular", "LMMathSymbols7-Regular", "NewTXMI", "NewTXSY",
+                                      "ntxmi", "rtxmi", "txsy", "LibertineMathMI7", "LibertineMathSY", "CMSY10", "CMBSY10",
+                                      "MSBM10", "EUFM10", "EUSM10", "RSFS10"])
+    def test_each_font_of_formulas_is_known(self, font):
+        fonts = [(font,) * 4, (font, "CMR10", "CMR10", font), (font,) * 4]
+        text = convert(_fonts_pdf(_grid_runs(self._ROWS, fonts)), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "|" not in text
+
+    @pytest.mark.parametrize("font", ["Times-Italic", "CMR10", "CMTI10", "SFRM1000", "MathTimes-Text", "XCMMI10"])
+    def test_a_text_font_is_no_font_of_formulas(self, font):
+        fonts = [(font,) * 4] * 3
+        text = convert(_fonts_pdf(_grid_runs(self._ROWS, fonts)), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "| dr | = r | + pq | |" in text
+
+    _SHARE_ROWS = [("ab", "cd", "ef", "gh", "ij"), ("kl", "mn", "op", "qr", ""), ("st", "uv", "wx", "y", "")]  # 25 letters
+
+    @pytest.mark.parametrize(("in_math", "table"), [
+        ({"ab", "cd", "ef", "gh", "ij", "kl", "mn"}, True),  # 14 of the 25 letters in the math italic: 56 %
+        ({"ab", "cd", "ef", "gh", "ij", "kl", "mn", "y"}, False),  # 15 of 25: 60 %
+    ])
+    def test_a_table_needs_most_of_its_letters_in_the_math_italic_to_be_a_formula(self, in_math, table):
+        """A table names its rows and columns in the text font: some letters in the math italic do not make a formula."""
+        fonts = [tuple("CMMI10" if cell in in_math else "Times-Roman" for cell in row) for row in self._SHARE_ROWS]
+        text = convert(_fonts_pdf(_grid_runs(self._SHARE_ROWS, fonts, width=60)), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert ("| kl | mn | op | qr | |" in text) is table
+        assert ("kl mn op qr" in text and "|" not in text) is not table
+
+    def test_mathematical_letters_are_letters_of_a_formula_in_any_font(self):
+        """The OpenType math fonts (Cambria Math, STIX Two Math) draw the variables as the mathematical italic letters."""
+        from tests.builder import pdf_of_glyphs
+
+        rows = [("\U0001d451\U0001d45d", "\U0001d45f\U0001d450", "\U0001d43a\U0001d45a", "\U0001d465\U0001d44e"),
+                ("\U0001d451\U0001d45f", "= \U0001d45f", "+ \U0001d45d\U0001d45e", "\U0001d458\U0001d463"),
+                ("\U0001d45f\U0001d453", "\U0001d464\U0001d467", "\U0001d460\u210e", "")]
+        runs = [(150 + column * 70, 700 - row * 14, 10, text, False) for row, cells in enumerate(rows) for column, text in enumerate(cells)
+                if text]
+
+        text = convert(pdf_of_glyphs(runs), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "|" not in text and "\U0001d451\U0001d45f = \U0001d45f + \U0001d45d\U0001d45e \U0001d458\U0001d463" in text
+
+    def test_a_table_with_every_cell_filled_stays_a_table(self):
+        """The truth table of a logic of four values: its values are letters in the math italic, and no cell is empty."""
+        rows = [("b", "t", "f", "n"), ("t", "t", "n", "n"), ("f", "n", "f", "n"), ("n", "n", "n", "n")]
+        text = convert(_fonts_pdf(_grid_runs(rows, [("CMMI10",) * 4] * 4)), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "| t | t | n | n |" in text
+
+    def test_a_formula_is_written_without_empty_cells_and_with_its_marks_escaped(self):
+        from opendockit.extractors._pdf_model import _Table
+        from opendockit.extractors._pdf_paragraphs import _formula_text
+
+        formula = _Table(top=0, text="", bottom=1, x0=0, x1=1, rows=[["a<br>b", "", "c"], ["", "", ""], ["> d", "e", ""]],
+                         formula=True)
+
+        assert _formula_text(formula) == "a b c\n\\> d e"
+        assert _formula_text(_Table(top=0, text="", bottom=1, x0=0, x1=1, rows=[["a", "b"]])) == ""
+
+    @pytest.mark.parametrize(("values", "table"), [(("152", "263", "37"), False), (("152", "263", "374"), True)])
+    def test_a_table_of_values_named_by_symbols_stays_a_table(self, values, table):
+        """Eight letters in the math italic: a formula with eight digits, a table of values with nine."""
+        rows = [("ab", "q", values[0]), ("cd", "r", values[1]), ("ef", "", values[2])]
+        fonts = [("CMMI10", "CMMI10", "CMR10")] * 3
+        text = convert(_fonts_pdf(_grid_runs(rows, fonts, width=90)), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert (f"| cd | r | {values[1]} |" in text) is table
+
+    @pytest.mark.parametrize(("first", "table"), [("x", True), ("xw", False)])
+    def test_three_letters_are_too_few_to_tell(self, first, table):
+        rows = [(first, "+", "1"), ("y", "", "2"), ("z", "+", "3")]
+        fonts = [("CMMI10", "CMR10", "CMR10")] * 3
+        text = convert(_fonts_pdf(_grid_runs(rows, fonts, width=90)), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert ("| y | | 2 |" in text) is table
+
+    def test_a_formula_at_the_end_of_a_page_gives_no_header_to_a_table_below(self):
+        rows = [("North", "12", "5.1", "ok"), ("South", "14", "6.2", "ok"), ("East", "16", "7.3", "ok"), ("West", "18", "8.4", "ok")]
+        fonts = [("CMMI10",) * 4, ("CMMI10", "CMR10", "CMR10", "CMMI10"), ("CMMI10",) * 4]
+        formula = [(x, y - 620, text, font) for x, y, text, font in _grid_runs(self._ROWS, fonts)]
+        table = [(x, y + 60, text, font) for x, y, text, font in _grid_runs(rows, [("Times-Roman",) * 4] * 4)]
+
+        text = convert(_fonts_pdf(formula, table, framed=False), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "dp rc Gm xa\ndr = r + pq" in text and "| dp |" not in text
+
+    def test_a_formula_at_the_top_of_a_page_takes_no_header_from_a_table_above(self):
+        """A table ends the page before: its header is carried to a table the next page starts with, never to a formula,
+        which is no part of it (`_carry_table_headers`)."""
+        header = [("Name", "Count", "Share", "Note")]
+        rows = [("North", "12", "5.1", "ok"), ("South", "14", "6.2", "ok"), ("East", "16", "7.3", "ok"), ("West", "18", "8.4", "ok")]
+        table = [(x, y - 620, text, font) for x, y, text, font in _grid_runs(header + rows, [("Times-Roman",) * 4] * 5)]
+        fonts = [("CMMI10",) * 4, ("CMMI10", "CMR10", "CMR10", "CMMI10"), ("CMMI10",) * 4]
+        formula = [(x, y + 60, text, font) for x, y, text, font in _grid_runs(self._ROWS, fonts)]
+
+        text = convert(_fonts_pdf(table, formula, framed=False), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "| West | 18 | 8.4 | ok |" in text
+        assert "dp rc Gm xa\ndr = r + pq" in text and text.count("Name") == 1
