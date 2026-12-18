@@ -38,6 +38,11 @@
   </picture>
 </p>
 
+<p align="center">
+  <b><a href="https://huggingface.co/spaces/hyeonsang010716/OpenDocKit">ブラウザーで試す →</a></b><br>
+  インストール不要で、ファイルがパソコンの外に出ることはありません。
+</p>
+
 ```python
 from opendockit import convert_file
 

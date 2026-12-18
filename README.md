@@ -38,6 +38,11 @@
   </picture>
 </p>
 
+<p align="center">
+  <b><a href="https://huggingface.co/spaces/hyeonsang010716/OpenDocKit">Try it in your browser →</a></b><br>
+  No install, and your files never leave your computer.
+</p>
+
 ```python
 from opendockit import convert_file
 
