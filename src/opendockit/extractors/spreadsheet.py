@@ -1,8 +1,9 @@
 """XLSX → one Markdown table per sheet, with the pictures, charts, text boxes, comments and form controls of the sheet."""
 
+from bisect import bisect_right
 import codecs
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 import html
@@ -64,6 +65,7 @@ from opendockit.extractors._sheet_layout import (
     _collect_rows,
     _comment_block,
     _fill_merges,
+    _GridForms,
     _level_marked,
     _SheetRows,
     _until_long_empty_gap,
@@ -266,6 +268,7 @@ def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:  # noqa: 
     elif formulas_only:
         extraction.warnings.append("Formula results are not stored in the file, so the formulas were copied as written "
                                    "(opening and re-saving the file in Excel converts them to values).")
+    forms = _GridForms(extraction, options)
     try:
         with zipfile.ZipFile(BytesIO(data)) as archive:
             names = set(archive.namelist())
@@ -314,17 +317,13 @@ def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:  # noqa: 
                 drawn = [] if extraction.exceeded else _drawing_blocks(archive, names, path, pictures, extraction, options,
                                                                        row_at)
                 if not extraction.exceeded:
-                    comments, damaged, left_out = _xlsx_comments(archive, names, path, people)
-                    if damaged:
-                        extraction.warnings.append(
-                            f"The cell comment part of sheet '{name_in_warning(sheet.title)}' is corrupted, so its comments could not be read.")
-                    if left_out:
-                        extraction.warnings.append(f"The cell comments of sheet '{name_in_warning(sheet.title)}' were left out "
-                                                   "because they hold too much markup to read.")
-                    drawn.append(_comment_block(comments, row_at, extraction, options))
+                    drawn.append(_sheet_comments(archive, names, path, people, sheet.title, row_at, extraction, options))
                 _append_sheet(extraction, sheet.title, rows, drawn, across, room, options)
                 if extraction.exceeded:
                     break
+                if not read_only and path not in unresolved:
+                    _look_for_a_grid(forms, archive, path, sheet, rows, offset, drawn)
+        forms.settle()
     finally:
         reading.picture_text = None
         workbook.close()
@@ -338,6 +337,74 @@ def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:  # noqa: 
     if workbook.properties.title:
         extraction.metadata["title"] = workbook.properties.title
     return extraction
+
+
+def _sheet_comments(archive: zipfile.ZipFile, names: set[str], path: str, people: dict[str, str], title: str, row_at: _SheetRows,
+                    extraction: Extraction, options: ConvertOptions) -> str:
+    """The comment lines of one sheet (`_comment_block`), with a warning for comments that could not be read."""
+    comments, damaged, left_out = _xlsx_comments(archive, names, path, people)
+    if damaged:
+        extraction.warnings.append(
+            f"The cell comment part of sheet '{name_in_warning(title)}' is corrupted, so its comments could not be read.")
+    if left_out:
+        extraction.warnings.append(f"The cell comments of sheet '{name_in_warning(title)}' were left out "
+                                   "because they hold too much markup to read.")
+    return _comment_block(comments, row_at, extraction, options)
+
+
+def _look_for_a_grid(forms: _GridForms, archive: zipfile.ZipFile, path: str, sheet: object, rows: list[list[str]], offset: int,
+                     drawn: list[str]) -> None:
+    """Hand a fully loaded sheet just appended to `_GridForms.add`."""
+    def used_columns() -> set[int]:
+        columns = set()
+        for (_, column), cell in sheet._cells.items():
+            if isinstance(cell.value, _CellPicture):
+                return set()   # reading a cell that holds a picture registers the picture, so such a sheet is read once only
+            if cell.value is not None:
+                columns.add(column)
+        return columns
+
+    def read(options: ConvertOptions, scratch: Extraction) -> tuple[list[list[str]], _Across]:
+        numbers: list[int] = []
+        cells = _noting_numbers(_loaded_rows(sheet, options.max_sheet_cols, offset), numbers)
+        whole = _collect_rows(cells, options, sheet.title, scratch)
+        across = _fill_merges(sheet, whole, numbers, options.max_sheet_cols, offset)
+        return _with_blank_gaps(whole, numbers), across
+
+    forms.add(rows, used_columns, lambda: _column_widths(archive, path), read, drawn)
+
+
+# The start of a sheet part that is read for the widths of its columns, which stand before its cells: 256 of them, each with an
+# element of its own, take a third of it.
+_COLUMNS_HEAD_BYTES = 64 * 1024
+
+
+def _column_widths(archive: zipfile.ZipFile, path: str) -> Callable[[int], float]:
+    """The width in characters of a column (1-based) of a sheet, from the start of its part: openpyxl's reading of the columns
+    is turned off, as one it cannot read rejected the workbook (`_openpyxl_reading`). One `<col>` states the width of the columns
+    from `min` to `max`. A column without one, a hidden one (no narrow column) or one that cannot be read has the default of the
+    sheet, else Excel's."""
+    default = 8.43
+    stated: list[tuple[int, int, float]] = []
+    parser = etree.XMLPullParser(events=("start",), tag=("{*}sheetFormatPr", "{*}col"), resolve_entities=False, no_network=True)
+    try:
+        with archive.open(path) as part:
+            parser.feed(part.read(_COLUMNS_HEAD_BYTES))
+        for _, element in parser.read_events():
+            if element.tag.endswith("sheetFormatPr"):
+                default = float(element.get("defaultColWidth") or default)
+            elif element.get("hidden") not in ("1", "true"):
+                stated.append((int(element.get("min", "")), int(element.get("max", "")), float(element.get("width") or default)))
+    except (*ZIP_MEMBER_ERRORS, etree.XMLSyntaxError, ValueError):
+        return lambda column: 8.43
+    stated.sort()
+    starts = [first for first, _, _ in stated]
+
+    def width_of(column: int) -> float:
+        at = bisect_right(starts, column) - 1
+        return stated[at][2] if at >= 0 and column <= stated[at][1] else default
+
+    return width_of
 
 
 def _load_workbook(source: BytesIO, **options: bool) -> openpyxl.Workbook:

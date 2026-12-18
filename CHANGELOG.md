@@ -42,6 +42,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Japanese text and CSV in Shift_JIS without a stated charset are read as Japanese. They were read as Korean (CP949) and came out
   as rare Hangul (`걁묉괨됷`) without a warning. Korean text reads as before.
 
+- XLSX and XLS: a form on a grid of narrow columns (common in Japan, 方眼紙) keeps the fields past column 100 when it has
+  values in no more than 100 columns. Every other sheet is cut at `max_sheet_cols` as before.
+
 - Japanese text in Shift_JIS that the statistical guess missed is read as Japanese: a novel longer than 200KB, whose
   guessed part ends inside a character, and lines of dialogue or notes that it read as no code page or as Chinese. They came
   out as replacement characters (`�V��`) or as Chinese characters (`乽崀傝傛偆丅乿`).
