@@ -1,5 +1,6 @@
 """What a vision model answers about the tables of a page, and which of it is taken (`opendockit._table_edits`)."""
 
+import os
 import re
 
 import pytest
@@ -384,6 +385,20 @@ class TestMistakes:
         result = apply_all(_LINES, [Edit((0, 1, 2, 3, 4, 5), _TABLE.replace("980", "98 %"))], (), _NONE)
 
         assert result.mistakes == [Mistake((0, 1, 2, 3, 4, 5), ("980",), ("98", "%"))] and result.taken == []
+
+    def test_the_words_are_listed_in_the_same_order_in_every_process(self):
+        """They are in the question asked again: one listed by the order of a set came in another order in each process."""
+        import subprocess
+        import sys
+
+        script = ("from opendockit._table_edits import _parts\n"
+                  "from opendockit._table_content import lost_and_added\n"
+                  "old = '| 12% -5 | a 3 |\\n| --- | --- |\\n| 12% -5 | b 3 |\\n| 7 x +2 | c |\\n| 7 x +2 | d |'\n"
+                  "new = '| 12% | a |\\n| --- | --- |\\n| 12% -5 | b 3 |\\n| 7 | c |\\n| 7 x | d +2 |'\n"
+                  "print(lost_and_added(_parts(old), _parts(new)))")
+        listed = {subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True,
+                                 env={**os.environ, "PYTHONHASHSEED": str(seed)}).stdout for seed in range(8)}
+        assert len(listed) == 1 and "-5" in listed.pop()
 
     def test_none_for_an_edit_refused_for_something_else(self):
         for edit in (Edit((0,), "Region"), Edit((0, 1, 2, 3, 4, 5), "| Region | Sales |"), Edit((9,), "x")):
