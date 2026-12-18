@@ -710,12 +710,14 @@ class TestShiftJisReadAsCp949:
 
     @pytest.mark.parametrize(
         "text",
-        ["이름: 똠", "뷁뷁뷁", "뷁뷁뷁뷁뷁", "똠방각하 OK", "abc 햏햏 가 def", "山田,李\n", "대한민국 헌법 제1조", "값: 1㎡ 똠똠똠"],
-        ids=["one-extended", "one-repeated", "one-repeated-long", "extended-and-everyday", "slang", "hanja-only", "korean",
-             "symbol-and-extended"],
+        ["이름: 똠", "뷁뷁뷁", "뷁뷁뷁뷁뷁", "갂갂", "Re: 걁걁", "똠방각하 OK", "abc 햏햏 가 def", "山田,李\n", "大韓民國 憲法 第一條\n",
+         "대한민국 헌법 제1조", "값: 1㎡ 똠똠똠"],
+        ids=["one-extended", "one-repeated", "one-repeated-long", "one-repeated-reads-as-signs", "one-repeated-reads-as-brackets",
+             "extended-and-everyday", "slang", "hanja-only", "hanja-text", "korean", "symbol-and-extended"],
     )
     def test_korean_stays_cp949(self, text):
-        """Korean holds everyday syllables or CP949 symbols; one extended syllable said again is not Japanese either."""
+        """Korean holds everyday syllables or CP949 symbols; one extended syllable said again is not Japanese either, even one whose
+        Shift_JIS reading is a Japanese sign (`갂갂` is `、、`)."""
         decoded, encoding = decode_text(text.encode("cp949"))
 
         assert decoded == text
