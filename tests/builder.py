@@ -681,7 +681,7 @@ def pdf_with_images() -> bytes:
 
 def pdf_of_glyphs(runs: list[tuple], *, producer: str | None = None, no_width: str = "",
                   around: tuple[bytes, bytes] = (b"", b""), clips: dict[int, tuple[float, float, float, float]] | None = None,
-                  rotate: int = 0) -> bytes:
+                  rotate: int = 0, vertical: bool = False) -> bytes:
     """A page of text in any script, drawn as the runs (x, y from the bottom of the page, size, glyphs, bold) in the order
     given. The glyphs of a run are drawn from left to right, each 0.58 of the size wide; a run is a text, one glyph for
     each character, or a list with the text of each glyph (a ligature is one glyph of several characters). The fonts
@@ -692,7 +692,10 @@ def pdf_of_glyphs(runs: list[tuple], *, producer: str | None = None, no_width: s
     written before and after the whole content (a marked-content sequence around it), and `producer` is the program the
     document says it was written by. The run whose number is in `clips` is drawn under a clipping path that is that
     box (x0, y0, x1, y1 from the bottom of the page: `q … re W n … Q`, as Hangul's PDF export draws a table cell); a run
-    without glyphs draws the clip alone, an empty cell. `rotate` is the /Rotate of the page."""
+    without glyphs draws the clip alone, an empty cell. `rotate` is the /Rotate of the page.
+
+    With `vertical` the bold font is one that writes from top to bottom (Identity-V): x is the middle of the column and y
+    about the top of its first character, each character is as wide and as high as the size."""
     import zlib
 
     def stream(body: bytes) -> bytes:
@@ -717,17 +720,18 @@ def pdf_of_glyphs(runs: list[tuple], *, producer: str | None = None, no_width: s
             b"endcmap CMapName currentdict /CMap defineresource pop end end" % (len(codes), named))
     widths = b" ".join(b"%d [0]" % codes[glyph] for glyph in no_width if glyph in codes)
 
-    def font(name: bytes) -> bytes:
-        return (b"<< /Type /Font /Subtype /Type0 /BaseFont /%s /Encoding /Identity-H /ToUnicode 5 0 R "
+    def font(name: bytes, down: bool = False) -> bytes:
+        return (b"<< /Type /Font /Subtype /Type0 /BaseFont /%s /Encoding /Identity-%s /ToUnicode 5 0 R "
                 b"/DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /%s "
-                b"/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 580 /W [%s] "
+                b"/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW %d /W [%s] "
                 b"/FontDescriptor << /Type /FontDescriptor /FontName /%s /Flags 4 /FontBBox [0 -200 1000 800] "
-                b"/ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >> >>] >>" % (name, name, widths, name))
+                b"/ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >> >>] >>" % (
+                    name, b"V" if down else b"H", name, 1000 if down else 580, widths, name))
 
     objects = {1: b"<< /Type /Catalog /Pages 2 0 R >>", 2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
                3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Rotate %d /Contents 4 0 R "
                   b"/Resources << /Font << /F1 6 0 R /F2 7 0 R >> >> >>" % rotate,
-               4: stream(content), 5: stream(cmap), 6: font(b"Any"), 7: font(b"Any-Bold")}
+               4: stream(content), 5: stream(cmap), 6: font(b"Any"), 7: font(b"Any-Upright", down=True) if vertical else font(b"Any-Bold")}
     if producer is not None:
         objects[8] = b"<< /Producer (%s) >>" % producer.encode("ascii")
     data, offsets = b"%PDF-1.7\n", {}

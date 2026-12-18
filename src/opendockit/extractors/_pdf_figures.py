@@ -451,12 +451,14 @@ def _page_images(page: _Page, renderer: _PageRenderer, extraction: Extraction) -
         return [((0.0, 0.0, page.width, page.height), extraction.add_image(data, kind=ImageKind.PAGE))] if data else []
 
     images = []
-    left, top = page.view[:2]
-    for *box, native_scale in page.figures:
+    # (where pdfium draws them: a page of vertical writing was turned to be read)
+    view, drawn = page.before_turning or (page.view, [figure[:4] for figure in page.figures])
+    left, top = view[:2]
+    for (*box, native_scale), (x0, y0, x1, y1) in zip(page.figures, drawn, strict=True):
         if (page.lines or page.sideways) and _covers_page(page, box):
             continue
         # The origin of a rendered picture is the top-left of the visible area (_view_box).
-        shown = (box[0] - left, box[1] - top, box[2] - left, box[3] - top)
+        shown = (x0 - left, y0 - top, x1 - left, y1 - top)
         data = renderer.render(index, shown, native_scale)
         if data:
             images.append(((box[1], box[0], box[2], box[3]), extraction.add_image(data)))
