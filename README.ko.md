@@ -38,6 +38,11 @@
   </picture>
 </p>
 
+<p align="center">
+  <b><a href="https://huggingface.co/spaces/hyeonsang010716/OpenDocKit">브라우저에서 바로 써 보기 →</a></b><br>
+  설치가 필요 없고, 파일은 내 컴퓨터 밖으로 나가지 않습니다.
+</p>
+
 ```python
 from opendockit import convert_file
 
@@ -47,8 +52,6 @@ result.text        # Markdown: 제목, 표, 목록, 각주, LaTeX 수식
 result.sections    # 페이지 / 슬라이드 / 시트 단위 — 청킹과 출처 표기("3쪽")에 사용
 result.warnings    # 건너뛰었거나 근사 처리한 내용을 평이한 문장으로
 ```
-
-**[브라우저에서 바로 써 보기](https://huggingface.co/spaces/hyeonsang010716/OpenDocKit)**: 설치할 것이 없고, 파일은 업로드되지 않습니다.
 
 ## 왜 OpenDocKit인가
 

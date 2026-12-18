@@ -38,6 +38,11 @@
   </picture>
 </p>
 
+<p align="center">
+  <b><a href="https://huggingface.co/spaces/hyeonsang010716/OpenDocKit">ブラウザーで試す →</a></b><br>
+  インストール不要で、ファイルがパソコンの外に出ることはありません。
+</p>
+
 ```python
 from opendockit import convert_file
 
@@ -47,8 +52,6 @@ result.text        # Markdown: 見出し、表、リスト、脚注、LaTeX の�
 result.sections    # ページ / スライド / シートごと — チャンク分割や出典表示(「3 ページ」)に
 result.warnings    # スキップや近似をした箇所を平易な文で
 ```
-
-**[ブラウザーで試す](https://huggingface.co/spaces/hyeonsang010716/OpenDocKit)**: インストール不要で、ファイルはアップロードされません。
 
 ## OpenDocKit を選ぶ理由
 

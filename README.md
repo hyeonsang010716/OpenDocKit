@@ -38,6 +38,11 @@
   </picture>
 </p>
 
+<p align="center">
+  <b><a href="https://huggingface.co/spaces/hyeonsang010716/OpenDocKit">Try it in your browser →</a></b><br>
+  No install, and your files never leave your computer.
+</p>
+
 ```python
 from opendockit import convert_file
 
@@ -47,8 +52,6 @@ result.text        # Markdown: headings, tables, lists, footnotes, LaTeX equatio
 result.sections    # per page / slide / sheet — for chunking and citations ("page 3")
 result.warnings    # what was skipped or approximated, in plain sentences
 ```
-
-**[Try it in your browser](https://huggingface.co/spaces/hyeonsang010716/OpenDocKit)**: nothing to install, and your file is not uploaded.
 
 ## Why OpenDocKit
 

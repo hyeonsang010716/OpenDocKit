@@ -38,6 +38,11 @@
   </picture>
 </p>
 
+<p align="center">
+  <b><a href="https://huggingface.co/spaces/hyeonsang010716/OpenDocKit">在浏览器中直接试用 →</a></b><br>
+  无需安装，文件始终留在你的电脑上。
+</p>
+
 ```python
 from opendockit import convert_file
 
@@ -47,8 +52,6 @@ result.text        # Markdown：标题、表格、列表、脚注、LaTeX 公式
 result.sections    # 按页 / 幻灯片 / 工作表划分 —— 用于分块和标注出处（“第 3 页”）
 result.warnings    # 被跳过或近似处理的内容，用平实的句子说明
 ```
-
-**[在浏览器中直接试用](https://huggingface.co/spaces/hyeonsang010716/OpenDocKit)**：无需安装，文件不会上传。
 
 ## 为什么选择 OpenDocKit
 
