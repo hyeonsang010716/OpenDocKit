@@ -558,6 +558,10 @@ class _Page:
     # A sheet that holds two pages side by side, its lines put in the order of the two pages
     # (`_pdf_reading_order._two_pages_on_a_sheet`). `_read_alternating_sides_in_turn` leaves it alone.
     two_pages: bool = False
+    # A page of vertical writing, read turned a quarter to the left (`_pdf_vertical._TurnedPage`): the visible area and the boxes
+    # of `figures` on the page as it was, where the pictures are cut out. Everything else here is in the coordinates of the
+    # turned page.
+    before_turning: tuple[tuple[float, float, float, float], list[tuple[float, float, float, float]]] | None = None
     # The tables the structure tree of a tagged PDF states on this page (`_pdf_tagged_tables._TaggedTable`), with the text and
     # the box of each cell. Made into tables where the page agrees with them (`_extract_tagged_tables`).
     tagged: list = field(default_factory=list)

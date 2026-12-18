@@ -39,6 +39,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: pages of Japanese vertical writing (縦書き: bills, the official gazette) are read column by column from the right, tier by tier, with their tables.
+  Their characters came out scattered one by one. Every other page reads as before
+  ([docs/limitations.md](docs/limitations.md)).
+
 - Japanese text and CSV in Shift_JIS without a stated charset are read as Japanese. They were read as Korean (CP949) and came out
   as rare Hangul (`걁묉괨됷`) without a warning. Korean text reads as before.
 
