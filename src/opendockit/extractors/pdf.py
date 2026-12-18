@@ -616,6 +616,9 @@ class _PageReader:
                      else read.hidden_chars * _HIDDEN_TEXT_RATIO)
             if simple is not read and simple.lines and _solid_chars(simple) > floor:
                 simple.has_images, simple.figures, simple.view = read.has_images, read.figures, read.view
+                if read.before_turning is not None:  # pdfium's lines are those of the page as it is drawn
+                    simple.view, drawn = read.before_turning
+                    simple.figures = [(*box, figure[4]) for box, figure in zip(drawn, read.figures, strict=True)]
                 simple.form_values = read.form_values
                 read = simple
                 self.failed.append(page.page_number)

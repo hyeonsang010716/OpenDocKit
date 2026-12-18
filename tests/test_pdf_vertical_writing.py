@@ -59,6 +59,43 @@ class TestColumns:
         assert all(squeezed("".join(run[3])) in text for run in runs)
 
 
+    def test_numbers_set_upright_side_by_side_stay_in_their_columns(self) -> None:
+        runs = [column(number, text, right=420) for number, text in enumerate([FIRST, SECOND, THIRD])]
+        for n, (era, year, rest) in enumerate([("平成", "28", "年法律第七号を改正する。"), ("平成", "30", "年法律第九号を改正する。"),
+                                               ("令和", "12", "年法律第八号を改正する。")]):
+            x = 500 - 18 * n
+            runs += [(x, 750, 12, era, True), (x - 7, 715, 12, year, False), (x, 714, 12, rest, True)]
+        text = read(runs)
+        assert all(line in text for line in ("平成28年法律第七号を", "平成30年法律第九号を", "令和12年法律第八号を"))
+
+    def test_the_number_of_a_paragraph_over_its_column_begins_it(self) -> None:
+        text = read([(493, 740, 12, "10", False), (500, 722, 12, FIRST, True), (469, 740, 12, "11", False), (476, 722, 12, SECOND, True),
+                     column(2, THIRD, y=722)])
+        assert squeezed("10" + FIRST + "11" + SECOND + THIRD) in squeezed(text)
+
+    def test_a_running_title_beside_a_taller_side_title_stays_over_the_text(self) -> None:
+        text = squeezed(read([(540, 812, 12, "官報第七百号", True), *LONG, (200, 795, 12, "Official gazette", False)]))
+        assert text.index("Officialgazette") < text.index(FIRST)
+        assert squeezed("".join(run[3] for run in LONG)) in text
+
+    def test_columns_of_small_print_are_not_woven_together(self) -> None:
+        large = [(500 - 40 * n, 750, 24, FIRST[:18], True) for n in range(4)]
+        small = [(300 - 11 * n, 750, 9, text, True) for n, text in enumerate([FIRST, SECOND, THIRD])]
+        assert squeezed(FIRST + SECOND + THIRD) in squeezed(read(large + small))
+
+    def test_the_spaces_of_words_lying_on_their_side_are_kept(self) -> None:
+        codes: dict[str, int] = {}
+        for run in LONG:
+            for glyph in run[3]:
+                codes.setdefault(glyph, len(codes) + 1)
+        words = "Act No of Japan"
+        for glyph in words:
+            codes.setdefault(glyph, len(codes) + 1)
+        shown = b"".join(b"%04X" % codes[glyph] for glyph in words)
+        text = read([*LONG, (60, 20, 9, words, False)], b"BT /F1 12 Tf 0 -1 1 0 206 760 Tm <" + shown + b"> Tj ET\n")
+        assert text.count(words) == 2
+
+
 class TestTiers:
     upper = [FIRST[:16], SECOND[:14], "上の段の終わりの行である。"]
     lower = ["下の段の初めの行はここから", "二行目に続いて述べることを", "三行目で終わりとする。"]
@@ -77,6 +114,13 @@ class TestTiers:
         text = read(self.runs(), borders + across)
         assert [f"| {above} | {below} |" for above, below in zip(self.upper, self.lower, strict=True)] == [
             line for line in text.splitlines() if line.startswith("| ") and "---" not in line]
+
+
+    def test_one_rule_that_crosses_the_border_makes_it_a_table(self) -> None:
+        """A table of two rows, open at its sides, whose rows are divided by one rule."""
+        text = read(self.runs(), rule(430, 543, 520, 543) + rule(470, 330, 470, 755))
+        assert squeezed("".join(self.upper + self.lower)) not in squeezed(text)
+        assert text.index(self.lower[0]) < text.index(self.upper[2])
 
 
 class TestOtherPagesAreLeftAlone:
@@ -101,8 +145,14 @@ class TestOtherPagesAreLeftAlone:
 
     def test_a_horizontal_page_with_its_chapter_name_down_the_margin(self, turned: list[bool]) -> None:
         body = [(60, 700 - 20 * n, 12, "The report goes on with the figures of the year", False) for n in range(6)]
-        assert "The report goes on" in read([*body, column(0, "第二章　経済財政の現状と課題について述べる章の名前")])
+        assert "The report goes on" in read([*body, column(0, "第二章\u3000経済財政の現状と課題について述べる章の名前")])
         assert turned == [False]
+
+    def test_horizontal_lines_drawn_with_a_font_that_writes_downwards(self, turned: list[bool]) -> None:
+        lines = ["この報告書は令和八年度の予算の概要", "について説明するものである。また、", "各省の事業を順に述べることとする。"]
+        text = read([(80 + 12 * i, 700 - 20 * j, 12, glyph, True) for j, line in enumerate(lines) for i, glyph in enumerate(line)])
+        assert turned == [False]
+        assert all(line in text for line in lines)
 
     def test_a_few_characters_of_decoration(self, turned: list[bool]) -> None:
         read([column(0, "謹賀新年")])

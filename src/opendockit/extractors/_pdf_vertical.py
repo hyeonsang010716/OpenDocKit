@@ -21,13 +21,27 @@ _COLUMN_REACH = 0.5
 # a space is written where it is this far away (a blank of the width of a character in a title).
 _SPLIT_GAP = 2.0
 _SPACE_GAP = 0.6
+_FALLING_SPACE_GAP = 0.2  # between two letters that lie on their side: a Latin space
 # The same for the characters of a word that stands upright across the column (an Arabic number in vertical text).
 _ACROSS_SPACE_GAP = 0.25
+# Such a word is of a column when it is at most this wide, its middle is this near that of the column, and the next character of
+# the column is this far above or below it (a number of a paragraph has a blank after it), all in text sizes; a gap above the
+# last one parts two words of neighbouring columns.
+_ACROSS_WIDTH = 1.6
+_ACROSS_REACH = 0.8
+_ACROSS_BLANK = 1.6
+_ACROSS_PART_GAP = 0.4
+# A horizontal line stands over (or under) the text when at most this share of the characters of the columns, and this many,
+# reach past it, none of them in its own place across the page.
+_PAST_SHARE = 0.03
+_PAST_MOST = 100
 # A rule divides the page into tiers (段) when it is this long relative to the text of the page.
 _TIER_RULE_SHARE = 0.9
 # More such rules than this are the lines of a sheet of writing paper or a drawing, no borders of tiers (a gazette has five).
 _TIER_RULES_MAX = 20
-# Two rules or boxes of this length (pt) that reach to within so much (pt) of it make it a rule of a table.
+_TIER_LEAST = 6  # (in text sizes)
+# One rule or box that crosses it by this length (pt) on both sides, or two of this length (pt) that reach to within so much (pt) of it,
+# make it a rule of a table.
 _MEETING_RULE = 10.0
 _MEETING_REACH = 3.0
 # The forms of brackets and points made for vertical writing (U+FE10 to U+FE19, U+FE30 to U+FE44) and the same signs as they
@@ -73,7 +87,18 @@ def _written_vertically(page: object) -> bool:
     vertical = sum(1 for char in seen if char["adv"] < 0)
     if vertical < _VERTICAL_LEAST or vertical < _VERTICAL_SHARE * len(seen):
         return False
-    return all(_is_vertical(char) or _is_flat(char) or _falls(char) for char in seen)
+    return all(_is_vertical(char) or _is_flat(char) or _falls(char) for char in seen) and _stands_in_columns(seen)
+
+
+def _stands_in_columns(chars: list[dict]) -> bool:
+    """Whether the characters follow each other down the page and not across it. A program can draw a horizontal line with a font that
+    writes downwards by placing each character: such a page reads well as it is (Pinned by:
+    test_pdf_vertical_writing.py::TestOtherPagesAreLeftAlone::test_horizontal_lines_drawn_with_a_font_that_writes_downwards)."""
+    half = statistics.median(char["size"] for char in chars) / 2
+    taken = {(round(char["x0"] / half), round(char["top"] / half)) for char in chars}
+    down = sum(any((x + aside, y + 2) in taken for aside in (-1, 0, 1)) for x, y in taken)
+    across = sum(any((x + 2, y + aside) in taken for aside in (-1, 0, 1)) for x, y in taken)
+    return down >= across
 
 
 class _TurnedPage(DerivedPage):
@@ -87,18 +112,17 @@ class _TurnedPage(DerivedPage):
         chars = [char for char in page.chars if char["text"].strip()]
         upright = [char for char in chars if not _is_flat(char) or _is_vertical(char)]
         self.text_size = statistics.median(char["size"] for char in upright)
-        reach = (min(char["top"] for char in upright), max(char["bottom"] for char in upright))
+        columns = _Columns(upright, self.text_size)
         above, inside, below = [], [], []
-        for run in _runs_across([char for char in chars if _is_flat(char) and not _is_vertical(char)]):
-            middle = (run[0]["top"] + run[0]["bottom"]) / 2
-            (above if middle < reach[0] else below if middle > reach[1] else inside).append(run)
+        for run in _runs_across([char for char in chars if _is_flat(char) and not _is_vertical(char)], columns):
+            {"above": above, "inside": inside, "below": below}[columns.side_of(run)].append(run)
         self.edge, self.start, self.across = right, top, right - left
         self.head = _strip_height(above)
         turned_chars = [_turned_char(char, self._laid(_box(char))) for char in upright]
         for run in inside:
-            turned_chars += self._set_across(run)
+            turned_chars += self._set_across(run, columns.middle_of(run))
         self.cuts = _tier_cuts(turned_chars, [self._laid(_box(shape)) for kind in ("rect", "line", "curve")
-                                              for shape in page.objects.get(kind, ())])
+                                              for shape in page.objects.get(kind, ())], self.text_size)
         foot = self.head + self.across * (len(self.cuts) + 1)
         # Says to `_text_view` and `_clip_tables` that the boxes the document states are not those of this page
         self.rotation = 90
@@ -108,7 +132,7 @@ class _TurnedPage(DerivedPage):
         tiers: list[list[dict]] = [[] for _ in range(len(self.cuts) + 1)]
         for char in turned_chars:
             tiers[self._tier(_box(char))].append(_placed(char, self._stacked(_box(char))))
-        lines = [*_strip(above, left, 0.0), *(line for tier in tiers for line in _lines(tier, self.text_size)),
+        lines = [*_strip(above, left, 0.0), *(line for tier in tiers for line in _lines(tier)),
                  *_strip(below, left, foot)]
         self._objects = {
             kind: [self._turned_shape(shape) for shape in shapes if self._within_a_tier(self._laid(_box(shape)))]
@@ -146,12 +170,13 @@ class _TurnedPage(DerivedPage):
             turned["pts"] = [(y + right, down - x) for x, y in shape["pts"]]
         return turned
 
-    def _set_across(self, run: list[dict]) -> list[dict]:
-        """The characters of a word set across its column: they share the height of the word, one after the other."""
+    def _set_across(self, run: list[dict], column: float | None) -> list[dict]:
+        """The characters of a word set across its column: they share the height of the word, one after the other, on the middle
+        of the `column` they belong to."""
         size = max(char["size"] for char in run)
         x0, top, _, bottom = self._laid((run[0]["x0"], min(char["top"] for char in run), run[-1]["x1"], 0.0))
         step = (max(char["bottom"] for char in run) - min(char["top"] for char in run)) / len(run)
-        middle = (top + bottom) / 2
+        middle = (top + bottom) / 2 if column is None else self.head + self.edge - column
         return [_turned_char(char, (x0 + step * index, middle - size / 2, x0 + step * (index + 1), middle + size / 2))
                 for index, char in enumerate(run)]
 
@@ -161,8 +186,60 @@ def _turned_page(page: Page) -> Page:
     return _TurnedPage(page) if _written_vertically(page) else page
 
 
-def _runs_across(chars: list[dict]) -> list[list[dict]]:
-    """Horizontal runs of characters, in the order of reading, with the spaces between their words."""
+class _Columns:
+    """Where the characters that are written downwards stand on the page as it is drawn, for the horizontal ones among them."""
+
+    def __init__(self, chars: list[dict], size: float) -> None:
+        self.size = size
+        self.half = size / 2
+        # one character for each square of half a character, so that a search costs the same on any page
+        self.squares = {(round((char["x0"] + char["x1"]) / 2 / self.half), round(edge / self.half)): char
+                        for char in chars for edge in (char["top"], char["bottom"])}
+        self.by_top = sorted(chars, key=lambda char: char["top"])
+        self.by_bottom = sorted(chars, key=lambda char: -char["bottom"])
+
+    def column_of(self, char: dict) -> float | None:
+        """The middle of the column that goes on right above or right under `char`, None when there is none."""
+        middle = (char["x0"] + char["x1"]) / 2
+        found: list[tuple[float, float]] = []
+        for edge in (char["top"], char["bottom"]):
+            x, y = round(middle / self.half), round(edge / self.half)
+            for square in ((x + i, y + j) for i in range(-2, 3) for j in range(-4, 5)):
+                other = self.squares.get(square)
+                if other is None:
+                    continue
+                column = (other["x0"] + other["x1"]) / 2
+                apart = max(other["top"] - char["bottom"], char["top"] - other["bottom"])
+                if abs(column - middle) <= self.size * _ACROSS_REACH and -self.half < apart <= self.size * _ACROSS_BLANK:
+                    found.append((abs(column - middle), column))
+        return min(found)[1] if found else None
+
+    def middle_of(self, run: list[dict]) -> float | None:
+        """The middle of the column that `run` is a word of: no wider than a character or so, and centred on the column."""
+        if run[-1]["x1"] - run[0]["x0"] > self.size * _ACROSS_WIDTH:
+            return None
+        middle = (run[0]["x0"] + run[-1]["x1"]) / 2
+        column = self.column_of({**run[0], "x0": middle, "x1": middle})
+        return column if column is not None and abs(column - middle) <= self.half else None
+
+    def side_of(self, run: list[dict]) -> str:
+        """Whether a horizontal run stands above the text, below it or in it. A title or a side note that reaches past the run
+        elsewhere on the page does not put it into the text."""
+        if self.middle_of(run) is not None:
+            return "inside"
+        x0, x1 = run[0]["x0"] - self.half, run[-1]["x1"] + self.half
+        middle = (run[0]["top"] + run[0]["bottom"]) / 2
+        most = min(int(len(self.by_top) * _PAST_SHARE), _PAST_MOST)
+        for side, chars, edge, way in (("above", self.by_top, "top", 1), ("below", self.by_bottom, "bottom", -1)):
+            past = [char for char in chars[:most + 1] if (middle - char[edge]) * way >= 0]
+            if len(past) <= most and not any(char["x0"] < x1 and char["x1"] > x0 for char in past):
+                return side
+        return "inside"
+
+
+def _runs_across(chars: list[dict], columns: _Columns) -> list[list[dict]]:
+    """Horizontal runs of characters, in the order of reading, with the spaces between their words. Two numbers set upright at one
+    height in columns side by side are two runs."""
     runs: list[list[dict]] = []
     rows: list[list[dict]] = []
     for char in sorted(chars, key=lambda char: char["bottom"]):
@@ -172,12 +249,20 @@ def _runs_across(chars: list[dict]) -> list[list[dict]]:
             rows.append([char])
     for row in rows:
         row.sort(key=lambda char: char["x0"])
+        places = [columns.column_of(char) for char in row]
         for index, char in enumerate(row):
             before = row[index - 1] if index else None
-            if before is None or char["x0"] - before["x1"] > char["size"]:
+            gap = char["x0"] - before["x1"] if before is not None else 0.0
+            place, place_before = places[index], places[index - 1] if index else None
+            if place is None and place_before is None:
+                parted = gap > char["size"]
+            else:
+                parted = gap > char["size"] * _ACROSS_PART_GAP or (
+                    place is not None and place_before is not None and abs(place - place_before) > columns.half)
+            if before is None or parted:
                 runs.append([char])
                 continue
-            if char["x0"] - before["x1"] > _ACROSS_SPACE_GAP * char["size"]:
+            if gap > _ACROSS_SPACE_GAP * char["size"]:
                 runs[-1].append(_placed({**char, "text": " "}, (before["x1"], char["top"], char["x0"], char["bottom"])))
             runs[-1].append(char)
     return runs
@@ -212,27 +297,32 @@ def _placed(shape: dict, box: tuple[float, float, float, float]) -> dict:
 def _turned_char(char: dict, box: tuple[float, float, float, float]) -> dict:
     size = char["size"]
     return {**_placed(char, box), "text": char["text"].translate(_UPRIGHT_FORMS), "upright": True, "adv": box[2] - box[0],
+            "falls": _falls(char),
             "matrix": (size, 0.0, 0.0, size, box[0], -box[3])}
 
 
-def _tier_cuts(chars: list[dict], shapes: list[tuple[float, float, float, float]]) -> list[float]:
+def _tier_cuts(chars: list[dict], shapes: list[tuple[float, float, float, float]], size: float) -> list[float]:
     """Where the turned page is divided into tiers, each read from its first column to its last before the next one: at a rule
     about as long as the text is wide that no character stands on and no table hangs on (the rules of a table that fills the
-    page are as long, and the borders of its rows meet them)."""
+    page are as long, and the borders of its rows cross them or end at them). A tier is no lower than `_TIER_LEAST` characters."""
     long_enough = (max(char["bottom"] for char in chars) - min(char["top"] for char in chars)) * _TIER_RULE_SHARE
     meeting = [(x0, x1) for x0, _, x1, _ in shapes if x1 - x0 >= _MEETING_RULE]
     places = sorted({round(x0, 1) for x0, top, x1, bottom in shapes if x1 - x0 < 2 and bottom - top >= long_enough})
     if len(places) > _TIER_RULES_MAX:
         return []
     places = [place for place in places
-              if sum(start - _MEETING_REACH <= place <= end + _MEETING_REACH for start, end in meeting) < 2]
+              if sum((start - _MEETING_REACH <= place <= end + _MEETING_REACH)
+                     + (start < place - _MEETING_RULE and place + _MEETING_RULE < end) for start, end in meeting) < 2]
     if not places:
         return []
     ends = sorted((char["x0"], char["x1"]) for char in chars)
     starts = [start for start, _ in ends]
     widest = max(end - start for start, end in ends)
     cuts: list[float] = []
+    lowest = max(end for _, end in ends) - _TIER_LEAST * size
     for place in places:
+        if not (cuts[-1] if cuts else starts[0]) + _TIER_LEAST * size <= place <= lowest:
+            continue
         before, after = bisect_left(starts, place - widest - 1), bisect_left(starts, place - 1)
         crossed = any(end > place + 1 for _, end in ends[before:after])
         if not crossed and 0 < after < len(ends) and (not cuts or after > bisect_left(starts, cuts[-1] - 1)):
@@ -240,27 +330,29 @@ def _tier_cuts(chars: list[dict], shapes: list[tuple[float, float, float, float]
     return cuts
 
 
-def _lines(chars: list[dict], size: float) -> list[list[dict]]:
-    """The turned columns of one tier as lines, from the first column on, each split at its wide gaps."""
-    columns: list[tuple[float, list[dict]]] = []
+def _lines(chars: list[dict]) -> list[list[dict]]:
+    """The turned columns of one tier as lines, from the first column on, each split at its wide gaps. The sizes asked are those of
+    the characters compared: small print stands in closer columns than the text of its page."""
+    columns: list[tuple[float, float, list[dict]]] = []
     for char in sorted(chars, key=lambda char: char["top"] + char["bottom"]):
         middle = (char["top"] + char["bottom"]) / 2
-        if columns and middle - columns[-1][0] < size * _COLUMN_REACH:
-            columns[-1][1].append(char)
+        if columns and middle - columns[-1][0] < min(char["size"], columns[-1][1]) * _COLUMN_REACH:
+            columns[-1][2].append(char)
         else:
-            columns.append((middle, [char]))
+            columns.append((middle, char["size"], [char]))
     lines = []
-    for _, column in columns:
+    for _, _, column in columns:
         column.sort(key=lambda char: char["x0"])
         line = [column[0]]
         for char in column[1:]:
-            gap = char["x0"] - line[-1]["x1"]
+            before = line[-1]
+            size, gap = max(char["size"], before["size"]), char["x0"] - before["x1"]
             if gap >= size * _SPLIT_GAP:
                 lines.append(line)
                 line = [char]
                 continue
-            if gap >= size * _SPACE_GAP:
-                line.append(_turned_char({**char, "text": " "}, (line[-1]["x1"], char["top"], char["x0"], char["bottom"])))
+            if gap >= size * (_FALLING_SPACE_GAP if char["falls"] and before["falls"] else _SPACE_GAP):
+                line.append({**_placed(char, (before["x1"], char["top"], char["x0"], char["bottom"])), "text": " "})
             line.append(char)
         lines.append(line)
     return lines
