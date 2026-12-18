@@ -723,6 +723,87 @@ class TestShiftJisReadAsCp949:
         assert decoded == text
         assert encoding == "cp949"
 
+class TestShiftJisTheStatisticsMiss:
+    """Shift_JIS that neither UTF-8 nor CP949 decodes strictly was left to charset-normalizer, which gave no guess for a novel
+    whose first 200KB end inside a character, nor for many of its lines, and took others for GB18030: they came out
+    as `\ufffdV\ufffd\ufffd` or `乽崀傝傛偆丅乿` (Aozora Bunko texts)."""
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "x" + "\u3000吾輩は猫である。名前はまだ無い。\r\n" * 6000,
+            "「降りよう。」",
+            "「湯島のかげま［＃「かげま」に傍点］た何だ」",
+            "［＃５字下げ］十［＃「十」は中見出し］",
+        ],
+        ids=["novel-cut-inside-a-character", "dialogue-taken-as-gb18030", "line-without-a-guess",
+             "aozora-annotation"],
+    )
+    def test_japanese_with_kana_is_read_as_windows_31j(self, text):
+        decoded, encoding = decode_text(text.encode("cp932"))
+
+        assert decoded == text
+        assert encoding == "cp932"
+
+    def test_a_cut_novel_is_converted_without_a_warning(self):
+        result = convert(("x" + "\u3000吾輩は猫である。名前はまだ無い。\r\n" * 6000).encode("cp932"), "a.txt")
+
+        assert "吾輩は猫である。" in result.text
+        assert result.metadata["encoding"] == "cp932"
+        assert not result.warnings
+
+    @pytest.mark.parametrize(
+        ("text", "page"),
+        [
+            ("ievērojot, ka nepieciešams veicināt draudzīgu attiecību attīstību starp tautām, ", "cp775"),
+            ("starptautiskos pasākumus, nodrošinātu", "cp775"),
+            ("efectivă, atât în sânul popoarelor statelor", "cp852"),
+            ("in circumstances", "cp037"),
+        ],
+        ids=["latvian-dos-baltic", "latvian-short", "romanian-dos-latin-2", "english-ebcdic"],
+    )
+    def test_a_single_byte_guess_stands(self, text, page):
+        """DOS and Macintosh code pages and EBCDIC put everyday letters on 0x82 and 0x83 (`ā` of DOS Baltic, `b` and `c` of
+        EBCDIC), which Windows-31J reads as kana: `pasākumus` read so was `pasヌumus`. Their guess is not overridden."""
+        decoded, encoding = decode_text(text.encode(page))
+
+        assert decoded == text
+        assert encoding == page
+
+    @pytest.mark.parametrize(
+        ("text", "page"),
+        [("總評價", "gb18030"), ("花堂探花", "utf_16_be")],
+        ids=["gb18030", "utf-16-without-a-bom"],
+    )
+    def test_a_chinese_guess_stands_against_half_width_katakana(self, text, page):
+        """Read as Windows-31J these are `ｿぶuビ` and `こX\\x02c｢こ`: two kana, among half-width ones."""
+        assert decode_text(text.encode(page)) == (text, page)
+
+    def test_a_reading_with_private_use_characters_is_not_japanese(self):
+        """Windows-31J reads 0xA0 and 0xFD-0xFF, which no Japanese text holds, as private-use characters."""
+        from opendockit.extractors._encoding import _japanese_by_its_kana
+
+        assert _japanese_by_its_kana("あいう".encode("cp932") + b"\xa0", None) is None
+
+    @pytest.mark.parametrize(
+        ("data", "guess"),
+        [
+            ("あい".encode("cp932") + "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾ".encode("cp932"), None),   # half-width katakana, as Windows-31J reads Cyrillic
+            ("あ".encode("cp932") + b" Zdravo", None),   # one kana
+            ("あいう".encode("cp932") + b"\x81 ", None),   # a lead byte without its second byte
+            ("あいう".encode("cp932"), "shift_jis_2004"),   # a Japanese guess stands
+        ],
+        ids=["few-japanese-marks", "one-kana", "undecodable", "japanese-guess"],
+    )
+    def test_without_enough_kana_the_statistics_decide(self, data, guess):
+        from opendockit.extractors._encoding import _japanese_by_its_kana
+
+        class Guess:
+            encoding = guess
+
+        assert _japanese_by_its_kana(data, Guess() if guess else None) is None
+
+
 class TestWesternText:
     """`’` (0x92) + a letter in Windows-1252 English decoded strictly as CP949 extended Hangul, so `Company’s` became `Company뭩`,
     and statistical detection mistook short text with only accents for CP1257, CP437 or CP932."""
