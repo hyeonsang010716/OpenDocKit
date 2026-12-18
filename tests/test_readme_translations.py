@@ -1,6 +1,6 @@
 """The translated READMEs say the same thing as README.md.
 
-A translation goes stale silently: a new option or a new benchmark figure is added to the English page and the other two
+A translation goes stale silently: a new option or a new benchmark figure is added to the English page and the others
 keep the old one. Prose cannot be compared by a program, but everything that is not prose can: the code, the links, the
 figures, and the shape of the page.
 """
@@ -12,7 +12,7 @@ import pytest
 
 
 ROOT = Path(__file__).parent.parent
-TRANSLATIONS = ("README.ko.md", "README.zh-CN.md")
+TRANSLATIONS = ("README.ko.md", "README.zh-CN.md", "README.ja.md")
 pytestmark = pytest.mark.skipif(not all((ROOT / name).exists() for name in TRANSLATIONS),
                                 reason="the translated READMEs are not part of the source distribution")
 
@@ -64,10 +64,10 @@ class TestTranslatedReadme:
         """The numbers a reader acts on — benchmark results, versions, limits. A figure changed in one page and not in the
         other is caught."""
         # A number one page writes as a word and another as a numeral would be listed here; today there is none.
-        spelled_out = {"README.ko.md": [], "README.zh-CN.md": []}[name]
+        spelled_out = {"README.ko.md": [], "README.zh-CN.md": [], "README.ja.md": []}[name]
         assert _figures(_page(name)) == sorted([*_figures(_page("README.md")), *spelled_out])
 
-    def test_every_page_links_to_the_other_two_and_names_the_english_page_as_authoritative(self, name: str):
+    def test_every_page_links_to_the_others_and_names_the_english_page_as_authoritative(self, name: str):
         pages = ("README.md", *TRANSLATIONS)
         for page in pages:
             others = [other for other in pages if other != page]
