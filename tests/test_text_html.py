@@ -679,6 +679,48 @@ class TestLegacyKoreanWithoutHangulAtTheFront:
         assert encoding == "cp949"
 
 
+
+class TestShiftJisReadAsCp949:
+    """Shift_JIS writes kana, the Japanese punctuation and most everyday kanji with lead bytes CP949 reads as extended Hangul,
+    so Japanese text without a stated charset decoded strictly as CP949 and came out as `걁묉괨됷` without a warning."""
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "（1948.12.10 第３回国連総会採択）",
+            "請求書をお送りします。ご確認ください。",
+            "氏名,年齢,住所\n山田太郎,30,東京都新宿区\n",
+            "観測所番号,都道府県,地点\n11001,北海道,宗谷岬\n",
+            "東京都,大阪府,京都府",
+        ],
+        ids=["punctuation-and-full-width", "kana", "kanji-only-csv", "weather-csv", "kanji-only-line"],
+    )
+    def test_japanese_is_read_as_windows_31j(self, text):
+        decoded, encoding = decode_text(text.encode("cp932"))
+
+        assert decoded == text
+        assert encoding == "cp932"
+
+    def test_a_japanese_csv_is_converted_as_japanese(self):
+        result = convert("品名,数量\nりんご,3\nみかん,5\n".encode("cp932"), "a.csv")
+
+        assert "| りんご | 3 |" in result.text
+        assert result.metadata["encoding"] == "cp932"
+        assert not result.warnings
+
+    @pytest.mark.parametrize(
+        "text",
+        ["이름: 똠", "뷁뷁뷁", "뷁뷁뷁뷁뷁", "똠방각하 OK", "abc 햏햏 가 def", "山田,李\n", "대한민국 헌법 제1조", "값: 1㎡ 똠똠똠"],
+        ids=["one-extended", "one-repeated", "one-repeated-long", "extended-and-everyday", "slang", "hanja-only", "korean",
+             "symbol-and-extended"],
+    )
+    def test_korean_stays_cp949(self, text):
+        """Korean holds everyday syllables or CP949 symbols; one extended syllable said again is not Japanese either."""
+        decoded, encoding = decode_text(text.encode("cp949"))
+
+        assert decoded == text
+        assert encoding == "cp949"
+
 class TestWesternText:
     """`’` (0x92) + a letter in Windows-1252 English decoded strictly as CP949 extended Hangul, so `Company’s` became `Company뭩`,
     and statistical detection mistook short text with only accents for CP1257, CP437 or CP932."""
