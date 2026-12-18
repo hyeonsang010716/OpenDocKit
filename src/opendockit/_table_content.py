@@ -132,8 +132,10 @@ def _miscounted(old: "_Text", before: Sequence[Part], after: Sequence[Part]) -> 
     had, has = written
     wrong = {word: None for word in [*had, *has] if not any(one[word] == other[word] for one, other in counts)
              and not (word in _LIST_MARKS and 0 <= had[word] - has[word] <= dropped[word])}
-    # A copy is dropped or written as a whole: of two cells `12% -5`, one `-5` alone must not go
-    for words in had_copies | has_copies:
+    # A copy is dropped or written as a whole: of two cells `12% -5`, one `-5` alone must not go. In a fixed order: the words
+    # are listed in the question asked again, which is to be the same in every process (the order of a set of strings is not)
+    # (Pinned by: test_table_edits.py::TestMistakes::test_the_words_are_listed_in_the_same_order_in_every_process)
+    for words in sorted(had_copies | has_copies):
         if not any(all(one[word] == other[word] for word in words) for one, other in counts):
             wrong.update(dict.fromkeys(word for word in words if had[word] != has[word]))
     return list(wrong)
