@@ -767,7 +767,8 @@ def _between_rules(lines: list[_Line], rules: list[tuple[float, float, float]]) 
 def _reads_as_prose_columns(run: list[list[_Line]], order: dict[int, int], lines: list[_Line]) -> bool:
     """Whether a borderless table found across the page (`run`) is the lines of three or more columns of prose read side by
     side, which the body flow reads column by column once the table is dropped: no piece is a value (`_is_value_piece`); in
-    every column (pieces whose left edges lie within `_PROSE_COLUMN_EDGE` of each other, two pieces or more) most pieces hold
+    every column (pieces whose left edges lie within `_PROSE_COLUMN_EDGE` of each other, two pieces or more, but for a group
+    lying inside another, `_prose_column_groups`) most pieces hold
     three words or more and fill most of the width of the column's widest piece; the columns stand at the same pitch and are
     as wide as each other (`_PROSE_WIDTH_SPREAD`); and in the reading order of the page (`order`, the position of each line in
     `page.lines`) at least half of the pieces are followed by the next piece of their own column, as pdfminer reads the lines
@@ -795,6 +796,17 @@ def _reads_as_prose_columns(run: list[list[_Line]], order: dict[int, int], lines
     pieces = [line for row in run for line in row]
     if len(run) < _TABLE_MIN_ROWS or any(_is_value_piece(line.text) for line in pieces):
         return False
+    # A group of pieces lying inside the width of another column (indented first lines of two paragraphs, a dropped capital,
+    # a centred heading) is part of that column, not a column of its own: as one it broke the pitch of the columns. It is
+    # left out of the tests rather than taken into its column, where short pieces would weigh against its lines of prose
+    # (Pinned by: test_pdf.py::TestProseInThreeColumns::
+    # test_columns_of_prose_with_indented_first_lines_are_read_column_by_column).
+    return _columns_read_as_prose(run, _prose_column_groups(pieces), order, lines)
+
+
+def _prose_column_groups(pieces: list[_Line]) -> list[list[_Line]]:
+    """The columns of the pieces of a run (`_reads_as_prose_columns`): pieces whose left edges lie within
+    `_PROSE_COLUMN_EDGE` of each other, two pieces or more, but for a group that lies inside the width of another."""
     columns: list[list[_Line]] = []
     for line in sorted(pieces, key=lambda line: line.x0):
         if columns and line.x0 - columns[-1][-1].x0 <= _PROSE_COLUMN_EDGE:
@@ -802,6 +814,30 @@ def _reads_as_prose_columns(run: list[list[_Line]], order: dict[int, int], lines
         else:
             columns.append([line])
     columns = [column for column in columns if len(column) >= 2]
+    # A group starting inside another column and ending before the next column starts lies in that column. The right edge
+    # of a column of ragged lines is its longest line, which an indented first line may pass: the next column bounds it.
+    spans = [(min(line.x0 for line in column), max(line.x1 for line in column)) for column in columns]
+    host: dict[int, int] = {}  # a group lying inside a column: the number of that column
+    for number, (left, right) in enumerate(spans):
+        inside = [other for other, (other_left, other_right) in enumerate(spans)
+                  if other_left + _PROSE_COLUMN_EDGE < left < other_right]
+        if inside and not any(left + _PROSE_COLUMN_EDGE < other_left <= right for other_left, _ in spans):
+            host[number] = inside[-1]
+    # Prose is set flush left: the lines on the column's edge are more than those of the groups inside it (indented first
+    # lines, a heading). A block of centred lines (the names, affiliations and addresses of three authors side by side) starts
+    # as many of its lines inside its widest ones as on their edge; its groups stay columns of their own and the block a table
+    # (Pinned by: test_pdf.py::TestProseInThreeColumns::test_centred_blocks_side_by_side_stay_a_table).
+    nested = Counter()
+    for number, column in host.items():
+        nested[column] += len(columns[number])
+    return [column for number, column in enumerate(columns)
+            if number not in host or len(columns[host[number]]) <= nested[host[number]]]
+
+
+def _columns_read_as_prose(run: list[list[_Line]], columns: list[list[_Line]], order: dict[int, int],
+                           lines: list[_Line]) -> bool:
+    """The tests of `_reads_as_prose_columns` on one way of gathering the columns of `run`."""
+    pieces = [line for row in run for line in row]
     if len(columns) < _TABLE_MIN_COLUMNS:
         return False
     for column in columns:

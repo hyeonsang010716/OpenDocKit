@@ -51,6 +51,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   in arXiv papers). It is now written as its lines, in its place. A table whose names are in the text font, that holds
   more digits than letters, that has every cell filled, or that is drawn between the rules of a table stays a table.
 
+- PDF: three to five columns of prose whose paragraphs begin with an indented line, a dropped capital or a centred heading
+  (newsletters, newspapers) are read column by column. They were written as a table read across the columns, a sentence
+  cut at every line. Blocks of centred lines side by side, such as the authors of a paper, stay a table.
+
 - **`IsolatedConverter`: a worker that died while idle no longer fails the next file.** When a waiting worker was ended
   from outside (the out-of-memory killer, an operator), the next file was refused as too large or too complex though
   nothing had looked at it. It is now given to a new worker. A file whose own worker dies is refused as before.
