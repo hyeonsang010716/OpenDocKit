@@ -40,6 +40,16 @@ _JAPANESE_MARK = re.compile("[\u3000-\u30ff\uff01-\uff5e]")
 _NON_ASCII = re.compile("[^\x00-\x7f]")
 _HIGH_BYTE_MARKS = bytes(byte >= 0x80 for byte in range(0x100))
 _NOT_EXTENDED_LEAD_BYTES = bytes(byte for byte in range(0x100) if not 0x81 <= byte <= 0xA0)
+# Kana (hiragana, katakana and the prolonged sound mark), which Windows-31J writes behind the lead bytes 0x82 and 0x83 only:
+# how many a text whose statistical guess is not Japanese holds, and how much of it outside ASCII is Japanese marks (one in
+# `_JAPANESE_SHARE`), for it to be read as Japanese (`_japanese_by_its_kana`)
+_KANA = re.compile("[\u3041-\u3096\u30a1-\u30fa\u30fc]")
+_NOT_KANA_LEAD_BYTES = bytes(byte for byte in range(0x100) if byte not in (0x82, 0x83))
+_JAPANESE_KANA = 2
+_JAPANESE_SHARE = 4
+_JAPANESE_HEAD_BYTES = 200_000
+_JAPANESE_HEAD_CHARS = 20_000
+_JAPANESE_CODECS = ("cp932", "shift_jis", "euc_j", "iso2022_jp")
 # The 2,350 precomposed Hangul syllables of KS X 1001. The 8,822 extended Hangul syllables CP949 added hardly ever appear in
 # everyday text, and pour out when another encoding is wrongly decoded as CP949 (`Company’s` → `Company뭩`). When checking for
 # garbled CP949, only these characters count as Hangul.
@@ -177,8 +187,8 @@ def decode_text(data: bytes, declared: str | None = None, *, markup: bool = Fals
     almost UTF-8 (only when the end is cut or very few bytes are broken, or UTF-8 is declared and has a complete multi-byte
     character per broken one; replacement) → declared charset, strict → BOM-less UTF-16 → strict CP949 → CP949 with
     replacement (only when very few bytes are broken) → the Latin code page whose alphabet the letters fit
-    (`_alphabet_page`) → statistical detection, without the readings nobody writes (`_written_readings`) → UTF-8 with
-    replacement characters. The name
+    (`_alphabet_page`) → statistical detection, without the readings nobody writes (`_written_readings`), and Windows-31J
+    where it holds kana and the guess is not Japanese (`_japanese_by_its_kana`) → UTF-8 with replacement characters. The name
     of an encoding decoded with replacement characters (�) gets `(replaced)` appended (`decoding_warning` turns it into a warning).
     Checking CP949 before statistical detection is deliberate: charset-normalizer sometimes misjudges short CP949 Hangul as
     UTF-16, Big5 etc. and emits unrelated characters in the Hangul syllable range. Strict CP949 decoding mostly fails on
@@ -299,12 +309,23 @@ def decode_text(data: bytes, declared: str | None = None, *, markup: bool = Fals
         text = _strict(data, page)
         if text is not None:
             return text, page
+    return _guessed(data, sample, sparse=sparse)
+
+
+def _guessed(data: bytes, sample: bytes, *, sparse: bool) -> tuple[str, str]:
+    """The last steps of `decode_text`: the statistical guess of `sample`, without the readings nobody writes, Windows-1252
+    for sparse accents it reads so, Japanese it misses, and UTF-8 with replacement characters when nothing stands."""
     # A reading nobody writes is no candidate, whatever its language statistics say: `Ketään` is not `Ket‰‰n`
     # (Pinned by: test_text_html.py::TestReadingsNobodyWrites)
     matches = _written_readings(from_bytes(sample), sample)
     best = _plausible_best(matches, sample)
     if sparse and _reads_as_western(data, matches, best):
         return data.decode(_WESTERN), _WESTERN
+    # Japanese the statistics miss: a novel cut at 200KB inside a character, a line of dialogue taken as EBCDIC or GB18030
+    # (Pinned by: test_text_html.py::TestShiftJisTheStatisticsMiss)
+    japanese = _japanese_by_its_kana(data, best)
+    if japanese is not None:
+        return japanese, _JAPANESE
     if best is not None and best.encoding:
         try:
             return data.decode(best.encoding), best.encoding
@@ -405,6 +426,37 @@ def _japanese_read_as_cp949(data: bytes, korean: str) -> str | None:
         return None
     marks = itertools.islice(_JAPANESE_MARK.finditer(japanese), _JAPANESE_MARKS)
     return japanese if sum(1 for _ in marks) == _JAPANESE_MARKS else None
+
+
+def _japanese_by_its_kana(data: bytes, best: CharsetMatch | None) -> str | None:
+    """The Windows-31J (cp932) reading of text that neither UTF-8 nor CP949 decodes strictly and whose statistical guess is not
+    Japanese, when that reading holds kana: None otherwise.
+
+    charset-normalizer gave no guess for the whole of a novel in Shift_JIS, as the 200KB it looks at end inside a character, nor
+    for many of its lines, and took others for EBCDIC (cp037), GB18030 or UTF-16; they came out as `�V�������` or `乽崀傝傛偆丅乿`.
+    Windows-31J writes kana behind the lead bytes 0x82 and 0x83 only, and of 8,038 samples of 47 other languages in 15 code
+    pages that neither UTF-8 nor CP949 decodes strictly and Windows-31J does, none reads as holding a single kana. Japanese when the
+    reading holds at least `_JAPANESE_KANA` kana and at least one character in `_JAPANESE_SHARE` outside ASCII is a kana, a
+    Japanese sign or a full-width form; both are counted in the first `_JAPANESE_HEAD_CHARS` characters, and the lead bytes of
+    kana looked for in the first `_JAPANESE_HEAD_BYTES` bytes, the part the statistics look at. Known accepted gap: Shift_JIS
+    without kana there (kanji and signs alone) is left to the statistics, and so is text with a byte Windows-31J cannot
+    decode (Pinned by: test_text_html.py::TestShiftJisTheStatisticsMiss).
+    """
+    if best is not None and best.encoding.startswith(_JAPANESE_CODECS):
+        return None
+    if len(data[:_JAPANESE_HEAD_BYTES].translate(None, _NOT_KANA_LEAD_BYTES)) < _JAPANESE_KANA:
+        return None
+    japanese = _strict(data, _JAPANESE)
+    if japanese is None:
+        return None
+    # The front of the text is looked at, as by the statistics, and counted at the speed of `str.encode` and `re.sub`: counted
+    # one by one, the marks of a novel of 1 MB took 90 ms
+    head = japanese[:_JAPANESE_HEAD_CHARS]
+    if sum(1 for _ in itertools.islice(_KANA.finditer(head), _JAPANESE_KANA)) < _JAPANESE_KANA:
+        return None
+    outside = len(head) - len(head.encode("ascii", errors="ignore"))
+    marks = len(head) - len(_JAPANESE_MARK.sub("", head))
+    return japanese if marks * _JAPANESE_SHARE >= outside else None
 
 
 # CJK text that UTF-16 without NUL bytes plausibly holds (`_reads_as_cjk`): common punctuation and symbols; CJK punctuation, kana,
