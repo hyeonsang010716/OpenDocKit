@@ -53,12 +53,14 @@ from pdfminer.pdftypes import (
 )
 from pdfminer.utils import INF as _LAYOUT_INF
 import pdfplumber
+from pdfplumber.utils import extract_words
 from pdfplumber.utils.exceptions import PdfminerException
 from pdfplumber.utils.pdfinternals import resolve_and_decode
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 
 from opendockit._compat import sum
+from opendockit._table_edits import page_words
 from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError, EncryptedDocumentError
 from opendockit.extractors import _pdf_cross_reference
 from opendockit.extractors._pdf_aligned_tables import _extract_aligned_tables
@@ -99,7 +101,15 @@ from opendockit.extractors._pdf_chars import (
     _text_from_chars,
 )
 from opendockit.extractors._pdf_continued_tables import _carry_table_headers, _join_ruled_header_lines
-from opendockit.extractors._pdf_figures import _figure_boxes, _open_pdfium, _page_images, _PageRenderer, _untrusted_text_layer_pages
+from opendockit.extractors._pdf_figures import (
+    _figure_boxes,
+    _is_scanned,
+    _open_pdfium,
+    _page_images,
+    _page_picture,
+    _PageRenderer,
+    _untrusted_text_layer_pages,
+)
 from opendockit.extractors._pdf_footnotes import _link_footnotes
 from opendockit.extractors._pdf_forms import _annotated_attachments, _form_values, _has_xfa, _named_attachments
 from opendockit.extractors._pdf_glyph_repair import _Glyphs, _pdfium_glyphs, _repair_replacement_chars
@@ -366,10 +376,11 @@ class _SimpleFormValues:
 
 
 def _extract_pdf(data: bytes, options: ConvertOptions, budget: _InflateBudget) -> Extraction:
-    links = _KEEP_LINKS.set(options.keep_links)
+    links, words = _KEEP_LINKS.set(options.keep_links), _KEEP_WORDS.set(options.page_pictures)
     try:
         return _extract_pdf_pages(data, options, budget)
     finally:
+        _KEEP_WORDS.reset(words)
         _KEEP_LINKS.reset(links)
 
 
@@ -669,6 +680,7 @@ class _PageReader:
                 finally:
                     _PAGE_GLYPHS.reset(token)
                 self.pages[index].pdfium_index = read.pdfium_index
+                self.pages[index].words = read.words
             except PdfminerException:
                 pass
             finally:
@@ -794,10 +806,12 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
     renderer = None
     try:
         heading_levels = _heading_levels(pages, body_size, line_gap)
-        renderer = _PageRenderer(data, options) if options.extract_images and not extraction.exceeded else None
+        wanted = options.extract_images or options.page_pictures
+        renderer = _PageRenderer(data, options) if wanted and not extraction.exceeded else None
+        room = _MAX_PAGE_PICTURES_BYTES
         for index, page in enumerate(pages):
             skipped = renderer.skipped if renderer else 0
-            images = _page_images(page, renderer, extraction) if renderer else []
+            images = _page_images(page, renderer, extraction) if renderer and options.extract_images else []
             if page.text_untrusted and not images:
                 (unrendered if renderer.skipped > skipped else undrawable).append(page.number)
             text = _render_page(page, heading_levels, line_gap, images, body_size,
@@ -808,6 +822,10 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
             if (page.has_images or page.has_outlines) and not text.strip():
                 scanned.append(page.number)
             extraction.sections.append(Section(SectionKind.PAGE, page.number, text))
+            if renderer and options.page_pictures and text.strip() and page.words and not _is_scanned(page):
+                extraction.page_pictures.append(_page_picture(page, renderer, options.image_max_side, room))
+                room -= len(extraction.page_pictures[-1].data)
+        extraction.headings_stated = 0 < sum(page.headings for page in pages) == sum(page.headings_stated for page in pages)
     finally:
         _DATES_HEAD_SECTIONS.reset(dates)
         _WORDS.reset(words)
@@ -1264,6 +1282,11 @@ _PAGE_GLYPHS: ContextVar[Callable[[], _Glyphs] | None] = ContextVar("_PAGE_GLYPH
 
 # Whether the pages being read get their web links (`ConvertOptions.keep_links`, set for one document by `_extract_pdf`)
 _KEEP_LINKS: ContextVar[bool] = ContextVar("_KEEP_LINKS", default=False)
+# Whether they get their words and where these stand (`ConvertOptions.page_pictures`, `_Page.words`)
+_KEEP_WORDS: ContextVar[bool] = ContextVar("_KEEP_WORDS", default=False)
+# The bytes the pictures of the pages of one document take at most (`ConvertOptions.page_pictures`). A page of text is about
+# 0.2 MB, so more than a thousand pages; those past it are named in the warning of `refine_pages` as pages not looked at
+_MAX_PAGE_PICTURES_BYTES = 256 * 1024 * 1024
 
 
 def _read_page_from(source: object, page: object, placement_fit: tuple[float, float] | None) -> _Page:
@@ -1275,15 +1298,37 @@ def _read_page_from(source: object, page: object, placement_fit: tuple[float, fl
         read = _read_page(page, placement_fit)
         if links:
             read.link_entries = _attach_links(page, read.lines)
+        read.words = _words_of(page)
         return read
     other = source.pages[page.page_number - 1]
     try:
         read = _read_page(other, placement_fit)
         if links:
             read.link_entries = _attach_links(other, read.lines)
+        read.words = _words_of(other)
         return read
     finally:
         other.close()
+
+
+def _words_of(page: object) -> tuple:
+    """The words of a page that was read, from its characters, which are laid out already; none unless they are asked for."""
+    if not _KEEP_WORDS.get():
+        return ()
+    chars = page.chars
+    sideways = [char for char in chars if _is_sideways(char)]
+    if 2 * len(sideways) > len(chars):
+        # A table set across the page: its words as they stand when the page is turned to be read
+        # (Pinned by: test_tables.py::TestPagePictures::test_the_words_of_a_table_set_sideways)
+        chars = [_turned(char) for char in sideways]
+    return page_words(extract_words(chars, x_tolerance=1.5, y_tolerance=2))
+
+
+def _turned(char: dict) -> dict:
+    x0, x1, top, bottom = char["x0"], char["x1"], char["top"], char["bottom"]
+    upwards = char["matrix"][1] > 0
+    box = (-bottom, -top, x0, x1) if upwards else (top, bottom, -x1, -x0)
+    return {**char, "x0": box[0], "x1": box[1], "top": box[2], "bottom": box[3], "doctop": box[2], "upright": True}
 
 
 def _survey_page(document: pdfium.PdfDocument, index: int) -> tuple[int, int, int, _Page | None]:

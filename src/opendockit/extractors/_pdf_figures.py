@@ -15,7 +15,7 @@ from opendockit._compat import sum
 from opendockit.extractors._pdf_jpx import stops_the_renderer
 from opendockit.extractors._pdf_model import _MIN_FIGURE_POINTS, _PDFIUM_LOCK, _box_area, _encloses, _Page
 from opendockit.extractors._pdf_pdfminer import image_clips
-from opendockit.models import ConvertOptions, Extraction, ImageKind
+from opendockit.models import ConvertOptions, Extraction, ImageKind, PagePicture
 
 
 # On a page with characters, an image covering at least this share of the area is the background.
@@ -49,6 +49,8 @@ _MAX_FIGURE_SCALE = 4.0
 _MAX_RENDER_PIXELS = 25_000_000
 
 
+# A larger PNG of a whole page is sent as a JPEG (`_PageRenderer.whole_page`)
+_MAX_PAGE_PNG_BYTES = 2_000_000
 # Number of pictures to render per document = max_images × this factor (no limit if max_images is None). Repeated logos are
 # filtered out by deduplication after rendering, so some headroom is left.
 _RENDER_BUDGET_FACTOR = 2
@@ -302,9 +304,7 @@ class _PageRenderer:
         # gray, stops the process when pdfium draws it: a check that ends it, not an error. A PDF.js test file of 10 KB with
         # one such picture among six ended every program that converted it in its own process
         # (Pinned by: test_pdf_jpx.py::TestTheRendererStops)
-        if self._stops is None:
-            self._stops = stops_the_renderer(self._data)
-        if self._stops:
+        if self._stops_drawing():
             self.undrawn += 1
             return None
         if self._budget is not None:
@@ -317,12 +317,33 @@ class _PageRenderer:
             image = self._render(page_index, box, scale)
         except pdfium.PdfiumError:
             return None
-        if image is None:
-            return None
+        return None if image is None else _png(image)
 
+    def _stops_drawing(self) -> bool:
+        if self._stops is None:
+            self._stops = stops_the_renderer(self._data)
+        return self._stops
+
+    def whole_page(self, page_index: int, max_side: int) -> tuple[bytes, str]:
+        """(the page drawn at the render scale, its long side within `max_side`; its media type). Empty when it cannot be drawn.
+        Apart from the pictures of the document: it takes nothing of their budget and is not counted among those left out.
+        A PNG, or a JPEG for a page of photographs, whose PNG of several megabytes the providers refuse."""
+        if self._stops_drawing():
+            return b"", "image/png"
+        try:
+            with _PDFIUM_LOCK:
+                side = max(self._page(page_index).get_size())
+            image = self._render(page_index, None, min(self._scale, max_side / max(side, 1.0)))
+        except pdfium.PdfiumError:
+            image = None
+        if image is None:
+            return b"", "image/png"
+        data = _png(image)
+        if len(data) <= _MAX_PAGE_PNG_BYTES:
+            return data, "image/png"
         output = BytesIO()
-        image.save(output, format="PNG")
-        return output.getvalue()
+        image.convert("RGB").save(output, format="JPEG", quality=90)
+        return output.getvalue(), "image/jpeg"
 
     def _render(self, page_index: int, box: tuple[float, float, float, float] | None, scale: float) -> object:
         """The whole page (box is None) or a picture area as a PIL image.
@@ -391,6 +412,12 @@ class _PageRenderer:
                 self._document.close()
 
 
+def _png(image: object) -> bytes:
+    output = BytesIO()
+    image.save(output, format="PNG")
+    return output.getvalue()
+
+
 def _capped_scale(scale: float, area: float) -> float:
     """Lower the scale to fit the pixel cap when drawing `area` (pt²) at `scale` would exceed it."""
     return min(scale, (_MAX_RENDER_PIXELS / max(area, 1.0)) ** 0.5)
@@ -403,6 +430,14 @@ def _render_bitmap(page: object, scale: float, crop: tuple[float, float, float, 
         return bitmap.to_pil().copy()
     finally:
         bitmap.close()
+
+
+def _page_picture(page: _Page, renderer: _PageRenderer, max_side: int, room: int) -> PagePicture:
+    """The picture of a page that has text, for the model that looks at its tables. It is left empty when the page may not
+    be drawn, and when `room` (bytes) is used up."""
+    index = page.number - 1 if page.pdfium_index is None else page.pdfium_index
+    data, mime_type = renderer.whole_page(index, max_side) if index >= 0 and room > 0 else (b"", "image/png")
+    return PagePicture(page.number, data if len(data) <= room else b"", mime_type, page.words)
 
 
 def _page_images(page: _Page, renderer: _PageRenderer, extraction: Extraction) -> list[tuple[tuple[float, ...], str]]:

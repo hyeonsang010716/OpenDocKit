@@ -487,6 +487,9 @@ class _Page:
     # The lines (by `id`) that are the numbered title of a section at the size of the text, each with its level
     # (`_pdf_paragraphs._numbered_lines`, found once for the document by `_heading_levels`: the numbers go on over pages).
     section_heads: dict[int, int] = field(default_factory=dict)
+    # The headings `_render_page` wrote, and how many of them the bookmarks of the document name (`Extraction.headings_stated`)
+    headings: int = 0
+    headings_stated: int = 0
     # Has many curves that look like characters converted to outlines (_OUTLINE_MIN_POINTS).
     has_outlines: bool = False
     # Page read with pdfium's simple extraction. It has no line positions or font sizes, so it is left out of header removal and
@@ -536,6 +539,8 @@ class _Page:
     unmeasured: bool = False
     # Page with no text, pictures or vectors at all that has a content stream which failed to decode (_has_undecodable_contents).
     undecodable: bool = False
+    # The words of the page and where they stand (`PagePicture.words`), kept under `ConvertOptions.page_pictures`
+    words: tuple[tuple[str, float, float, float, float], ...] = ()
     # pdfium's number of the page (`_PdfiumPages`): None for pdfminer's number less one, -1 when pdfium must not open the page.
     pdfium_index: int | None = None
     # ids of the lines of columns of prose that were found as a borderless table and dropped (`_reads_as_prose_columns`). They

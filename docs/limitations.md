@@ -101,6 +101,7 @@ This page lists what OpenDocKit does not restore, restores only approximately, o
 - **A box with only an outer border and horizontal lines, no vertical lines** (an equation cell of a form and the like) cannot be read as a table; it is read as body flow and words are broken per cell. If the original DOCX or HWP exists, that gives a better result. In a three-line table whose cells have zero top and bottom padding, a row whose values are top- or bottom-aligned can have the wrapped first-cell line split off.
 - **A table row split at the page end** remains as a row of the next page's table (fragments between empty cells); rows are not merged across pages.
 - **A borderless table with only its header shaded** that runs over a page: the overflowing rows come out as paragraphs outside the table and the order of cell text can change (the content remains).
+- **Tables without lines** are the weakest part of reading a PDF. A vision model can correct them, and the headings, when asked to ([refine.md](refine.md)).
 - **In a borderless table**, a row whose wide first cell merged with another cell, a row in which several columns wrapped together, and a row whose baseline shifted because of a substitute font can break the table or scatter cells into line-by-line paragraphs (the content remains).
 - **Tables and pictures on two-column pages** are placed between the paragraphs of the same column. A table at the top of a column can come before the neighboring column.
 

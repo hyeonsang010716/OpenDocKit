@@ -1,6 +1,7 @@
 """Conversion entry point: size check → format detection → extraction → normalization → image preparation → rendering → cutting."""
 
 import asyncio
+from collections.abc import Collection
 from concurrent.futures import Executor
 from dataclasses import replace
 from functools import partial
@@ -68,6 +69,7 @@ from opendockit.models import (
 
 if TYPE_CHECKING:
     from opendockit.describe import ImageDescriber
+    from opendockit.refine import PageRefiner
 
 if os.name == "nt":
     from opendockit import _windows
@@ -288,7 +290,9 @@ def _converted(data: bytes, filename: str | None, options: ConvertOptions) -> Co
     result = ConversionResult(format=document_format, text="", sections=sections, metadata=_clean_metadata(extraction.metadata),
                               images=images, base_warnings=warnings, options=options, fallbacks=fallbacks,
                               exceeded=exceeded, counted=max(extraction.chars, text_chars) if exceeded else 0,
-                              marker_key=key, time_limited=extraction.time_limited, warning_pages=extraction.warning_pages)
+                              marker_key=key, time_limited=extraction.time_limited, warning_pages=extraction.warning_pages,
+                              page_pictures=[] if exceeded else extraction.page_pictures,
+                              headings_stated=extraction.headings_stated)
     return render(result)
 
 
@@ -438,8 +442,10 @@ def read_file(path: str | os.PathLike[str], options: ConvertOptions | None = Non
 async def aconvert(data: bytes | bytearray | memoryview, filename: str | None = None,
                    options: ConvertOptions | None = None, *,
                    executor: Executor | None = None, describer: "ImageDescriber | None" = None,
+                   refiner: "PageRefiner | None" = None, refine: Collection[str] = ("tables", "headings"),
                    max_concurrency: int = 8) -> ConversionResult:
-    """Run `convert` off the event loop and, if there is a `describer`, fill in the images as text.
+    """Run `convert` off the event loop and, if there is a `describer`, fill in the images as text. With a `refiner`, a vision
+    model corrects the tables and the headings of a PDF first, or those of the two that `refine` names (`refine_pages`).
 
     Once the character count goes over `options.max_chars`, it stops right there: if the text alone is over, the images are
     neither decoded nor described, and if it goes over during description, the remaining images are not sent. The result's
@@ -455,13 +461,38 @@ async def aconvert(data: bytes | bytearray | memoryview, filename: str | None = 
     except MemoryError as exc:  # the copy, as in `convert`
         raise DocumentTooLargeError(TOO_COMPLEX_MESSAGE) from exc
     _check_arguments(filename, options)
+    if refiner is not None:
+        options = with_page_pictures(options)
+        check_refined(refine)
     result = await loop.run_in_executor(executor, partial(convert, data, filename, options))
-    if describer is None or not result.images:
-        return result
+    return await ask_models(result, describer, refiner, max_concurrency, refine)
 
-    from opendockit.describe import describe_images
 
-    return await describe_images(result, describer, max_concurrency=max_concurrency)
+def with_page_pictures(options: ConvertOptions | None) -> ConvertOptions:
+    """`options` with the pictures of the pages, which `refine_pages` needs."""
+    return replace(options or _DEFAULT_OPTIONS, page_pictures=True)
+
+
+def check_refined(refine: Collection[str]) -> None:
+    """Refuse a wrong `refine` before the conversion and not after it."""
+    from opendockit.refine import _wanted
+
+    _wanted(refine)
+
+
+async def ask_models(result: ConversionResult, describer: "ImageDescriber | None", refiner: "PageRefiner | None",
+                     max_concurrency: int, refine: Collection[str]) -> ConversionResult:
+    """The pages corrected by `refiner`, then the pictures described by `describer`, each if there is one. The pages come
+    first: what the descriptions may still add up to is counted on the text as it will be."""
+    if refiner is not None:
+        from opendockit.refine import refine_pages
+
+        result = await refine_pages(result, refiner, what=refine, max_concurrency=max_concurrency)
+    if describer is not None and result.images:
+        from opendockit.describe import describe_images
+
+        result = await describe_images(result, describer, max_concurrency=max_concurrency)
+    return result
 
 
 def render(result: ConversionResult) -> ConversionResult:
@@ -491,6 +522,14 @@ def render(result: ConversionResult) -> ConversionResult:
     elif not failed and _holds_only_unread_pictures(result, images, pattern):
         warnings.append("The file holds only pictures, and what they show was not read because they did not go through "
                         "image description (OCR).")
+
+    unrefined = sorted(picture.section_index for picture in result.page_pictures if picture.failed)
+    if unrefined:
+        warnings.append(f"{len(unrefined)} page(s) ({page_list(unrefined)}) were to be corrected by the vision model and are as the "
+                        "conversion read them (its call failed or the page could not be drawn).")
+        named[warnings[-1]] = tuple(unrefined)
+    if result.heading_levels_missing:
+        warnings.append("The vision model gave no levels for some of the headings (its call failed): those it found stand at level 2.")
 
     # Whether the limit is exceeded is counted exactly on the text rendered here. If the extraction stage stopped first, the value
     # counted up to then (counted) is larger than the limit. `result.exceeded` is not simply carried over: before description the

@@ -221,13 +221,16 @@ class _TwoPassDescriber:
         # Words that only claim emptiness ("(illegible)", "blank") are no text read; marks alone ("?") may be the text
         return "" if _holds_the_word(again) or (is_no_content(again) and re.search(r"\w", again)) else again
 
-    async def _ask(self, prompt: str, image: DocumentImage) -> str:
+    async def _ask(self, prompt: str, image: DocumentImage | None) -> str:
         raise NotImplementedError
 
 
-def _pictures(prompt: str, image: DocumentImage) -> tuple[str, tuple[bytes, ...]]:
-    """The prompt and the pictures to send for `image`: a very tall picture is sent as its tiles, cut in order, instead
-    of the downscaled whole — shrunk whole, the text cannot be read (`DocumentImage.tiles`) — with a note saying so."""
+def _pictures(prompt: str, image: DocumentImage | None) -> tuple[str, tuple[bytes, ...]]:
+    """The prompt and the pictures to send for `image`, none for a question without one (`refine.py`). A very tall picture
+    is sent as its tiles, cut in order, instead of the downscaled whole — shrunk whole, the text cannot be read
+    (`DocumentImage.tiles`) — with a note saying so."""
+    if image is None:
+        return prompt, ()
     if image.tiles:
         return f"{prompt}\n\n{_TILES_NOTE.format(count=len(image.tiles))}", image.tiles
     return prompt, (image.data,)
@@ -295,7 +298,7 @@ class OpenAIImageDescriber(_TwoPassDescriber):
         if model is not None:
             await model.http_async_client.aclose()
 
-    async def _ask(self, prompt: str, image: DocumentImage) -> str:
+    async def _ask(self, prompt: str, image: DocumentImage | None) -> str:
         try:
             from langchain_core.messages import HumanMessage
         except ImportError as exc:
@@ -374,7 +377,7 @@ class AnthropicImageDescriber(_TwoPassDescriber):
         if client is not None:
             await client.close()
 
-    async def _ask(self, prompt: str, image: DocumentImage) -> str:
+    async def _ask(self, prompt: str, image: DocumentImage | None) -> str:
         prompt, pictures = _pictures(prompt, image)
         response = await self._anthropic().messages.create(
             model=self._model_name, max_tokens=_ANTHROPIC_MAX_TOKENS,
@@ -437,7 +440,7 @@ class GeminiImageDescriber(_TwoPassDescriber):
         """Close the client created here for the current event loop (see `OpenAIImageDescriber.aclose`)."""
         await _close_gemini(self._per_loop.pop(asyncio.get_running_loop(), None))
 
-    async def _ask(self, prompt: str, image: DocumentImage) -> str:
+    async def _ask(self, prompt: str, image: DocumentImage | None) -> str:
         try:
             from google.genai import types
         except ImportError as exc:

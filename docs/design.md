@@ -32,6 +32,8 @@ More: [decisions/hwp.md](decisions/hwp.md).
 
 ### Default vision model
 
+The models that correct tables are others (`tables.py`, [decisions/tables-by-model.md](decisions/tables-by-model.md)).
+
 **The default vision model is `gpt-5.6-terra`** (`describe.DEFAULT_MODEL`); the other two providers default to `claude-opus-5-5` and `gemini-4-hydrogen` (`DEFAULT_ANTHROPIC_MODEL`, `DEFAULT_GEMINI_MODEL`). The previous default, gpt-6-luna, was chosen by feeding a dense 40-line A4 scan 4 times and text blurred beyond reading 8 times (table below). After switching to terra, the full set of tests against the real model was run again.
 
 | Model | Lines identical to the original (40 lines × 4 runs) | "(illegible)" for unreadable text |

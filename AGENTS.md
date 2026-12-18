@@ -18,7 +18,7 @@ uv run python -m evals.parity --documents <hwp and hwpx> [--baseline evals/basel
 uv run python -m evals.damage --documents <folder>   # damaged copies of the documents, each converted in a worker: none may end it, hang or raise
 uv run --python 3.12 python -m evals.encodings --texts <folder> [--baseline evals/baselines/encodings.json]   # text without a stated charset, written in each code page of its language: read right?
 uv run python examples/run_examples.py   # reconvert the sample documents (needs LibreOffice for the .doc / .ppt samples); `git diff examples/output` shows what moved
-uv run opendockit <file> [--json | --count] [--describe | --transcribe] [--provider openai|anthropic|gemini]   # both call a vision model (the provider's key, costs money); --transcribe reads only the text in the pictures
+uv run opendockit <file> [--json | --count] [--describe | --transcribe] [--refine-tables] [--refine-headings] [--provider openai|anthropic|gemini]   # these call a vision model (the provider's key, costs money); --transcribe reads only the text in the pictures, --refine-tables and --refine-headings correct the tables and headings of a PDF
 ```
 
 ## Before changing behavior
@@ -31,7 +31,8 @@ document that justifies it.
 - [docs/decisions/extractors.md](docs/decisions/extractors.md) — rules shared by all extractors
 - [docs/decisions/](docs/decisions/) — one file per topic (`pdf*.md`, `office*.md`, `spreadsheet*.md`, `hwp.md`,
   `html.md`, `mail.md`, `csv.md`, `encoding.md`, `detect.md`, `images.md`, `odf.md`, `rtf.md`, `epub.md`,
-  `legacy-office.md`, `inline-formatting.md`, `integrations.md`, `outline.md`, `chunks.md`)
+  `legacy-office.md`, `inline-formatting.md`, `integrations.md`, `outline.md`, `chunks.md`, `tables-by-model.md`,
+  `headings-by-model.md`)
 
 ## Rules
 
@@ -68,7 +69,9 @@ document that justifies it.
 - A deliberate trade-off gets a row in `docs/decisions/` and a `Pinned by:` comment at the code site.
 - Extractors only produce sections; normalization, headings, images and limits belong to `converter.py`.
 - Tables go through `render_table` / `TableGrid`.
-- `convert` stays offline and deterministic. Only `describe.py` uses the network.
+- `convert` stays offline and deterministic. Only `describe.py` (and `refine.py` through its clients) uses the network.
+- The question and the checks of `refine_pages` (`refine.TABLES_PROMPT` and the other prompts, `_table_edits.py`, `_heading_edits.py`) were measured against real answers
+  ([tables-by-model.md](docs/decisions/tables-by-model.md), [headings-by-model.md](docs/decisions/headings-by-model.md)): a change to either is measured again, on answers of real models.
 - Exception messages and warnings are fixed English sentences and never include document content or parser errors.
 - No source holds a character that cannot be seen (a zero-width or direction mark, a soft hyphen, a private-use character,
   a space that is not the space): write it as an escape in Python (`"\u200b"`) and name it by its code point in prose
