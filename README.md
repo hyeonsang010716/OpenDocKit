@@ -25,7 +25,8 @@
 <p align="center">
   <b>English</b> ·
   <a href="https://github.com/hyeonsang010716/OpenDocKit/blob/main/README.ko.md">한국어</a> ·
-  <a href="https://github.com/hyeonsang010716/OpenDocKit/blob/main/README.zh-CN.md">简体中文</a>
+  <a href="https://github.com/hyeonsang010716/OpenDocKit/blob/main/README.zh-CN.md">简体中文</a> ·
+  <a href="https://github.com/hyeonsang010716/OpenDocKit/blob/main/README.ja.md">日本語</a>
 </p>
 
 ---

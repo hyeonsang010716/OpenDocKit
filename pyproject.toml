@@ -138,7 +138,7 @@ packages = ["src/opendockit"]
 include = ["/src", "/tests", "/docs", "/evals", "/benchmarks/fresh_truth.py", "/benchmarks/fresh_strip.py",
            "/benchmarks/score_fresh.py", "/benchmarks/results/fresh-round.json", "/examples/run_examples.py", "/.claude-plugin",
            "/plugins", "/packages", "/.github/workflows/ci.yml", "/README.md", "/README.ko.md", "/README.zh-CN.md",
-           "/CHANGELOG.md", "/LICENSE"]
+           "/README.ja.md", "/CHANGELOG.md", "/LICENSE"]
 # The pictures and demo animations are for the README on GitHub (no test reads them); the native reader's build folder.
 exclude = ["/docs/assets", "/packages/*/target"]
 

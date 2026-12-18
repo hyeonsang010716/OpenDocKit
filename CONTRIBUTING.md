@@ -157,8 +157,8 @@ character limit belong to `converter.py`. The details are in [docs/decisions/cor
 
 A new format works in the integrations (`docs/integrations.md`) without any change: they read sections, not formats.
 
-The README has Korean and Simplified Chinese translations (`README.ko.md`, `README.zh-CN.md`). Change all three
-together; a test compares their code, links, figures and structure. Everything else stays in English.
+The README has Korean, Simplified Chinese and Japanese translations (`README.ko.md`, `README.zh-CN.md`, `README.ja.md`).
+Change all four together; a test compares their code, links, figures and structure. Everything else stays in English.
 
 ## Style
 
