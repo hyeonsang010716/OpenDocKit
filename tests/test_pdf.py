@@ -1700,17 +1700,25 @@ _PROSE = ("It is a truth universally acknowledged that a single man in possessio
           "was the spring of hope, it was the winter of despair.")
 
 
-def _prose_columns(columns: int, width: float, gap: float = 18, pitch: float = 14) -> bytes:
+def _prose_columns(columns: int, width: float, gap: float = 18, pitch: float = 14, indent: float = 0) -> bytes:
     """An A4 page of `columns` columns of left-aligned prose, `width` pt each, a different text in each (`_PROSE`), lines
-    `pitch` pt apart at the same heights in every column."""
+    `pitch` pt apart at the same heights in every column. With an `indent`, each text is two paragraphs whose first lines
+    start that far in."""
     from reportlab.lib.utils import simpleSplit
 
     def draw(pdf, index):
         pdf.setFont("Helvetica", 10)
         for column in range(columns):
             left = 72 + column * (width + gap)
-            for number, line in enumerate(simpleSplit(_PROSE[column], "Helvetica", 10, width)):
-                pdf.drawString(left, 770 - number * pitch, line)
+            words = _PROSE[column].split()
+            paragraphs = [" ".join(words[:len(words) // 2]), " ".join(words[len(words) // 2:])] if indent else [_PROSE[column]]
+            number = 0
+            for paragraph in paragraphs:
+                lines = simpleSplit(paragraph, "Helvetica", 10, width - indent)
+                lines = lines[:1] + simpleSplit(" ".join(lines[1:]), "Helvetica", 10, width)
+                for position, line in enumerate(lines):
+                    pdf.drawString(left + (indent if position == 0 else 0), 770 - number * pitch, line)
+                    number += 1
 
     return _korean_pdf(draw)
 
@@ -1742,6 +1750,58 @@ class TestProseInThreeColumns:
         assert all(prose in flowed for prose in _PROSE[:columns])
         if columns == 3:  # pdfminer puts the first of four columns last; the order of three or more columns is its own
             assert flowed.index(_PROSE[0]) < flowed.index(_PROSE[1]) < flowed.index(_PROSE[2])
+
+    def test_columns_of_prose_with_indented_first_lines_are_read_column_by_column(self):
+        """The first lines of paragraphs start 12 pt in: two of them in a column lined up as a column of their own, between two
+        columns of prose, and the columns no longer stood at one pitch. A piece that starts and ends inside a column belongs to
+        it (`_reads_as_prose_columns`): an indented first line, a dropped capital, a centred heading."""
+        text = convert(_prose_columns(3, 138, indent=12), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        flowed = " ".join(text.split())
+        assert "| --- |" not in text
+        assert flowed.index("It is a truth") < flowed.index("Call me Ishmael") < flowed.index("Happy families")
+
+    def test_centred_blocks_side_by_side_stay_a_table(self):
+        """Three authors side by side, each a block of centred lines (name, affiliation, address, mail): in the first block
+        the name and the mail start inside the two wider lines, as many as those. Taken for the indented lines of a column of
+        prose, they were left out, the block passed for three columns of prose and the names became headings. A column of
+        prose has more lines on its edge than inside it."""
+        authors = [((105.0, "Nicole Martin"), (79.4, "Universite Paris Nord / Lab"), (76.2, "91405 Orsay Cedex, France"),
+                    (107.8, "nmartin@lri.fr")),
+                   ((238.3, "Paul Herrera"), (225.7, "Universite Paris Nord / Lab"), (222.5, "91405 Orsay Cedex, France"),
+                    (223.3, "paul.herrera@lri.fr")),
+                   ((374.3, "Katerina Novak"), (372.0, "Universite Paris Nord / Lab"), (368.8, "91405 Orsay Cedex, France"),
+                    (388.5, "knovak@lri.fr"))]
+
+        def draw(pdf, index):
+            for lines in authors:
+                for number, (left, line) in enumerate(lines):
+                    pdf.setFont("Helvetica", 12 if number in (0, 3) else 10)
+                    pdf.drawString(left, 692 - (0, 12, 22, 33)[number], line)
+
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "| Nicole Martin | Paul Herrera | Katerina Novak |" in text
+        assert "#" not in text
+
+    @staticmethod
+    def _groups(*groups: tuple[float, float, int]) -> list[tuple[float, int]]:
+        """The groups `_prose_column_groups` keeps of pieces given as (left, right, count): their left edges and sizes."""
+        from opendockit.extractors._pdf_aligned_tables import _prose_column_groups
+        from opendockit.extractors._pdf_model import _Line
+
+        pieces = [_Line(top=number * 12.0, bottom=number * 12.0 + 10, x0=left, x1=right, text="a line of prose", size=10.0)
+                  for left, right, count in groups for number in range(count)]
+        return [(min(line.x0 for line in column), len(column)) for column in _prose_column_groups(pieces)]
+
+    def test_a_group_inside_two_columns_belongs_to_the_nearer(self):
+        """A column whose one long line runs over the gutter holds the next column too: the indented lines inside both are
+        weighed against the column they stand in, the nearer one."""
+        assert self._groups((72, 400, 2), (228, 356, 9), (240, 350, 2)) == [(72, 2), (228, 9)]
+
+    def test_a_group_reaching_the_next_column_is_not_inside(self):
+        """Pieces that start inside a column and run over the left edge of the next one are no indented lines of it."""
+        assert self._groups((72, 206, 9), (90, 300, 2), (228, 356, 9)) == [(72, 9), (90, 2), (228, 9)]
 
     @pytest.mark.parametrize("columns", [3, 4])
     def test_columns_of_prose_read_row_by_row_stay_a_table(self, columns):
