@@ -43,8 +43,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   as rare Hangul (`걁묉괨됷`) without a warning. Korean text reads as before.
 
 - Japanese text in Shift_JIS that the statistical guess missed is read as Japanese: a novel longer than 200KB, whose
-  guessed part ends inside a character, and lines of dialogue or notes. They came out as replacement characters
-  (`�V��`) or as Chinese characters (`乽崀傝傛偆丅乿`).
+  guessed part ends inside a character, and lines of dialogue or notes that it read as no code page or as Chinese. They came
+  out as replacement characters (`�V��`) or as Chinese characters (`乽崀傝傛偆丅乿`).
 
 - **PDF: a paper of two columns is read column by column also when formulas, charts or small tables stand in them.** Such a
   page stayed in the order of the layout analysis, which could put '5.1' before '5' or a paragraph of the right column
