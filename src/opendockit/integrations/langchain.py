@@ -8,7 +8,8 @@
     docs = OpenDocKitLoader(["a.pdf", "b.xlsx"], mode="sections").load()   # one per page / slide / sheet
     docs = OpenDocKitLoader("report.hwp", mode="chunks").load()          # cut for search, ready to embed
 
-`OpenDocKitParser` does the same for a `Blob`, for use with `GenericLoader` and other blob loaders.
+`OpenDocKitParser` does the same for a `Blob`, for use with `GenericLoader` and other blob loaders, and `to_documents` for a
+result converted another way (pictures described or tables corrected by a vision model, `IsolatedConverter`).
 """
 
 from collections.abc import Callable, Iterator, Sequence
@@ -17,7 +18,7 @@ from pathlib import Path
 
 from opendockit.converter import convert, convert_file, read_limited
 from opendockit.integrations._documents import Mode, check_mode, pieces, text_options
-from opendockit.models import ConvertOptions
+from opendockit.models import ConversionResult, ConvertOptions
 
 
 try:
@@ -27,7 +28,21 @@ except ImportError as exc:  # pragma: no cover - exercised only without the extr
     raise ImportError('OpenDocKit\'s LangChain integration needs langchain-core: pip install "opendockit[langchain]"') from exc
 
 
-__all__ = ["OpenDocKitLoader", "OpenDocKitParser"]
+__all__ = ["OpenDocKitLoader", "OpenDocKitParser", "to_documents"]
+
+
+def to_documents(result: ConversionResult, source: str | os.PathLike[str] | None = None, *, mode: Mode = "single",
+                 max_length: int | None = None, length: Callable[[str], int] | None = None) -> list[Document]:
+    """The `Document`s `OpenDocKitLoader` gives, from a result converted another way: by `aconvert` with a describer or a
+    refiner, which the loader does not call (they are paid calls), or by `IsolatedConverter`. `source` is the `source` of the
+    metadata; the modes and the metadata are the loader's.
+
+        result = await aconvert(data, "report.pdf", refiner=OpenAIRefiner())
+        docs = to_documents(result, "report.pdf", mode="chunks")
+    """
+    check_mode(mode, max_length, length)
+    return [Document(page_content=text, metadata=metadata)
+            for text, metadata in pieces(result, None if source is None else str(source), mode, max_length, length)]
 
 
 class OpenDocKitLoader(BaseLoader):
@@ -61,8 +76,7 @@ class OpenDocKitLoader(BaseLoader):
     def lazy_load(self) -> Iterator[Document]:
         for path in self.file_paths:
             result = convert_file(path, self.options or text_options(path.name))
-            for text, metadata in pieces(result, str(path), self.mode, self.max_length, self.length):
-                yield Document(page_content=text, metadata=metadata)
+            yield from to_documents(result, path, mode=self.mode, max_length=self.max_length, length=self.length)
 
 
 class OpenDocKitParser(BaseBlobParser):

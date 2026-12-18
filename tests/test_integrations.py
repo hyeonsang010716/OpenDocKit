@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from opendockit import ConvertOptions, CorruptedDocumentError, DocumentTooLargeError, convert_file
-from opendockit.integrations._documents import needs_decoding
+from opendockit.integrations._documents import needs_decoding, text_options
 from tests import builder
 from tests.test_converter import WritingPipe
 
@@ -480,3 +480,44 @@ class TestLlamaIndexReader:
             llama_index.OpenDocKitReader(options=ConvertOptions(max_file_bytes=1024)).load_data("bucket/upload.txt", fs=FileSystem())
 
         assert Endless.handed == 1025
+
+
+class TestToDocuments:
+    """The documents of a result converted another way, as the loaders give them: a describer or a refiner is a paid call
+    that the loaders never make (docs/decisions/integrations.md)."""
+
+    @pytest.mark.parametrize("mode", ["single", "sections", "chunks"])
+    def test_the_documents_of_the_loaders(self, files, mode):
+        for path in files.values():
+            result = convert_file(path, text_options(path.name))
+            loaded = langchain.OpenDocKitLoader(path, mode=mode).load()
+            made = langchain.to_documents(result, path, mode=mode)
+            assert [(d.page_content, d.metadata) for d in made] == [(d.page_content, d.metadata) for d in loaded]
+            read = llama_index.OpenDocKitReader(mode=mode).load_data(path, extra_info={"team": "ops"})
+            built = llama_index.to_documents(result, str(path), mode=mode, extra_info={"team": "ops"})
+            assert [(d.text, d.metadata, d.excluded_embed_metadata_keys, d.excluded_llm_metadata_keys) for d in built] == \
+                [(d.text, d.metadata, d.excluded_embed_metadata_keys, d.excluded_llm_metadata_keys) for d in read]
+
+    def test_what_a_vision_model_wrote_is_in_them(self, tmp_path):
+        import asyncio
+
+        from opendockit import aconvert
+
+        class Describer:
+            async def describe(self, image):
+                return "A bar chart of sales by region."
+
+        result = asyncio.run(aconvert(builder.docx_with_images(), "a.docx", describer=Describer()))
+        documents = langchain.to_documents(result, "a.docx", mode="chunks")
+        nodes = llama_index.to_documents(result)
+
+        assert any("A bar chart of sales by region." in d.page_content for d in documents)
+        assert documents[0].metadata["source"] == "a.docx"
+        assert "A bar chart of sales by region." in nodes[0].text and "source" not in nodes[0].metadata
+
+    def test_the_modes_are_checked(self, files):
+        result = convert_file(files["report.docx"])
+        with pytest.raises(ValueError, match="'single', 'sections' or 'chunks'"):
+            langchain.to_documents(result, mode="pages")
+        with pytest.raises(ValueError, match="for mode='chunks'"):
+            llama_index.to_documents(result, mode="single", max_length=500)
