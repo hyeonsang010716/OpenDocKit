@@ -98,7 +98,7 @@ OpenDocument spreadsheets (`.ods`) follow the same rules for sheets, several tab
 ### Limits
 
 - **No row limit** (size is limited only by the 500,000 characters).
-- **At most 100 columns per sheet** (`max_sheet_cols`, `.xls` included). Columns beyond that are dropped, with a warning.
+- **At most 100 columns per sheet** (`max_sheet_cols`, `.xls` included). Columns beyond that are dropped, with a warning. A form on a grid of narrow columns that has values in no more than 100 of them is read whole ([options.md](options.md)).
 
 ### What is read
 

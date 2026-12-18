@@ -4,8 +4,8 @@ header rows, and the comments of the cells.
 """
 
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 from itertools import islice, zip_longest
 import re
 
@@ -92,7 +92,7 @@ def _collect_rows(rows: object, options: ConvertOptions, sheet_name: str, extrac
             continue
 
         if not warned and any(values[width:]):
-            _warn_once(extraction.warnings, f"Sheet '{name_in_warning(sheet_name)}': columns beyond column {width} were excluded.")
+            _warn_once(extraction.warnings, _columns_warning(sheet_name, width))
             warned = True
         collected.append(values[:width])
         if extraction.count(sum(_cell_length(value) for value in values[:width] if value), options):
@@ -162,6 +162,81 @@ def _append_sheet(extraction: Extraction, name: str, rows: list[list[str]], draw
     if room is not None and options is not None and options.max_chars is not None and budget.left is not None:
         # The characters before the sheet (the limit minus `room`) and what its drawing wrote, when that is more than counted
         extraction.count(max(options.max_chars - budget.left - extraction.chars, 0), options)
+
+
+# The widest a form on a grid is read (`_GridForms`): the columns an XLS sheet has. Every row of it is built up to its last cell.
+_GRID_COLUMNS = 256
+# The mean width, in characters, of the columns of a grid. The columns of the real forms are 0.75 to 0.88 wide and those of every
+# other sheet past 100 columns 4.7 and more; a column of two characters holds no word of a table.
+_GRID_COLUMN_WIDTH = 2
+# What a section adds to the text of its sheet: `## Sheet: ` and the blank lines around it, with room to spare.
+_HEADING_CHARS = 32
+
+
+class _GridForms:
+    """Forms drawn on a grid of narrow columns (common in Japan) that go past the column limit: a form of 184 columns less than a
+    character wide, holding text in 58 of them, lost the fields at its right end with a 'columns excluded' warning. Such a sheet
+    holds a value in no more columns than `max_sheet_cols`, within `_GRID_COLUMNS` narrow columns (`_GRID_COLUMN_WIDTH`).
+
+    Deliberate: the sheet is read within the limit first, as any other, and what it gives without the limit takes its place only
+    when the whole document was read and stays within half of `max_chars`. Raising the limit itself pushed later sheets and rows
+    of wide data sheets past `max_chars`. The width is asked because a note far to the right of an ordinary table is no form: read
+    whole, its title became the header row and two tables became one
+    (Pinned by: test_core_sheet_layouts.py::TestFormsOnAGrid)."""
+
+    __slots__ = ("_extraction", "_found", "_options", "_room")
+
+    def __init__(self, extraction: Extraction, options: ConvertOptions) -> None:
+        self._extraction, self._options = extraction, options
+        self._room = None if options.max_chars is None else options.max_chars // 2   # characters the texts found may still take
+        self._found: list[tuple[int, str]] = []   # (index of the section, its text with every column)
+
+    def add(self, rows: list[list[str]], used_columns: Callable[[], set[int]], widths: Callable[[], Callable[[int], float]],
+            read: Callable[[ConvertOptions, Extraction], tuple[list[list[str]], _Across]], drawn: list[str]) -> None:
+        """Look at the sheet just appended. `rows` are its rows as cut, `used_columns` gives the columns that hold a value (asked
+        only of a sheet that fills the limit), `widths` what gives the width of one of them in characters (asked last), and `read`
+        reads the rows again under the options it is handed."""
+        limit, room = self._options.max_sheet_cols, self._room
+        if (self._extraction.exceeded or max(map(len, rows), default=0) < limit
+                or (room is not None and len(self._extraction.sections[-1].text) > room)):
+            return
+        columns = used_columns()
+        span = range(min(columns), max(columns) + 1) if columns else range(0)
+        if (len(columns) > limit or not limit < len(span) <= _GRID_COLUMNS
+                or not sum(map(widths(), span)) <= _GRID_COLUMN_WIDTH * len(span)):
+            return
+        scratch = Extraction()   # what reading the rows again counts and warns of was counted and said the first time
+        try:
+            whole, across = read(replace(self._options, max_sheet_cols=len(span), max_chars=room), scratch)
+        except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError):
+            return   # a damaged cell past the limit: the document converted without it and still does
+        if scratch.exceeded:
+            return
+        text = join_blocks([_sheet_text(whole, across, _Budget(room)), *drawn])
+        self._found.append((len(self._extraction.sections) - 1, text))
+        if self._room is not None:
+            self._room -= len(text)
+
+    def settle(self) -> None:
+        """Put the texts found in their places once every sheet was read."""
+        sections, warnings, allowed = self._extraction.sections, self._extraction.warnings, self._options.max_chars
+        if not self._found or self._extraction.exceeded:
+            return
+        names = [name_in_warning(section.title or "") for section in sections]
+        length = sum(len(section.text) + len(section.title or "") + _HEADING_CHARS for section in sections)
+        for index, text in self._found:
+            excluded = _columns_warning(sections[index].title or "", self._options.max_sheet_cols)
+            longer = length + len(text) - len(sections[index].text)
+            # No warning: the cells past the limit hold spaces only, and nothing was cut. Two sheets a warning names alike share
+            # it: without it, nothing would tell that the other one was cut
+            if excluded not in warnings or names.count(names[index]) > 1 or (allowed is not None and longer > allowed // 2):
+                continue
+            sections[index].text, length = text, longer
+            warnings.remove(excluded)
+
+
+def _columns_warning(sheet_name: str, width: int) -> str:
+    return f"Sheet '{name_in_warning(sheet_name)}': columns beyond column {width} were excluded."
 
 
 # Cell text that looks like a number: sign, currency, thousands separators, decimals, percent, parenthesised negatives, a quantity

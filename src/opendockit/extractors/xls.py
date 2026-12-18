@@ -40,6 +40,7 @@ from opendockit.extractors._sheet_layout import (
     _append_sheet,
     _collect_rows,
     _comment_block,
+    _GridForms,
     _level_marked,
     _repeat_merge,
     _SheetRows,
@@ -133,6 +134,7 @@ def _extract_xls(data: bytes, options: ConvertOptions) -> Extraction:
                                    "(opening and re-saving the file in Excel converts them to values).")
     holding_charts = _xls_sheets_holding_charts(stream)
     not_finite: list[tuple[int, int]] = []  # number cells whose value is not a finite number (NaN, infinity), left blank
+    forms = _GridForms(extraction, options)
     for sheet_index in range(book.nsheets):
         sheet = book.sheet_by_index(sheet_index)
         if sheet.visibility != 0 and not options.include_hidden_sheets:
@@ -159,6 +161,8 @@ def _extract_xls(data: bytes, options: ConvertOptions) -> Extraction:
         _append_sheet(extraction, sheet.name, rows, drawn, across, room, options)
         if extraction.exceeded:
             break
+        _look_for_a_grid(forms, book, sheet, rows, blank, offset, drawn)
+    forms.settle()
     if not_finite:
         extraction.warnings.append(f"{len(not_finite):,} number cell value(s) that are not finite numbers were left blank.")
 
@@ -298,6 +302,32 @@ def _open_xls_book(stream: bytes) -> xlrd.book.Book:
         return xlrd.open_workbook(file_contents=stream, **{**options, "on_demand": False}, encoding_override="cp949")
     except UnicodeDecodeError:
         return xlrd.open_workbook(file_contents=stream, **options)
+
+
+def _look_for_a_grid(forms: _GridForms, book: xlrd.book.Book, sheet: xlrd.sheet.Sheet, rows: list[list[str]],
+                     blank: set[tuple[int, int]], offset: int, drawn: list[str]) -> None:
+    """Hand an XLS sheet just appended to `_GridForms.add`."""
+    def used_columns() -> set[int]:
+        empty = (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK)
+        return {column for row in range(sheet.nrows) for column, cell in enumerate(sheet.row(row))
+                if cell.ctype not in empty and cell.value != ""}
+
+    def read(options: ConvertOptions, scratch: Extraction) -> tuple[list[list[str]], _Across]:
+        width = options.max_sheet_cols
+        not_finite: list[tuple[int, int]] = []
+        whole = _collect_rows((_xls_row(book, sheet, row_index, blank, width, offset, not_finite) for row_index in range(sheet.nrows)),
+                              options, sheet.name, scratch)
+        if not_finite:
+            raise ValueError   # a number past the limit may be left blank without a word: the sheet stays cut
+        return whole, _fill_xls_merges(sheet, whole, scratch.warnings, width, offset)
+
+    def width_of(column: int) -> float:
+        stated = sheet.colinfo_map.get(column)
+        if stated is not None and not stated.hidden:   # a hidden column is no narrow one
+            return stated.width / 256
+        return (sheet.standardwidth or 0) / 256 or sheet.defcolwidth or 8
+
+    forms.add(rows, used_columns, lambda: width_of, read, drawn)
 
 
 def _xls_first_used_column(sheet: xlrd.sheet.Sheet) -> int:
