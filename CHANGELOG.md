@@ -39,6 +39,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Japanese text and CSV in Shift_JIS without a stated charset are read as Japanese. They were read as Korean (CP949) and came out
+  as rare Hangul (`걁묉괨됷`) without a warning. Korean text reads as before.
+
 - **PDF: a paper of two columns is read column by column also when formulas, charts or small tables stand in them.** Such a
   page stayed in the order of the layout analysis, which could put '5.1' before '5' or a paragraph of the right column
   inside a sentence of the left one. Fields, signatures or a small table across both columns stay where they stand, and

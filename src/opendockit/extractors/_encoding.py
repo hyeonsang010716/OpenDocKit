@@ -29,6 +29,17 @@ _BOMS = (
 _KOREAN_LEGACY = "cp949"
 # The most common Western European single-byte encoding in old non-Korean documents (English + curly quotes, dashes, accents).
 _WESTERN = "cp1252"
+# Japanese text that decodes strictly as CP949 is read as Windows-31J (`_japanese_read_as_cp949`): when its Windows-31J
+# reading holds this many kana, Japanese punctuation or full-width forms, or its CP949 reading this many extended syllables of
+# this many kinds.
+_JAPANESE = "cp932"
+_JAPANESE_MARKS = 2
+_JAPANESE_EXTENDED = 4
+_JAPANESE_DIFFERENT = 3
+_JAPANESE_MARK = re.compile("[\u3000-\u30ff\uff01-\uff5e]")
+_NON_ASCII = re.compile("[^\x00-\x7f]")
+_HIGH_BYTE_MARKS = bytes(byte >= 0x80 for byte in range(0x100))
+_NOT_EXTENDED_LEAD_BYTES = bytes(byte for byte in range(0x100) if not 0x81 <= byte <= 0xA0)
 # The 2,350 precomposed Hangul syllables of KS X 1001. The 8,822 extended Hangul syllables CP949 added hardly ever appear in
 # everyday text, and pour out when another encoding is wrongly decoded as CP949 (`Company’s` → `Company뭩`). When checking for
 # garbled CP949, only these characters count as Hangul.
@@ -171,8 +182,9 @@ def decode_text(data: bytes, declared: str | None = None, *, markup: bool = Fals
     of an encoding decoded with replacement characters (�) gets `(replaced)` appended (`decoding_warning` turns it into a warning).
     Checking CP949 before statistical detection is deliberate: charset-normalizer sometimes misjudges short CP949 Hangul as
     UTF-16, Big5 etc. and emits unrelated characters in the Hangul syllable range. Strict CP949 decoding mostly fails on
-    Latin-family text, so false positives are few (Shift_JIS, GB2312 and EUC-JP, which have the same byte structure, lean toward
-    CP949 because Korean files come first here — Known accepted gap).
+    Latin-family text, so false positives are few (GB2312 and EUC-JP, which have the same byte structure, lean toward CP949
+    because Korean files come first here — Known accepted gap). Shift_JIS that CP949 reads as nothing but extended Hangul and
+    hanja is read as Windows-31J (`_japanese_read_as_cp949`).
 
     Deliberate: if strict CP949 decoding succeeds, it is CP949 even without Hangul. When it was accepted only with Hangul, the
     symbols (㎡, ℃, ※, →) of mostly English/numeric CSVs saved by Korean Windows Excel were garbled into Johab/Big5 characters by
@@ -253,7 +265,12 @@ def decode_text(data: bytes, declared: str | None = None, *, markup: bool = Fals
         western = None if _HIGH_BYTE_NOT_BEFORE_LETTER.search(data) else _strict(data, _WESTERN)
         if western is None and _accents_read_as_cp949(data, text):
             western = _strict(data, _WESTERN)
-        return (_with_filler_syllables(text), _KOREAN_LEGACY) if western is None else (western, _WESTERN)
+        if western is not None:
+            return western, _WESTERN
+        # Japanese read as extended Hangul: `（第３回国連総会採択）` became `걁묉괨됷뜎쁀몟됵띖묖걂`
+        # (Pinned by: test_text_html.py::TestShiftJisReadAsCp949)
+        japanese = _japanese_read_as_cp949(data, text)
+        return (japanese, _JAPANESE) if japanese is not None else (_with_filler_syllables(text), _KOREAN_LEGACY)
     if codec == _WESTERN:
         text = _strict(data, _WESTERN)
         if text is not None:
@@ -336,6 +353,58 @@ def _accents_read_as_cp949(data: bytes, korean: str) -> bool:
             return False
     western = _strict(data, _WESTERN)
     return western is not None and all(ch.isalpha() or ch in _WESTERN_SIGNS for ch in western if not ch.isascii())
+
+
+def _japanese_read_as_cp949(data: bytes, korean: str) -> str | None:
+    """The Shift_JIS reading of text that decodes strictly as CP949 but is Japanese, None when it is Korean.
+
+    Shift_JIS writes kana, the Japanese punctuation and most everyday kanji with a lead byte of 0x81-0x9F, which CP949 reads
+    as extended Hangul (the syllables outside KS X 1001), so Japanese text without a stated charset was read as CP949 and
+    came out as `걁묉괨됷` without a warning. Korean writing holds everyday syllables (KS X 1001) or the symbols of CP949: of
+    20,111 Korean texts, cut into 651,632 samples, none held more than one extended syllable without them.
+
+    Japanese only when the CP949 reading holds nothing but extended Hangul and hanja outside ASCII, the bytes decode strictly
+    as Windows-31J (cp932), and either that reading holds at least `_JAPANESE_MARKS` kana, Japanese punctuation or
+    full-width forms from two kinds of extended syllables, or the CP949 reading holds at least `_JAPANESE_EXTENDED` extended
+    syllables of at least `_JAPANESE_DIFFERENT` kinds (kanji-only CSV: `氏名,住所` / `山田太郎,東京都新宿区`); and only when
+    the bytes hold one of 0x81-0xA0. One syllable said again (`뷁뷁뷁`, `갂갂`) stays Korean. Known accepted gap: Korean text
+    of extended syllables alone is read as Japanese when it holds four or more of three kinds, or two kinds whose Shift_JIS
+    reading is kana or a Japanese sign (`걁걂` is `（）`; 271 extended syllables, none of them in Korean writing, read so);
+    Shift_JIS whose CP949 reading has an everyday syllable (half-width katakana pair up into one) or no byte of 0x81-0xA0
+    stays CP949, and so does EUC-JP, which CP949 reads as everyday syllables and jamo
+    (Pinned by: test_text_html.py::TestShiftJisReadAsCp949).
+    """
+    # Everyday syllables, the symbols of CP949 and hanja are written with bytes from 0xA1 up only, so Korean text holds a byte
+    # of 0x81-0xA0 only inside an extended syllable: the rest is told at the speed of `translate` (text in hanja alone took
+    # twice as long when its characters were looked at one by one). Shift_JIS writes kana, its signs and most everyday kanji
+    # with a lead byte of 0x81-0x9F.
+    if not data.translate(None, _NOT_EXTENDED_LEAD_BYTES):
+        return None
+    extended: set[str] = set()
+    count = 0
+    # From the first byte outside ASCII, where the text and the bytes are at the same place yet (found by `translate`, which
+    # a regular expression takes ten times as long over a long ASCII head); lazily, as Korean text ends at its first everyday
+    # syllable
+    first = data.translate(_HIGH_BYTE_MARKS).find(1)
+    for match in _NON_ASCII.finditer(korean, max(first, 0)):
+        ch = match.group()
+        code = ord(ch)
+        if 0xAC00 <= code <= 0xD7A3 and ch not in _EVERYDAY_HANGUL:
+            extended.add(ch)
+            count += 1
+        elif not (0x4E00 <= code <= 0x9FFF or 0xF900 <= code <= 0xFAFF):
+            return None
+    if count < _JAPANESE_MARKS:   # a kana, a Japanese sign or a full-width form is an extended syllable in CP949
+        return None
+    japanese = _strict(data, _JAPANESE)
+    if japanese is None:
+        return None
+    if count >= _JAPANESE_EXTENDED and len(extended) >= _JAPANESE_DIFFERENT:
+        return japanese
+    if len(extended) < _JAPANESE_MARKS:   # one syllable said again (`갂갂` is `、、`)
+        return None
+    marks = itertools.islice(_JAPANESE_MARK.finditer(japanese), _JAPANESE_MARKS)
+    return japanese if sum(1 for _ in marks) == _JAPANESE_MARKS else None
 
 
 # CJK text that UTF-16 without NUL bytes plausibly holds (`_reads_as_cjk`): common punctuation and symbols; CJK punctuation, kana,
