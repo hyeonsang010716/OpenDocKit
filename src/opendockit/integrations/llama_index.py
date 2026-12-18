@@ -8,6 +8,9 @@
     reader = OpenDocKitReader(mode="sections")
     docs = reader.load_data("report.hwp")
     docs = SimpleDirectoryReader("inbox", file_extractor=dict.fromkeys([".hwp", ".hwpx", ".pdf", ".xlsx"], reader)).load_data()
+
+`to_documents` gives the same Documents for a result converted another way (pictures described or tables corrected by a
+vision model, `IsolatedConverter`).
 """
 
 from collections.abc import Callable, Iterable
@@ -17,7 +20,7 @@ from typing import Any
 
 from opendockit.converter import convert, convert_file, read_limited
 from opendockit.integrations._documents import Mode, check_mode, pieces, text_options
-from opendockit.models import ConvertOptions
+from opendockit.models import ConversionResult, ConvertOptions
 
 
 try:
@@ -27,7 +30,7 @@ except ImportError as exc:  # pragma: no cover - exercised only without the extr
     raise ImportError('OpenDocKit\'s LlamaIndex integration needs llama-index-core: pip install "opendockit[llamaindex]"') from exc
 
 
-__all__ = ["OpenDocKitReader"]
+__all__ = ["OpenDocKitReader", "to_documents"]
 
 # Metadata kept off the text LlamaIndex embeds and puts in front of every node it sends to the LLM. The warnings are a line
 # per warning: a workbook with 80 hidden sheets had 5,269 characters of them in every node, and `SentenceSplitter` refused
@@ -38,6 +41,22 @@ __all__ = ["OpenDocKitReader"]
 # (Pinned by: test_integrations.py::TestLlamaIndexReader::test_warnings_and_the_path_are_kept_out_of_the_text_that_is_embedded).
 _NOT_FOR_THE_LLM = ("warnings", "exceeded", "headings", "start", "end")
 _NOT_EMBEDDED = (*_NOT_FOR_THE_LLM, "source")
+
+
+def to_documents(result: ConversionResult, source: str | os.PathLike[str] | None = None, *, mode: Mode = "single",
+                 max_length: int | None = None, length: Callable[[str], int] | None = None,
+                 extra_info: dict[str, Any] | None = None) -> list[Document]:
+    """The `Document`s `OpenDocKitReader` gives, from a result converted another way: by `aconvert` with a describer or a
+    refiner, which the reader does not call (they are paid calls), or by `IsolatedConverter`. `source` is the `source` of the
+    metadata and `extra_info` is merged over it; the modes and the metadata are the reader's.
+
+        result = await aconvert(data, "report.pdf", refiner=OpenAIRefiner())
+        docs = to_documents(result, "report.pdf", mode="chunks")
+    """
+    check_mode(mode, max_length, length)
+    return [Document(text=text, metadata={**metadata, **(extra_info or {})},
+                     excluded_embed_metadata_keys=list(_NOT_EMBEDDED), excluded_llm_metadata_keys=list(_NOT_FOR_THE_LLM))
+            for text, metadata in pieces(result, None if source is None else str(source), mode, max_length, length)]
 
 
 class OpenDocKitReader(BaseReader):
@@ -78,9 +97,8 @@ class OpenDocKitReader(BaseReader):
             with fs.open(str(file), "rb") as stream:
                 data = read_limited(stream, options.max_file_bytes)
             result = convert(data, path.name, options)
-        for text, metadata in pieces(result, str(file), self.mode, self.max_length, self.length):
-            yield Document(text=text, metadata={**metadata, **(extra_info or {})},
-                           excluded_embed_metadata_keys=list(_NOT_EMBEDDED), excluded_llm_metadata_keys=list(_NOT_FOR_THE_LLM))
+        yield from to_documents(result, str(file), mode=self.mode, max_length=self.max_length, length=self.length,
+                                extra_info=extra_info)
 
     def load_data(self, file: str | os.PathLike[str], extra_info: dict[str, Any] | None = None, *, fs: Any = None,
                   **_: Any) -> list[Document]:

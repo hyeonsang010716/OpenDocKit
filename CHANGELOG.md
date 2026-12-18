@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **`to_documents(result, source)` in the LangChain and LlamaIndex adapters**: the documents their loader gives, from a result converted
+  another way, by `aconvert` with a describer or a refiner, or by `IsolatedConverter` ([docs/integrations.md](docs/integrations.md)).
 - **The tables and the headings of a PDF corrected by a vision model, when asked for**: `aconvert(data, name, refiner=OpenAIRefiner())`, or Anthropic's or
   Gemini's, with `refine="tables"` or `"headings"` for one of the two, and `opendockit file.pdf --refine-tables --refine-headings [--provider NAME] [--refine-pages 3,5-7]`.
   Tables set without lines and headings that look like their text gain the most. The model only arranges the text of the page and says which lines are headings: a correction
