@@ -48,6 +48,8 @@ result.sections    # 페이지 / 슬라이드 / 시트 단위 — 청킹과 출�
 result.warnings    # 건너뛰었거나 근사 처리한 내용을 평이한 문장으로
 ```
 
+**[브라우저에서 바로 써 보기](https://huggingface.co/spaces/hyeonsang010716/OpenDocKit)**: 설치할 것이 없고, 파일은 업로드되지 않습니다.
+
 ## 왜 OpenDocKit인가
 
 대부분의 변환기는 잘 만들어진 문서만 잘 처리합니다. OpenDocKit은 사람들이 실제로 올리는 파일을 기준으로 만들었습니다.

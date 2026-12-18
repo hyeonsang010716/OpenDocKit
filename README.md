@@ -48,6 +48,8 @@ result.sections    # per page / slide / sheet — for chunking and citations ("p
 result.warnings    # what was skipped or approximated, in plain sentences
 ```
 
+**[Try it in your browser](https://huggingface.co/spaces/hyeonsang010716/OpenDocKit)**: nothing to install, and your file is not uploaded.
+
 ## Why OpenDocKit
 
 Most converters handle the happy path. OpenDocKit is built for the files people actually upload.

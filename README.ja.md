@@ -48,6 +48,8 @@ result.sections    # ページ / スライド / シートごと — チャンク
 result.warnings    # スキップや近似をした箇所を平易な文で
 ```
 
+**[ブラウザーで試す](https://huggingface.co/spaces/hyeonsang010716/OpenDocKit)**: インストール不要で、ファイルはアップロードされません。
+
 ## OpenDocKit を選ぶ理由
 
 多くの変換ツールは、素直なファイルしか想定していません。OpenDocKit は、人々が実際にアップロードするファイルのために作られています。

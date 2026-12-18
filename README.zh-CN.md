@@ -48,6 +48,8 @@ result.sections    # 按页 / 幻灯片 / 工作表划分 —— 用于分块和
 result.warnings    # 被跳过或近似处理的内容，用平实的句子说明
 ```
 
+**[在浏览器中直接试用](https://huggingface.co/spaces/hyeonsang010716/OpenDocKit)**：无需安装，文件不会上传。
+
 ## 为什么选择 OpenDocKit
 
 大多数转换工具只照顾理想情况。OpenDocKit 面向的是人们实际上传的文件。
