@@ -5,7 +5,9 @@ The vision model is replaced by fake describers. The checks against the real Ope
 
 import asyncio
 import base64
+import copy
 from io import BytesIO
+import pickle
 import re
 import struct
 import unicodedata
@@ -24,6 +26,7 @@ from opendockit import (
     aconvert,
     convert,
     describe_images,
+    render,
 )
 from opendockit.extractors import _pdf_figures
 from opendockit.extractors.hwp import (
@@ -3317,3 +3320,46 @@ class TestPngPassedOnAsItIs:
         compressed = fastest(lambda: picture.save(BytesIO(), format="PNG"))
 
         assert prepared - inflated < compressed / 2
+
+
+class TestStoredByAnEarlierRelease:
+    """Results are stored to be described later (docs/server.md), also over an upgrade. What an earlier release pickled lacks
+    the fields added since: 0.4.3 had no `cut_short` and no `warning_pages`."""
+
+    @staticmethod
+    def _stored(value, *missing: str):
+        """`value` as a release without the fields `missing` pickled it."""
+        make, arguments, (nothing, held), *_ = value.__reduce_ex__(4)
+        earlier = make(*arguments)
+        earlier.__setstate__((nothing, {name: content for name, content in held.items() if name not in missing}))
+        return earlier
+
+    @pytest.mark.parametrize("data", [builder.docx_with_images(), builder.png_bytes(400, 300), b"# a\n\nb"],
+                             ids=["document", "picture", "no picture"])
+    def test_it_is_described_as_a_new_one(self, data):
+        class Describer:
+            async def describe(self, image):
+                return "a red square"
+
+        new = convert(data)
+        old = self._stored(new, "warning_pages")
+        old.images = [self._stored(image, "cut_short") for image in old.images]
+
+        assert old == new
+        assert render(old).text == render(new).text
+        described = asyncio.run(describe_images(old, Describer()))
+        assert described == asyncio.run(describe_images(new, Describer()))
+        assert described.warning_details == asyncio.run(describe_images(new, Describer())).warning_details
+
+    def test_the_fields_it_lacks_are_its_own(self):
+        """Two results do not share one default dict."""
+        one, other = (self._stored(convert(b"a"), "warning_pages") for _ in range(2))
+        one.warning_pages["x"] = (1,)
+
+        assert other.warning_pages == {}
+
+    def test_one_of_this_release_comes_back_as_it_was(self):
+        result = convert(builder.docx_with_images())
+        result.images[0].cut_short = True
+
+        assert pickle.loads(pickle.dumps(result)) == result == copy.deepcopy(result)

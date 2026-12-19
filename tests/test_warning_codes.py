@@ -372,14 +372,6 @@ class TestDetails:
         extraction.note_pages({30, 4, 11})
         assert extraction.warning_pages == {"of pages": (4, 11, 30)}
 
-    def test_a_result_stored_by_an_earlier_release(self):
-        """Unpickled, it lacks the field: it has no pages to give, and can still be rendered with descriptions."""
-        result = convert(self._scan(3), "s.pdf")
-        del result.warning_pages
-
-        assert [detail.pages for detail in result.warning_details if detail.code == "needs_ocr"] == [()]
-        assert next(detail.pages for detail in render(result).warning_details if detail.code == "needs_ocr") == (1, 2, 3)
-
     def test_a_warning_that_names_none(self):
         result = convert(b"plain words", "a.docx")
 

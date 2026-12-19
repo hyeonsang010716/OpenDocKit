@@ -126,6 +126,18 @@ print(result.char_count, result.exceeded)        # size of the output, and wheth
 start a local LibreOffice process). Pictures are collected in `result.images` and the text keeps an
 `[Image]` placeholder where each one was.
 
+### Cut it for search
+
+```python
+for chunk in result.chunks(1000):                # pieces of at most 1,000 characters
+    print(chunk.path, chunk.text)                # the headings it stands under; a piece of a table has the table's header
+
+for item in result.outline():                    # the headings and tables, and where each is in result.text
+    print(item.kind, item.level, item.title)
+```
+
+A piece never runs over a page, a slide or a sheet, and names the one it is on. See [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#chunks-for-search).
+
 ### Describe images with a vision model
 
 ```python
@@ -156,7 +168,7 @@ result = await aconvert(data, "report.pdf", refiner=OpenAIRefiner())   # or Anth
 
 The model only arranges the text of the page and says which lines are headings. A correction that loses, adds or changes a word or a number is
 thrown away. It costs one call for each page with text and one for the document, and the pages are sent to the provider. On 244 PDFs from the web and Korean
-offices it was not made from, the headings found (F1) went from 0.68 to 0.88 and from 0.71 to 0.85.
+offices it was not made from, the headings found (F1) went from 0.68 to 0.88 and from 0.71 to 0.85, and the tables of the web PDFs (TEDS) from 0.72 to 0.85.
 See [docs/refine.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/refine.md).
 
 ### Serve it
@@ -321,7 +333,7 @@ key. Each file is converted offline in a worker process with memory and time lim
 
 | Format | Sections | Highlights |
 | --- | --- | --- |
-| PDF | page | reading order across columns, ruled and borderless tables, form field values, headings from font size and weight, repeated header/footer removal, footnotes linked where the page proves them, scanned pages via vision model |
+| PDF | page | reading order across columns and in Japanese vertical writing, ruled and borderless tables, form field values, headings from font size and weight, repeated header/footer removal, footnotes linked where the page proves them, scanned pages via vision model |
 | DOCX | document | heading styles, list numbering, merged cells, charts → tables, SmartArt, footnotes/endnotes, equations → LaTeX, comments |
 | PPTX | slide | on-screen order, bullet levels, tables, charts → tables, SmartArt, equations, speaker notes |
 | XLSX · XLS · Excel 2003 XML · CSV | sheet | several tables per sheet, merged cells, number and date formats, charts, cell comments |
@@ -332,12 +344,12 @@ key. Each file is converted offline in a worker process with memory and time lim
 | DOC · PPT | document / slide | converted through LibreOffice when it is installed, then read like DOCX / PPTX; without it, both are read in Python (text, tables, headings, lists, notes, emphasis; no pictures) |
 | HTML · MHTML | document | tables with rowspan/colspan, layout tables unwrapped, MathML → LaTeX, hidden elements removed |
 | Email (`.eml`, mbox) | document | headers, HTML or plain body, forwarded messages, calendar invites |
-| TXT · Markdown | document | encoding detection (UTF-8, CP949, UTF-16, Windows-1252) |
+| TXT · Markdown | document | encoding detection (UTF-8, CP949, Shift_JIS, UTF-16, Windows-1252) |
 | Images | document / page | JPEG, PNG, WebP, GIF, BMP, TIFF, AVIF, and HEIC with the `heic` extra — described by a vision model |
 
 The pictures of legacy `.doc` and `.ppt` files need LibreOffice installed; everything else is read by
 OpenDocKit itself. The full list of
-what each format restores is in [docs/formats.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/formats.md); the honest list of what it cannot do is in
+what each format restores is in [docs/formats.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/formats.md); what it cannot do is in
 [docs/limitations.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/limitations.md).
 
 ## How it compares
@@ -436,7 +448,7 @@ without a vision model, so you can judge the output before installing anything.
 | | |
 | --- | --- |
 | [Formats](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/formats.md) | What is extracted from each format and how it is rendered |
-| [Options](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`, exceptions and error codes |
+| [Options](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`, outline and chunks, warning codes, command line, exceptions and error codes |
 | [Images](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md) | Extraction, filtering, vision models, custom describers |
 | [Tables and headings by a vision model](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/refine.md) | Correcting the tables and headings of a PDF: when it helps, models, cost, checks |
 | [Running on a server](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) | `IsolatedConverter`, resource limits, the character budget |

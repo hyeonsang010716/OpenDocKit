@@ -1,8 +1,10 @@
 """The LangChain loader / parser and the LlamaIndex reader (`opendockit.integrations`)."""
 
+from io import BytesIO
 from pathlib import Path
 import sys
 
+import openpyxl
 import pytest
 
 from opendockit import ConvertOptions, CorruptedDocumentError, DocumentTooLargeError, convert_file
@@ -370,6 +372,36 @@ class TestChunksMode:
             make(length=len)
         with pytest.raises(ValueError, match="at least 1"):
             make(mode="chunks", max_length=0)
+
+
+class TestChunksOfPictures:
+    """A sheet that holds only a picture says nothing: `chunks` gave a Document of its name and `[Image]`."""
+
+    @staticmethod
+    def _book(tmp_path: Path, *, words: bool) -> Path:
+        book = openpyxl.load_workbook(BytesIO(builder.xlsx_with_image()))
+        for row in book.worksheets[0]["A1:Z60"]:
+            for cell in row:
+                cell.value = None
+        if words:
+            book.create_sheet("Words")["A1"] = "words"
+        path = tmp_path / "book.xlsx"
+        book.save(path)
+        return path
+
+    @pytest.mark.parametrize("mode", ["single", "sections", "chunks"])
+    def test_alone_it_gives_no_document_and_a_logged_warning(self, tmp_path, mode, caplog):
+        langchain = pytest.importorskip("opendockit.integrations.langchain")
+        with caplog.at_level("WARNING", logger="opendockit.integrations"):
+            assert langchain.OpenDocKitLoader(self._book(tmp_path, words=False), mode=mode).load() == []
+        assert "gave no text and was left out" in caplog.text
+
+    @pytest.mark.parametrize("mode", ["sections", "chunks"])
+    def test_beside_another_it_is_left_out(self, tmp_path, mode):
+        langchain = pytest.importorskip("opendockit.integrations.langchain")
+        documents = langchain.OpenDocKitLoader(self._book(tmp_path, words=True), mode=mode).load()
+
+        assert [document.metadata["section_title"] for document in documents] == ["Words"]
 
 
 class TestLlamaIndexReader:

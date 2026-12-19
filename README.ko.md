@@ -70,11 +70,11 @@ result.warnings    # 건너뛰었거나 근사 처리한 내용을 평이한 문
   변환합니다.
 - **그림은 원하는 모델로 읽습니다.** 그림, 차트, 스캔된 페이지를 추출하고 걸러 냅니다. OpenAI, Claude, Gemini 중
   하나를 연결하면 문서에서 그림이 있던 바로 그 자리에 설명을 넣거나, 글자만 옮겨 적습니다.
-- **엄격한 글자 수 예산.** `max_chars`는 변환을 끝낸 뒤 잘라 내는 것이 아니라 그 지점에서 작업을 *멈춥니다*.
+- **글자 수 한도에서 바로 멈춥니다.** `max_chars`는 변환을 끝낸 뒤 잘라 내는 것이 아니라 그 지점에서 작업을 *멈춥니다*.
   어차피 거절될 파일에 파싱 시간도 비전 모델 호출 비용도 쓰지 않습니다.
-- **Python 생태계에 바로 맞습니다.** `pip install` 한 번, 함수 하나면 됩니다. LangChain, LlamaIndex, LightRAG용 로더와
+- **Python에서 바로 씁니다.** `pip install` 한 번, 함수 하나면 됩니다. LangChain, LlamaIndex, LightRAG용 로더와
   Langflow 컴포넌트, 에이전트용 MCP 서버, Open WebUI용 문서 로더, 그리고 Dify, Hermes Agent, Claude Code 플러그인과 OpenClaw 스킬이 있습니다.
-- **기본 설치는 허용적 라이선스만.** MIT 라이선스이며, `pip install opendockit`으로 설치되는 것은 모두
+- **기본 설치는 MIT·BSD·Apache 계열뿐입니다.** MIT 라이선스이며, `pip install opendockit`으로 설치되는 것은 모두
   MIT / BSD / Apache 계열입니다(PyMuPDF, pyhwp 없음). ML 모델도 GPU도 필요 없습니다. 카피레프트 코드는 선택
   설치인 `heic` 추가 기능에만 있습니다.
 
@@ -126,6 +126,18 @@ print(result.char_count, result.exceeded)        # 출력 크기와, 제한에 �
 `.doc`와 `.ppt`는 로컬 LibreOffice 프로세스를 실행합니다). 그림은 `result.images`에 모이고, 본문에는 그림이 있던 자리마다
 `[Image]` 자리표시자가 남습니다.
 
+### 검색용으로 나누기
+
+```python
+for chunk in result.chunks(1000):                # 최대 1,000자 조각
+    print(chunk.path, chunk.text)                # 조각이 속한 제목들. 표 조각에는 표 머리글이 붙습니다
+
+for item in result.outline():                    # 제목과 표, 그리고 result.text 안의 위치
+    print(item.kind, item.level, item.title)
+```
+
+조각은 페이지, 슬라이드, 시트의 경계를 넘지 않으며 어디에 있는지 알려 줍니다. [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#chunks-for-search)를 참고하세요.
+
 ### 비전 모델로 이미지 설명하기
 
 ```python
@@ -154,7 +166,7 @@ result = await aconvert(data, "report.pdf", refiner=OpenAIRefiner())   # 또는 
 
 모델은 페이지에 있는 글자를 배치하고 어느 줄이 제목인지만 정합니다. 단어나 숫자가 하나라도 빠지거나 더해지거나 바뀐 수정은 버립니다. 글자가 있는 페이지마다
 한 번, 문서마다 한 번 호출하고, 그 페이지는 제공사로 전송됩니다. 개발에 쓰지 않은 웹 PDF와 한국 기관 PDF 244개 가운데서 제목을 찾은 점수(F1)가
-각각 0.68에서 0.88로, 0.71에서 0.85로 올랐습니다.
+각각 0.68에서 0.88로, 0.71에서 0.85로 올랐고, 웹 PDF의 표 점수(TEDS)는 0.72에서 0.85로 올랐습니다.
 [docs/refine.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/refine.md)를 참고하세요.
 
 ### 서버에서 사용하기
@@ -170,7 +182,7 @@ async with IsolatedConverter(workers=2) as converter:      # 기본값: 파일�
 ```
 
 문제 있는 파일 하나는 워커 하나만 끝낼 뿐, 서버와 다음 업로드는 계속 동작합니다. 워커는 스크립트의 메인 모듈을
-실행하지 않습니다. 그래도 이 코드를 `if __name__ == "__main__":` 아래에 두는 것이 여전히 안전한 습관입니다.
+실행하지 않습니다. 그래도 이 코드는 `if __name__ == "__main__":` 아래에 두는 편이 안전합니다.
 [docs/server.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md)를 참고하세요.
 
 ### 명령줄
@@ -322,7 +334,7 @@ opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → Ext
 
 | 형식 | 섹션 단위 | 주요 기능 |
 | --- | --- | --- |
-| PDF | 페이지 | 다단 읽기 순서, 선이 있는 표와 테두리 없는 표, 양식 필드 값, 글자 크기와 굵기로 추정한 제목, 반복되는 머리글 · 바닥글 제거, 근거가 확실한 페이지의 각주 연결, 스캔 페이지는 비전 모델로 |
+| PDF | 페이지 | 다단과 일본어 세로쓰기의 읽기 순서, 선이 있는 표와 테두리 없는 표, 양식 필드 값, 글자 크기와 굵기로 추정한 제목, 반복되는 머리글 · 바닥글 제거, 근거가 확실한 페이지의 각주 연결, 스캔 페이지는 비전 모델로 |
 | DOCX | 문서 | 제목 스타일, 목록 번호, 병합 셀, 차트 → 표, SmartArt, 각주 · 미주, 수식 → LaTeX, 메모 |
 | PPTX | 슬라이드 | 화면에 보이는 순서, 글머리 기호 수준, 표, 차트 → 표, SmartArt, 수식, 발표자 노트 |
 | XLSX · XLS · Excel 2003 XML · CSV | 시트 | 한 시트 안의 여러 표, 병합 셀, 숫자 · 날짜 표시 형식, 차트, 셀 메모 |
@@ -333,7 +345,7 @@ opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → Ext
 | DOC · PPT | 문서 / 슬라이드 | LibreOffice가 설치되어 있으면 이를 통해 변환한 뒤 DOCX / PPTX처럼 읽음; 없으면 둘 다 Python으로 읽음 (글, 표, 제목, 목록, 주석, 강조; 그림 제외) |
 | HTML · MHTML | 문서 | rowspan/colspan이 있는 표, 레이아웃용 표 풀기, MathML → LaTeX, 숨겨진 요소 제거 |
 | 이메일 (`.eml`, mbox) | 문서 | 헤더, HTML 또는 일반 텍스트 본문, 전달된 메시지, 일정 초대 |
-| TXT · Markdown | 문서 | 인코딩 감지 (UTF-8, CP949, UTF-16, Windows-1252) |
+| TXT · Markdown | 문서 | 인코딩 감지 (UTF-8, CP949, Shift_JIS, UTF-16, Windows-1252) |
 | 이미지 | 문서 / 페이지 | JPEG, PNG, WebP, GIF, BMP, TIFF, AVIF, 그리고 `heic` 추가 기능으로 HEIC — 비전 모델이 설명 |
 
 구형 `.doc`와 `.ppt`의 그림은 LibreOffice가 설치되어 있어야 하고, 나머지는 모두 OpenDocKit이 직접 읽습니다. 형식별로
@@ -413,8 +425,8 @@ opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → Ext
 ### 가볍고 튼튼합니다
 
 - **105 MB, 모델 없음, GPU 없음.** 다른 도구의 설치 크기는 259 MB에서 6,763 MB입니다.
-- **모르는 사람이 올린 파일을 위해 만들었습니다.** 퍼저가 찾은 파일과 공격용 파일 113개에서 한 번도 죽거나 멈추지
-  않았고, 가장 큰 프로세스가 97 MB였습니다. 그 파일 중 하나는 다른 도구 2개를 6 GB 넘게 밀어 올렸습니다.
+- **누가 올렸는지 모르는 파일을 전제로 만들었습니다.** 퍼저가 찾은 파일과 공격용 파일 113개에서 한 번도 죽거나 멈추지
+  않았고, 가장 큰 프로세스가 97 MB였습니다. 그중 한 파일은 다른 도구 2개의 메모리를 6 GB 넘게 끌어올렸습니다.
 
 ### 뒤지는 곳
 
@@ -439,7 +451,7 @@ OpenDocKit이 그 문서에서 만들어 낸 Markdown이 비전 모델을 쓴 �
 | | |
 | --- | --- |
 | [형식](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/formats.md) | 형식별로 무엇을 추출하고 어떻게 표현하는지 |
-| [옵션](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`, 예외, 오류 코드 |
+| [옵션](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`, 제목 목록과 검색용 조각, 경고 코드, 명령줄, 예외, 오류 코드 |
 | [이미지](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md) | 추출, 필터링, 비전 모델, 직접 만드는 설명기 |
 | [비전 모델로 표와 제목 바로잡기](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/refine.md) | PDF 표와 제목 수정: 도움이 되는 경우, 모델, 비용, 검사 |
 | [서버에서 실행하기](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) | `IsolatedConverter`, 자원 제한, 글자 수 예산 |

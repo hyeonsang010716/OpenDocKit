@@ -8,7 +8,7 @@
 <p align="center">
   <b>あらゆるドキュメントを、LLM にそのまま渡せるきれいな Markdown に。</b><br>
   PDF · DOCX · PPTX · XLSX · HWP/HWPX · ODF · RTF · EPUB · HTML · メール · 画像<br>
-  Python の関数ひとつだけ。GPU 不要、モデルのダウンロード不要、MIT ライセンス。<br>
+  Python の関数ひとつで完結。GPU 不要、モデルのダウンロード不要、MIT ライセンス。<br>
   画像やスキャンは OpenAI、Claude、Gemini で読み取り · LangChain · LlamaIndex · LightRAG · Langflow · MCP · Dify · Open WebUI
 </p>
 
@@ -55,25 +55,25 @@ result.warnings    # スキップや近似をした箇所を平易な文で
 
 ## OpenDocKit を選ぶ理由
 
-多くの変換ツールは、素直なファイルしか想定していません。OpenDocKit は、人々が実際にアップロードするファイルのために作られています。
+多くの変換ツールは、素直なファイルしか想定していません。OpenDocKit は、ユーザーが実際にアップロードしてくるファイルを前提に作られています。
 
-- **構造を保ちます。** 結合セル、段組みの PDF、罫線のない表、入れ子のリスト、脚注、
+- **構造をそのまま保持。** 結合セル、段組みの PDF、罫線のない表、入れ子のリスト、脚注、
   発表者ノートを保持し、ネイティブのグラフはデータ表に、SmartArt は入れ子のリストに、Word / PowerPoint / Hancom の数式(Equation Editor
   3.0 や MathType のオブジェクトも含む)は LaTeX に、リンクと太字 / 斜体は Markdown に変換します。
-- **韓国語ドキュメントを第一級でサポート。** ゼロから実装した HWP 5.x パーサー、HWPX、CP949 の判別、NFC 正規化、そして
+- **韓国語ドキュメントにしっかり対応。** ゼロから実装した HWP 5.x パーサー、HWPX、CP949 の判別、NFC 正規化、そして
   韓国の官公庁や企業が作る書式の多い表に対応します。汎用の変換ツールの多くは、これらをまったく読めません。
-- **拡張子ではなく中身で判別します。** `.xls` として保存された HTML の表、タイトル部分のある CSV、`.doc` という名前の
-  MHTML ページも、それぞれ本当の形式として読み取り、そのことを警告で知らせます。
-- **信頼できないアップロードにも安全です。** ZIP 爆弾、際限なく増える結合セル、再帰する PDF オブジェクト、数 GB の画像には
+- **拡張子ではなく中身で判別。** `.xls` として保存された HTML の表、タイトル部分のある CSV、`.doc` という名前の
+  MHTML ページも、実際の形式で読み取り、そのことを警告で知らせます。
+- **信頼できないアップロードでも安全。** ZIP 爆弾、際限なく増える結合セル、再帰する PDF オブジェクト、数 GB の画像には
   上限を設けています。`IsolatedConverter` は、すべてのファイルを使い捨てのワーカープロセスで、メモリと時間の制限付きで処理します。
-- **画像は選んだモデルが読みます。** 画像、グラフ、スキャンされたページを抽出し、選別します。OpenAI、Claude、Gemini の
+- **画像は好きなモデルで読み取り。** 画像、グラフ、スキャンされたページを抽出し、選別します。OpenAI、Claude、Gemini の
   いずれかを接続すれば、それぞれの画像がドキュメント中の元の位置で説明され、あるいは文字だけが書き起こされます。
 - **厳格な文字数の上限。** `max_chars` は変換後に切り詰めるのではなく、処理そのものを*止めます*。そのため、どのみち
   拒否されるファイルに解析時間も Vision モデルの呼び出しも費やしません。
-- **Python にすっとなじみます。** `pip install` 一回と関数ひとつ。LangChain、LlamaIndex、LightRAG 用のローダー、
+- **Python からすぐ使える。** `pip install` 一回と関数ひとつ。LangChain、LlamaIndex、LightRAG 用のローダー、
   Langflow のコンポーネント、エージェント向けの MCP サーバー、Open WebUI 用のドキュメントローダー、Dify、Hermes Agent、Claude
   Code 用のプラグイン、そして OpenClaw 用のスキルがあります。
-- **デフォルトで寛容なライセンスのみ。** MIT ライセンスです。素の `pip install opendockit` で入るものはすべて MIT / BSD /
+- **デフォルトは寛容なライセンスだけ。** MIT ライセンスです。素の `pip install opendockit` で入るものはすべて MIT / BSD /
   Apache 系のライセンスで(PyMuPDF も pyhwp も含みません)、機械学習モデルも GPU も使いません。コピーレフトのコードは、オプトインの
   `heic` extra の中にしかありません。
 
@@ -125,6 +125,18 @@ print(result.char_count, result.exceeded)        # 出力のサイズと、上�
 はローカルの LibreOffice プロセスを起動します)。画像は `result.images` に集められ、テキストには各画像があった位置に
 `[Image]` というプレースホルダーが残ります。
 
+### 検索用に分割する
+
+```python
+for chunk in result.chunks(1000):                # 最大 1,000 文字ずつ
+    print(chunk.path, chunk.text)                # 属する見出しのパス。表の断片には表のヘッダーが付く
+
+for item in result.outline():                    # 見出しと表、それぞれが result.text のどこにあるか
+    print(item.kind, item.level, item.title)
+```
+
+チャンクがページ、スライド、シートをまたぐことはなく、どのページのものかがわかります。詳しくは [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#chunks-for-search) を参照してください。
+
 ### Vision モデルで画像を説明する
 
 ```python
@@ -136,7 +148,7 @@ result = await aconvert(data, "report.pdf", describer=GeminiImageDescriber())   
 ```
 
 グラフはデータ表に、図はリストになり、スキャンされたページは書き起こされ、装飾的な画像は取り除かれます。
-三つとも GPT、Claude、Gemini で同じ処理を行います。使うものの extra をインストールしてください。
+三つのクラスは、それぞれ GPT、Claude、Gemini で同じ処理を行います。使うものの extra をインストールしてください。
 `image_describer("gemini")` で名前から選ぶこともできます。`transcribe=True` を指定すると、どれも画像内の文字だけを読み取り、
 要約は付け加えません。
 `OpenAIImageDescriber(model)` には LangChain の任意のチャットモデルを渡せます。また、
@@ -154,8 +166,8 @@ result = await aconvert(data, "report.pdf", refiner=OpenAIRefiner())   # また�
 ```
 
 モデルが行うのは、ページのテキストを並べ直すことと、どの行が見出しかを示すことだけです。語や数値を失う、加える、変える補正は
-破棄されます。費用は、テキストのあるページそれぞれと、ドキュメント全体に対して一回ずつの呼び出しで、ページはプロバイダーに送信されます。開発に使っていない、Web と韓国の官公庁の
-244 個の PDF で、見出しの検出(F1)はそれぞれ 0.68 から 0.88 に、0.71 から 0.85 に向上しました。
+破棄されます。費用は、テキストのあるページそれぞれと、ドキュメント全体に対して一回ずつの呼び出しで、ページはプロバイダーに送信されます。開発には使っていない Web と韓国官公庁の
+244 個の PDF で、見出しの検出(F1)はそれぞれ 0.68 から 0.88 に、0.71 から 0.85 に向上し、Web の PDF の表(TEDS)は 0.72 から 0.85 に向上しました。
 詳しくは [docs/refine.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/refine.md) を参照してください。
 
 ### サーバーで使う
@@ -170,8 +182,8 @@ async with IsolatedConverter(workers=2) as converter:      # デフォルトは�
         print(exc.code, exc)                               # 安定したコード + ユーザーに見せても安全なメッセージ
 ```
 
-不正なファイルひとつで終わるのはワーカーひとつだけで、サーバーも次のアップロードもそのまま動き続けます。ワーカーはスクリプトのメイン
-モジュールを実行しませんが、このコードを `if __name__ == "__main__":` で囲むのが引き続き安全な習慣です。詳しくは [docs/server.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) を参照してください。
+不正なファイルで落ちるのはそのワーカーだけで、サーバーも次のアップロードの処理もそのまま続きます。ワーカーはスクリプトのメイン
+モジュールを実行しませんが、このコードを `if __name__ == "__main__":` で囲んでおくほうが安全です。詳しくは [docs/server.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) を参照してください。
 
 ### コマンドライン
 
@@ -180,7 +192,7 @@ opendockit report.pdf                 # Markdown は標準出力に、警告は�
 opendockit report.pdf --json          # セクション、メタデータ、警告、画像
 opendockit report.pdf --count         # 文字数だけ
 opendockit report.pdf -o report.md    # 代わりにファイルへ書き出す(UTF-8。Windows PowerShell ではこちらを使う)
-opendockit documents/ -o results/     # フォルダー内のすべてのドキュメントを、それぞれそこへファイルとして。失敗したものは最後に一覧表示
+opendockit documents/ -o results/     # フォルダー内の全ドキュメントを、それぞれファイルとして出力。失敗したものは最後に一覧表示
 opendockit report.pdf --max-chars none --no-images   # 変換のオプション(opendockit --help、docs/options.md)
 opendockit scan.pdf --describe        # Vision モデルで画像を説明する(OPENAI_API_KEY を使用)
 opendockit scan.pdf --describe --provider gemini   # または anthropic: Gemini(GEMINI_API_KEY)、Claude(ANTHROPIC_API_KEY)
@@ -303,7 +315,7 @@ API キーは不要で、ほかのどこにも送信されません。出力と�
 ### Open WebUI
 
 `opendockit-open-webui` は、Open WebUI の **External** コンテンツ抽出エンジン用のドキュメントローダーです。Open WebUI は
-アップロードされたすべてのファイルをこれに送り、ページ、スライド、シートごとにひとつのドキュメントとしてインデックスします。PDF からの引用は
+アップロードされたすべてのファイルをこれに送り、ページ、スライド、シートごとにひとつのドキュメントとしてインデックス化します。PDF からの引用は
 正しいページを示し、そのページを開きます。Open WebUI 自体は HWP も HWPX も読めません。
 
 ```bash
@@ -320,7 +332,7 @@ opendockit-open-webui --host 0.0.0.0     # 次に Open WebUI で: Documents → 
 
 | 形式 | セクション単位 | 主な特長 |
 | --- | --- | --- |
-| PDF | ページ | 段組みをまたぐ読み順、罫線ありの表と罫線なしの表、フォームフィールドの値、フォントサイズと太さによる見出し判定、繰り返されるヘッダー/フッターの除去、ページ上で根拠が示される場合の脚注のリンク、Vision モデルによるスキャンページの読み取り |
+| PDF | ページ | 段組みと縦書きの読み順、罫線ありの表と罫線なしの表、フォームフィールドの値、フォントサイズと太さによる見出し判定、繰り返されるヘッダー/フッターの除去、ページ上で対応が確認できる脚注のリンク、Vision モデルによるスキャンページの読み取り |
 | DOCX | ドキュメント | 見出しスタイル、リスト番号、結合セル、グラフ → 表、SmartArt、脚注/文末脚注、数式 → LaTeX、コメント |
 | PPTX | スライド | 画面上の順序、箇条書きのレベル、表、グラフ → 表、SmartArt、数式、発表者ノート |
 | XLSX · XLS · Excel 2003 XML · CSV | シート | シートごとに複数の表、結合セル、数値と日付の書式、グラフ、セルのコメント |
@@ -331,7 +343,7 @@ opendockit-open-webui --host 0.0.0.0     # 次に Open WebUI で: Documents → 
 | DOC · PPT | ドキュメント / スライド | LibreOffice がインストールされていればそれで変換し、DOCX / PPTX と同様に読み取り。なければどちらも Python で読み取り(テキスト、表、見出し、リスト、ノート、強調。画像は含まない) |
 | HTML · MHTML | ドキュメント | rowspan/colspan を含む表、レイアウト用の表の展開、MathML → LaTeX、非表示要素の除去 |
 | メール(`.eml`、mbox) | ドキュメント | ヘッダー、HTML またはプレーンテキストの本文、転送されたメッセージ、カレンダーの招待 |
-| TXT · Markdown | ドキュメント | 文字コードの判別(UTF-8、CP949、UTF-16、Windows-1252) |
+| TXT · Markdown | ドキュメント | 文字コードの判別(UTF-8、CP949、Shift_JIS、UTF-16、Windows-1252) |
 | 画像 | ドキュメント / ページ | JPEG、PNG、WebP、GIF、BMP、TIFF、AVIF、`heic` extra 使用時は HEIC — Vision モデルが説明 |
 
 旧形式の `.doc` と `.ppt` ファイルの画像には LibreOffice のインストールが必要です。それ以外はすべて
@@ -344,7 +356,7 @@ OpenDocKit 自身が読み取ります。各形式で何を復元できるかの
 七つの変換ツール、同じファイル、標準の GitHub ランナー(4 コア、GPU なし、API キーなし)で比較しました。要点は次のとおりです:
 
 - **どの形式もよく読めます。** テストした五つの形式すべてで 0.95 以上を記録したのは OpenDocKit だけです。
-- **誰も事前に対策できない PDF でトップと互角**、しかも上位三つの中でモデルを同梱していないのは OpenDocKit だけです。
+- **事前に対策しようのない PDF でトップと互角**、しかも上位三つの中でモデルを同梱していないのは OpenDocKit だけです。
 - **小さく、壊れにくい。** インストールサイズは 105 MB、113 個の攻撃ファイルでクラッシュもハングもしませんでした。
 
 負けている点も、数値とともに以下に載せています。[完全なレポート](https://github.com/hyeonsang010716/OpenDocKit/blob/main/benchmarks/README.md) には
@@ -359,7 +371,7 @@ OpenDocKit 自身が読み取ります。各形式で何を復元できるかの
 | 0.95 以上のオフィス形式と Web 形式の数(5 形式中) | **5** | 2 | 3 | 4 | 4 | 1 | 4 |
 | 合格した構造チェック(49 項目中、私たちが作成) | **49** | 31 | 29 | 12 | 37 | 22 | 35 |
 | 実在する 49 個の HWPX ファイルで失われた語 | **40** | 読めない | 読めない | 読めない | 読めない | 915 | 読めない |
-| 誰も事前に対策できない PDF、303 ファイル | 0.804 | 0.646 | 0.689 | 0.664 | 0.804 | **0.806** | 0.787 |
+| 事前に対策しようのない PDF、303 ファイル | 0.804 | 0.646 | 0.689 | 0.664 | 0.804 | **0.806** | 0.787 |
 | 公開 PDF ベンチマーク、200 ファイル | 0.891 | 0.589 | 0.689 | 0.697 | 0.892 | **0.965** | 0.907 |
 | **コスト** | | | | | | | |
 | 公開 PDF 200 個の処理時間(秒) | 35 | 50 | **4** | 56 | 1,402 | 850 | 30 |
@@ -386,7 +398,7 @@ OpenDocKit は五つすべてで 0.99 です。ほかのツールはどれも、
 - **韓国のオフィス文書。** HWP と HWPX を読めるのは OpenDocKit と kordoc だけです。実在する 49 個の HWPX ファイルに含まれる 32,166 語のうち、
   OpenDocKit が失ったのは 40 語、kordoc は 915 語でした。また、OpenDocKit は 26 形式を読めますが、kordoc は 11 形式です。
 
-### 誰も対策できないテスト
+### 対策しようのないテスト
 
 公開ベンチマークはドキュメントも解答も公開しているため、変換ツールをそれに合わせて調整できてしまいます。このラウンドは調整できません。
 PDF は公開 Web 上の 8,410,703 個の中から、ラウンドの告知時点ではまだ存在しなかった乱数によって抽出されました。
@@ -400,7 +412,7 @@ PDF は公開 Web 上の 8,410,703 個の中から、ラウンドの告知時点
 
 - **トップと互角。** kordoc 0.806、OpenDocKit 0.804、Docling 0.804 で、このサンプルでは三つの差を見分けられません。
   三つの中でモデルを同梱していないのは OpenDocKit だけです。
-- **公開ベンチマークでのリードは持ち越されない。** 公開ベンチマークでは kordoc が OpenDocKit より 0.074、DocVortex が
+- **公開ベンチマークでの差は、ここでは再現しない。** 公開ベンチマークでは kordoc が OpenDocKit より 0.074、DocVortex が
   0.016 上回っています。ここでは kordoc は互角で、DocVortex は 0.017 下回ります。どちらも公開ドキュメントを手元に置いて
   開発されています([kordoc](https://github.com/chrisryugj/kordoc/blob/main/docs/benchmarks.md)、
   [DocVortex](https://github.com/myhloli/DocVortex/tree/main/tests/unittest/pdfs/flash_review_20261003))。
@@ -412,10 +424,10 @@ PDF は公開 Web 上の 8,410,703 個の中から、ラウンドの告知時点
 ### 小さく、壊れにくい
 
 - **105 MB、モデルなし、GPU なし。** ほかのツールのインストールサイズは 259 MB から 6,763 MB です。
-- **見知らぬ人からのアップロードを前提に設計。** ファザーが見つけたファイルと攻撃ファイル 113 個でクラッシュもハングもせず、
-  最大のプロセスは 97 MB でした。そのうちのあるファイルは、ほかのツールのうち 2 つを 6 GB 超えに追い込みました。
+- **不特定多数からのアップロードを前提に設計。** ファザーが見つけたファイルと攻撃ファイル 113 個でクラッシュもハングもせず、
+  最大のプロセスは 97 MB でした。そのうちの一つは、ほかのツール 2 つのメモリ使用量を 6 GB 超えまで押し上げました。
 
-### 劣っている点
+### 弱いところ
 
 - **公開 PDF ベンチマーク。** kordoc は 0.965、DocVortex は 0.907、OpenDocKit は 0.891 です。そこで最も弱いのは表のスコアで、
   OpenDocKit の 0.831 に対して 0.981 です。
@@ -437,7 +449,7 @@ Vision モデルを使った場合と使わない場合の両方で入ってい�
 | | |
 | --- | --- |
 | [形式](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/formats.md) | 各形式から何を抽出し、どう出力するか |
-| [オプション](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`、例外とエラーコード |
+| [オプション](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md) | `ConvertOptions`、アウトラインとチャンク、警告コード、コマンドライン、例外とエラーコード |
 | [画像](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/images.md) | 抽出、選別、Vision モデル、独自の describer |
 | [Vision モデルによる表と見出しの補正](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/refine.md) | PDF の表と見出しの補正: 効果がある場面、モデル、費用、チェック |
 | [サーバーでの運用](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md) | `IsolatedConverter`、リソース制限、文字数の上限 |

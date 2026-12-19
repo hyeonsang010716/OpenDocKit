@@ -20,7 +20,7 @@ the whole document and cuts it itself.
 
 `mode="single"` (the default) gives one piece per file, holding the full Markdown. `mode="sections"` gives one piece per
 page (PDF, multi-page TIFF), slide (PPTX, ODP, PPT) or sheet (XLSX, XLS, ODS). Formats without physical units — DOCX, HWP,
-HWPX, ODT, RTF, EPUB, HTML, mail, text — are one piece in either mode.
+HWPX, ODT, RTF, EPUB, HTML, mail, text — are one piece in `single` and `sections` mode.
 
 `mode="chunks"` (LangChain and LlamaIndex) gives the pieces of [`result.chunks()`](options.md#chunks-for-search), ready to
 embed: each begins with the headings it stands under, and a piece of a long table has its header. They are at most
@@ -97,7 +97,7 @@ to Markdown with their tables and headings as well. One document can also be sen
 (`report.[opendockit].pdf`) or by `parse_engine="opendockit"` in an upload.
 
 The engine reads PDF, DOCX, PPTX, XLSX, HWP, HWPX, DOC, PPT, XLS, ODT, ODS, ODP, RTF, EPUB, HTML, MHTML, mail (`.eml`),
-CSV and TSV. It stores the whole document as Markdown, without page markers. A scan, or a file that holds only pictures, has no text to store, so LightRAG
+CSV and TSV. It stores the whole document as Markdown, without page markers. A scan, or a file that holds only pictures (without alternative text), has no text to store, so LightRAG
 marks it failed with a sentence that says so; send scans to an engine that reads images. What the converter skipped or
 approximated is kept with the document (`parse_warnings`). `.doc` and `.ppt` are read without LibreOffice (text, tables, headings, notes; no pictures); with LibreOffice on the machine they go through it, pictures included.
 

@@ -97,7 +97,12 @@ def pieces(result: ConversionResult, source: str | None, mode: Mode, max_length:
     count = 0
     if mode == "chunks":
         titles = {(section.kind, section.index): section.title for section in result.sections}
+        # A sheet of pictures gave a Document of its name and `[Image]`
+        # (Pinned by: test_integrations.py::TestChunksOfPictures)
+        silent = titles.keys() - {(section.kind, section.index) for section in kept}
         for chunk in result.chunks(CHUNK_LENGTH if max_length is None else max_length, length=length or len):
+            if (chunk.section_kind, chunk.section_index) in silent:
+                continue
             metadata = {**base, "start": chunk.start, "end": chunk.end}
             if chunk.path:
                 metadata["headings"] = " > ".join(chunk.path)

@@ -63,7 +63,6 @@ from opendockit.models import (
     image_marker,
     image_marker_pattern,
     marker_key,
-    named_pages,
 )
 
 
@@ -505,7 +504,7 @@ def render(result: ConversionResult) -> ConversionResult:
 
     text = _assemble(sections, options)
     warnings = list(result.base_warnings)
-    named = dict(named_pages(result))
+    named = dict(result.warning_pages)
     failed = sum(1 for image in result.images if image.failed)
     if failed:
         warnings.append(f"{failed} image(s) could not be described (the vision model call failed) and were left as placeholder text.")

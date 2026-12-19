@@ -6,63 +6,68 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-19
+
+This release cuts a document for search, and lets a vision model correct what rules get wrong in a PDF. `result.chunks()`
+gives pieces of a chosen size, each under the headings it stands under, a piece of a table with the table's header, and
+each with its page, slide or sheet; LangChain and LlamaIndex hand them on with `mode="chunks"`, and `result.outline()`
+lists the headings and tables and where they are. When asked for, a vision model of OpenAI, Anthropic or Google puts
+right the tables and headings of a PDF without changing a word of its text: on 244 PDFs it was not built on, the
+headings found went from 0.68 to 0.88 on the web and from 0.71 to 0.85 in Korean offices. It is off by default.
+`opendockit FOLDER -o RESULTS` converts a whole folder. Papers of two columns with formulas, newsletters, Japanese vertical
+writing and Japanese text in Shift_JIS are read in order. What was not read is said plainly: a file that holds only
+pictures, a vision model's answer that was cut off, and every page a warning lists (`warning_details`).
+Over 6,508 documents of the corpora, the text of 6,505 is the same as in 0.4.3 and three PDFs are read in a better order;
+no word is lost, none that was read is refused, and 89 that gave no text of their own now have a warning that says so.
+No default changed and no dependency was added. Python 3.14.0 to 3.14.4 hold much more memory in a process that converts
+many documents; 3.14.5 and later do not (docs/limitations.md).
+
 ### Added
 
-- **`to_documents(result, source)` in the LangChain and LlamaIndex adapters**: the documents their loader gives, from a result converted
-  another way, by `aconvert` with a describer or a refiner, or by `IsolatedConverter` ([docs/integrations.md](docs/integrations.md)).
-- **The tables and the headings of a PDF corrected by a vision model, when asked for**: `aconvert(data, name, refiner=OpenAIRefiner())`, or Anthropic's or
-  Gemini's, with `refine="tables"` or `"headings"` for one of the two, and `opendockit file.pdf --refine-tables --refine-headings [--provider NAME] [--refine-pages 3,5-7]`.
-  Tables set without lines and headings that look like their text gain the most. The model only arranges the text of the page and says which lines are headings: a correction
-  that loses, adds or changes a word or a number is thrown away. One paid call for each page with text, whose picture and text are sent to the provider, and one for the levels of
-  the headings. Off by default, when the output is the one it was ([docs/refine.md](docs/refine.md)). New: `refine_pages`, `page_refiner`, `ConvertOptions.page_pictures`,
-  `ConversionResult.refined_table_pages` and `refined_heading_pages` (also in `--json`), `headings_stated`, the warning codes `pages_not_refined` and `heading_levels_missing`.
+- **The tables and the headings of a PDF corrected by a vision model, when asked for**: `aconvert(data, name, refiner=OpenAIRefiner())`,
+  or `AnthropicRefiner()` or `GeminiRefiner()`, with `refine="tables"` or `"headings"` for one of the two, and
+  `opendockit file.pdf --refine-tables --refine-headings [--provider NAME] [--refine-pages 3,5-7]`. Tables set without
+  lines and headings that look like their text gain the most. The model only arranges the text of the page and says which
+  lines are headings: a correction that loses, adds or changes a word or a number is thrown away. One paid call for each
+  page with text, whose picture and text are sent to the provider, and one for the levels of the headings of the document.
+  Off by default, when the output is the one it was ([docs/refine.md](docs/refine.md)). New: `refine_pages`, `page_refiner`,
+  `ConvertOptions.page_pictures`, `ConversionResult.refined_table_pages` and `refined_heading_pages` (also in `--json`),
+  `headings_stated`, the warning codes `pages_not_refined` and `heading_levels_missing`.
 
-- `opendockit FOLDER -o RESULTS` converts every document of a folder, each to a file of its own. A file that fails does not
-  stop the others and is listed at the end; results that are there stay unless `--overwrite` is given.
+- **`ConversionResult.chunks()`: the text cut into pieces for search** (`Chunk`). Each begins with the headings it stands
+  under (the outermost are left out past a third of the piece), a piece of a table the converter wrote has the header of
+  the table (unless that takes more than half of the piece), and each has its page, slide or sheet and its place in
+  `text`. The size is in characters, or in whatever a `length` function counts.
 
-- `ConversionResult.warning_details`: each warning with its code and the numbers of all the pages it is about
-  (`WarningDetail`), as `warning_pages` in the `--json` output. A sentence names the first ten only. The sentences are
-  unchanged.
-
-- `ConversionResult.chunks()`: the text cut into pieces for search (`Chunk`). Each begins with the headings it stands under,
-  a piece of a table has the header of the table (unless that takes more than half of the piece), and each has its page, slide or sheet and its place in `text`. The size is
-  in characters, or in whatever a `length` function counts.
+- `ConversionResult.outline()`: the headings and tables of a result, each with its place in `text`, the headings it stands
+  under and its page, slide or sheet (`OutlineItem`). The text itself is unchanged.
 
 - LangChain and LlamaIndex: `mode="chunks"` gives the pieces of `ConversionResult.chunks()` as Documents, with their
   headings and place in the metadata. `max_length` and `length` set their size. The other modes are unchanged.
 
-- `ConversionResult.outline()`: the headings and tables of a result, each with its place in `text`, the headings it stands
-  under and its page, slide or sheet (`OutlineItem`). The text itself is unchanged.
+- LangChain and LlamaIndex: `to_documents(result, source)` gives the documents their loader gives, from a result converted
+  another way: by `aconvert` with a describer or a refiner, or by `IsolatedConverter` ([docs/integrations.md](docs/integrations.md)).
+
+- `opendockit FOLDER -o RESULTS` converts every document of a folder, each to a file of its own. A file that fails does
+  not stop the others and is listed at the end, as is one cut at the character limit; results that are there stay unless
+  `--overwrite` is given.
+
+- `ConversionResult.warning_details`: each warning with its code and the numbers of all the pages it lists
+  (`WarningDetail`), as `warning_pages` in the `--json` output. A sentence names the first ten only. The sentences are
+  unchanged.
+
+- The README is also in Japanese ([README.ja.md](README.ja.md)).
 
 - `DocumentImage.cut_short` and the warning code `descriptions_cut`: the vision model ended its answer for a picture before
   it was complete. `cut_short` is also in the images of the `--json` output.
 
 ### Fixed
 
-- PDF: pages of Japanese vertical writing (縦書き: bills, the official gazette) are read column by column from the right, tier by tier, with their tables.
-  Their characters came out scattered one by one. Every other page reads as before
-  ([docs/limitations.md](docs/limitations.md)).
-- PDF: Japanese and Chinese set in a font that is not embedded and named by the encodings `UniJIS-UCS2-HW-H`, `UniJIS-UCS2-HW-V`, `ETenms-B5-H` or `ETenms-B5-V` is read.
-  Only the digits and marks came out of the Japanese, and Latin letters of the Chinese, with no warning.
-
-- Japanese text and CSV in Shift_JIS without a stated charset are read as Japanese. They were read as Korean (CP949) and came out
-  as rare Hangul (`걁묉괨됷`) without a warning. Korean text reads as before.
-
-- XLSX and XLS: a form on a grid of narrow columns (common in Japan, 方眼紙) keeps the fields past column 100 when it has
-  values in no more than 100 columns. Every other sheet is cut at `max_sheet_cols` as before.
-
-- Japanese text in Shift_JIS that the statistical guess missed is read as Japanese: a novel longer than 200KB, whose
-  guessed part ends inside a character, and lines of dialogue or notes that it read as no code page or as Chinese. They came
-  out as replacement characters (`�V��`) or as Chinese characters (`乽崀傝傛偆丅乿`).
-
 - **PDF: a paper of two columns is read column by column also when formulas, charts or small tables stand in them.** Such a
   page stayed in the order of the layout analysis, which could put '5.1' before '5' or a paragraph of the right column
   inside a sentence of the left one. Fields, signatures or a small table across both columns stay where they stand, and
   a page that is not clearly two columns of running text, such as a form, a calendar or a page of three columns, is left
   as it was.
-
-- PDF: the number of an equation at the right edge of a column, '(1)', is no longer written in front of the line of the next
-  column that stands at its height.
 
 - **PDF: a displayed formula set in TeX's fonts of formulas is no longer written as a table.** TeX draws variables as
   plain letters, so such a formula was taken for a borderless table of short cells (about a quarter of the tables found
@@ -73,6 +78,43 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   (newsletters, newspapers) are read column by column. They were written as a table read across the columns, a sentence
   cut at every line. Blocks of centred lines side by side, such as the authors of a paper, stay a table.
 
+- PDF: the number of an equation at the right edge of a column, '(1)', is no longer written in front of the line of the next
+  column that stands at its height.
+
+- **PDF: pages of Japanese vertical writing (縦書き: bills, the official gazette) are read column by column from the right**,
+  tier by tier, with their tables. Their characters came out scattered one by one. Every other page reads as before
+  ([docs/limitations.md](docs/limitations.md)).
+
+- PDF: Japanese and Chinese set in a font that is not embedded and named by the encodings `UniJIS-UCS2-HW-H`, `UniJIS-UCS2-HW-V`,
+  `ETenms-B5-H` or `ETenms-B5-V` is read. Only the digits and marks came out of the Japanese, and Latin letters of the Chinese,
+  with no warning.
+
+- **Japanese text and CSV in Shift_JIS without a stated charset are read as Japanese in most cases.** They were read as Korean (CP949)
+  and came out as rare Hangul (`걁묉괨됷`) without a warning; a novel longer than 200KB, and lines of dialogue or notes
+  that the statistical guess missed, came out as replacement characters (`�V��`) or as Chinese characters
+  (`乽崀傝傛偆丅乿`). Korean text reads as before, except text made only of rare syllables
+  ([docs/limitations.md](docs/limitations.md)).
+
+- XLSX and XLS: a form on a grid of narrow columns (common in Japan, 方眼紙) keeps the fields past column 100 when it has
+  values in no more than 100 columns. Every other sheet is cut at `max_sheet_cols` as before.
+
+- **A file that holds only pictures says that they were not read.** An uploaded photo, a scan placed in a Word file, a
+  deck exported as one picture per slide or a fax in TIFF gave `[Image]` and no warning; the result now has the warning
+  code `needs_ocr`, as a scanned PDF does. The text is the same. A document with any text beside its pictures has no such
+  warning. On the command line, a hint after this warning, also for a scanned PDF, names `--transcribe` (not with `--json`
+  or `--count`).
+
+- LightRAG: a document that holds only pictures without alternative text is marked failed as one without text. It was
+  stored as `[Image]`.
+
+- `ConversionResult.is_empty` is true, and the warning "No text was extracted." is given, for a document whose text holds
+  only what the converter writes itself: a scan read without a vision model (`<!-- Page 1 -->`), which was empty with some
+  options and not with the default ones, and a deck of blank slides (`## Slide 1`).
+
+- **A vision model's answer that was cut off is no longer taken for a whole one.** An answer ended by the model's length
+  limit, or by a filter in the middle of it, was written into the text with no warning, whichever provider gave it. The
+  text is kept, as before, and the result now has a warning that the description is incomplete.
+
 - **`IsolatedConverter`: a worker that died while idle no longer fails the next file.** When a waiting worker was ended
   from outside (the out-of-memory killer, an operator), the next file was refused as too large or too complex though
   nothing had looked at it. It is now given to a new worker. A file whose own worker dies is refused as before.
@@ -82,22 +124,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   an error of the S3 client (a denied bucket) stopped the run whatever Silent Errors said, with a message naming the
   bucket or the key. A file Langflow refuses still stops the run.
 
-- **A file that holds only pictures says that they were not read.** An uploaded photo, a scan placed in a Word file, a
-  deck exported as one picture per slide or a fax in TIFF gave `[Image]` and no warning; the result now has the warning
-  code `needs_ocr`, as a scanned PDF does. The text is the same. A document with any text beside its pictures has no such
-  warning. On the command line, a hint after the warning names `--transcribe`.
-- LightRAG: a document that holds only pictures is marked failed as one without text. It was stored as `[Image]`.
-
-- `ConversionResult.is_empty` is true, and the warning "No text was extracted." is given, for a document whose text holds
-  only what the converter writes itself: a scan read without a vision model (`<!-- Page 1 -->`), which was empty with some
-  options and not with the default ones, and a deck of blank slides (`## Slide 1`).
-
 - Langflow: the error a file fails with no longer carries the error it came from, which Langflow shows in the trace of
   a failed component and logs: it named the file's path on the server.
-
-- **A vision model's answer that was cut off is no longer taken for a whole one.** An answer ended by the model's length
-  limit, or by a filter in the middle of it, was written into the text with no warning, whichever provider gave it. The
-  text is kept, as before, and the result now has a warning that the description is incomplete.
 
 ## [0.4.3] - 2026-12-16
 
@@ -2330,7 +2358,8 @@ First public release.
 - `examples/`: sample documents for every format with their converted output.
 - Optional `heic` extra for HEIC/HEIF images (kept out of the default install because its wheels bundle GPL/LGPL codecs).
 
-[Unreleased]: https://github.com/hyeonsang010716/OpenDocKit/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/hyeonsang010716/OpenDocKit/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.4
 [0.4.3]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.3
 [0.4.2]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.2
 [0.4.1]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.1

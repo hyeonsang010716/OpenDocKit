@@ -228,6 +228,9 @@ class DocumentImage:
     # Not `failed`: describe_images does not ask for it again.
     cut_short: bool = False
 
+    def __setstate__(self, state: object) -> None:
+        _restore(self, state)
+
 
 @dataclass(slots=True)
 class PagePicture:
@@ -345,17 +348,6 @@ class ConversionResult:
     # The pages of which it chose the headings: the levels are asked for over these
     heading_pages_answered: tuple[int, ...] = field(default=(), repr=False)
 
-    def __setstate__(self, state: tuple[None, dict[str, Any]]) -> None:
-        """Read a pickled result. One stored by an earlier release lacks the fields that came later: they get their defaults,
-        or it could not be rendered or described (Pinned by: test_tables.py::TestStoredResults)."""
-        for item in fields(self):
-            if item.default is not MISSING:
-                setattr(self, item.name, item.default)
-            elif item.default_factory is not MISSING:
-                setattr(self, item.name, item.default_factory())
-        for name, value in state[1].items():
-            setattr(self, name, value)
-
     @property
     def is_empty(self) -> bool:
         """Whether nothing of the document is in `text`: it is blank, or holds only the page markers and slide numbers the
@@ -391,14 +383,29 @@ class ConversionResult:
     @property
     def warning_details(self) -> list[WarningDetail]:
         """Each of `warnings` with its code and all the pages it is about, in the same order (`WarningDetail`)."""
-        pages = named_pages(self)
-        return [WarningDetail(warning_code(warning), warning, pages.get(warning, ())) for warning in self.warnings]
+        return [WarningDetail(warning_code(warning), warning, self.warning_pages.get(warning, ())) for warning in self.warnings]
+
+    def __setstate__(self, state: object) -> None:
+        """Read a pickled result. One stored by an earlier release lacks the fields that came later: they get their defaults,
+        or it could not be rendered or described (Pinned by: test_tables.py::TestStoredResults)."""
+        _restore(self, state)
 
 
-def named_pages(result: ConversionResult) -> dict[str, tuple[int, ...]]:
-    """`ConversionResult.warning_pages`, empty for a result pickled by a release that had no such field
-    (Pinned by: test_warning_codes.py::TestDetails::test_a_result_stored_by_an_earlier_release)."""
-    return getattr(result, "warning_pages", {})
+def _restore(target: Any, state: Any) -> None:
+    """Unpickle `target`, giving the fields its release did not have yet their defaults. Results are stored to be described
+    later (docs/server.md), and one of an earlier release had no `cut_short` or `warning_pages`: with `slots` there is no
+    class default to fall back on, so describing it ended in an AttributeError
+    (Pinned by: test_image.py::TestStoredByAnEarlierRelease)."""
+    held = state[1] if isinstance(state, tuple) else state
+    for name, value in held.items():
+        setattr(target, name, value)
+    for entry in fields(target):
+        if entry.name in held:
+            continue
+        if entry.default_factory is not MISSING:
+            setattr(target, entry.name, entry.default_factory())
+        elif entry.default is not MISSING:
+            setattr(target, entry.name, entry.default)
 
 
 def holds_nothing(text: str, sections: list[Section]) -> bool:
