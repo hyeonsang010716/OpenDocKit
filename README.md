@@ -136,7 +136,7 @@ for item in result.outline():                    # the headings and tables, and 
     print(item.kind, item.level, item.title)
 ```
 
-A piece never runs over a page, a slide or a sheet, and names the one it is on. See [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#outline).
+A piece never runs over a page, a slide or a sheet, and names the one it is on. See [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#chunks-for-search).
 
 ### Describe images with a vision model
 

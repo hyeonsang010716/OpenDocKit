@@ -135,7 +135,7 @@ for item in result.outline():                    # 見出しと表、それぞ�
     print(item.kind, item.level, item.title)
 ```
 
-チャンクがページ、スライド、シートをまたぐことはなく、どのページのものかがわかります。詳しくは [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#outline) を参照してください。
+チャンクがページ、スライド、シートをまたぐことはなく、どのページのものかがわかります。詳しくは [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#chunks-for-search) を参照してください。
 
 ### Vision モデルで画像を説明する
 

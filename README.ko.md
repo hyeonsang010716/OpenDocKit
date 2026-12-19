@@ -136,7 +136,7 @@ for item in result.outline():                    # 제목과 표, 그리고 resu
     print(item.kind, item.level, item.title)
 ```
 
-조각은 페이지, 슬라이드, 시트의 경계를 넘지 않으며 어디에 있는지 알려 줍니다. [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#outline)를 참고하세요.
+조각은 페이지, 슬라이드, 시트의 경계를 넘지 않으며 어디에 있는지 알려 줍니다. [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#chunks-for-search)를 참고하세요.
 
 ### 비전 모델로 이미지 설명하기
 

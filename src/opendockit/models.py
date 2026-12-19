@@ -348,17 +348,6 @@ class ConversionResult:
     # The pages of which it chose the headings: the levels are asked for over these
     heading_pages_answered: tuple[int, ...] = field(default=(), repr=False)
 
-    def __setstate__(self, state: tuple[None, dict[str, Any]]) -> None:
-        """Read a pickled result. One stored by an earlier release lacks the fields that came later: they get their defaults,
-        or it could not be rendered or described (Pinned by: test_tables.py::TestStoredResults)."""
-        for item in fields(self):
-            if item.default is not MISSING:
-                setattr(self, item.name, item.default)
-            elif item.default_factory is not MISSING:
-                setattr(self, item.name, item.default_factory())
-        for name, value in state[1].items():
-            setattr(self, name, value)
-
     @property
     def is_empty(self) -> bool:
         """Whether nothing of the document is in `text`: it is blank, or holds only the page markers and slide numbers the
@@ -397,6 +386,8 @@ class ConversionResult:
         return [WarningDetail(warning_code(warning), warning, self.warning_pages.get(warning, ())) for warning in self.warnings]
 
     def __setstate__(self, state: object) -> None:
+        """Read a pickled result. One stored by an earlier release lacks the fields that came later: they get their defaults,
+        or it could not be rendered or described (Pinned by: test_tables.py::TestStoredResults)."""
         _restore(self, state)
 
 

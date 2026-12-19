@@ -134,7 +134,7 @@ for item in result.outline():                    # 标题和表格，以及各�
     print(item.kind, item.level, item.title)
 ```
 
-分块不会跨页、跨幻灯片或跨工作表，并注明自己来自哪一页、哪张幻灯片或哪个工作表。详见 [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#outline)。
+分块不会跨页、跨幻灯片或跨工作表，并注明自己来自哪一页、哪张幻灯片或哪个工作表。详见 [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#chunks-for-search)。
 
 ### 用视觉模型描述图片
 

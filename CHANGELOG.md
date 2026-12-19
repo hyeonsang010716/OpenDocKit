@@ -56,6 +56,8 @@ many documents; 3.14.5 and later do not (docs/limitations.md).
   (`WarningDetail`), as `warning_pages` in the `--json` output. A sentence names the first ten only. The sentences are
   unchanged.
 
+- The README is also in Japanese ([README.ja.md](README.ja.md)).
+
 - `DocumentImage.cut_short` and the warning code `descriptions_cut`: the vision model ended its answer for a picture before
   it was complete. `cut_short` is also in the images of the `--json` output.
 
@@ -87,10 +89,11 @@ many documents; 3.14.5 and later do not (docs/limitations.md).
   `ETenms-B5-H` or `ETenms-B5-V` is read. Only the digits and marks came out of the Japanese, and Latin letters of the Chinese,
   with no warning.
 
-- **Japanese text and CSV in Shift_JIS without a stated charset are read as Japanese.** They were read as Korean (CP949)
+- **Japanese text and CSV in Shift_JIS without a stated charset are read as Japanese in most cases.** They were read as Korean (CP949)
   and came out as rare Hangul (`걁묉괨됷`) without a warning; a novel longer than 200KB, and lines of dialogue or notes
   that the statistical guess missed, came out as replacement characters (`�V��`) or as Chinese characters
-  (`乽崀傝傛偆丅乿`). Korean text reads as before.
+  (`乽崀傝傛偆丅乿`). Korean text reads as before, except text made only of rare syllables
+  ([docs/limitations.md](docs/limitations.md)).
 
 - XLSX and XLS: a form on a grid of narrow columns (common in Japan, 方眼紙) keeps the fields past column 100 when it has
   values in no more than 100 columns. Every other sheet is cut at `max_sheet_cols` as before.
