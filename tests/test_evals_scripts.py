@@ -3,6 +3,7 @@
 
 import zipfile
 
+from evals import make_twins
 from evals.fetch_script_texts import LANGUAGES, REVISION, SOURCE, _start, reference
 from evals.make_twins import _direction, _tables_from_the_right
 
@@ -95,3 +96,31 @@ class TestDirection:
             path.write_text(text, encoding="utf-8")
 
             assert _direction(path) == []
+
+
+class TestPandocOnly:
+    def test_the_twins_pandoc_writes_are_made_without_libreoffice(self, tmp_path, monkeypatch, capsys):
+        """CI makes these and scores them: their text does not depend on the machine, as that of the others does."""
+        (tmp_path / "gold").mkdir()
+        (tmp_path / "gold" / "a.md").write_text("# A title\n", encoding="utf-8")
+        ran = []
+
+        def run(command: list[str], seconds: int, *, stdin: bytes | None = None) -> bytes:
+            ran.append(command[0])
+            if "-o" in command:
+                with open(command[command.index("-o") + 1], "wb") as made:
+                    made.write(b"made")
+            return b"<h1>A title</h1>"
+
+        monkeypatch.setattr(make_twins, "_run", run)
+        monkeypatch.setattr(make_twins.shutil, "which", lambda tool: None if tool == "soffice" else f"/bin/{tool}")
+        monkeypatch.setattr(make_twins.sys, "argv", ["make_twins.py", "--pandoc-only", str(tmp_path / "gold"), str(tmp_path / "made")])
+
+        assert make_twins.main() == 0
+        assert set(ran) == {"pandoc"}
+        assert sorted(folder.name for folder in (tmp_path / "made").iterdir()) == ["docx", "epub", "html"]
+
+        monkeypatch.setattr(make_twins.sys, "argv", ["make_twins.py", str(tmp_path / "gold"), str(tmp_path / "all")])
+
+        assert make_twins.main() == 2
+        assert "soffice is not on the path" in capsys.readouterr().err
