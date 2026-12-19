@@ -307,3 +307,58 @@ class TestMembersZipfileCannotReach:
 
         assert fits_uncompressed(data, 200_000) is False  # half of the megabyte came out
         assert fits_uncompressed(data, MB) is True
+
+
+class TestBytesAfterTheEndOfTheStream:
+    """The compressed size of a member can cover bytes after its DEFLATE stream: a public HWPX file keeps the CRC-32 and the size of
+    each picture there, as gzip does. Once the stream had ended, zlib handed those bytes back each time they were fed to it, and the
+    loop fed them again for ever: `convert` did not return, and its memory grew."""
+
+    @pytest.fixture(autouse=True)
+    def _no_read_past_the_end(self, monkeypatch):
+        """The loop gave nothing while it ran, so a test could not have stopped it: feeding a stream that has ended fails instead."""
+        original = zlib.decompressobj
+
+        class Reader:
+            def __init__(self, *args):
+                self.stream = original(*args)
+
+            def decompress(self, *args):
+                assert not self.stream.eof, "a stream that has ended was fed again"
+                return self.stream.decompress(*args)
+
+            def __getattr__(self, name):
+                return getattr(self.stream, name)
+
+        monkeypatch.setattr(zlib, "decompressobj", Reader)
+
+    @staticmethod
+    def _trailer(payload: bytes) -> bytes:
+        return struct.pack("<II", zlib.crc32(payload), len(payload))
+
+    @pytest.mark.parametrize("size", [MB - 1, MB, MB + 1, 2 * MB, 3 * MB + 5])
+    def test_member_is_counted_to_the_end_of_its_stream(self, size):
+        payload = b"A" * size
+        stream = zlib.compress(payload, 9)[2:-4] + self._trailer(payload)
+        data = _entries_over(stream, [len(stream)])
+
+        assert fits_uncompressed(data, size) is True
+        assert fits_uncompressed(data, size - 1) is False
+
+    def test_document_with_such_a_picture_is_converted(self):
+        payload = random.Random(1).randbytes(600_000) + b"A" * (2 * MB)  # past the size under which nothing is decompressed
+        member = zlib.compress(payload, 9)[2:-4] + self._trailer(payload)
+        buffer = BytesIO()
+        with zipfile.ZipFile(BytesIO(builder.hwpx_bytes("<hp:p><hp:run><hp:t>본문</hp:t></hp:run></hp:p>"))) as source, \
+                zipfile.ZipFile(buffer, "w") as target:
+            for name in source.namelist():
+                target.writestr(name, source.read(name))
+            target.writestr("BinData/image1.bmp", member)
+            # Written as it is, then named a deflated member in the directory, which is what zipfile and the count read
+            picture = target.getinfo("BinData/image1.bmp")
+            picture.compress_type, picture.file_size, picture.CRC = zipfile.ZIP_DEFLATED, len(payload), zlib.crc32(payload)
+        data = buffer.getvalue()
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            assert archive.read("BinData/image1.bmp") == payload
+
+        assert convert(data, "a.hwpx").text == "본문"
