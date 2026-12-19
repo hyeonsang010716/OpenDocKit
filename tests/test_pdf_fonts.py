@@ -89,6 +89,38 @@ class TestSymbolFontCheckboxes:
         assert result.text == f"Consent to collection: {marks[0]} Agree {marks[1]} Disagree"
 
 
+class TestFontNameWrittenAsAString:
+    """PyMuPDF writes the /FontName of the fonts it adds (`china-s`) as a string, '(Song)' instead of '/Song', and
+    pdfminer hands it on as bytes. Looking a symbol font up by it raised, so the whole page was read with simple extraction:
+    its tables and headings were gone, and a warning said its structure could not be analysed."""
+
+    def _converted(self, name: bytes, mark: bytes, code: bytes):
+        rules = b" ".join([b"%d 600 m %d 700 l S" % (x, x) for x in (72, 222, 372)]
+                          + [b"72 %d m 372 %d l S" % (y, y) for y in (600, 650, 700)])
+        cells = ((80, 670, b"Item"), (230, 670, b"Amount"), (80, 620, b"Rent"), (230, 620, b"1,200"))
+        content = (rules + b"".join(b" BT /F1 11 Tf %d %d Td (%s) Tj ET" % cell for cell in cells)
+                   + b" BT /W 11 Tf 72 560 Td (%s) Tj ET BT /F1 11 Tf 90 560 Td (Paid in full) Tj ET" % code)
+        font = b"<< /Type /Font /Subtype /TrueType /BaseFont /%s /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 255" \
+               b" /Widths [%s] /FontDescriptor %d 0 R >>"
+        widths = b" ".join([b"600"] * 224)
+        descriptor = b"<< /Type /FontDescriptor /FontName %s /Flags 32 /Ascent 800 /Descent -200 >>"
+        data = _page_pdf(content, {b"F1": font % (b"Any", widths, 5), b"W": font % (b"Other", widths, 6)},
+                         {5: descriptor % name, 6: descriptor % mark})
+        return convert(data, "a.pdf", ConvertOptions(page_markers=False))
+
+    @pytest.mark.parametrize("name", [b"(Song)", b"<CBCECCE5>", b"()", b"/Song", b"7"],
+                             ids=["string", "bytes-of-gbk", "empty", "name", "number"])
+    def test_the_table_of_the_page_is_read(self, name):
+        result = self._converted(name, b"/Other", b"-")
+
+        assert "| Item | Amount |\n| --- | --- |\n| Rent | 1,200 |" in result.text
+        assert not result.warnings
+
+    @pytest.mark.parametrize("mark", [b"/Wingdings", b"(Wingdings)", b"(ABCDEF+Wingdings-Regular)"])
+    def test_a_symbol_font_named_by_a_string_is_one(self, mark):
+        assert "○ Paid in full" in self._converted(b"/Any", mark, b"m").text
+
+
 class TestWingdingsGlyphsReadAsLetters:
     """Hangul's PDF sets the marks before the items of a list in Wingdings without a ToUnicode map, so they are read by
     their numbers as Windows-1252: 'm' for the circle (6D), '§' for the small square (A7), 'ž' for the dot (9E). 'm (일 시)
