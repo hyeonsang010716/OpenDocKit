@@ -1018,7 +1018,6 @@ class HwpRenderer:
                 elif not seen_table:
                     caption.append(child)
 
-        grid = TableGrid()
         # The top-level table checks the character limit while reading cells (`_notation.TableBudget`). Once exceeded, the remaining cells
         # are not read.
         budget = None if self._grids or self._cell_depth or self._note_depth else TableBudget(self._extraction, self._options)
@@ -1035,6 +1034,7 @@ class HwpRenderer:
         # was while it was drawn as a table
         frame = (layout and not box and not one_row and len(cells) <= FRAME_MAX_CELLS
                  and self._is_frame(cells, row_count, col_count))
+        grid = TableGrid(preserve_empty_cells=self._options.preserve_empty_cells and not (box or one_row or frame))
         placed = 0   # the cells of a frame placed so far
         caption_text = join_blocks(self.render(caption)) if caption_first else ""
         self._grids.append(grid)
