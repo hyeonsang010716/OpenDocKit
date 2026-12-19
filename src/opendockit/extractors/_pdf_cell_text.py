@@ -12,6 +12,12 @@ from pdfplumber.utils import cluster_objects, extract_text
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_artifacts import _is_sideways, _sideways_paragraphs
+from opendockit.extractors._pdf_bidi import (
+    _RIGHT_TO_LEFT,
+    _holds_leftward_letter,
+    _is_mark,
+    _mostly_leftwards,
+)
 from opendockit.extractors._pdf_chars import _SPACING_TOLERANCE, _glyph_gaps, _letter_spaced_text, _letter_spacings, _text_from_chars
 from opendockit.extractors._pdf_model import (
     _BULLET_START,
@@ -184,12 +190,30 @@ def _join_soft_wraps(table: object, rows: list[list[str | None]]) -> None:
             if cell is None or not text or "\n" not in text or any(_overlaps(cell, image) for image in images):
                 continue
             band = chars[bisect_left(middles, cell[1]):bisect_right(middles, cell[3])]
-            lines = _char_lines([char for char in band if _inside_any(char, [cell])])
+            inside = [char for char in band if _inside_any(char, [cell])]
             parts = text.split("\n")
-            if any(_is_sideways(char) for line in lines for char in line) or len(lines) != len(parts) or any(
-                    _text_from_chars(line).replace(" ", "") != part.replace(" ", "") for line, part in zip(lines, parts, strict=True)):
+            if _holds_leftward_text(inside):
+                read = _lines_with_leftward_text(inside)
+                if [line_text for _, line_text in read] == parts:
+                    rows[row_index][column_index] = _joined_leftward_lines(cell, [line for line, _ in read], parts)
                 continue
-            rows[row_index][column_index] = _joined_cell_lines(cell, lines, parts)
+            lines = _char_lines(inside)
+            if any(_is_sideways(char) for line in lines for char in line) or len(lines) != len(parts):
+                continue
+            heads = [_text_from_chars(line) for line in lines]
+            if any(head.replace(" ", "") != part.replace(" ", "") for head, part in zip(heads, parts, strict=True)):
+                continue
+            rows[row_index][column_index] = _joined_cell_lines(cell, lines, parts, heads)
+
+
+def _joined_leftward_lines(cell: tuple, lines: list[list[dict]], parts: list[str]) -> str:
+    """`_joined_cell_lines` for a cell that holds Hebrew or Arabic letters. A line that runs from right to left starts at
+    the right edge of its cell and wraps at the left one, so such a cell is measured in the mirror."""
+    if _mostly_leftwards([char["text"] for line in lines for char in line]):
+        cell = (-cell[2], cell[1], -cell[0], cell[3])
+        lines = [[{**char, "x0": -char["x1"], "x1": -char["x0"]} for char in reversed(line)] for line in lines]
+    # words are told apart by the gaps between letters: the space glyphs some programs draw would close them
+    return _joined_cell_lines(cell, [[char for char in line if char["text"].strip()] for line in lines], parts, parts)
 
 
 def _char_lines(chars: list[dict]) -> list[list[dict]]:
@@ -205,9 +229,9 @@ def _char_lines(chars: list[dict]) -> list[list[dict]]:
     return [sorted(line, key=lambda char: char["x0"]) for line in lines]
 
 
-def _joined_cell_lines(cell: tuple, lines: list[list[dict]], parts: list[str]) -> str:
-    """Join the lines of a cell (`cell`; character groups `lines`, text `parts`) with a space for wrapped lines and a line
-    break for real line breaks (`_join_soft_wraps`)."""
+def _joined_cell_lines(cell: tuple, lines: list[list[dict]], parts: list[str], heads: list[str]) -> str:
+    """Join the lines of a cell (`cell`; character groups `lines`, text `parts`, read again from the characters `heads`)
+    with a space for wrapped lines and a line break for real line breaks (`_join_soft_wraps`)."""
     if len(parts) > 1 and all(len(part.strip()) == 1 and _SPACED_CHAR.match(part.strip()) for part in parts):
         return "".join(part.strip() for part in parts)
 
@@ -221,17 +245,16 @@ def _joined_cell_lines(cell: tuple, lines: list[list[dict]], parts: list[str]) -
     right = cell[2] - margin
     text = parts[0]
 
-    for line, following, part in zip(lines, lines[1:], parts[1:], strict=False):
-        text += (" " if _soft_wrapped(line, following, right) else "\n") + part
+    for line, following, part, head in zip(lines, lines[1:], parts[1:], heads[1:], strict=False):
+        text += (" " if _soft_wrapped(line, following, right, head) else "\n") + part
     return text
 
 
-def _soft_wrapped(line: list[dict], following: list[dict], right: float) -> bool:
-    """Whether line `line` of cell text wrapped because of the cell width: the next line does not start with a list item
-    (`_BARE_LIST_NUMBER`, `_BULLET_START`), has the same font size, and its first word (plus a space) does not fit between the
-    end of this line and the right end of the cell (`right`)."""
+def _soft_wrapped(line: list[dict], following: list[dict], right: float, head: str) -> bool:
+    """Whether line `line` of cell text wrapped because of the cell width: the next line (its text `head`) does not start
+    with a list item (`_BARE_LIST_NUMBER`, `_BULLET_START`), has the same font size, and its first word (plus a space)
+    does not fit between the end of this line and the right end of the cell (`right`)."""
     size = line[-1]["size"]
-    head = _text_from_chars(following)
     if abs(following[0]["size"] - size) > 0.5 or _BULLET_START.match(head) or _BARE_LIST_NUMBER.match(head):
         return False
     word: list[dict] = []
@@ -304,10 +327,60 @@ def _extracted(table: object) -> list[list[str | None]]:
                 texts.append(None)
                 continue
             cell_chars = item[1]
-            text = extract_text(cell_chars, **_CELL_TEXT) if cell_chars else ""
-            texts.append(_closed_up(cell_chars, text) if _SPELLED_OUT.search(text) else text)
+            texts.append(_cell_text(cell_chars) if cell_chars else "")
         rows.append(texts)
     return rows
+
+
+def _cell_text(chars: list[dict]) -> str:
+    """The text of the characters of one cell, a line for each of its lines.
+
+    `extract_text` joins the characters of a line from left to right. A line that holds Hebrew or Arabic letters is read
+    in their direction instead (`_lines_with_leftward_text`), as the lines of the body are. Read from left to right, every
+    word of a ruled Arabic, Hebrew or Persian table came out backwards letter by letter, the body beside it right and no
+    warning given (Pinned by: test_pdf_right_to_left.py::TestRuledCells). A cell without such a letter is read as it was."""
+    if _holds_leftward_text(chars):
+        return "\n".join(text for _, text in _lines_with_leftward_text(chars))
+    return _left_to_right_text(chars)
+
+
+def _holds_leftward_text(chars: list[dict]) -> bool:
+    """Whether a cell holds Hebrew or Arabic letters and nothing but upright characters (a cell with others is left as it
+    is, `_read_sideways_cells`). Digits and signs of these scripts alone do not say how the cell was set: such a cell is
+    left as it is too."""
+    return _holds_leftward_letter(chars) and all(char.get("upright", True) for char in chars)
+
+
+def _lines_with_leftward_text(chars: list[dict]) -> list[tuple[list[dict], str]]:
+    """The lines of a cell that holds Hebrew or Arabic letters, from top to bottom: the characters of each from left to
+    right, and its text. A mark set on a letter (a vowel sign) is drawn higher or lower than the letters and belongs to
+    the nearest line; by its own height it was a line of its own."""
+    marks = [char for char in chars if _is_mark(char["text"])]
+    letters = [char for char in chars if not _is_mark(char["text"])]
+    lines = sorted(cluster_objects(letters, itemgetter("top"), 3), key=_middle_height)  # by height, as `extract_text` does
+    middles = [_middle_height(line) for line in lines]
+    for mark in marks:
+        height = (mark["top"] + mark["bottom"]) / 2
+        below = bisect_left(middles, height)
+        near = [index for index in (below - 1, below) if 0 <= index < len(lines)]
+        lines[min(near, key=lambda index: abs(middles[index] - height))].append(mark)
+    read = []
+    for line in lines:
+        ordered = sorted(line, key=itemgetter("x0"))
+        text = _text_from_chars(ordered, in_a_cell=True) if any(_RIGHT_TO_LEFT.search(char["text"]) for char in line) else _left_to_right_text(line)
+        if text.strip():
+            read.append((ordered, text))
+    return read
+
+
+def _middle_height(line: list[dict]) -> float:
+    return (min(char["top"] for char in line) + max(char["bottom"] for char in line)) / 2
+
+
+def _left_to_right_text(chars: list[dict]) -> str:
+    """The text of characters joined from left to right, letter-spaced lines closed up (`_closed_up`)."""
+    text = extract_text(chars, **_CELL_TEXT)
+    return _closed_up(chars, text) if _SPELLED_OUT.search(text) else text
 
 
 def _leave_to_smaller_cells(found: list[list[tuple[tuple[float, float, float, float], list[dict]] | None]]) -> None:

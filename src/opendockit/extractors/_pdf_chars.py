@@ -11,7 +11,7 @@ import unicodedata
 
 from opendockit._compat import sum
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_script, resolve_scripts
-from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT, _is_mark, _logical, _visual_units
+from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT, _is_mark, _logical, _signs_kept, _visual_units
 from opendockit.extractors._pdf_model import _SPACED_CHAR
 from opendockit.extractors._pdf_pdfminer import _JOINERS, _LAPARAMS
 
@@ -81,14 +81,16 @@ def _drawn_text(text: str) -> str:
     return text.replace("\xad", "-")
 
 
-def _text_from_chars(chars: list[dict]) -> str:
+def _text_from_chars(chars: list[dict], *, in_a_cell: bool = False) -> str:
     """Build text by joining the characters of a line left to right. Whitespace characters and wide gaps (same criterion as pdfminer's
-    word_margin) are the word spacing. A line with Hebrew or Arabic letters is read in their direction (`_pdf_bidi._logical`)."""
+    word_margin) are the word spacing. A line with Hebrew or Arabic letters is read in their direction (`_pdf_bidi._logical`);
+    one `in_a_cell` of a table keeps the numbers drawn with their sign on the left (`_pdf_bidi._signs_kept`)."""
     ordered = sorted(chars, key=lambda char: char["x0"])
     if any(_RIGHT_TO_LEFT.search(char["text"]) for char in ordered):
         # A joiner is drawn where the letter before it ended, which is where the next one starts: it stands between them
         ordered = sorted(chars, key=lambda char: char["x0"] - (_JOINER_REACH if char["text"] in _JOINERS else 0.0))
-        return " ".join(_logical(_visual_units(ordered, _LAPARAMS["word_margin"])).split())
+        units = _visual_units(ordered, _LAPARAMS["word_margin"])
+        return " ".join(_logical(_signs_kept(units) if in_a_cell else units).split())
     if any(_is_mark(char["text"]) for char in ordered):
         ordered = sorted(chars, key=_place_in_its_word)
     parts: list[str] = []

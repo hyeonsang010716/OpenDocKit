@@ -17,6 +17,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: pages of hundreds of separate pieces of text (drawings and charts in papers) are put in order faster, with the same
   text: one paper of 23 pages takes 11 seconds instead of 29. Most documents take as long as before.
 
+### Fixed
+
+- **PDF: the words in the ruled tables of an Arabic, Hebrew, Persian or Urdu document are no longer written backwards.**
+  The text around a table was read in its direction, but each word in a cell came out letter by letter from the wrong
+  end, without a warning; tables of PDFs made by Hangul and Word without drawn rules as well. Of 82 PDFs in these
+  languages 14 were read so.
+- PDF: a line of Arabic, Hebrew, Persian or Urdu in slanted letters keeps the spaces between its words.
+
 ## [0.4.4] - 2026-12-19
 
 This release cuts a document for search, and lets a vision model correct what rules get wrong in a PDF. `result.chunks()`
