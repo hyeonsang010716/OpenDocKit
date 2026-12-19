@@ -40,10 +40,13 @@ from opendockit.extractors._hangul import (
     emphasis_pieces,
     floating_among_the_words,
     form_caption,
+    hangul_options,
     header_by_default,
     is_frame,
     link_end,
     link_start,
+    marked_margin,
+    note_label,
     preview_has_words,
 )
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_script, mark_strike
@@ -434,7 +437,7 @@ class HwpRenderer:
         # set by the section definition (secd).
         self._numberings: dict[tuple[int, int], Numbering] = {}
         self._outline_numbering = 1
-        self._options = options
+        self._options = hangul_options(options)
         self._extraction = extraction or Extraction()
         self._load_bin = load_bin
         self._note_count = 0
@@ -529,7 +532,7 @@ class HwpRenderer:
                     self._memo_ranges.close(field.key)
                 elif isinstance(field, _ClickHere):
                     if field.pieces is buffer and field.serial == self._clicks_opened:
-                        drop_unfilled_guide(buffer, field.start, field.guide)
+                        drop_unfilled_guide(buffer, field.start, field.guide, mark=self._options.preserve_table_structure)
                 elif field is not None:
                     buffer.append(link_end(field))
                 continue
@@ -555,7 +558,7 @@ class HwpRenderer:
                 flush()
                 blocks.append(self._render_table(control))
             elif kind in ("fn  ", "en  "):
-                self._render_note(control, buffer)
+                self._render_note(control, buffer, endnote=kind == "en  ")
             elif kind in ("head", "foot"):
                 self._collect_header_footer(control, self.headers if kind == "head" else self.footers)
             elif kind == "gso ":
@@ -874,7 +877,7 @@ class HwpRenderer:
             self._numberings[key] = Numbering(self._heads.numberings[numbering_id - 1])
         return self._numberings[key].advance(level), level
 
-    def _render_note(self, control: Record, buffer: list[str]) -> None:
+    def _render_note(self, control: Record, buffer: list[str], *, endnote: bool) -> None:
         """A footnote or endnote: `[^n]` in place and `[^n]: text` at the end. The number is taken once the text is known, so a
         note without text leaves neither reference nor definition and the notes after it stay consecutive; a note inside a note is
         left out, as in RTF and ODF — Markdown cannot reference it from a definition, and numbering it first gave the outer note's
@@ -889,11 +892,13 @@ class HwpRenderer:
         finally:
             self._note_depth -= 1
             self._grids.pop()
-        if not note.strip():
+        structured = self._options.preserve_hangul_structure
+        if not note.strip() and not structured:
             return
         self._note_count += 1
-        buffer.append(f"[^{self._note_count}]")
-        self.notes.append(f"[^{self._note_count}]: {note}")
+        label = note_label(self._note_count, endnote, structured)
+        buffer.append(label)
+        self.notes.append(f"{label}: {note if note.strip() else '[Empty note]'}")
 
     @contextmanager
     def _own_numbering(self) -> Iterator[None]:
@@ -922,6 +927,8 @@ class HwpRenderer:
         finally:
             self._grids.pop()
             self._plain_header = False
+        if self._options.preserve_hangul_structure:
+            text = marked_margin(text, found is self.headers, len(found) + 1)
         if not chosen:
             # Only the words of the header: the pictures it registered are taken back with their placeholders, and a header that
             # is not written takes back its notes, which would be left without a reference. Its OLE objects are taken back too: they
@@ -1018,7 +1025,6 @@ class HwpRenderer:
                 elif not seen_table:
                     caption.append(child)
 
-        grid = TableGrid()
         # The top-level table checks the character limit while reading cells (`_notation.TableBudget`). Once exceeded, the remaining cells
         # are not read.
         budget = None if self._grids or self._cell_depth or self._note_depth else TableBudget(self._extraction, self._options)
@@ -1027,6 +1033,7 @@ class HwpRenderer:
         # set as a title can become a heading by its size (`_hangul.SizeHeadings.box`)
         layout = (not caption and not self._grids and not self._cell_depth and self._depth == 1
                   and not self._note_depth and not self._plain_header)
+        layout = layout and not self._options.preserve_table_structure
         box = layout and col_count == 1
         # ... and a table of one row sets things beside each other, and is one line of text (`SizeHeadings.row`)
         one_row = layout and not box and row_count == 1
@@ -1035,6 +1042,10 @@ class HwpRenderer:
         # was while it was drawn as a table
         frame = (layout and not box and not one_row and len(cells) <= FRAME_MAX_CELLS
                  and self._is_frame(cells, row_count, col_count))
+        grid = TableGrid(preserve_empty_cells=self._options.preserve_empty_cells and not (box or one_row or frame),
+                         preserve_table_structure=self._options.preserve_table_structure)
+        if self._options.preserve_table_structure:
+            grid.reach(row_count - 1, col_count - 1)
         placed = 0   # the cells of a frame placed so far
         caption_text = join_blocks(self.render(caption)) if caption_first else ""
         self._grids.append(grid)

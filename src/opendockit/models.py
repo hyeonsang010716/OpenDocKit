@@ -83,7 +83,8 @@ _OPTIONAL_OPTIONS = frozenset(("max_chars", "max_pages", "max_images", "pdf_time
 # a mix-up with a limit (Pinned by: test_converter.py::TestLimits::test_switch_of_the_wrong_type_is_rejected_when_options_are_made).
 _BOOLEAN_OPTIONS = frozenset(("include_speaker_notes", "include_hidden_sheets", "include_headers_footers", "include_footnotes",
                               "keep_links", "keep_emphasis", "remove_repeated_page_lines", "page_markers", "extract_images",
-                              "decode_images", "page_pictures"))
+                              "decode_images", "page_pictures", "preserve_empty_cells", "preserve_table_structure",
+                              "preserve_hangul_structure"))
 
 
 def _checked_number(name: str, value: object) -> object:
@@ -169,6 +170,12 @@ class ConvertOptions:
     # `image_max_side`: what `refine_pages` shows the model. `aconvert(..., refiner=...)` turns it on by itself. Off: no page is
     # drawn for it, and the conversion is the one it was.
     page_pictures: bool = False
+    # Keep the positions of blank fields in HWP and HWPX tables.
+    preserve_empty_cells: bool = False
+    # Preserve the source grids of Hangul body tables, including layout tables.
+    preserve_table_structure: bool = False
+    # Preserve Hangul body grids, label headers and footers, and distinguish endnotes from footnotes.
+    preserve_hangul_structure: bool = False
 
     def __post_init__(self) -> None:
         for name in _BOOLEAN_OPTIONS:

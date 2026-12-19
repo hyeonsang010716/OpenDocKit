@@ -23,6 +23,20 @@ def _hwpx_logo_header(text: str) -> str:
 
 
 class TestHeadersByDefault:
+    @pytest.mark.parametrize("kind", ["hwp", "hwpx"])
+    def test_structure_mode_keeps_repeated_and_empty_margins(self, kind):
+        if kind == "hwp":
+            section = (_hwp_paragraph(0, (16, "head"), (16, "head"), (16, "foot"), "본문")
+                       + _hwp_header_footer("head", "제목") * 2 + _hwp_header_footer("foot", ""))
+            data = _fake_hwp(None, sections=[section])
+        else:
+            data = _hwpx(_hwpx_header_footer("header", "제목") * 2, _hwpx_header_footer("footer", ""))
+        result = convert(data, f"a.{kind}", ConvertOptions(preserve_hangul_structure=True))
+        assert result.text.count("제목") == 2
+        assert '<header data-index="2">\n제목\n</header>' in result.text
+        assert '<footer data-index="1">' in result.text
+        assert convert(data, f"a.{kind}").text == "제목\n\n본문"
+
     def test_hwpx_header_with_words_is_written_before_the_body(self):
         data = _hwpx(_hwpx_header_footer("header", "[별지 제3호 서식] 평가표"), _hwpx_header_footer("footer", "꼬리말"))
 

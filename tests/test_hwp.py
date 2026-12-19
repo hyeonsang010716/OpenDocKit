@@ -1977,6 +1977,11 @@ class TestClickHereFields:
     word such as `날짜`) in its place on screen and does not print it, and it was read as the content of the form. The text of a
     field is left out when it is its guide; what a person typed stays."""
 
+    def test_structure_mode_identifies_an_unfilled_guide(self):
+        body = f"<hp:p><hp:run>{_hwpx_click_here(1, '서명', '서명')}</hp:run></hp:p>"
+        result = convert(builder.hwpx_bytes(body), "a.hwpx", ConvertOptions(preserve_table_structure=True))
+        assert result.text == "[Unfilled field] 서명"
+
     def test_hwpx_unfilled_guide_is_left_out(self):
         guide = "이곳을 마우스로 누르고 내용을 입력하세요."
         body = (f"<hp:p><hp:run><hp:t>성명: </hp:t>{_hwpx_click_here(1, guide, guide)}</hp:run></hp:p>"
@@ -2563,6 +2568,31 @@ class TestHeaderAndFooterPlacement:
         result = convert(data, "a.hwpx", ConvertOptions(include_headers_footers=True, max_chars=limit))
 
         assert result.exceeded and result.text == full[:limit].rstrip()
+
+
+class TestHangulStructure:
+    @pytest.mark.parametrize("kind", ["hwp", "hwpx"])
+    def test_header_footer_and_typed_notes(self, kind):
+        if kind == "hwp":
+            body = (_hwp_paragraph(0, (16, "head"), (16, "foot"), "첫째", (17, "fn  "), "둘째", (17, "en  "))
+                    + _hwp_header_footer("head", "제목") + _hwp_header_footer("foot", "아래")
+                    + _hwp_note(0, _hwp_paragraph(2, "각주"))
+                    + _hwp_note(0, _hwp_paragraph(2, "미주")).replace(b"  nf", b"  ne"))
+            data = _fake_hwp(None, sections=[body])
+        else:
+            body = (_hwpx_header_footer("header", "제목") + _hwpx_header_footer("footer", "아래")
+                    + "<hp:t>첫째</hp:t>" + _hwpx_note(_hwpx_p("<hp:t>각주</hp:t>"))
+                    + "<hp:t>둘째</hp:t>" + _hwpx_note(_hwpx_p("<hp:t>미주</hp:t>")).replace("footNote", "endNote"))
+            data = builder.hwpx_bytes(_hwpx_p(body))
+        result = convert(data, f"a.{kind}", ConvertOptions(preserve_hangul_structure=True))
+        assert result.text == ('<header data-index="1">\n제목\n</header>\n\n첫째[^fn1]둘째[^en2]\n\n<footer data-index="1">\n아래\n</footer>'
+                               "\n\n[^fn1]: 각주\n[^en2]: 미주")
+        assert "[^fn" not in convert(data, f"a.{kind}", ConvertOptions(preserve_hangul_structure=True, include_footnotes=False)).text
+
+    def test_empty_note_does_not_shift_the_next_anchor(self):
+        body = _hwpx_p("<hp:t>말</hp:t>" + _hwpx_note(_hwpx_p("")) + _hwpx_note(_hwpx_p("<hp:t>근거</hp:t>")))
+        result = convert(builder.hwpx_bytes(body), "a.hwpx", ConvertOptions(preserve_hangul_structure=True))
+        assert result.text == "말[^fn1][^fn2]\n\n[^fn1]: [Empty note]\n[^fn2]: 근거"
 
 
 class TestNotesInsideNotes:

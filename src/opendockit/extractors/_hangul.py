@@ -7,6 +7,7 @@ here once, so the two formats cannot drift apart.
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import replace
 import re
 from typing import TypeVar
 
@@ -26,6 +27,27 @@ from opendockit.extractors._inline import (
 from opendockit.extractors._lists import _OBJECT_PLACEHOLDERS, BulletNesting, is_placeholder_only, paragraph_head
 from opendockit.extractors._notation import COMMENT_TARGET_MAX
 from opendockit.markdown import TableGrid, escape_block_marks, render_table
+from opendockit.models import ConvertOptions
+
+
+def hangul_options(options: ConvertOptions) -> ConvertOptions:
+    """Expand the structure option only in the Hangul readers."""
+    if options.preserve_hangul_structure:
+        return replace(options, include_headers_footers=True, preserve_table_structure=True)
+    return options
+
+
+def note_label(number: int, endnote: bool, structured: bool) -> str:
+    """Keep one counter across note types, including notes in a header that may be rolled back."""
+    prefix = ("en" if endnote else "fn") if structured else ""
+    return f"[^{prefix}{number}]"
+
+
+def marked_margin(text: str, header: bool, index: int) -> str:
+    """The index distinguishes repeated and empty controls (Pinned by:
+    test_hwp_headers.py::TestHeadersByDefault::test_structure_mode_keeps_repeated_and_empty_margins)."""
+    tag = "header" if header else "footer"
+    return f'<{tag} data-index="{index}">\n{text}\n</{tag}>'
 
 
 Cell = TypeVar("Cell")
@@ -219,7 +241,7 @@ def click_here_guide(command: str) -> str | None:
     return guide.strip() or None
 
 
-def drop_unfilled_guide(pieces: list[str], start: int, guide: str | None) -> None:
+def drop_unfilled_guide(pieces: list[str], start: int, guide: str | None, *, mark: bool = False) -> None:
     """Remove the pieces from `start` on when they are nothing but the guide text of a click-here field that was not filled in.
 
     Hangul shows the guide of an empty field (`이곳을 마우스로 누르고 내용을 입력하세요`, or a word such as `날짜`) in its place
@@ -230,6 +252,8 @@ def drop_unfilled_guide(pieces: list[str], start: int, guide: str | None) -> Non
         return
     if "".join(piece for piece in pieces[start:] if type(piece) is not _LinkMark).strip() == guide:
         del pieces[start:]
+        if mark:
+            pieces.append(f"[Unfilled field] {guide}")
 
 
 def has_text(pieces: list[str]) -> bool:

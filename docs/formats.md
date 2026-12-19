@@ -173,6 +173,15 @@ Section unit: the whole document. Design notes: [decisions/hwp.md](decisions/hwp
 - Captions of tables, pictures and equations, including their automatic numbers, under or above the object as the
   document sets them.
 - A table that only frames text (the box around a summary) is written as that text.
+- With `preserve_empty_cells=True`, a multi-column table with content and an empty row or column is written as HTML
+  to keep the blank fields in place. Text frames and wholly empty tables keep their usual treatment.
+- `preserve_table_structure=True` keeps body tables as HTML grids, including empty tables, single rows and columns,
+  and nested tables. It marks the guide text of unfilled fields with `[Unfilled field]`. Layout boxes stay tables,
+  so text in them may lose inferred heading levels. Footnotes, conversion limits and page layout are unchanged.
+- `preserve_hangul_structure=True` also includes all headers and footers in indexed `<header>` and `<footer>` blocks.
+  Each index numbers occurrences within that type. It does not identify a page. Footnotes and endnotes use
+  `[^fn1]` and `[^en2]` with one sequence across both kinds. Empty notes are labelled `[Empty note]`.
+  Image filters and the existing ordering of floating tables still apply.
 - Text boxes.
 - Footnotes.
 - **Equations → LaTeX**.

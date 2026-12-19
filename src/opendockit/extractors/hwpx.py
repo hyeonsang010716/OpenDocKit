@@ -35,11 +35,14 @@ from opendockit.extractors._hangul import (
     emphasis_pieces,
     floating_among_the_words,
     form_caption,
+    hangul_options,
     has_text,
     header_by_default,
     is_frame,
     link_end,
     link_start,
+    marked_margin,
+    note_label,
     preview_has_words,
 )
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_script, mark_strike
@@ -282,7 +285,7 @@ class HwpxRenderer:
         # first advanced it (None: not counted yet), to be put back when the branch is passed over (`_render_switch`)
         self._numbering_undo: list[dict[tuple[str, str], dict[int, int] | None]] = []
         self._outline_numbering = "1"
-        self._options = options
+        self._options = hangul_options(options)
         self._extraction = extraction
         self._load_binary = load_binary
         self._note_count = 0
@@ -686,7 +689,7 @@ class HwpxRenderer:
                 self._close_memo(node.get("beginIDRef", ""))
                 opened = self._open_clicks.pop(node.get("beginIDRef", ""), None)
                 if opened is not None and opened[0] is buffer and opened[3] == self._clicks_opened:
-                    drop_unfilled_guide(buffer, opened[1], opened[2])
+                    drop_unfilled_guide(buffer, opened[1], opened[2], mark=self._options.preserve_table_structure)
                 url = self._open_links.pop(node.get("beginIDRef", ""), None)
                 if url is not None:
                     buffer.append(link_end(url))
@@ -704,6 +707,9 @@ class HwpxRenderer:
                 finally:
                     self._grids.pop()
                     self._plain_header = False
+                found = self.headers if name == "header" else self.footers
+                if self._options.preserve_hangul_structure:
+                    text = marked_margin(text, name == "header", len(found) + 1)
                 if not self._options.include_headers_footers:
                     # Only the words of the header: the pictures it registered are taken back with their placeholders
                     del self._extraction.images[pictures:]
@@ -712,14 +718,13 @@ class HwpxRenderer:
                     self._unread = unread
                     text = header_by_default(text)
                     # A header that is not written takes back its notes and comments, which would be left without a reference
-                    if not text or text in (self.headers if name == "header" else self.footers):
+                    if not text or text in found:
                         del self.notes[notes:], self.memos[memos:], self._memo_ids[memos:]
                         self._note_count = note_count
-                elif text in (self.headers if name == "header" else self.footers):
+                elif text in found:
                     # A header written once has its comments once: repeated, its comment lines came out once per copy
                     # (Pinned by: test_hwp.py::TestHwpMemo::test_comment_of_a_repeated_header_is_written_once)
                     del self.memos[memos:], self._memo_ids[memos:]
-                found = self.headers if name == "header" else self.footers
                 if text and text not in found:
                     found[text] = None
                     # Every header is written before the body, so it is counted when first seen; footers after the body.
@@ -742,11 +747,13 @@ class HwpxRenderer:
         finally:
             self._note_depth -= 1
             self._grids.pop()
-        if not text.strip():
+        structured = self._options.preserve_hangul_structure
+        if not text.strip() and not structured:
             return
         self._note_count += 1
-        buffer.append(f"[^{self._note_count}]")
-        self.notes.append(f"[^{self._note_count}]: {text}")
+        label = note_label(self._note_count, _local(note) == "endNote", structured)
+        buffer.append(label)
+        self.notes.append(f"{label}: {text if text.strip() else '[Empty note]'}")
 
     @contextmanager
     def _own_numbering(self) -> Iterator[None]:
@@ -863,7 +870,6 @@ class HwpxRenderer:
 
         caption_text = read_caption() if caption_first else ""
 
-        grid = TableGrid()
         # The top-level table checks the character limit while reading cells (`_notation.TableBudget`). Once exceeded, the remaining rows
         # are not read.
         budget = None if self._grids or self._cell_depth or self._note_depth else TableBudget(self._extraction, self._options)
@@ -872,6 +878,7 @@ class HwpxRenderer:
         # set as a title can become a heading by its size (`_hangul.SizeHeadings.box`)
         layout = (caption is None and not self._grids and not self._cell_depth and not self._inner
                   and not self._note_depth and not self._plain_header)
+        layout = layout and not self._options.preserve_table_structure
         box = layout and table.get("colCnt") == "1"
         # ... and a table of one row sets things beside each other, and is one line of text (`SizeHeadings.row`)
         one_row = layout and not box and table.get("rowCnt") == "1"
@@ -880,6 +887,10 @@ class HwpxRenderer:
         # its size, as none was while it was drawn as a table
         frame = (layout and not box and not one_row
                  and _int(table.get("rowCnt"), 0) * _int(table.get("colCnt"), 0) <= FRAME_MAX_CELLS and self._is_frame(table))
+        grid = TableGrid(preserve_empty_cells=self._options.preserve_empty_cells and not (box or one_row or frame),
+                         preserve_table_structure=self._options.preserve_table_structure)
+        if self._options.preserve_table_structure:
+            grid.reach(_int(table.get("rowCnt"), 0) - 1, _int(table.get("colCnt"), 0) - 1)
         placed = 0   # the cells of a frame placed so far
         self._grids.append(grid)
         self._cell_depth += 1
