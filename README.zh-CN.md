@@ -61,14 +61,14 @@ result.warnings    # 被跳过或近似处理的内容，用平实的句子说�
   原生图表转成数据表，SmartArt 转成嵌套列表，Word / PowerPoint / Hancom（韩文办公软件）的公式（包括公式编辑器 3.0
   和 MathType 对象）转成 LaTeX，
   链接和粗体 / 斜体转成 Markdown。
-- **对韩文文档提供一流支持。** 从零实现的 HWP 5.x 解析器、HWPX、CP949 编码检测、NFC 规范化，
+- **韩文文档是重点支持对象。** 从零实现的 HWP 5.x 解析器、HWPX、CP949 编码检测、NFC 规范化，
   以及韩国办公环境中常见的表单式表格。大多数通用转换工具根本读不了这些文件。
 - **按内容而不是扩展名识别格式。** 保存成 `.xls` 的 HTML 表格、带标题行的 CSV、命名为 `.doc` 的 MHTML 页面，
   都会按其真实格式读取，并给出一条警告告诉你。
 - **可以安全处理不可信的上传文件。** 压缩炸弹、失控的合并单元格数量、递归的 PDF 对象以及数 GB 的图片都有上限。
   `IsolatedConverter` 让每个文件都在一次性的工作进程中转换，并带有内存和时间限制。
 - **图片由你选的模型来读。** 图片、图表和扫描页面会被提取并筛选。接入 OpenAI、Claude 或 Gemini 后，
-  每张图都会在它原来的位置得到描述，或者只转写其中的文字。
+  模型会在每张图原来的位置写出描述，或只转写图中的文字。
 - **严格的字符预算。** `max_chars` 是让转换*停下来*，而不是转换完再截断，
   所以一个注定会被拒绝的文件既不会耗费解析时间，也不会产生视觉模型调用费用。
 - **融入 Python 生态。** 一次 `pip install`，一个函数。提供 LangChain、LlamaIndex 和 LightRAG 的加载器、
@@ -124,17 +124,17 @@ print(result.char_count, result.exceeded)        # 输出的大小，以及是�
 `convert` 是同步的、离线的，并且结果是确定的（唯一的例外：安装了 LibreOffice 时，`.doc` 和 `.ppt` 会启动本地的 LibreOffice 进程）。
 图片收集在 `result.images` 中，正文里每张图片原来的位置保留一个 `[Image]` 占位符。
 
-### 切分用于检索
+### 分块，便于检索
 
 ```python
-for chunk in result.chunks(1000):                # 每段最多 1,000 个字符
-    print(chunk.path, chunk.text)                # 所属的各级标题；表格的片段带有表头
+for chunk in result.chunks(1000):                # 每块最多 1,000 个字符
+    print(chunk.path, chunk.text)                # 所属的各级标题；表格分块带有表头
 
 for item in result.outline():                    # 标题和表格，以及各自在 result.text 中的位置
     print(item.kind, item.level, item.title)
 ```
 
-片段不会跨越页面、幻灯片或工作表，并标明自己所在的位置。详见 [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#outline)。
+分块不会跨页、跨幻灯片或跨工作表，并注明自己来自哪一页、哪张幻灯片或哪个工作表。详见 [docs/options.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/options.md#outline)。
 
 ### 用视觉模型描述图片
 
@@ -162,9 +162,9 @@ from opendockit import OpenAIRefiner, aconvert
 result = await aconvert(data, "report.pdf", refiner=OpenAIRefiner())   # 或 AnthropicRefiner、GeminiRefiner
 ```
 
-模型只负责排列页面上已有的文字，并指出哪些行是标题：只要丢失、增加或改动了任何一个词或数字，该修正就会被丢弃。每个有文字的页面调用一次，
-每个文档再调用一次，这些页面会发送给所选的提供商。在 244 个未用于开发的网络 PDF 和韩国机构 PDF 中，标题识别得分（F1）分别从 0.68 升到 0.88，
-从 0.71 升到 0.85。
+模型只负责排列页面上已有的文字，并指出哪些行是标题：只要丢失、增加或改动了任何一个词或数字，该修正就会被丢弃。每个有文字的页面调用一次模型，
+整个文档再调用一次，页面内容会发给所选的服务商。在 244 个未用于开发的网络 PDF 和韩国机构 PDF 中，标题识别得分（F1）分别从 0.68 升到 0.88，
+从 0.71 升到 0.85；网络 PDF 的表格得分（TEDS）从 0.72 升到 0.85。
 详见 [docs/refine.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/refine.md)。
 
 ### 在服务器上使用
@@ -179,7 +179,7 @@ async with IsolatedConverter(workers=2) as converter:      # 默认每个文件 
         print(exc.code, exc)                               # 稳定的错误码 + 可以直接展示给用户的消息
 ```
 
-一个有问题的文件只会结束一个工作进程，你的服务器和下一个上传照常运行。工作进程不会运行脚本的主模块；
+一个坏文件最多让一个工作进程退出，服务器照常运行，下一个上传也不受影响。工作进程不会运行脚本的主模块；
 不过把这段代码放在 `if __name__ == "__main__":` 之下仍是稳妥的做法。
 详见 [docs/server.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/server.md)。
 
@@ -312,7 +312,7 @@ Dify 本身无法读取 HWP 或 HWPX。文件在你自己的 Dify 中、在有�
 ```bash
 pip install "opendockit[open-webui]"
 export OPENDOCKIT_OPEN_WEBUI_API_KEY=$(openssl rand -hex 32)
-opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → External, this URL and the same key
+opendockit-open-webui --host 0.0.0.0     # 然后在 Open WebUI 中：Documents → External，填入此 URL 和相同的密钥
 ```
 
 在 **Admin Settings → Documents** 中把 **Content Extraction Engine** 设为 **External**，填入加载器的 URL 和相同的 API
@@ -323,7 +323,7 @@ opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → Ext
 
 | 格式 | 分节单位 | 要点 |
 | --- | --- | --- |
-| PDF | 页 | 跨栏的阅读顺序、有线表格和无边框表格、表单字段的值、根据字号和字重推断标题、去除重复的页眉 / 页脚、在页面证据确凿时链接脚注、扫描页面交给视觉模型 |
+| PDF | 页 | 跨栏和日文竖排的阅读顺序、有线表格和无边框表格、表单字段的值、根据字号和字重推断标题、去除重复的页眉 / 页脚、能在页面上确认对应关系时链接脚注、扫描页面交给视觉模型 |
 | DOCX | 文档 | 标题样式、列表编号、合并单元格、图表 → 表格、SmartArt、脚注 / 尾注、公式 → LaTeX、批注 |
 | PPTX | 幻灯片 | 按屏幕上的顺序、项目符号层级、表格、图表 → 表格、SmartArt、公式、演讲者备注 |
 | XLSX · XLS · Excel 2003 XML · CSV | 工作表 | 一张工作表中的多个表格、合并单元格、数字和日期格式、图表、单元格批注 |
@@ -334,7 +334,7 @@ opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → Ext
 | DOC · PPT | 文档 / 幻灯片 | 安装了 LibreOffice 时通过它转换，然后按 DOCX / PPTX 读取；未安装时两者都由 Python 读取（文本、表格、标题、列表、注释、强调；不含图片） |
 | HTML · MHTML | 文档 | 带 rowspan/colspan 的表格、展开布局用表格、MathML → LaTeX、移除隐藏元素 |
 | 电子邮件（`.eml`、mbox） | 文档 | 邮件头、HTML 或纯文本正文、转发的邮件、日历邀请 |
-| TXT · Markdown | 文档 | 编码检测（UTF-8、CP949、UTF-16、Windows-1252） |
+| TXT · Markdown | 文档 | 编码检测（UTF-8、CP949、Shift_JIS、UTF-16、Windows-1252） |
 | 图片 | 文档 / 页 | JPEG、PNG、WebP、GIF、BMP、TIFF、AVIF，以及通过 `heic` 附加组件支持的 HEIC —— 由视觉模型描述 |
 
 旧版 `.doc` 和 `.ppt` 的图片需要安装 LibreOffice，其余格式都由 OpenDocKit 自己读取。每种格式能还原哪些内容，见
@@ -346,7 +346,7 @@ opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → Ext
 七个转换器、同样的文件、标准 GitHub runner：4 核，无 GPU，无 API 密钥。简而言之：
 
 - **每种格式都读得好。** 在测试的五种格式上全部达到 0.95 的工具只有 OpenDocKit。
-- **在谁也无法事先准备的 PDF 上与最好的工具同一水平**，而且是前三名中唯一不带模型的。
+- **在无法提前针对性调优的 PDF 上与最强的工具打平**，而且是前三名中唯一不自带模型的。
 - **小巧，而且不易被攻破。** 安装体积 105 MB，在 113 个攻击文件上既未崩溃也未卡死。
 
 落后之处也写在下面，并附上数字。测量方法、全部原始结果和重跑方式见
@@ -389,7 +389,7 @@ opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → Ext
 ### 一场无法提前复习的考试
 
 公开基准的文档和答案都是公开的，转换器可以照着它调。这一轮测试没法照着调：文档是从公开网页的 8,410,703 个 PDF 中抽出的，
-用的随机数在宣布这一轮时还不存在。答案取自文档自身的标签，这些标签没有给任何工具看。得分按所有工具都返回了文本的
+抽样用的随机数在这一轮公布时还没有生成。答案取自文档自身的标签，这些标签没有给任何工具看。得分按所有工具都返回了文本的
 303 份文档计算，[规则和每一轮的记录](https://github.com/hyeonsang010716/OpenDocKit/blob/main/benchmarks/ROUNDS.md)全部公开。
 
 <p align="center">
@@ -398,7 +398,7 @@ opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → Ext
 </p>
 
 - **与最好的工具同一水平。** kordoc 0.806，OpenDocKit 0.804，Docling 0.804：这个样本分不出三者的高下。
-  三者中只有 OpenDocKit 不带模型。
+  三者中只有 OpenDocKit 不自带模型。
 - **公开基准上的领先没有延续。** 在公开基准上，kordoc 比 OpenDocKit 高 0.074，DocVortex 高 0.016。
   在这里，kordoc 与 OpenDocKit 持平，DocVortex 低 0.017。这两个工具都是对着公开文档开发的
   （[kordoc](https://github.com/chrisryugj/kordoc/blob/main/docs/benchmarks.md)、
@@ -406,12 +406,12 @@ opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → Ext
 - **每一次都有结果。** 这一轮共抽取 621 份文档。OpenDocKit、MarkItDown 和 Kreuzberg 每一份都返回了文本；
   DocVortex 有 47 份、Docling 有 27 份什么也没有返回。
 
-这一轮的文档是带标签导出的办公文档：没有扫描件，合并单元格也很少。它说明不了什么，报告里写明了。
+这一轮的文档是带标签导出的办公文档：没有扫描件，合并单元格也很少。这一轮说明不了哪些问题，报告里都写明了。
 
 ### 小巧，而且不易被攻破
 
 - **105 MB，无模型，无 GPU。** 其他工具的安装体积在 259 MB 到 6,763 MB 之间。
-- **为陌生人上传的文件而设计。** 在 113 个模糊测试发现的文件和攻击文件上，它既未崩溃也未卡死，最大的进程为 97 MB。
+- **专为来路不明的上传文件设计。** 在 113 个模糊测试发现的文件和攻击文件上，它既未崩溃也未卡死，单个进程最多占用 97 MB。
   其中一个文件让另外 2 个工具的内存超过 6 GB。
 
 ### 落后之处
