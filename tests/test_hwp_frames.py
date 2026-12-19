@@ -12,7 +12,7 @@ import struct
 
 import pytest
 
-from opendockit import convert
+from opendockit import ConvertOptions, convert
 from opendockit.extractors import _hangul
 from opendockit.extractors.hwp import TAG_BORDER_FILL, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_TABLE
 from tests import builder
@@ -98,6 +98,49 @@ class TestSummaryBox:
         cells = [(0, 0, 1, 1, "", "none"), (0, 1, 3, 1, "가정에서는", "none"), (1, 0, 1, 1, "", "none"), (2, 0, 1, 1, "", "none")]
 
         assert convert(_hwpx(cells, 3, 2), "a.hwpx").text == "앞 문단\n\n가정에서는\n\n뒤 문단"
+
+
+class TestPreserveEmptyCells:
+    @pytest.mark.parametrize("kind", ["hwp", "hwpx"])
+    def test_one_filled_cell_in_a_ruled_form(self, monkeypatch, kind):
+        cells = [(r, c, 1, 1, "테이블안" if (r, c) == (0, 1) else "", "box") for r in range(2) for c in range(2)]
+        data = _hwp(monkeypatch, cells, 2, 2) if kind == "hwp" else _hwpx(cells, 2, 2)
+        name = f"form.{kind}"
+        assert convert(data, name).text == "앞 문단\n\n테이블안\n\n뒤 문단"
+
+        result = convert(data, name, ConvertOptions(preserve_empty_cells=True))
+        assert result.text == ("앞 문단\n\n<table>\n<tr><td></td><td>테이블안</td></tr>\n"
+                               "<tr><td></td><td></td></tr>\n</table>\n\n뒤 문단")
+        assert [item.kind for item in result.outline()] == ["table"]
+
+    def test_empty_column_and_merged_label(self):
+        cells = [(0, 0, 2, 1, "성명", "box"), (0, 1, 1, 1, "", "box"), (1, 1, 1, 1, "", "box")]
+        result = convert(_hwpx(cells, 2, 2), "form.hwpx", ConvertOptions(preserve_empty_cells=True))
+        assert '<tr><td rowspan="2">성명</td><td></td></tr>\n<tr><td></td></tr>' in result.text
+
+    def test_a_summary_frame_stays_text(self):
+        assert convert(_hwpx(_SUMMARY, 3, 3), "a.hwpx", ConvertOptions(preserve_empty_cells=True)).text == _SUMMARY_TEXT
+
+    def test_an_empty_grid_does_not_replace_the_paragraph(self):
+        cells = [(r, c, 1, 1, "", "box") for r in range(2) for c in range(2)]
+        data = _hwpx(cells, 2, 2)
+        result = convert(data, "a.hwpx", ConvertOptions(preserve_empty_cells=True))
+        assert result.text == "앞 문단\n\n뒤 문단"
+
+    def test_no_empty_axis_keeps_markdown(self):
+        cells = [(r, c, 1, 1, str(2 * r + c), "box") for r in range(2) for c in range(2)]
+        data = _hwpx(cells, 2, 2)
+        assert convert(data, "a.hwpx", ConvertOptions(preserve_empty_cells=True)).text == convert(data, "a.hwpx").text
+
+    def test_nested_form_keeps_the_empty_column(self):
+        inner = "".join(f"<hp:tr>{builder._hwpx_cell(r, 0, '')}{builder._hwpx_cell(r, 1, value)}</hp:tr>"
+                        for r, value in enumerate(["성명", "서명"]))
+        nested = (f"<hp:tc><hp:subList><hp:p><hp:run><hp:tbl>{inner}</hp:tbl></hp:run></hp:p></hp:subList>"
+                  '<hp:cellAddr colAddr="1" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/></hp:tc>')
+        body = (f"<hp:p><hp:run><hp:tbl><hp:tr>{builder._hwpx_cell(0, 0, '양식')}{nested}</hp:tr>"
+                "</hp:tbl></hp:run></hp:p>")
+        result = convert(builder.hwpx_bytes(body), "a.hwpx", ConvertOptions(preserve_empty_cells=True))
+        assert "<table><tr><td></td><td>성명</td></tr><tr><td></td><td>서명</td></tr></table>" in result.text
 
 
 class TestTablesThatStayTables:

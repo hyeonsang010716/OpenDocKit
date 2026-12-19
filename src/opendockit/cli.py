@@ -264,6 +264,7 @@ _SWITCHES = (
     ("--headers-footers", "include_headers_footers", True,
      "also convert the headers and footers of Word, Hangul and OpenDocument documents"),
     ("--hidden-sheets", "include_hidden_sheets", True, "also convert the hidden sheets of a workbook"),
+    ("--preserve-empty-cells", "preserve_empty_cells", True, "keep empty rows and columns in HWP and HWPX form tables"),
     ("--no-speaker-notes", "include_speaker_notes", False, "leave out the speaker notes of slides"),
     ("--no-footnotes", "include_footnotes", False, "leave out footnotes and endnotes"),
     ("--keep-repeated-page-lines", "remove_repeated_page_lines", False,
