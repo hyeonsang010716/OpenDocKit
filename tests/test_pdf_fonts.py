@@ -1092,7 +1092,7 @@ class TestEncodingBuiltIntoACffFont:
         result = self._converted(_cff({code: name, 0xE9: "eacute"}), b"No %c caf\351" % code)
 
         assert result.text == "No café"
-        assert any("no Unicode mapping" in warning for warning in result.warnings)
+        assert result.warning_codes == ["characters_missing"]
 
     def test_another_cut_of_the_standard_character_reads_as_before(self):
         """A font of old-style figures names the glyph of `1` `oneoldstyle`, one of small capitals the glyph at `a` `Asmall`:
@@ -1108,7 +1108,7 @@ class TestEncodingBuiltIntoACffFont:
         result = self._converted(_cff({0x32: "oneoldstyle", 0xE9: "eacute"}), rb"caf\351 2")
 
         assert result.text == "café"
-        assert any("no Unicode mapping" in warning for warning in result.warnings)
+        assert result.warning_codes == ["characters_missing"]
 
     @pytest.mark.parametrize("filters", [b"[/ASCII85Decode /FlateDecode]", b"[/ASCIIHexDecode /FlateDecode]", b"/ASCII85Decode",
                                          b"/ASCIIHexDecode", b"[/FlateDecode]", b"/Fl"])

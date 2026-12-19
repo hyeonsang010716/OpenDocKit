@@ -165,7 +165,9 @@ def _link_footnotes(pages: list[_Page]) -> None:
         in_areas = {id(line) for area in areas for line in area.lines}
         candidates = _body_marks(page, in_areas)
         hidden = _hidden_marks(page, in_areas)
-        unknown = (page.text_untrusted or page.literal_carets or page.unshown_marks
+        # (a page handed over for its unmapped glyphs alone is asked for them below, as before it was: a stamp in such a font
+        # says nothing about the notes. Pinned by: test_pdf_unmapped_glyphs.py::TestFootnotesOfTheOtherPages)
+        unknown = (page.text_untrusted and not page.lost_text or page.literal_carets or page.unshown_marks
                    or any(_UNMAPPED.search(text) for text in [line.text for line in page.lines] + [table.text for table in page.tables]
                           + page.sideways))
         left_over = None if unknown else {mark.number for mark in candidates} | hidden
