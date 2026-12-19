@@ -3,11 +3,15 @@
 
 from datetime import date
 from io import BytesIO
+import struct
 
 import openpyxl
+import pytest
 
 from opendockit import ConvertOptions, convert
+from opendockit.extractors import _sheet_layout, spreadsheet
 from opendockit.extractors.xls import extract_xls
+from opendockit.models import Extraction
 from tests import builder
 
 
@@ -191,3 +195,179 @@ class TestColumnLimitFromTheFirstUsedColumn:
 
         assert "항목9" in extraction.sections[0].text
         assert not extraction.warnings
+
+
+def _form(width: int = 184, rows: int = 4, text: str = "欄") -> list[list[object]]:
+    """A form on a grid of narrow columns: a label in column 1, a field in the middle and one in the last column."""
+    sheet: list[list[object]] = []
+    for row in range(rows):
+        cells: list[object] = [None] * width
+        cells[0], cells[width // 2], cells[width - 1] = f"{text}{row}甲", f"{text}{row}乙", f"{text}{row}丙"
+        sheet.append(cells)
+    return sheet
+
+
+def _workbook(*sheets: list[list[object]], column_width: float | None = 0.88) -> bytes:
+    workbook = openpyxl.Workbook()
+    workbook.remove(workbook.active)
+    for number, rows in enumerate(sheets, start=1):
+        sheet = workbook.create_sheet(f"S{number}")
+        sheet.sheet_format.defaultColWidth = column_width
+        for row_index, row in enumerate(rows, start=1):
+            for column, value in enumerate(row, start=1):
+                if value is not None:
+                    sheet.cell(row_index, column, value)
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+_CUT = "Sheet 'S1': columns beyond column 100 were excluded."
+
+
+class TestFormsOnAGrid:
+    """Japanese forms drawn on a grid of narrow columns hold text in a few dozen columns spread over 184, and lost the fields at
+    their right end. Such a sheet is read whole; every other sheet past the limit is cut where it was."""
+
+    def test_xlsx_form_keeps_its_last_fields(self):
+        result = convert(_workbook(_form()), "a.xlsx")
+
+        assert "| 欄3甲 | 欄3乙 | 欄3丙 |" in result.text
+        assert not result.warnings
+
+    @staticmethod
+    def _xls(width: int, *, hidden: bool = False) -> Extraction:
+        """The form as an XLS whose columns are `width` 256ths of a character wide (a COLINFO record)."""
+        rows = [[value or "" for value in row] for row in _form()]
+        columns = builder.xls_record(0x007D, struct.pack("<HHHHHH", 0, 255, width, 15, int(hidden), 0))
+        return extract_xls(builder.xls_bytes([("Sheet1", rows, columns)]), ConvertOptions())
+
+    def test_xls_form_keeps_its_last_fields(self):
+        extraction = self._xls(192)
+
+        assert "| 欄3甲 | 欄3乙 | 欄3丙 |" in extraction.sections[0].text
+        assert not extraction.warnings
+
+    def test_xls_sheet_of_ordinary_or_hidden_columns_is_cut_as_before(self):
+        for extraction in (self._xls(2048), self._xls(0, hidden=True)):
+            assert "丙" not in extraction.sections[0].text
+            assert extraction.warnings == ["Sheet 'Sheet1': columns beyond column 100 were excluded."]
+
+    def test_note_far_to_the_right_of_an_ordinary_table_changes_nothing(self):
+        """Read whole, the title became the header row of the table, and the real header a row of data."""
+        rows = [["2024 매출 현황"] + [None] * 148 + ["출력일"], ["지역", "금액", "비고"], ["서울", 120, "a"], ["부산", 80, "b"]]
+
+        result = convert(_workbook(rows, column_width=None), "a.xlsx")
+
+        assert result.text == ("## Sheet: S1\n\n2024 매출 현황\n\n| 지역 | 금액 | 비고 |\n| --- | --- | --- |\n"
+                               "| 서울 | 120 | a |\n| 부산 | 80 | b |")
+        assert result.warnings == [_CUT]
+
+    def test_width_of_a_range_of_columns_is_that_of_each(self):
+        """Excel states the width of many columns in one `<col min= max=>`; a hidden column is no narrow one."""
+        for hidden in (False, True):
+            workbook = openpyxl.load_workbook(BytesIO(_workbook(_form(), column_width=None)))
+            dimension = workbook.active.column_dimensions["A"]
+            dimension.min, dimension.max, dimension.width, dimension.hidden = 1, 184, 0.88, hidden
+            buffer = BytesIO()
+            workbook.save(buffer)
+
+            assert ("丙" in convert(buffer.getvalue(), "a.xlsx").text) is not hidden
+
+    def test_forms_of_one_workbook_share_the_room(self):
+        """Each form was read again up to half of `max_chars`, whatever the ones before took: 600 sheets took 265 MB."""
+        one = convert(_workbook(_form(rows=30)), "a.xlsx").text
+        calls = []
+        add = _sheet_layout._sheet_text
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(_sheet_layout, "_sheet_text", lambda *args: calls.append(1) or add(*args))
+            convert(_workbook(*[_form(rows=30)] * 20), "a.xlsx", ConvertOptions(max_chars=len(one) * 22))
+
+        assert 20 < len(calls) < 33   # 20 sheets as cut, and as many forms as fit in half of the limit
+
+    def test_sheet_with_more_columns_of_values_than_the_limit_is_cut_as_before(self):
+        rows = [[f"열{column}" for column in range(101)], list(range(101))]
+
+        result = convert(_workbook(rows), "a.xlsx")
+
+        assert "열99" in result.text and "열100" not in result.text
+        assert result.warnings == [_CUT]
+
+    def test_sheet_spread_over_more_than_256_columns_is_cut_as_before(self):
+        assert "丙" in convert(_workbook(_form(256)), "a.xlsx").text
+
+        result = convert(_workbook(_form(257)), "a.xlsx")
+
+        assert "丙" not in result.text
+        assert result.warnings == [_CUT]
+
+    def test_merged_label_is_repeated_past_the_limit(self):
+        workbook = openpyxl.load_workbook(BytesIO(_workbook(_form())))
+        sheet = workbook.active
+        sheet.cell(2, 150, "区分")
+        sheet.merge_cells(start_row=2, start_column=150, end_row=3, end_column=150)
+        buffer = BytesIO()
+        workbook.save(buffer)
+
+        result = convert(buffer.getvalue(), "a.xlsx")
+
+        assert "| 欄1甲 | 欄1乙 | 区分 | 欄1丙 |" in result.text
+        assert "| 欄2甲 | 欄2乙 | 区分 | 欄2丙 |" in result.text
+
+    def test_fields_past_the_limit_never_push_out_what_was_read(self):
+        """The whole workbook fits in `max_chars` without them: the later sheet stays, and the sheet is cut as before."""
+        data = _workbook(_form(rows=40, text="長い項目の名前"), [["뒤 시트", "값"], ["합계", 10]])
+        without = convert(data, "a.xlsx", ConvertOptions(max_chars=None, max_sheet_cols=99)).text
+        options = ConvertOptions(max_chars=len(without) + 50)
+
+        result = convert(data, "a.xlsx", options)
+
+        assert not result.exceeded
+        assert "| 합계 | 10 |" in result.text and "甲" in result.text and "丙" not in result.text
+        assert _CUT in result.warnings
+
+    def test_document_past_the_character_limit_is_the_one_it_was(self):
+        data = _workbook(_form(), [[f"행{row}", "값" * 20] for row in range(100)])
+
+        result = convert(data, "a.xlsx", ConvertOptions(max_chars=1_000))
+
+        assert result.exceeded
+        assert "丙" not in result.text and _CUT in result.warnings
+
+    def test_cut_sheet_a_warning_names_alike_keeps_its_warning(self):
+        """Two names that differ only in a zero-width space share one warning: it still tells that the second one was cut."""
+        workbook = openpyxl.load_workbook(BytesIO(_workbook(_form(), [[str(column) for column in range(120)]] * 2)))
+        workbook["S1"].title, workbook["S2"].title = "A B", "A\u200b B"
+        buffer = BytesIO()
+        workbook.save(buffer)
+
+        result = convert(buffer.getvalue(), "a.xlsx")
+
+        assert "Sheet 'A B': columns beyond column 100 were excluded." in result.warnings
+
+    def test_spaces_past_the_limit_are_no_lost_column(self):
+        """No column was excluded, so there is no warning to take back (it raised, and the workbook was 'corrupted')."""
+        rows = [[f"열{column}" for column in range(10)] + [None] * 80 + ["끝"] * 10 + [None] * 10 + [" "]]
+
+        result = convert(_workbook(rows * 2), "a.xlsx")
+
+        assert "열0" in result.text and "끝" in result.text
+        assert not result.warnings
+
+    def test_cell_past_the_limit_that_cannot_be_read_leaves_the_sheet_as_cut(self, monkeypatch):
+        read = spreadsheet._cell_text
+
+        def failing(cell: object) -> str:
+            if getattr(cell, "value", None) == "欄3丙":
+                raise ValueError
+            return read(cell)
+
+        monkeypatch.setattr(spreadsheet, "_cell_text", failing)
+        form = _form()
+        form[3][150] = "先"   # the first value past the limit is read when the sheet is cut, the ones after it are not
+
+        result = convert(_workbook(form), "a.xlsx")
+
+        assert "欄3甲" in result.text and "丙" not in result.text
+        assert result.warnings == [_CUT]

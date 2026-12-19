@@ -53,12 +53,14 @@ from pdfminer.pdftypes import (
 )
 from pdfminer.utils import INF as _LAYOUT_INF
 import pdfplumber
+from pdfplumber.utils import extract_words
 from pdfplumber.utils.exceptions import PdfminerException
 from pdfplumber.utils.pdfinternals import resolve_and_decode
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 
 from opendockit._compat import sum
+from opendockit._table_edits import page_words
 from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError, EncryptedDocumentError
 from opendockit.extractors import _pdf_cross_reference
 from opendockit.extractors._pdf_aligned_tables import _extract_aligned_tables
@@ -99,7 +101,15 @@ from opendockit.extractors._pdf_chars import (
     _text_from_chars,
 )
 from opendockit.extractors._pdf_continued_tables import _carry_table_headers, _join_ruled_header_lines
-from opendockit.extractors._pdf_figures import _figure_boxes, _open_pdfium, _page_images, _PageRenderer, _untrusted_text_layer_pages
+from opendockit.extractors._pdf_figures import (
+    _figure_boxes,
+    _is_scanned,
+    _open_pdfium,
+    _page_images,
+    _page_picture,
+    _PageRenderer,
+    _untrusted_text_layer_pages,
+)
 from opendockit.extractors._pdf_footnotes import _link_footnotes
 from opendockit.extractors._pdf_forms import _annotated_attachments, _form_values, _has_xfa, _named_attachments
 from opendockit.extractors._pdf_glyph_repair import _Glyphs, _pdfium_glyphs, _repair_replacement_chars
@@ -129,6 +139,7 @@ from opendockit.extractors._pdf_model import (
     _is_bold_line,
     _is_italic_line,
     _is_marked_line,
+    _letters_of,
     _Line,
     _Page,
     _space_at_end,
@@ -188,6 +199,7 @@ from opendockit.extractors._pdf_table_filters import (
     _without_unbounded_shapes,
 )
 from opendockit.extractors._pdf_tagged_tables import _extract_tagged_tables, _page_tagged_tables, _tagged_tables
+from opendockit.extractors._pdf_vertical import _turned_page
 from opendockit.markdown import solid_length
 from opendockit.models import ConvertOptions, Extraction, Section, SectionKind, name_in_warning
 
@@ -365,10 +377,11 @@ class _SimpleFormValues:
 
 
 def _extract_pdf(data: bytes, options: ConvertOptions, budget: _InflateBudget) -> Extraction:
-    links = _KEEP_LINKS.set(options.keep_links)
+    links, words = _KEEP_LINKS.set(options.keep_links), _KEEP_WORDS.set(options.page_pictures)
     try:
         return _extract_pdf_pages(data, options, budget)
     finally:
+        _KEEP_WORDS.reset(words)
         _KEEP_LINKS.reset(links)
 
 
@@ -603,6 +616,9 @@ class _PageReader:
                      else read.hidden_chars * _HIDDEN_TEXT_RATIO)
             if simple is not read and simple.lines and _solid_chars(simple) > floor:
                 simple.has_images, simple.figures, simple.view = read.has_images, read.figures, read.view
+                if read.before_turning is not None:  # pdfium's lines are those of the page as it is drawn
+                    simple.view, drawn = read.before_turning
+                    simple.figures = [(*box, figure[4]) for box, figure in zip(drawn, read.figures, strict=True)]
                 simple.form_values = read.form_values
                 read = simple
                 self.failed.append(page.page_number)
@@ -668,6 +684,7 @@ class _PageReader:
                 finally:
                     _PAGE_GLYPHS.reset(token)
                 self.pages[index].pdfium_index = read.pdfium_index
+                self.pages[index].words = read.words
             except PdfminerException:
                 pass
             finally:
@@ -774,7 +791,10 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
     _keep_proven_line_ends(pages)
     for page in pages:
         # not a line that goes as a header by its mark: the title it holds is looked for in the text of the page
-        _mark_outline_headings([line for line in page.lines if not line.gone], outline.get(page.number - 1, []))
+        titles = outline.get(page.number - 1, [])
+        if page.before_turning is not None:  # how far down the page as it was drawn says nothing about its lines
+            titles = [(level, title, None, entry) for level, title, _, entry in titles]
+        _mark_outline_headings([line for line in page.lines if not line.gone], titles)
     return untrusted, body_size
 
 
@@ -793,10 +813,12 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
     renderer = None
     try:
         heading_levels = _heading_levels(pages, body_size, line_gap)
-        renderer = _PageRenderer(data, options) if options.extract_images and not extraction.exceeded else None
+        wanted = options.extract_images or options.page_pictures
+        renderer = _PageRenderer(data, options) if wanted and not extraction.exceeded else None
+        room = _MAX_PAGE_PICTURES_BYTES
         for index, page in enumerate(pages):
             skipped = renderer.skipped if renderer else 0
-            images = _page_images(page, renderer, extraction) if renderer else []
+            images = _page_images(page, renderer, extraction) if renderer and options.extract_images else []
             if page.text_untrusted and not images:
                 (unrendered if renderer.skipped > skipped else undrawable).append(page.number)
             text = _render_page(page, heading_levels, line_gap, images, body_size,
@@ -807,6 +829,10 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
             if (page.has_images or page.has_outlines) and not text.strip():
                 scanned.append(page.number)
             extraction.sections.append(Section(SectionKind.PAGE, page.number, text))
+            if renderer and options.page_pictures and text.strip() and page.words and not _is_scanned(page):
+                extraction.page_pictures.append(_page_picture(page, renderer, options.image_max_side, room))
+                room -= len(extraction.page_pictures[-1].data)
+        extraction.headings_stated = 0 < sum(page.headings for page in pages) == sum(page.headings_stated for page in pages)
     finally:
         _DATES_HEAD_SECTIONS.reset(dates)
         _WORDS.reset(words)
@@ -1263,26 +1289,54 @@ _PAGE_GLYPHS: ContextVar[Callable[[], _Glyphs] | None] = ContextVar("_PAGE_GLYPH
 
 # Whether the pages being read get their web links (`ConvertOptions.keep_links`, set for one document by `_extract_pdf`)
 _KEEP_LINKS: ContextVar[bool] = ContextVar("_KEEP_LINKS", default=False)
+# Whether they get their words and where these stand (`ConvertOptions.page_pictures`, `_Page.words`)
+_KEEP_WORDS: ContextVar[bool] = ContextVar("_KEEP_WORDS", default=False)
+# The bytes the pictures of the pages of one document take at most (`ConvertOptions.page_pictures`). A page of text is about
+# 0.2 MB, so more than a thousand pages; those past it are named in the warning of `refine_pages` as pages not looked at
+_MAX_PAGE_PICTURES_BYTES = 256 * 1024 * 1024
 
 
 def _read_page_from(source: object, page: object, placement_fit: tuple[float, float] | None) -> _Page:
     """Reads `page` from the `source` document. If that is another document (the one with text-box grouping off), the same page of
     that document is opened, read and closed. Under `_KEEP_LINKS` the web links are set on the lines from the page that was read
-    (`_attach_links`): its characters are laid out already."""
+    (`_attach_links`): its characters are laid out already. A page of vertical writing gets neither links nor words: both are places
+    on the page as it is drawn, and its lines stand turned."""
     links = _KEEP_LINKS.get()
     if source is page.pdf:
         read = _read_page(page, placement_fit)
-        if links:
+        if links and read.before_turning is None:
             read.link_entries = _attach_links(page, read.lines)
+        read.words = _words_of(page) if read.before_turning is None else ()
         return read
     other = source.pages[page.page_number - 1]
     try:
         read = _read_page(other, placement_fit)
-        if links:
+        if links and read.before_turning is None:
             read.link_entries = _attach_links(other, read.lines)
+        read.words = _words_of(other) if read.before_turning is None else ()
         return read
     finally:
         other.close()
+
+
+def _words_of(page: object) -> tuple:
+    """The words of a page that was read, from its characters, which are laid out already; none unless they are asked for."""
+    if not _KEEP_WORDS.get():
+        return ()
+    chars = page.chars
+    sideways = [char for char in chars if _is_sideways(char)]
+    if 2 * len(sideways) > len(chars):
+        # A table set across the page: its words as they stand when the page is turned to be read
+        # (Pinned by: test_tables.py::TestPagePictures::test_the_words_of_a_table_set_sideways)
+        chars = [_turned(char) for char in sideways]
+    return page_words(extract_words(chars, x_tolerance=1.5, y_tolerance=2))
+
+
+def _turned(char: dict) -> dict:
+    x0, x1, top, bottom = char["x0"], char["x1"], char["top"], char["bottom"]
+    upwards = char["matrix"][1] > 0
+    box = (-bottom, -top, x0, x1) if upwards else (top, bottom, -x1, -x0)
+    return {**char, "x0": box[0], "x1": box[1], "top": box[2], "bottom": box[3], "doctop": box[2], "upright": True}
 
 
 def _survey_page(document: pdfium.PdfDocument, index: int) -> tuple[int, int, int, _Page | None]:
@@ -1526,6 +1580,10 @@ def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -
     page, dropped = _without_drawing_artifacts(page)
     clipped_chars = getattr(getattr(page, "root_page", page).layout, _CLIPPED, 0)  # drawn outside their clip (`_outside_its_clip`)
     hidden_chars = sum(1 for char in dropped if char["text"].strip()) + clipped_chars
+    # A page of vertical writing is read turned a quarter to the left; every other page goes on as it is
+    page, as_drawn = _turned_page(page), page
+    turned = page is not as_drawn
+    dropped = [] if turned else dropped
     placement_fit, placement_pending = _repair_placed_runs(page, placement_fit)
     tables = _with_headers_above(page, _real_tables(_without_unadvanced_spaces(_without_highlights(_without_chart_bars(
         _without_nested_fills(_without_glyph_outlines(_without_unbounded_shapes(page))))))))
@@ -1555,12 +1613,7 @@ def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -
                      key=lambda char: char["top"])
     dropped_tops = [char["top"] for char in dropped]
     copy_index = _CopyIndex(dropped, dropped_tops)
-    layout_lines = page.objects.get("textlinehorizontal", [])
-    owners = _xobject_owners(layout_page)
-    if len(owners) != len(layout_lines):
-        owners = [None] * len(layout_lines)  # if the order correspondence is not certain, nothing is moved
-    else:
-        layout_lines, owners = _rejoined_lines(layout_page, layout_lines, owners)
+    layout_lines, owners = _layout_lines(page, None if turned else layout_page)
     prepared = []
     # For lines on the same spot (copies of a line drawn on top of the same text) the characters at that height are picked only
     # once — same reason as `overprinted` below
@@ -1659,11 +1712,12 @@ def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -
         sizes = [char["size"] for char in inside if char["text"].strip()]
         size = _small_caps_size(inside) or (statistics.median(sizes) if sizes else 0.0)
         text = _drawn_text(text)
+        letters, math_letters, digits = _letters_of(inside)
         lines.append(_Line(top=top, bottom=bottom, x0=line["x0"], x1=line["x1"], text=text,
                            size=size, parts=_gap_parts(inside, text, size),
                            fine_parts=_gap_parts(inside, text, size, _UNSPACED_GAP_RATIO),
                            bold=_is_bold_line(inside), italic=_is_italic_line(inside), space_at_end=_space_at_end(inside),
-                           marked=_is_marked_line(inside),
+                           marked=_is_marked_line(inside), letters=letters, math_letters=math_letters, digits=digits,
                            first_word=None if leftwards else _first_word(inside, text)))
         line_owners.append(owner)
     lines = _place_xobject_lines(lines, line_owners)
@@ -1679,7 +1733,6 @@ def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -
                 lines.append(_Line(top=float(index), bottom=float(index) + 0.9, x0=0.0, x1=1.0, text=_drawn_text(text.strip()),
                                    size=0.0))
 
-    view = _view_box(page)
     text_view = _text_view(page)
     # Text set at any other angle is read the same way, along its own direction (`_tilted_paragraphs`), and written after it
     sideways_text = [_drawn_text(text) for text in _sideways_paragraphs(sideways)]
@@ -1691,7 +1744,7 @@ def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -
     outline_points = (sum(len(curve.get("pts", ())) for curve in page.curves)
                       if not lines and not tables and not sideways_text else 0)
     blank = not (page.chars or page.images or page.curves or page.rects or page.lines or dropped)
-    figures = _figure_boxes(page, view)
+    view, figures, before_turning = _figures_on(page, as_drawn)
     lookups = _TableLookups(page, figures)
     return _Page(number=page.page_number, width=float(page.width), height=float(page.height), lines=lines,
                  tables=[_with_open_below(_ruled_table(bbox, rows, boxes, lookups, header), lookups)
@@ -1702,7 +1755,7 @@ def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -
                  text_view=text_view[0] if text_view else None,
                  cell_sizes=dict(Counter(round(char["size"] * 2) / 2 for char in cell_chars
                                          if char["text"].strip() and char.get("size"))),
-                 form_values=_form_values(layout_page, lines, _FORM_POSITIONS.get()),
+                 form_values=_form_values(layout_page, [] if turned else lines, _FORM_POSITIONS.get()),
                  hidden_chars=hidden_chars if not lines and not tables and not sideways_text else 0,
                  clipped_chars=clipped_chars,
                  undecodable=blank and _has_undecodable_contents(layout_page), unmeasured=unmeasured,
@@ -1711,7 +1764,29 @@ def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -
                  letter_shapes=_letter_shapes(page.curves, sorted((line.top, line.bottom, line.x0, line.x1) for line in lines),
                                               chars, char_tops) if lines else 0,
                  literal_carets=any("^" in char["text"] for char in page_chars), unshown_marks=unshown_marks,
+                 before_turning=before_turning,
                  leftwards=_PAGE_READING.get().leftwards is True)
+
+
+def _layout_lines(page: object, layout_page: object | None) -> tuple[list[dict], list[int | None]]:
+    """The lines of the layout and the Form XObject each was drawn in (`_xobject_owners`), from the page the layout was made
+    of; none is asked for the lines of a page that was turned to be read."""
+    lines = page.objects.get("textlinehorizontal", [])
+    owners = [] if layout_page is None else _xobject_owners(layout_page)
+    if len(owners) != len(lines):
+        return lines, [None] * len(lines)  # if the order correspondence is not certain, nothing is moved
+    return _rejoined_lines(layout_page, lines, owners)
+
+
+def _figures_on(page: object, as_drawn: object) -> tuple[tuple, list, tuple | None]:
+    """The visible area and the pictures of the page being read, and the same as the page was drawn (`_Page.before_turning`)
+    where it was turned to be read."""
+    view = _view_box(as_drawn)
+    figures = _figure_boxes(as_drawn, view)
+    if page is as_drawn:
+        return view, figures, None
+    return (page.turned(view), [(*page.turned(figure[:4]), figure[4]) for figure in figures],
+            (view, [figure[:4] for figure in figures]))
 
 
 def _tagged_on(page: object, chars: list[dict]) -> list:

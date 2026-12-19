@@ -15,6 +15,9 @@ src/opendockit/
 ├── mcp_server.py    # the `opendockit-mcp` server (extra `mcp`): convert_document, document_outline
 ├── image.py         # image decoding, downscaling, PNG/JPEG re-encoding, image-file magic bytes
 ├── describe.py      # vision-model descriptions (LangChain ChatOpenAI). The only module that uses the network
+├── refine.py        # refine_pages: the tables and headings of a PDF corrected by a vision model, through the clients of describe.py (decisions in tables-by-model.md, headings-by-model.md)
+├── _table_edits.py  # the checks a correction of a table has to pass
+├── _heading_edits.py  # the headings a model names, put into the text
 ├── detect.py        # magic-byte detection. The extension is used only to tell the text family apart (TXT, MD, CSV, HTML) (decisions in detect.md)
 ├── markdown.py      # clean_text · render_table · TableGrid · join_blocks — shared by every format
 ├── models.py
@@ -112,7 +115,7 @@ For use on a server see [server.md](../server.md) (conversion must go through `I
 - `extractors/*` imports only `markdown`, `models`, `exceptions` and `_compat` (the standard library only: what differs between the supported versions of Python, made the same). Extractors share with each other only the modules of `extractors/` whose names start with `_`: text decoding (`_encoding.py`, also used by `detect`), MIME header blocks and unpacking MIME mail (`_mail.py`, `_mail_calendar.py`), and the PDF stages (`_pdf_*.py`, used by `pdf.py` only), the HTML steps (`_html_*.py`), the DOCX pieces (`_docx_runs.py`, `_docx_parts.py`), the spreadsheet pieces (`_sheet_format.py`, `_sheet_layout.py`, and for XLSX `_openpyxl_reading.py`, `_xlsx_parts.py`), and `_package.py`, `_xml.py`, `_charts.py`, `_inline.py`, `_omml.py`, `_symbols.py`, `_lists.py`, `_notation.py`, `_mathml.py`, `_hangul.py`, `_equation.py`. Warning filtering is `models.quiet_warnings` (spreadsheet, image, html). Exceptions: DOCX `w:altChunk` uses `html.extract_html`, `is_mhtml` and `text.extract_text` as they are (altChunk row in [office.md](office.md)). The image extractor uses `image.split_tiff_pages` (multi-page TIFF, image section of [extractors.md](extractors.md)).
 - An extractor registers images **as the original bytes** with `Extraction.add_image()` and puts the placeholder it gets back (`⟦IMG:<key>:n⟧`) at the right place in the body.
   Decoding, size filtering, de-duplication and limits happen in one place only, `converter._prepare_images`.
-- `convert` does not use the network (deterministic, usable in a process pool). Vision-model calls live only in `describe.py`, and once descriptions are filled in
+- `convert` does not use the network (deterministic, usable in a process pool). Vision-model calls live only in `describe.py`, whose clients `refine.py` uses, and once descriptions are filled in
   `converter.render` assembles again from `Section.template`. A failed description is a warning, not an exception.
 - The describer builds `langchain_openai.ChatOpenAI` itself (key from `OPENAI_API_KEY`, default model `describe.DEFAULT_MODEL`) or takes a LangChain chat model from the caller.
 - Extractors produce **sections only**. NFC normalization, whitespace cleanup, section heads (`## Slide N`) and the limit verdict are done by `converter` — not in extractors.

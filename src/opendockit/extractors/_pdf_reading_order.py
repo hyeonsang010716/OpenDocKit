@@ -3,11 +3,13 @@ a lone centred line pushed behind lower text, sidebars and captions.
 """
 
 from bisect import bisect_left, bisect_right, insort
+from collections.abc import Callable
 from itertools import accumulate
 import math
 import statistics
 
 from opendockit._compat import sum
+from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT
 from opendockit.extractors._pdf_model import (
     _CAPTION_GAP_RATIO,
     _COLUMN_LINES_MIN,
@@ -52,6 +54,31 @@ _ALTERNATING_WORK = 1_000_000
 _CENTRED_TOLERANCE_RATIO = 0.03
 # Rows with lines side by side inside one column that make it hold a table (`_has_lines_side_by_side`)
 _SIDE_BY_SIDE_ROWS_MIN = 2
+# Two columns of running text (`_are_running_text`): so many lines of each fill the width of their column and follow
+# another such line at the distance of lines; a piece this wide (share of the page width) may be a line of a narrow column, and as
+# many rows of them side by side on one side of the gap are two columns there
+_RUNNING_LINES_MIN = 10
+_RUNNING_PAGE_LINES_MAX = 2000  # a page of more lines stays as read: pieces heaped on each other are compared in pairs
+_RUNNING_LINE_GAP_RATIO = 2.0
+_RUNNING_INDENT_RATIO = 1.5
+_NARROW_COLUMN_RATIO = 0.12
+_NARROW_COLUMN_ROWS = 5
+# So many pairs of paragraphs that start level, and no others, make two texts that belong together (`_read_side_by_side`)
+_LEVEL_PARAGRAPHS_MIN = 5
+# Lines that reach over the gap without ending the columns (`_crossings`): on a page with more of them the text of the two columns
+# was joined line by line before, and reading them in turn parts more sentences than it mends
+_JOINED_LINES_MAX = 3
+# A band without running text between lines of two columns is a row across them from this height on, in heights of its lines: a
+# heading beside the last line of a paragraph is lower (`_rows_across_the_gap`). So is a table of two rows, and it is known by this
+# many rows with two cells or more on either side of the gap. Pieces on one baseline in one size differ by this
+# share of their height at most (`_rows_on_one_baseline`)
+_BAND_HEIGHT_RATIO = 4.0
+_BAND_CELL_ROWS = 2
+_ONE_BASELINE_RATIO = 0.05
+# A heading right above the text of its column (`_running_lines`): the empty space under it, in heights of its line at most, and
+# its size, as a share of that of the line below at least - the running head of a page is smaller than the text
+_HEADING_GAP_RATIO = 1.5
+_HEADING_SIZE_RATIO = 0.95
 # Two pages printed side by side on one sheet (`_two_pages_on_a_sheet`): the empty band at the middle is at least this share of
 # the two outer margins together - the inner margins of the two pages - and each half holds at least this many lines
 _SHEET_GAP_RATIO = 0.75
@@ -190,8 +217,9 @@ def _read_paragraph_columns_in_turn(page: _Page) -> None:
     test_two_columns_with_wide_paragraph_spacing_are_read_column_by_column). The conditions are kept narrow (Deliberate):
     - Columns: lines wider than a table cell and at most half the page width number `_COLUMN_LINES_MIN` or more on one
       side and 2 or more on the other, with one gap between them. If a column contains lines side by side (a table of
-      3 or more columns), or places where two lines adjacent in reading order sit side by side in the same row occur
-      `_COLUMN_MIX_MIN` times or more (row-wise layout — a '조건 | 지표' list), nothing is touched.
+      3 or more columns) and the two are not columns of running text (`_are_running_text`), or places where two lines
+      adjacent in reading order sit side by side in the same row occur `_COLUMN_MIX_MIN` times or more (row-wise
+      layout — a '조건 | 지표' list), nothing is touched.
     - A group of lines that returns to the left column after right-column lines were read is treated as the same
       column only when it continues right below the left column (gap at most `_COLUMN_CONTINUE_RATIO` times the line
       height). Unless the next group is right-column lines starting above it, its left edge must also match the left
@@ -212,6 +240,9 @@ def _read_paragraph_columns_in_turn(page: _Page) -> None:
     if columns is None:
         return
     left_end, right_start, heading_size = columns
+    across, within = _crossings(page, left_end, right_start) if _holds_pieces(page.lines, left_end, right_start) else (set(), set())
+    if len(within) > _JOINED_LINES_MAX:
+        return
     blocks = [(table.x1, table.bottom) for table in page.tables] + [(figure[2], figure[3]) for figure in page.figures]
     below_top = min(_below_both_columns(page.lines, left_end, right_start, blocks),
                     _heading_below_headed_columns(page.lines, left_end, right_start, heading_size))
@@ -223,7 +254,9 @@ def _read_paragraph_columns_in_turn(page: _Page) -> None:
         if line.top >= below_top:
             continue
         in_left, in_right = line.x1 <= right_start, line.x0 >= left_end
-        side = None if in_left == in_right else in_left
+        side = None if in_left == in_right or id(line) in across else in_left
+        if id(line) in within and runs:
+            side = runs[-1][0]
         if runs and side is not None and runs[-1][0] == side:
             runs[-1][1].append(line)
         else:
@@ -480,10 +513,212 @@ def _paragraph_columns(page: _Page) -> tuple[float, float, float] | None:
                 if _side_by_side(previous, line) and _across_gutter(previous, line, left_end, right_start))
     if pairs >= _COLUMN_MIX_MIN and not headed:
         return None
-    if (_has_lines_side_by_side([line for line in page.lines if line.x1 <= right_start])
-            or _has_lines_side_by_side([line for line in page.lines if line.x0 >= left_end])):
+    if _holds_pieces(page.lines, left_end, right_start) and not (
+            len(page.lines) <= _RUNNING_PAGE_LINES_MAX and _are_running_text(lefts, rights, page.width)
+            and not _read_side_by_side(page.lines, left_end, right_start)
+            and not any(_holds_two_columns(side, page.width) for side in _sides(page.lines, left_end, right_start))):
         return None
     return left_end, right_start, heading_size
+
+
+def _sides(lines: list[_Line], left_end: float, right_start: float) -> tuple[list[_Line], list[_Line]]:
+    """The lines left of the gap between two columns and those right of it."""
+    return [line for line in lines if line.x1 <= right_start], [line for line in lines if line.x0 >= left_end]
+
+
+def _holds_pieces(lines: list[_Line], left_end: float, right_start: float) -> bool:
+    """Whether one of two columns holds lines side by side: the cells of a table, unless the columns are running text."""
+    return any(map(_has_lines_side_by_side, _sides(lines, left_end, right_start)))
+
+
+def _read_side_by_side(lines: list[_Line], left_end: float, right_start: float) -> bool:
+    """Whether the layout analysis read the whole page paragraph by paragraph across the gap: `_LEVEL_PARAGRAPHS_MIN` or more on
+    the left, every one followed by one that starts at its height on the right, none of a single line. Those are the clauses of
+    a contract in two languages or the old and the new wording of a statute, which belong together, and the order is left as
+    read (Pinned by: test_pdf_reading_order.py::TestColumnsOfRunningTextWithPiecesInThem::
+    test_clauses_in_two_languages_stay_side_by_side). Where paragraphs of a paper start level by chance, all of them do on
+    four or fewer, or some are a heading or a piece of a formula."""
+    runs: list[tuple[bool, list[_Line]]] = []   # (on the left?, the lines read one after the other on that side)
+    for line in lines:
+        left, right = line.x1 <= right_start, line.x0 >= left_end
+        if left == right:
+            continue
+        if not runs or runs[-1][0] != left:
+            runs.append((left, []))
+        runs[-1][1].append(line)
+    pairs = [(first, second) for (left, first), (_, second) in zip(runs, runs[1:], strict=False) if left]
+    return len(pairs) >= _LEVEL_PARAGRAPHS_MIN and all(
+        len(first) > 1 and len(second) > 1 and abs(first[0].top - second[0].top) <= second[0].height / 2 for first, second in pairs)
+
+
+def _crossings(page: _Page, left_end: float, right_start: float) -> tuple[set[int], set[int]]:
+    """On a page read in turn only because its columns are running text (`_holds_pieces`), the ids of the lines at which the
+    columns above end though they lie in a column (`_rows_across_the_gap`, `_heads_a_section`), and of those that cross the
+    gap and end no columns: text read before such a line stands below it, or text read after it above. That is a formula that
+    reaches over the gap, or two lines joined across it, in a column read in one piece. Taken for the end of both columns it
+    cut the one in two with the whole other one between (three of the 80 papers of `docs/decisions/pdf-flow.md`).
+    (Pinned by: test_pdf_reading_order.py::TestRowsAcrossTwoColumns)."""
+    lines = page.lines
+    text = [line for side in _sides(lines, left_end, right_start) for line in _running_lines(side, page.width)]
+    ids = {id(line) for line in text}
+    # The top of the lowest text read before each line, and the bottom of the highest text read from it on
+    before, after = [-math.inf], [math.inf]
+    for line in lines:
+        before.append(max(before[-1], line.top) if id(line) in ids else before[-1])
+    for line in reversed(lines):
+        after.append(min(after[-1], line.bottom) if id(line) in ids else after[-1])
+    after.reverse()
+
+    def parts(first: int, last: int) -> bool:
+        """Whether all text read before the lines `first` to `last` stands above them and all text read after them below."""
+        rows = lines[first:last + 1]
+        return before[first] < min(line.top for line in rows) and after[last + 1] > max(line.bottom for line in rows)
+
+    within = {id(line) for index, line in enumerate(lines) if line.x1 > right_start and line.x0 < left_end
+              and (before[index] >= line.bottom or after[index + 1] <= line.top)}
+    ends = _rows_across_the_gap(page, left_end, right_start, text, parts)
+    ends.update(id(line) for index, line in enumerate(lines)
+                if id(line) in ids and _heads_a_section(lines, index, left_end, right_start) and parts(index, index))
+    return ends, within
+
+
+def _heads_a_section(lines: list[_Line], index: int, left_end: float, right_start: float) -> bool:
+    """Whether the line at `index` in the left column is a heading, bold or larger than the line it heads, read right after the
+    right column: where it parts the text (`_crossings`) it stands between two sections of two columns each."""
+    if not 0 < index < len(lines) - 1:
+        return False
+    previous, line, below = lines[index - 1:index + 2]
+    return line.x1 <= right_start and previous.x0 >= left_end and (
+        line.bold and not below.bold or line.size >= below.size * _HEADING_MIN_RATIO)
+
+
+def _rows_across_the_gap(page: _Page, left_end: float, right_start: float, text: list[_Line],
+                         parts: Callable[[int, int], bool]) -> set[int]:
+    """The ids of the lines at a height where neither column has running text (`text`) and lines stand side by side across the
+    gap: the fields of an order over its terms, a small table or a row of pictures across the page, two signatures, a wide
+    formula. They stay where they were read, as a line that crosses the gap does. Taken for lines of the two columns, the
+    fields were cut in two with a whole column between the halves (Pinned by:
+    test_pdf_reading_order.py::TestRowsAcrossTwoColumns). Between the paragraphs of the columns a low row may be two headings
+    or formulas that stand level by chance, and is one across the page only if it was read in one piece, parts the text and
+    holds nothing bold."""
+    if not text:
+        return set()
+    heights = sorted((line.top, line.bottom) for line in text)
+    bands: list[list[_Line]] = [[]]  # the lines at the heights without running text, top to bottom
+    index, reach = 0, -math.inf
+    for line in sorted(page.lines, key=lambda line: line.top):
+        middle = (line.top + line.bottom) / 2
+        while index < len(heights) and heights[index][0] <= middle:
+            reach = max(reach, heights[index][1])
+            index += 1
+        if middle >= reach:
+            bands[-1].append(line)
+        elif bands[-1]:
+            bands.append([])
+    left_ids, right_ids = ({id(line) for line in side} for side in _sides(page.lines, left_end, right_start))
+    order = {id(line): number for number, line in enumerate(page.lines)}
+    across: set[int] = set()
+    for band in filter(None, bands):
+        rows = _rows_on_one_baseline([line for line in band if id(line) in left_ids - right_ids],
+                                     [line for line in band if id(line) in right_ids - left_ids])
+        if not rows:
+            continue
+        inside = heights[0][0] < band[0].top and band[-1].top < heights[-1][0]
+        height = max(line.bottom for line in band) - band[0].top
+        places = [order[id(line)] for line in band]
+        if (not inside or height >= max(line.height for line in band) * _BAND_HEIGHT_RATIO
+                or sum(1 for pieces in rows if pieces > 1) >= _BAND_CELL_ROWS
+                or max(places) - min(places) < len(band) and parts(min(places), max(places)) and not any(line.bold for line in band)):
+            across.update(id(line) for line in band)
+    return across
+
+
+def _running_lines(side: list[_Line], width: float) -> list[_Line]:
+    """The lines of one side of the gap that belong to the text of its column: wide lines at the distance of lines that begin or
+    end at one edge, the line that goes on from them (the last one of a paragraph), and a heading, which stands alone on its
+    row right above such a line. Held to the edges of the whole column, the entries of a bibliography, the text under a
+    narrower abstract and the headings at the top of two columns were no text, and the page was cut there."""
+    ordered = sorted(side, key=lambda line: line.top)
+    wide = [line for line in ordered if line.x1 - line.x0 >= width * _TABLE_CELL_MAX_RATIO]
+    running = {id(line) for above, below in zip(wide, wide[1:], strict=False)
+               if below.top > above.top and below.top - above.bottom <= below.height / 2
+               and (abs(below.x1 - above.x1) <= below.height or abs(below.x0 - above.x0) <= below.height * _RUNNING_INDENT_RATIO)
+               for line in (above, below)}
+    last: _Line | None = None
+    for line in ordered:
+        if last is not None and id(line) not in running and line.top > last.top and line.top - last.bottom <= line.height / 2 and (
+                abs(line.x0 - last.x0) <= line.height * _RUNNING_INDENT_RATIO):
+            running.add(id(line))
+        if id(line) in running:
+            last = line
+    for index in range(len(ordered) - 2, -1, -1):
+        line, below = ordered[index], ordered[index + 1]
+        middle = (line.top + line.bottom) / 2
+        if id(below) in running and middle < below.top <= line.bottom + line.height * _HEADING_GAP_RATIO and (
+                not index or ordered[index - 1].bottom <= middle) and line.size >= below.size * _HEADING_SIZE_RATIO:
+            running.add(id(line))
+    return [line for line in ordered if id(line) in running]
+
+
+def _rows_on_one_baseline(lefts: list[_Line], rights: list[_Line]) -> list[int]:
+    """The rows on which lines of `lefts` and of `rights` stand on one baseline in one size, as the cells of a row do: for each, the
+    number of its lines on the side that has fewer. The letterings of two charts that stand beside each other by chance are
+    on no such row."""
+    bottoms = sorted((line.bottom, line.height) for line in rights)
+    rows: list[int] = []
+    last, pieces = -math.inf, 0   # the baseline of the row, and its lines in `lefts` so far
+    for line in sorted(lefts, key=lambda line: line.bottom):
+        near = line.height * _ONE_BASELINE_RATIO
+        level = bottoms[bisect_left(bottoms, (line.bottom - near, 0)):bisect_right(bottoms, (line.bottom + near, math.inf))]
+        beside = sum(1 for _, height in level if abs(height - line.height) <= near)
+        if not beside:
+            continue
+        if not rows or line.bottom - last > near:
+            last, pieces = line.bottom, 0
+            rows.append(0)
+        pieces += 1
+        rows[-1] = max(rows[-1], min(pieces, beside))
+    return rows
+
+
+def _are_running_text(lefts: list[_Line], rights: list[_Line], width: float) -> bool:
+    """Whether the wide lines of two columns (`_paragraph_columns`) are two columns of running text next to each other.
+
+    Lines side by side in a column are taken for the cells of a table, and the page is left as read. Between two columns
+    of running text they are something else: the pieces of a formula and its number, the marks on the axes of a chart, a
+    small table. The order inside a column stays as it was read, so nothing is torn apart by reading one column after the
+    other (Deliberate, Pinned by: test_pdf_reading_order.py::TestColumnsOfRunningTextWithPiecesInThem). A form or a
+    calendar has no such columns.
+
+    The gap is measured between the edges of the text and not between the outermost lines: in a newsletter of three columns
+    a title over two of them and the title of a box left a gap of 5pt, with the middle column on neither side of it."""
+    left, right = _running_edges(lefts), _running_edges(rights)
+    if left is None or right is None or right[0] - left[1] >= width * _NARROW_COLUMN_RATIO:
+        return False
+    # Columns of Hebrew or Arabic follow each other from right to left
+    return sum(1 for line in (*lefts, *rights) if _RIGHT_TO_LEFT.search(line.text)) * 2 < len(lefts) + len(rights)
+
+
+def _running_edges(column: list[_Line]) -> tuple[float, float] | None:
+    """The left and right edge of the running text of a column: `_RUNNING_LINES_MIN` lines or more reach from the one (a
+    first line may be indented) to the other and follow another such line at the distance of lines. None without it."""
+    right = statistics.median(line.x1 for line in column)
+    full = [line for line in column if abs(line.x1 - right) <= line.height]
+    if len(full) <= _RUNNING_LINES_MIN:
+        return None
+    left = statistics.median(line.x0 for line in full)
+    full = sorted((line for line in full if abs(line.x0 - left) <= line.height * _RUNNING_INDENT_RATIO), key=lambda line: line.top)
+    running = sum(1 for above, below in zip(full, full[1:], strict=False)
+                  if 0 < below.top - above.top <= max(above.height, below.height) * _RUNNING_LINE_GAP_RATIO)
+    return (left, right) if running >= _RUNNING_LINES_MIN else None
+
+
+def _holds_two_columns(side: list[_Line], width: float) -> bool:
+    """Whether the lines on one side of the gap are two columns themselves (a page of three columns): pieces as wide as a
+    line of a narrow column stand side by side on `_NARROW_COLUMN_ROWS` rows or more. Read as one column, the third column
+    of an article came after the article below it. A middle column that reaches over the gap is on neither side, and shows
+    in the distance of the two columns (`_are_running_text`)."""
+    return _has_lines_side_by_side([line for line in side if line.x1 - line.x0 >= width * _NARROW_COLUMN_RATIO], _NARROW_COLUMN_ROWS)
 
 
 def _headed_columns(lines: list[_Line], lefts: list[_Line], rights: list[_Line], left_end: float,
@@ -575,9 +810,8 @@ def _beside_each_other(lines: list[_Line], others: list[_Line]) -> list[_Line]:
     return [line for line in lines if line.top >= top - _TABLE_ROW_TOLERANCE and line.bottom <= bottom + _TABLE_ROW_TOLERANCE]
 
 
-def _has_lines_side_by_side(lines: list[_Line]) -> bool:
-    """Whether `lines` contains lines placed side by side in the same row on `_SIDE_BY_SIDE_ROWS_MIN` rows or more (a table
-    in the column).
+def _has_lines_side_by_side(lines: list[_Line], rows_min: int = _SIDE_BY_SIDE_ROWS_MIN) -> bool:
+    """Whether `lines` contains lines placed side by side in the same row on `rows_min` rows or more (a table in the column).
 
     One row is not enough: a single line of a reference list drawn in two pieces ('human feedback without tears.' and
     'arXiv preprint' on one row) kept a two-column page that pdfminer read right column first from being reordered
@@ -592,7 +826,7 @@ def _has_lines_side_by_side(lines: list[_Line]) -> bool:
                 break
             if _side_by_side(line, other):
                 rows.append(line)
-                if len(rows) >= _SIDE_BY_SIDE_ROWS_MIN:
+                if len(rows) >= rows_min:
                     return True
                 break
     return False

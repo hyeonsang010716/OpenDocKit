@@ -159,6 +159,27 @@ class TestListNumbers:
 
         assert result.text.splitlines() == ["1. הסעיף הראשון: הקדמה.", "2. הסעיף השני: תוצאות."]
 
+    def test_a_number_in_brackets_at_the_edge_of_a_column_stands_before_its_item(self):
+        """In the left one of two columns read from the right, the numbers of a list stand where the lines of the column begin:
+        at its right edge, beside the other column, the place of an equation number on a page read from the left
+        (`_marker_rows`). The item is the line to the left of the number."""
+        width = int(240 / _GLYPH)
+        line = ("הקידבל תירבעב ךורא טסקט והז " * 6)[:width].strip().rjust(width, "א")
+        runs = []
+        for row in range(16):
+            y = 760 - 14 * row
+            runs.append((320, y, 10, line, False))
+            if row in (6, 9):
+                number, item = "(1)" if row == 6 else "(2)", line[:width - 17] + " ףיעס טירפ"
+                runs += [(298 - 3 * _GLYPH, y, 10, number, False), (298 - 3 * _GLYPH - 14 - len(item) * _GLYPH, y, 10, item, False)]
+            else:
+                runs.append((298 - width * _GLYPH, y, 10, line, False))
+
+        rows = convert(pdf_of_glyphs(runs), "a.pdf", _OPTIONS).text.splitlines()
+
+        assert any(row.startswith("(1) פריט סעיף") for row in rows), rows
+        assert any(row.startswith("(2) פריט סעיף") for row in rows), rows
+
     def test_a_number_alone_on_a_page_read_from_the_left_is_left_alone(self):
         assert ".5" in _page(".5", "The value is small.")
 

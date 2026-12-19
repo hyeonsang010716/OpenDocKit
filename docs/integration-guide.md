@@ -27,6 +27,7 @@ This page is a summary for people building an upload screen on top of OpenDocKit
   - an image could not be described;
   - pages whose text exists only as an image were not described;
   - the file holds only pictures, and they were not described;
+  - a vision model was to correct the tables of some pages and did not answer;
   - conversion stopped because the character limit was exceeded;
   - an image file was not read because `extract_images` or `decode_images` is off;
   - RTF and embedded Word document fragments in DOCX imported content (altChunk) could not be converted.
@@ -98,7 +99,7 @@ OpenDocument spreadsheets (`.ods`) follow the same rules for sheets, several tab
 ### Limits
 
 - **No row limit** (size is limited only by the 500,000 characters).
-- **At most 100 columns per sheet** (`max_sheet_cols`, `.xls` included). Columns beyond that are dropped, with a warning.
+- **At most 100 columns per sheet** (`max_sheet_cols`, `.xls` included). Columns beyond that are dropped, with a warning. A form on a grid of narrow columns that has values in no more than 100 of them is read whole ([options.md](options.md)).
 
 ### What is read
 

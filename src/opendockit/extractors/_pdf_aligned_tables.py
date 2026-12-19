@@ -98,7 +98,7 @@ def _extract_tables(page: _Page) -> None:
         page.tables.append(_Table(top=header[0].top, text=render_table(grid), bottom=max(line.bottom for line in cells),
                                   x0=min(line.x0 for line in cells), x1=max(line.x1 for line in cells), rows=grid,
                                   spans=tuple((min(line.x0 for line in lines), max(line.x1 for line in lines)) for lines in placed),
-                                  lines=run))
+                                  lines=run, formula=_set_in_math_fonts(run, grid, page.rules)))
         # for split pieces (_split_merged_cells) the original line is removed, and for a joined cell its original lines
         used.update(id(original) for line in cells for original in _original_lines_of(line))
     if used:
@@ -710,10 +710,65 @@ def _is_formula(run: list[list[_Line]]) -> bool:
     return signs >= len(pieces) * _FORMULA_SIGN_SHARE and short >= len(pieces) * _FORMULA_SHORT_SHARE
 
 
+# A borderless table set in the fonts of formulas (`_set_in_math_fonts`): at least this many letters, at least this share of
+# them drawn by a font of formulas, and no more digits than letters
+_MATH_LETTERS_MIN, _MATH_LETTER_SHARE = 4, 0.6
+
+
+def _set_in_math_fonts(run: list[list[_Line]], grid: list[list[str]], rules: list[tuple[float, float, float]]) -> bool:
+    """Whether a borderless table is a displayed formula by its fonts: of the letters of the lines it was read from (each
+    counted once, `_original_lines_of`; a line built from others counts none of its own), at least `_MATH_LETTERS_MIN`,
+    at least `_MATH_LETTER_SHARE` drawn by a font of formulas (`_pdf_model._letters_of`), no more digits than letters,
+    a cell of its `grid` left empty, and not drawn between two `rules` of the page (`_between_rules`). Such a table is
+    written as a formula (`_Table.formula`); it keeps its place and its lines, so nothing else on the page is read
+    otherwise.
+
+    Deliberate: TeX writes the variables of a formula as plain letters ('x', 'r', 'f') in its math italic, so a matrix, a
+    fraction over three rows or an aligned system of equations held none of the signs `_is_formula` counts and was written
+    as a table of empty cells. Of 1,055 tables found in 130 arXiv papers, 160 are formulas so set, and none is a table of
+    the papers: a table names its rows and columns in the text font and sets '±', a symbol and not a letter, in the math
+    font, so of the letters of a table of results at most 36 % were drawn so. A table of values named by symbols ('| α = 2 |
+    2.86 | 10.92 |') holds more digits than letters and stays a table, as a matrix of numbers does; one with every cell
+    filled stays a table too: the truth table of a logic of four values ('| b | t | f | n |', 3,719 PDFs of the web and
+    of other projects) and a table of parameters whose names are symbols ('| Model | r_in | r_max |') hold their values
+    in the math italic, and a formula pieced into rows leaves cells empty, but for 8 of the 160. A table whose every cell
+    is a formula ('| n_r ≥ 1, ∀r | ∀r : | n ↦ n − e_r | µ_r |', a table of state transitions; the neutral truth of tables)
+    is set in the math fonts all through and leaves cells empty too, but it is drawn between the rules of a table, as
+    none of the formulas of the papers is. Letting the lines of such a formula go back to the body, as `_is_formula`
+    does, was tried and not taken: its pieces came out as a paragraph each, and on a page of two columns a heading beside
+    it was joined to them and lost (Pinned by: test_pdf_borderless_split_rows.py::TestFormulasSetInMathFonts)."""
+    lines = {id(original): original for row in run for line in row for original in _original_lines_of(line)}
+    letters = sum(line.letters for line in lines.values())
+    math = sum(line.math_letters for line in lines.values())
+    digits = sum(line.digits for line in lines.values())
+    return (letters >= _MATH_LETTERS_MIN and math >= letters * _MATH_LETTER_SHARE and digits <= letters
+            and not all(cell for row in grid for cell in row) and not _between_rules(list(lines.values()), rules))
+
+
+# How far over its first line and under its last a rule of a table is looked for, in sizes of its text: a header row may
+# stand between the top rule and the rows found (`_between_rules`)
+_FRAME_REACH = 3
+# The share of the width of the rows a rule spans to be a rule of their table, and not a fraction bar or an underline
+_FRAME_SPAN = 0.7
+
+
+def _between_rules(lines: list[_Line], rules: list[tuple[float, float, float]]) -> bool:
+    """Whether a thin rule as wide as the `lines` (`_FRAME_SPAN` of their width) runs over them and another under them,
+    each within `_FRAME_REACH` of their size: the rules a table is drawn between (`\\hline`, `\\toprule`)."""
+    if not lines or not rules:
+        return False
+    top, bottom = min(line.top for line in lines), max(line.bottom for line in lines)
+    left, right = min(line.x0 for line in lines), max(line.x1 for line in lines)
+    reach = max(line.size for line in lines) * _FRAME_REACH
+    wide = [height for height, start, end in rules if min(end, right) - max(start, left) >= (right - left) * _FRAME_SPAN]
+    return any(top - reach <= height <= top + 1 for height in wide) and any(bottom - 1 <= height <= bottom + reach for height in wide)
+
+
 def _reads_as_prose_columns(run: list[list[_Line]], order: dict[int, int], lines: list[_Line]) -> bool:
     """Whether a borderless table found across the page (`run`) is the lines of three or more columns of prose read side by
     side, which the body flow reads column by column once the table is dropped: no piece is a value (`_is_value_piece`); in
-    every column (pieces whose left edges lie within `_PROSE_COLUMN_EDGE` of each other, two pieces or more) most pieces hold
+    every column (pieces whose left edges lie within `_PROSE_COLUMN_EDGE` of each other, two pieces or more, but for a group
+    lying inside another, `_prose_column_groups`) most pieces hold
     three words or more and fill most of the width of the column's widest piece; the columns stand at the same pitch and are
     as wide as each other (`_PROSE_WIDTH_SPREAD`); and in the reading order of the page (`order`, the position of each line in
     `page.lines`) at least half of the pieces are followed by the next piece of their own column, as pdfminer reads the lines
@@ -741,6 +796,17 @@ def _reads_as_prose_columns(run: list[list[_Line]], order: dict[int, int], lines
     pieces = [line for row in run for line in row]
     if len(run) < _TABLE_MIN_ROWS or any(_is_value_piece(line.text) for line in pieces):
         return False
+    # A group of pieces lying inside the width of another column (indented first lines of two paragraphs, a dropped capital,
+    # a centred heading) is part of that column, not a column of its own: as one it broke the pitch of the columns. It is
+    # left out of the tests rather than taken into its column, where short pieces would weigh against its lines of prose
+    # (Pinned by: test_pdf.py::TestProseInThreeColumns::
+    # test_columns_of_prose_with_indented_first_lines_are_read_column_by_column).
+    return _columns_read_as_prose(run, _prose_column_groups(pieces), order, lines)
+
+
+def _prose_column_groups(pieces: list[_Line]) -> list[list[_Line]]:
+    """The columns of the pieces of a run (`_reads_as_prose_columns`): pieces whose left edges lie within
+    `_PROSE_COLUMN_EDGE` of each other, two pieces or more, but for a group that lies inside the width of another."""
     columns: list[list[_Line]] = []
     for line in sorted(pieces, key=lambda line: line.x0):
         if columns and line.x0 - columns[-1][-1].x0 <= _PROSE_COLUMN_EDGE:
@@ -748,6 +814,30 @@ def _reads_as_prose_columns(run: list[list[_Line]], order: dict[int, int], lines
         else:
             columns.append([line])
     columns = [column for column in columns if len(column) >= 2]
+    # A group starting inside another column and ending before the next column starts lies in that column. The right edge
+    # of a column of ragged lines is its longest line, which an indented first line may pass: the next column bounds it.
+    spans = [(min(line.x0 for line in column), max(line.x1 for line in column)) for column in columns]
+    host: dict[int, int] = {}  # a group lying inside a column: the number of that column
+    for number, (left, right) in enumerate(spans):
+        inside = [other for other, (other_left, other_right) in enumerate(spans)
+                  if other_left + _PROSE_COLUMN_EDGE < left < other_right]
+        if inside and not any(left + _PROSE_COLUMN_EDGE < other_left <= right for other_left, _ in spans):
+            host[number] = inside[-1]
+    # Prose is set flush left: the lines on the column's edge are more than those of the groups inside it (indented first
+    # lines, a heading). A block of centred lines (the names, affiliations and addresses of three authors side by side) starts
+    # as many of its lines inside its widest ones as on their edge; its groups stay columns of their own and the block a table
+    # (Pinned by: test_pdf.py::TestProseInThreeColumns::test_centred_blocks_side_by_side_stay_a_table).
+    nested = Counter()
+    for number, column in host.items():
+        nested[column] += len(columns[number])
+    return [column for number, column in enumerate(columns)
+            if number not in host or len(columns[host[number]]) <= nested[host[number]]]
+
+
+def _columns_read_as_prose(run: list[list[_Line]], columns: list[list[_Line]], order: dict[int, int],
+                           lines: list[_Line]) -> bool:
+    """The tests of `_reads_as_prose_columns` on one way of gathering the columns of `run`."""
+    pieces = [line for row in run for line in row]
     if len(columns) < _TABLE_MIN_COLUMNS:
         return False
     for column in columns:

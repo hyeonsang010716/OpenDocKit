@@ -23,7 +23,7 @@ from pdfminer import ascii85 as pdfminer_ascii85
 from pdfminer import layout as pdfminer_layout
 from pdfminer import pdffont, pdftypes
 from pdfminer.ascii85 import asciihexdecode
-from pdfminer.cmapdb import CMap, CMapParser, FileUnicodeMap
+from pdfminer.cmapdb import CMap, CMapDB, CMapParser, FileUnicodeMap
 from pdfminer.encodingdb import EncodingDB, name2unicode
 from pdfminer.layout import (
     LTChar,
@@ -2345,6 +2345,40 @@ def _embedded_cmap(stream: PDFStream) -> CMap | None:
     except Exception:  # noqa: BLE001 — a broken stream stays an empty CMap as in pdfminer (`_check_budget` notices an exceeded limit)
         return None
     return cmap if cmap.code2cid else None
+
+
+# Predefined CMaps that pdfminer ships without the table Adobe builds them on (`usecmap`), and that table. They hold only what
+# they change of it: the half-width Latin letters, and in the vertical one the marks and small kana that stand upright.
+_CMAP_BUILT_ON = {"UniJIS-UCS2-HW-H": "UniJIS-UCS2-H", "UniJIS-UCS2-HW-V": "UniJIS-UCS2-H",
+                  "ETenms-B5-H": "ETen-B5-H", "ETenms-B5-V": "ETen-B5-H"}
+_cmap_data = CMapDB._load_data
+
+
+def _fill(table: dict, base: dict) -> None:
+    """Adds to a table of codes (byte → CID, or → the table of the next byte) the codes only `base` has."""
+    for byte, below in base.items():
+        if not isinstance(below, dict):
+            table.setdefault(byte, below)
+        elif isinstance(inner := table.setdefault(byte, {}), dict):
+            _fill(inner, below)
+
+
+def _cmap_data_with_its_base(name: str) -> object:
+    """`CMapDB._load_data` with the four predefined CMaps of `_CMAP_BUILT_ON` made whole.
+
+    pdfminer's copies hold 96, 347, 95 and 125 codes of 9,772 and 13,961, and a code a CMap does not hold is skipped: of a
+    Japanese bill set in MS Mincho (not embedded, UniJIS-UCS2-HW-V) only digits and marks came out, with no warning, and of
+    Chinese in ETenms-B5-H the second bytes of the characters, read as Latin letters. With the codes of the base each is the
+    CMap Adobe publishes, code for code; what it holds itself stays. Every other CMap is loaded as before
+    (Pinned by: test_pdf_fonts.py::TestCMapWithoutItsBase)."""
+    data = _cmap_data(name)
+    base = _CMAP_BUILT_ON.get(name)
+    if base is not None:
+        _fill(data.CODE2CID, CMapDB.get_cmap(base).code2cid)
+    return data
+
+
+CMapDB._load_data = staticmethod(_cmap_data_with_its_base)
 
 
 _cid_font_cmap = pdffont.PDFCIDFont.get_cmap_from_spec

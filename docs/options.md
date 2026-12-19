@@ -18,7 +18,7 @@ result = convert(data, "deck.pptx", options)
 | `max_chars` | 500,000 | Character limit (image descriptions included). When exceeded, conversion stops with `exceeded=True` and a warning. `None` means no limit: the result of a small file can then be any size ([server.md](server.md#character-limit)) |
 | `max_pages` | none | Only the first N pages of a PDF |
 | `pdf_time_budget` | 60 s | Time budget for PDF structure analysis. When exceeded, the remaining pages are read by plain pdfium extraction (no table or heading detection; the text is preserved) |
-| `max_sheet_cols` | 100 | Column limit per sheet (a warning when exceeded). Counted from the leftmost column that has a value; for large XLSX read in streaming mode, XLSX with formulas that have no value, Excel 2003 XML and CSV it is counted from column A. The number of rows is not limited — the only size limit is `max_chars` |
+| `max_sheet_cols` | 100 | Column limit per sheet (a warning when exceeded). Counted from the leftmost column that has a value; in XLSX and XLS a form on a grid of narrow columns (under two characters wide on average, values in no more columns than the limit, within 256 columns) is read whole, as long as the document stays within half of `max_chars`; for large XLSX read in streaming mode, XLSX with formulas that have no value, Excel 2003 XML and CSV it is counted from column A. The number of rows is not limited — the only size limit is `max_chars` |
 | `include_speaker_notes` | `True` | Speaker notes (PPTX, ODP, PPT) |
 | `include_hidden_sheets` | `False` | Hidden sheets (XLSX, XLS, ODS) |
 | `include_headers_footers` | `False` | Headers and footers of DOCX, ODT, RTF, DOC, HWP and HWPX (usually noise). HWP and HWPX headers that hold words are written even when off — Hangul forms put their number and title there — without their pictures |
@@ -34,6 +34,7 @@ result = convert(data, "deck.pptx", options)
 | `repeated_image_threshold` | 3 | A picture that appears this many times is treated as a logo and discarded. `1` therefore discards every picture inside a document, its alt text included, without a warning; to convert without pictures use `extract_images=False` |
 | `image_max_side` | 2048 | Long side (px) of images sent to the vision model |
 | `pdf_render_scale` | 2.0 | PDF rendering scale (2.0 = 144 dpi) |
+| `page_pictures` | `False` | Keep a picture of each PDF page that has text, for `refine_pages` ([refine.md](refine.md)). `aconvert(..., refiner=...)` switches it on by itself |
 
 ## `OpenAIImageDescriber`
 
@@ -68,6 +69,23 @@ Require `pip install "opendockit[anthropic]"` and `pip install "opendockit[gemin
 - `image_describer` returns the describer of `"openai"`, `"anthropic"` or `"gemini"` with that provider's default model unless `model_name` is given; `options` go to its constructor. Another name raises `ValueError`.
 
 To use a different vision model, implement the `ImageDescriber` protocol; see [images.md](images.md#using-another-vision-model).
+
+## `OpenAIRefiner`, `AnthropicRefiner`, `GeminiRefiner`
+
+```python
+OpenAIRefiner(model=None, *, model_name="gpt-6-luna", detail="high", timeout=300.0, max_retries=2)
+AnthropicRefiner(client=None, *, model_name="claude-sonnet-5-5", timeout=300.0, max_retries=2)
+GeminiRefiner(client=None, *, model_name="gemini-4-hydrogen", timeout=300.0, max_retries=2)
+page_refiner(provider="openai", *, model_name=None, **options)
+refine_pages(result, refiner, *, what=("tables", "headings"), pages=None, max_concurrency=8)
+```
+
+They correct the tables and the headings of a PDF ([refine.md](refine.md)). The parameters are those of the describers above, with the same extras and keys; the default models are
+`refine.DEFAULT_OPENAI_REFINER_MODEL`, `DEFAULT_ANTHROPIC_REFINER_MODEL` and `DEFAULT_GEMINI_REFINER_MODEL`.
+
+- `aconvert` and `IsolatedConverter.convert` take one as `refiner`, and what it is to correct as `refine`: `"tables"`, `"headings"` or both, the default.
+- `refine_pages` needs a result converted with `ConvertOptions(page_pictures=True)` and raises `ValueError` for another PDF. `pages` are the numbers of the only pages to ask about.
+- `ConversionResult.refined_table_pages` are the numbers of the pages of which a table was corrected, `refined_heading_pages` those whose headings or levels changed, `ConversionResult.page_pictures` the pages not asked about yet, or whose call failed.
 
 ## Environment
 
@@ -193,6 +211,8 @@ warning is about are in its sentence only. In the `--json` output the pages are 
 | `attachments_not_read` | Attachments of a mail or a PDF were not read; the sentence names them. |
 | `hidden_content` | Hidden content was left out (hidden sheets, `include_hidden_sheets`). |
 | `images_not_read` | Pictures could not be read or were not extracted and stay as placeholders. |
+| `pages_not_refined` | The vision model gave no answer about the tables or headings of some pages, or these could not be drawn: they are as the rules read them, and `refine_pages` may be asked again. |
+| `heading_levels_missing` | The vision model chose the headings and gave no levels for some: those it found stand at level 2, and `refine_pages` may be asked again. |
 | `images_not_described` | The vision model call failed for some pictures, which stay as placeholders: `describe_images` may be asked again. |
 | `descriptions_cut` | The vision model ended its answer for some pictures before it was complete (its length limit, a filter): the text holds what it gave (`DocumentImage.cut_short`). |
 | `formulas_not_evaluated` | Formula results are not stored in the workbook: formulas are written as written, or their cells left blank. |
@@ -242,7 +262,7 @@ The size limits and the picture settings for the vision model are left to a prog
 `sub/report.hwp` becomes `RESULTS/sub/report.hwp.md`, or `.json` with `--json`. The other options are those of one file, without `--count`.
 
 - A file that fails is named with its reason, and the rest are converted. The failures are listed again at the end. The exit
-  code is 1 when a file failed or a picture went undescribed, 130 when the run was stopped with Ctrl-C, otherwise 0.
+  code is 1 when a file failed or a call for a picture or a page did, 130 when the run was stopped with Ctrl-C, otherwise 0.
 - A document longer than `--max-chars` (500,000) is cut, as a single file is, and counts as converted; it is listed at the end
   too. `--max-chars none` converts all of it.
 - Each file is converted in a process of its own, which is ended after 10 minutes or at 4 GB of memory.
@@ -253,8 +273,8 @@ The size limits and the picture settings for the vision model are left to a prog
   folder itself, and no result is written among the documents, where it could take the place of one.
 - Files of other kinds are counted, not converted. So are pictures unless `--describe` or `--transcribe` reads them. Hidden
   files and folders (a name that starts with a dot), `desktop.ini` and the lock files of Office (`~$report.docx`) are passed over, and links to folders are not followed.
-- `--describe` and `--transcribe` call the model for the pictures of every document that is converted, which costs money.
-  A document whose calls all fail gets no result, so the next run tries it again; one some of whose calls fail is listed at
+- `--describe` and `--transcribe` call the model for the pictures of every document that is converted, and `--refine-tables` and `--refine-headings` for the
+  pages of every PDF, which costs money. A document whose calls all fail gets no result, so the next run tries it again; one some of whose calls fail is listed at
   the end. After a run without them, add `--overwrite` too, or the results that are there stay without their pictures.
 
 ### JSON output
@@ -276,6 +296,8 @@ know. Version 1:
 | `exceeded` | whether the text was cut at `max_chars` |
 | `char_count` | the number of characters counted against `max_chars` |
 | `images` | each picture: `id`, `data` (`"<N bytes>"`, its size only), `mime_type`, `width`, `height`, `kind` (`figure`, `page`, `standalone`), `section_kind`, `section_index`, `alt`, `context`, `description`, `decorative`, `failed`, `tiles` (the size of each tile of a tall picture), `cut_short` (the model ended its answer before it was complete) |
+| `refined_table_pages` | the numbers of the pages of which a vision model corrected a table (`--refine-tables`) |
+| `refined_heading_pages` | the numbers of the pages on which a vision model chose other headings or levels than the rules (`--refine-headings`) |
 
 ## Exceptions
 

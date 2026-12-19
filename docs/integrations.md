@@ -157,9 +157,17 @@ and the rest work as they do for `convert`. Without options a file is read up to
 `exceeded` in its metadata and is logged) and the pictures of a file are not decoded where its text does not need them (a PDF's still are). A file that cannot be converted raises the same `ConversionError` subclasses
 `convert_file` raises; the adapters skip nothing silently. (`SimpleDirectoryReader` itself prints and skips a file that
 fails unless you pass `raise_on_error=True`.) A file that converts but has no text to hand on — a scanned PDF, an empty
-workbook, a picture file, a sheet of pictures only — gives no document, and a warning naming the file is logged on the `opendockit.integrations` logger. Conversion is offline: pictures stay `[Image]` placeholders. To have
-them described by a vision model, convert with `aconvert(..., describer=...)` yourself and build the documents from the
-result ([images.md](images.md)).
+workbook, a picture file, a sheet of pictures only — gives no document, and a warning naming the file is logged on the `opendockit.integrations` logger. Conversion is offline: pictures stay `[Image]` placeholders, and the tables and headings of a PDF are the rules'. To have
+pictures described or a PDF corrected by a vision model ([images.md](images.md), [refine.md](refine.md)), convert with `aconvert`
+yourself and give the result to `to_documents`, which makes the documents the loader would:
+
+```python
+from opendockit import OpenAIRefiner, aconvert
+from opendockit.integrations.langchain import to_documents   # or opendockit.integrations.llama_index
+
+result = await aconvert(data, "report.pdf", refiner=OpenAIRefiner())
+docs = to_documents(result, "report.pdf", mode="chunks")
+```
 
 When the files come from the public, convert them through `IsolatedConverter` ([server.md](server.md)) instead of
 calling a loader in your server process.

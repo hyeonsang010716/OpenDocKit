@@ -128,6 +128,8 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
             level = page.section_heads.get(id(paragraph.lines[0]), level)  # a numbered title at the size of the text
         if all(line.outline_level for line in paragraph.lines):
             level = min(line.outline_level for line in paragraph.lines)  # the author's own heading (`_pdf_outline`)
+            page.headings_stated += index not in bars
+        page.headings += bool(bars[index] if index in bars else level)
         if index in bars:
             if not bars[index]:
                 continue  # the title of a bar, written with its label
@@ -136,6 +138,7 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
             # a numbered title set at the spacing of its text is a line of the paragraph (`_numbered_lines`)
             for piece in _cut_at_titles(paragraph, page.section_heads):
                 head = page.section_heads.get(id(piece.lines[0]), 0)
+                page.headings += head > 0
                 items.append((piece.top, f"{'#' * head} {_linked(_paragraph_text(piece, ' '), piece)}" if head
                               else _linked(_paragraph_text(piece, whole=paragraph.lines), piece, escape=True), False))
                 spans.append((min(line.x0 for line in piece.lines), max(line.x1 for line in piece.lines)))
@@ -161,10 +164,11 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
     # cell is put in that cell.
     images = _place_images_in_cells(page.tables, images or [])
     blocks = [((table.top, table.x0, table.x1, table.bottom),
-               _bar_of_table(table) or link_table_text(_spanned_text(table), (table.x0, table.top, table.x1, table.bottom),
+               _formula_text(table) or _bar_of_table(table) or link_table_text(_spanned_text(table), (table.x0, table.top, table.x1, table.bottom),
                                                        page.link_entries, from_the_right=table.from_the_right,
                                                        cells=_link_cells(table)))
               for table in page.tables]
+    page.headings += sum(1 for table in page.tables if _bar_of_table(table))
     blocks += images
     follows = _picture_rows(images)
     # pictures joined as a row are placed left to right at the height of the row's first picture
@@ -379,6 +383,15 @@ def _place_images_in_cells(tables: list[_Table], images: list[tuple[tuple[float,
     for table_index in {key[0] for key in placed}:
         tables[table_index].text = _table_text(tables[table_index])
     return left
+
+
+def _formula_text(table: _Table) -> str:
+    """A displayed formula found as a table (`_Table.formula`) as it is written: each row its cells in order, joined by a
+    space, on a line of its own, with the marks of a block escaped as in a paragraph; "" for any other table."""
+    if not table.formula:
+        return ""
+    rows = [" ".join(cell.replace("<br>", " ") for cell in row if cell) for row in table.rows]
+    return escape_block_marks("\n".join(row for row in rows if row))
 
 
 def _table_text(table: _Table) -> str:
