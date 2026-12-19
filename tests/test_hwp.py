@@ -1977,6 +1977,11 @@ class TestClickHereFields:
     word such as `날짜`) in its place on screen and does not print it, and it was read as the content of the form. The text of a
     field is left out when it is its guide; what a person typed stays."""
 
+    def test_structure_mode_identifies_an_unfilled_guide(self):
+        body = f"<hp:p><hp:run>{_hwpx_click_here(1, '서명', '서명')}</hp:run></hp:p>"
+        result = convert(builder.hwpx_bytes(body), "a.hwpx", ConvertOptions(preserve_table_structure=True))
+        assert result.text == "[Unfilled field] 서명"
+
     def test_hwpx_unfilled_guide_is_left_out(self):
         guide = "이곳을 마우스로 누르고 내용을 입력하세요."
         body = (f"<hp:p><hp:run><hp:t>성명: </hp:t>{_hwpx_click_here(1, guide, guide)}</hp:run></hp:p>"

@@ -175,6 +175,9 @@ Section unit: the whole document. Design notes: [decisions/hwp.md](decisions/hwp
 - A table that only frames text (the box around a summary) is written as that text.
 - With `preserve_empty_cells=True`, a multi-column table with content and an empty row or column is written as HTML
   to keep the blank fields in place. Text frames and wholly empty tables keep their usual treatment.
+- `preserve_table_structure=True` keeps body tables as HTML grids, including empty tables, single rows and columns,
+  and nested tables. It marks the guide text of unfilled fields with `[Unfilled field]`. Layout boxes stay tables,
+  so text in them may lose inferred heading levels. Footnotes, conversion limits and page layout are unchanged.
 - Text boxes.
 - Footnotes.
 - **Equations → LaTeX**.

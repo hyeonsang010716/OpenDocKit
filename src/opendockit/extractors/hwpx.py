@@ -686,7 +686,7 @@ class HwpxRenderer:
                 self._close_memo(node.get("beginIDRef", ""))
                 opened = self._open_clicks.pop(node.get("beginIDRef", ""), None)
                 if opened is not None and opened[0] is buffer and opened[3] == self._clicks_opened:
-                    drop_unfilled_guide(buffer, opened[1], opened[2])
+                    drop_unfilled_guide(buffer, opened[1], opened[2], mark=self._options.preserve_table_structure)
                 url = self._open_links.pop(node.get("beginIDRef", ""), None)
                 if url is not None:
                     buffer.append(link_end(url))
@@ -871,6 +871,7 @@ class HwpxRenderer:
         # set as a title can become a heading by its size (`_hangul.SizeHeadings.box`)
         layout = (caption is None and not self._grids and not self._cell_depth and not self._inner
                   and not self._note_depth and not self._plain_header)
+        layout = layout and not self._options.preserve_table_structure
         box = layout and table.get("colCnt") == "1"
         # ... and a table of one row sets things beside each other, and is one line of text (`SizeHeadings.row`)
         one_row = layout and not box and table.get("rowCnt") == "1"
@@ -879,7 +880,10 @@ class HwpxRenderer:
         # its size, as none was while it was drawn as a table
         frame = (layout and not box and not one_row
                  and _int(table.get("rowCnt"), 0) * _int(table.get("colCnt"), 0) <= FRAME_MAX_CELLS and self._is_frame(table))
-        grid = TableGrid(preserve_empty_cells=self._options.preserve_empty_cells and not (box or one_row or frame))
+        grid = TableGrid(preserve_empty_cells=self._options.preserve_empty_cells and not (box or one_row or frame),
+                         preserve_table_structure=self._options.preserve_table_structure)
+        if self._options.preserve_table_structure:
+            grid.reach(_int(table.get("rowCnt"), 0) - 1, _int(table.get("colCnt"), 0) - 1)
         placed = 0   # the cells of a frame placed so far
         self._grids.append(grid)
         self._cell_depth += 1

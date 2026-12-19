@@ -529,7 +529,7 @@ class HwpRenderer:
                     self._memo_ranges.close(field.key)
                 elif isinstance(field, _ClickHere):
                     if field.pieces is buffer and field.serial == self._clicks_opened:
-                        drop_unfilled_guide(buffer, field.start, field.guide)
+                        drop_unfilled_guide(buffer, field.start, field.guide, mark=self._options.preserve_table_structure)
                 elif field is not None:
                     buffer.append(link_end(field))
                 continue
@@ -1026,6 +1026,7 @@ class HwpRenderer:
         # set as a title can become a heading by its size (`_hangul.SizeHeadings.box`)
         layout = (not caption and not self._grids and not self._cell_depth and self._depth == 1
                   and not self._note_depth and not self._plain_header)
+        layout = layout and not self._options.preserve_table_structure
         box = layout and col_count == 1
         # ... and a table of one row sets things beside each other, and is one line of text (`SizeHeadings.row`)
         one_row = layout and not box and row_count == 1
@@ -1034,7 +1035,10 @@ class HwpRenderer:
         # was while it was drawn as a table
         frame = (layout and not box and not one_row and len(cells) <= FRAME_MAX_CELLS
                  and self._is_frame(cells, row_count, col_count))
-        grid = TableGrid(preserve_empty_cells=self._options.preserve_empty_cells and not (box or one_row or frame))
+        grid = TableGrid(preserve_empty_cells=self._options.preserve_empty_cells and not (box or one_row or frame),
+                         preserve_table_structure=self._options.preserve_table_structure)
+        if self._options.preserve_table_structure:
+            grid.reach(row_count - 1, col_count - 1)
         placed = 0   # the cells of a frame placed so far
         caption_text = join_blocks(self.render(caption)) if caption_first else ""
         self._grids.append(grid)

@@ -219,7 +219,7 @@ def click_here_guide(command: str) -> str | None:
     return guide.strip() or None
 
 
-def drop_unfilled_guide(pieces: list[str], start: int, guide: str | None) -> None:
+def drop_unfilled_guide(pieces: list[str], start: int, guide: str | None, *, mark: bool = False) -> None:
     """Remove the pieces from `start` on when they are nothing but the guide text of a click-here field that was not filled in.
 
     Hangul shows the guide of an empty field (`이곳을 마우스로 누르고 내용을 입력하세요`, or a word such as `날짜`) in its place
@@ -230,6 +230,8 @@ def drop_unfilled_guide(pieces: list[str], start: int, guide: str | None) -> Non
         return
     if "".join(piece for piece in pieces[start:] if type(piece) is not _LinkMark).strip() == guide:
         del pieces[start:]
+        if mark:
+            pieces.append(f"[Unfilled field] {guide}")
 
 
 def has_text(pieces: list[str]) -> bool:

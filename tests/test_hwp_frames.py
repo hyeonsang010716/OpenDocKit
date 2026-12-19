@@ -100,6 +100,31 @@ class TestSummaryBox:
         assert convert(_hwpx(cells, 3, 2), "a.hwpx").text == "앞 문단\n\n가정에서는\n\n뒤 문단"
 
 
+class TestPreserveTableStructure:
+    @pytest.mark.parametrize("kind", ["hwp", "hwpx"])
+    @pytest.mark.parametrize("rows,cols", [(1, 2), (2, 1), (2, 2)])
+    def test_every_cell_stays_in_the_source_grid(self, monkeypatch, kind, rows, cols):
+        cells = [(r, c, 1, 1, f"값{r}{c}", "box") for r in range(rows) for c in range(cols)]
+        data = _hwp(monkeypatch, cells, rows, cols) if kind == "hwp" else _hwpx(cells, rows, cols)
+        result = convert(data, f"a.{kind}", ConvertOptions(preserve_table_structure=True))
+        lines = ["<tr>" + "".join(f"<td>값{r}{c}</td>" for c in range(cols)) + "</tr>" for r in range(rows)]
+        assert result.text == "앞 문단\n\n<table>\n" + "\n".join(lines) + "\n</table>\n\n뒤 문단"
+
+    @pytest.mark.parametrize("kind", ["hwp", "hwpx"])
+    def test_last_column_covered_only_by_a_span(self, monkeypatch, kind):
+        cells = [(0, 0, 1, 1, "항목", "box"), (0, 1, 1, 2, "금액", "box")]
+        data = _hwp(monkeypatch, cells, 1, 3) if kind == "hwp" else _hwpx(cells, 1, 3)
+        result = convert(data, f"a.{kind}", ConvertOptions(preserve_table_structure=True))
+        assert '<tr><td>항목</td><td colspan="2">금액</td></tr>' in result.text
+
+    def test_one_column_inside_one_column(self):
+        inner = f"<hp:tbl><hp:tr>{builder._hwpx_cell(0, 0, '내부')}</hp:tr></hp:tbl>"
+        cell = f"<hp:tc><hp:subList><hp:p><hp:run>{inner}</hp:run></hp:p></hp:subList></hp:tc>"
+        body = f'<hp:p><hp:run><hp:tbl colCnt="1"><hp:tr>{cell}</hp:tr></hp:tbl></hp:run></hp:p>'
+        result = convert(builder.hwpx_bytes(body), "a.hwpx", ConvertOptions(preserve_table_structure=True))
+        assert result.text == "<table>\n<tr><td><table><tr><td>내부</td></tr></table></td></tr>\n</table>"
+
+
 class TestPreserveEmptyCells:
     @pytest.mark.parametrize("kind", ["hwp", "hwpx"])
     def test_one_filled_cell_in_a_ruled_form(self, monkeypatch, kind):

@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- `--preserve-table-structure` retains HWP and HWPX body tables as HTML grids and labels unfilled field guides.
 - `--preserve-empty-cells` (`ConvertOptions(preserve_empty_cells=True)`) keeps blank rows and columns in partially filled
   HWP and HWPX form tables (#396).
 - XLSX and XLS: struck-through cells and characters are written `~~text~~`, as in the other formats. A cancelled row read as a

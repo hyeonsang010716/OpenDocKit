@@ -1198,8 +1198,9 @@ class TableGrid:
     table containing a table (`embed`) is HTML as well.
     """
 
-    def __init__(self, *, preserve_empty_cells: bool = False) -> None:
-        self._preserve_empty_cells = preserve_empty_cells
+    def __init__(self, *, preserve_empty_cells: bool = False, preserve_table_structure: bool = False) -> None:
+        self._preserve_table_structure = preserve_table_structure
+        self._preserve_empty_cells = preserve_empty_cells or preserve_table_structure
         self._cells: dict[tuple[int, int], str] = {}
         # The placed cells (row, column, row span, column span, text) — in placement order. A cell placed on a spot an earlier cell
         # occupies is not added (the cell placed first wins, as in Markdown).
@@ -1322,7 +1323,7 @@ class TableGrid:
         flattened into 'cell / cell' lines and the row and column structure was lost (Pinned by: test_markdown.py::
         TestMergedTableAsHtml::test_nested_table_keeps_its_structure_inside_an_html_cell,
         test_table_inside_a_one_column_box_becomes_its_own_block)."""
-        if not table._embedded and not any(_cell_lines(text) for text in table._cells.values()):
+        if not table._preserve_table_structure and not table._embedded and not any(_cell_lines(text) for text in table._cells.values()):
             return ""
         self._embedded.append(table)
         return f"\ue020{len(self._embedded) - 1}\ue021"
@@ -1529,6 +1530,13 @@ class TableGrid:
         At most `titled` rows are taken out as titles when it is given (`spanning_html`).
         """
         row_keys, col_keys = self._axes(filled_only=not self._preserve_empty_cells)
+        # Use the original cell spans without inferring headings or unfolding boxes.
+        # Pinned by: test_hwp_frames.py::TestPreserveTableStructure
+        if self._preserve_table_structure and rows and col_keys:
+            all_rows = list(range(len(rows)))
+            all_cols = list(range(len(col_keys)))
+            starts, taken = self._starts(row_keys, col_keys, all_rows, all_cols)
+            return self._html_rows(rows, all_rows, all_cols, starts, taken, headless=True, inline=inline, titles=[])
         has_lines = _once_per_text(lambda cell: bool(_cell_lines(cell)))
         filled = [[has_lines(cell) for cell in row] for row in rows]
         kept_rows = [index for index, row in enumerate(filled) if any(row)]
@@ -1575,6 +1583,11 @@ class TableGrid:
         if not force and not any(col_span > 1 for _, _, col_span in starts.values()):
             return None
 
+        return self._html_rows(rows, kept_rows, kept_cols, starts, taken, headless=headless, inline=inline, titles=titles)
+
+    def _html_rows(self, rows: list[list[str]], kept_rows: list[int], kept_cols: list[int],
+                   starts: dict[tuple[int, int], tuple[str, int, int]], taken: set[tuple[int, int]],
+                   *, headless: bool, inline: bool, titles: list[str]) -> str:
         lines = ["<table>"]
         for row in range(len(kept_rows)):
             tag = "th" if row == 0 and not headless else "td"
