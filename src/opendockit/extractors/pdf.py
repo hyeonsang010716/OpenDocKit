@@ -199,6 +199,7 @@ from opendockit.extractors._pdf_table_filters import (
     _without_unbounded_shapes,
 )
 from opendockit.extractors._pdf_tagged_tables import _extract_tagged_tables, _page_tagged_tables, _tagged_tables
+from opendockit.extractors._pdf_unmapped import _CID, _is_lost_table, _leave_out_lost_pieces, _unmapped_glyphs
 from opendockit.extractors._pdf_vertical import _turned_page
 from opendockit.markdown import solid_length
 from opendockit.models import ConvertOptions, Extraction, Section, SectionKind, name_in_warning
@@ -265,7 +266,6 @@ _ATTACHMENT_NAMES_SHOWN = 10  # number of names written in the attachment warnin
 _UNGROUPED_LAPARAMS = {**_LAPARAMS, "boxes_flow": None}
 
 
-_CID = re.compile(r"\(cid:\d+\)")
 # Predefined Unicode CMap name → CIDSystemInfo Ordering (_repair_cid_system_info)
 _UNICODE_CMAP = re.compile(r"Uni(KS|JIS|GB|CNS)-")
 _CID_ORDERINGS = {"KS": b"Korea1", "JIS": b"Japan1", "GB": b"GB1", "CNS": b"CNS1"}
@@ -765,8 +765,11 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
         _tilted_once(pages)
     # Checked before borderless tables are taken out of the body lines. Afterwards the lines of a fragmented text layer move into
     # tables and the character area changes.
-    untrusted = _untrusted_text_layer_pages(pages) if options.extract_images and not extraction.exceeded else []
-    for page in untrusted:
+    # A page that has lost its text (`_Page.lost_text`) is handed over the same way and named by warnings of its own
+    # (`_add_unmapped_warnings`).
+    pictured = options.extract_images and not extraction.exceeded
+    untrusted = [page for page in _untrusted_text_layer_pages(pages) if not page.lost_text] if pictured else []
+    for page in [*untrusted, *(page for page in pages if page.lost_text and pictured)]:
         page.text_untrusted = True
     # The body size is measured before borderless tables are taken out. Table cell characters are body text too, and in a document
     # where only headings remain afterwards the baseline went wrong.
@@ -808,7 +811,8 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
     scanned = []
     unrendered: list[int] = []  # pages with an untrusted text layer whose whole-page picture was not rendered (picture budget)
     undrawable: list[int] = []  # the same, where the page could not be rendered at all
-    has_cid = False
+    left_out: dict[int, int] = {}  # page → its glyphs without a Unicode mapping (`_CID`), which are left out of its text
+    unread: list[int] = []  # pages that have lost their text so (`_Page.lost_text`) and are not handed over as a picture
     # Once the limit is exceeded no pictures are rendered (that leads on to image decoding and vision model calls, all of it wasted).
     renderer = None
     try:
@@ -819,13 +823,18 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
         for index, page in enumerate(pages):
             skipped = renderer.skipped if renderer else 0
             images = _page_images(page, renderer, extraction) if renderer and options.extract_images else []
-            if page.text_untrusted and not images:
+            if page.lost_text:
+                _leave_out_lost_pieces(page)
+                if not images:
+                    unread.append(page.number)
+            elif page.text_untrusted and not images:
                 (unrendered if renderer.skipped > skipped else undrawable).append(page.number)
             text = _render_page(page, heading_levels, line_gap, images, body_size,
                                 pages[index + 1] if index + 1 < len(pages) else None)
-            if _CID.search(text):
-                has_cid = True
-                text = _CID.sub("", text)
+            text, unmapped = _CID.subn("", text)
+            if unmapped or page.lost_text:
+                # (a merged value is written on every row it covers: never more than the page draws)
+                left_out[page.number] = page.unmapped if page.lost_text else min(unmapped, page.unmapped or unmapped)
             if (page.has_images or page.has_outlines) and not text.strip():
                 scanned.append(page.number)
             extraction.sections.append(Section(SectionKind.PAGE, page.number, text))
@@ -869,8 +878,28 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
         extraction.warnings.append(
             f"{len(scanned)} page(s) ({_page_list(scanned)}) whose text exists only as images are empty because they need OCR.")
         extraction.note_pages(scanned)
-    if has_cid:
-        extraction.warnings.append("Some characters have no Unicode mapping table in their font, so some characters may be missing.")
+    _add_unmapped_warnings(extraction, [page.number for page in pages if page.lost_text and page.number not in unread],
+                           [number for number in unread if number not in scanned], left_out)
+
+
+def _add_unmapped_warnings(extraction: Extraction, handed: list[int], unread: list[int], left_out: dict[int, int]) -> None:
+    """The warnings of the pages that have lost their text — handed over as pictures, or read by nobody — and of every glyph
+    left out (`left_out`: page → how many)."""
+    if handed:
+        extraction.warnings.append(
+            f"{len(handed)} PDF page(s) ({_page_list(handed)}) have lost much of their text because their fonts give no Unicode "
+            "for it, so each whole page was handed over as an image.")
+        extraction.note_pages(handed)
+    if unread:
+        extraction.warnings.append(
+            f"{len(unread)} PDF page(s) ({_page_list(unread)}) have lost much of their text because their fonts give no Unicode "
+            "for it: they need OCR.")
+        extraction.note_pages(unread)
+    if left_out:
+        extraction.warnings.append(
+            f"{sum(left_out.values()):,} character(s) on {len(left_out)} PDF page(s) ({_page_list(sorted(left_out))}) could "
+            "not be read because their font gives no Unicode for them.")
+        extraction.note_pages(left_out)
 
 
 def _open_pdfplumber(data: bytes) -> tuple[object, bool, int | None]:
@@ -1146,8 +1175,10 @@ def _countable_chars(page: _Page, tally: _EdgeTally | None = None) -> int:
         lines = [line for line in lines if id(line) not in kept]
         if tally is not None:
             lines.extend(tally.unrepeatable(page.number, rim))
+    # (a table of nothing but such glyphs is not written on a page that has lost its text: `_leave_out_lost_pieces`)
+    tables = [table.text for table in page.tables if not (page.lost_text and _is_lost_table(table))]
     return sum(solid_length(_LEADER_DOTS.sub("", _CID.sub("", text)))
-               for text in [*(line.text for line in lines), *(table.text for table in page.tables), *page.sideways,
+               for text in [*(line.text for line in lines), *tables, *page.sideways,
                             *page.tilted, *page.form_values])
 
 
@@ -1746,6 +1777,7 @@ def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -
     blank = not (page.chars or page.images or page.curves or page.rects or page.lines or dropped)
     view, figures, before_turning = _figures_on(page, as_drawn)
     lookups = _TableLookups(page, figures)
+    unmapped, lost_text = _unmapped_glyphs(page_chars)
     return _Page(number=page.page_number, width=float(page.width), height=float(page.height), lines=lines,
                  tables=[_with_open_below(_ruled_table(bbox, rows, boxes, lookups, header), lookups)
                          for bbox, rows, boxes, header in tables],
@@ -1757,7 +1789,7 @@ def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -
                                          if char["text"].strip() and char.get("size"))),
                  form_values=_form_values(layout_page, [] if turned else lines, _FORM_POSITIONS.get()),
                  hidden_chars=hidden_chars if not lines and not tables and not sideways_text else 0,
-                 clipped_chars=clipped_chars,
+                 clipped_chars=clipped_chars, unmapped=unmapped, lost_text=lost_text,
                  undecodable=blank and _has_undecodable_contents(layout_page), unmeasured=unmeasured,
                  rules=_thin_rules(page) if lines else [], bands=_shade_bands(page) if lines else [],
                  uprights=_upright_rules(page) if lines else [], tagged=_tagged_on(layout_page, page_chars) if lines else [],

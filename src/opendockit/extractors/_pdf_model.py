@@ -513,8 +513,11 @@ class _Page:
     head_lines: list[str] = field(default_factory=list)
     foot_lines: list[str] = field(default_factory=list)
     # Page of a document whose text layer does not hold the body (_untrusted_text_layer_pages). The whole page is handed over as
-    # an image even though it has characters.
+    # an image even though it has characters. So is a page that has lost its text (`lost_text`).
     text_untrusted: bool = False
+    # Glyphs of the page its fonts give no Unicode for, and whether it has lost its text so (`_pdf_unmapped._unmapped_glyphs`).
+    unmapped: int = 0
+    lost_text: bool = False
     # Values entered into form fields ('field name: value' lines, _form_values). They are in the widget annotations, not the page
     # content, so they are placed separately at the end of the page.
     form_values: list[str] = field(default_factory=list)

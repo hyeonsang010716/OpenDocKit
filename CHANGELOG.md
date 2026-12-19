@@ -19,6 +19,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **PDF: a page whose fonts do not say what its characters are is handed over as a picture, and named.** Such a page looks
+  right and gives no text: whole documents came out as empty headings and empty tables, and the only warning was the one a
+  paper lacking two signs of a formula gets. A page that loses 30 % of its characters or more is now treated like a scanned
+  page: a vision model reads it when asked to, and otherwise the warning (`needs_ocr`) names it. Of 8,730 real PDFs 21 hold
+  such pages. The warning of missing characters now says how many are missing and on which pages.
 - **PDF: the words in the ruled tables of an Arabic, Hebrew, Persian or Urdu document are no longer written backwards.**
   The text around a table was read in its direction, but each word in a cell came out letter by letter from the wrong
   end, without a warning; tables of PDFs made by Hangul and Word without drawn rules as well. Of 82 PDFs in these
