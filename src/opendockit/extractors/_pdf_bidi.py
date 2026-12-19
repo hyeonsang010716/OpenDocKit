@@ -37,13 +37,45 @@ class _Reading(NamedTuple):
 _PAGE_READING: ContextVar[_Reading] = ContextVar("pdf_page_reading", default=_Reading())  # noqa: B039 — a tuple, never changed
 
 
+# A number drawn with its sign where left-to-right text has it. After Arabic letters the algorithm draws it on the other side
+# ('966+', '%50'), so this one shows a number that was set from left to right, and it reads so: a telephone number with all
+# its groups, an amount, a percentage. A hyphen or a comparison shows it only at the left end of the line, where its text ends: elsewhere
+# '-1' is as often the number of an item ('1-').
+_NUMBER_WITH_SIGN = re.compile(r"(?:\(\+\d+\)|\+\d+)(?:[ .-]\d+)*|[#$\u20ac\u00a3\u00a5\u20a9]\d+(?:[.,]\d+)*|\d+(?:[.,]\d+)*[%\u066a](?!\d)"
+                               r"|^[-\u2212<>\u2264\u2265\u00b1]\d+(?:[.,]\d+)*(?![\d/-])")
+
+
+def _signs_kept(units: Sequence[str]) -> list[str]:
+    """The units of a line from left to right with each number that was set from left to right (`_NUMBER_WITH_SIGN`) as one
+    unit, so that it keeps its sign and the order of its groups. For the cells of tables, where numbers stand in such
+    fields; a number in the text of the body is read by the algorithm alone.
+    Pinned by: test_pdf_right_to_left.py::TestRuledCells::test_a_number_drawn_with_its_sign_as_from_the_left_keeps_it."""
+    kept = list(units)
+    while kept and not kept[0].strip():
+        del kept[0]
+    starts = {}
+    place = 0
+    for index, unit in enumerate(kept):
+        starts[place] = index
+        place += len(unit)
+    starts[place] = len(kept)
+    for found in reversed(list(_NUMBER_WITH_SIGN.finditer("".join(kept)))):
+        start, end = starts.get(found.start()), starts.get(found.end())
+        if start is not None and end is not None:
+            kept[start:end] = [found.group()]
+    return kept
+
+
 def _is_mark(text: str) -> bool:
     """Whether a glyph is only marks set on a letter (vowel signs, shadda, points, accents, tone marks)."""
     return bool(text) and all(unicodedata.category(letter) in ("Mn", "Me") for letter in text)
 
 
 def _kind(unit: str) -> str:
-    """The class of the bidirectional algorithm a unit acts as: that of its first character, the neutral ones as one."""
+    """The class of the bidirectional algorithm a unit acts as: that of its first character, the neutral ones as one, and a
+    number for a number with its sign in one unit (`_signs_kept`)."""
+    if len(unit) > 1 and _NUMBER_WITH_SIGN.match(unit):
+        return "EN"
     found = unicodedata.bidirectional(unit[0]) if unit else ""
     return found if found in ("L", "R", "AL", "EN", "AN", "ES", "ET", "CS", "NSM") else "ON"
 
@@ -249,6 +281,16 @@ def _mostly_leftwards(units: Sequence[str]) -> bool:
     return sum(kind in ("R", "AL") for kind in kinds) > sum(kind == "L" for kind in kinds)
 
 
+def _lean(char: dict) -> float:
+    """How much wider the box of a slanted glyph is than the room the glyph takes in its line: a font that leans its
+    letters by the text matrix (synthetic italic) has boxes that reach over the glyph to their right.
+
+    Measured by the boxes, the letter before a space covered the space, and an Arabic line in italics came out as one
+    word (Pinned by: test_pdf_right_to_left.py::TestGlyphsOfALine::test_a_space_between_slanted_glyphs_is_a_space)."""
+    _, turned, slant, upright = (char.get("matrix") or (1.0, 0.0, 0.0, 1.0))[:4]
+    return abs(slant / upright) * char["height"] if slant and upright and not turned else 0.0
+
+
 def _visual_units(ordered: Sequence[dict], word_gap: float) -> list[str]:
     """The units of a line of characters sorted from left to right: the text of each glyph, a space for a space glyph and
     for a gap wider than `word_gap` times the size of the character after it (not for a space glyph drawn under the
@@ -264,8 +306,9 @@ def _visual_units(ordered: Sequence[dict], word_gap: float) -> list[str]:
             # A space glyph that moves nothing — the letter beside it covers the place it is drawn at — is no space: a
             # browser draws the zero-width non-joiner inside a Persian word (U+200C, between 'می' and 'شود') as the space glyph of its font
             middle = (char["x0"] + char["x1"]) / 2
+            middle -= _lean(char) / 2
             if any(0 <= beside < len(ordered) and ordered[beside]["text"].strip()
-                   and ordered[beside]["x0"] <= char["x0"] + 0.01 and ordered[beside]["x1"] > middle
+                   and ordered[beside]["x0"] <= char["x0"] + 0.01 and ordered[beside]["x1"] - _lean(ordered[beside]) > middle
                    for beside in (index - 1, index + 1)):
                 continue
             units.append(" ")
@@ -277,7 +320,7 @@ def _visual_units(ordered: Sequence[dict], word_gap: float) -> list[str]:
             else:
                 waiting += text
             continue
-        if previous is not None and char["x0"] - previous["x1"] > word_gap * max(char["width"], char["height"]):
+        if previous is not None and char["x0"] - previous["x1"] + _lean(previous) > word_gap * max(char["width"], char["height"]):
             units.append(" ")
         units.append(text + waiting)
         waiting = ""
