@@ -5,6 +5,7 @@ import pytest
 
 from opendockit import ConvertOptions, convert
 from opendockit.extractors._pdf_bidi import _PAGE_READING, _logical, _page_reading, _Reading, _visual_units
+from opendockit.extractors._pdf_cell_text import _cell_text, _left_to_right_text
 from opendockit.extractors._pdf_chars import _text_from_chars
 from opendockit.extractors._pdf_paragraphs import _from_the_right
 from tests.builder import pdf_of_glyphs
@@ -220,6 +221,99 @@ class TestTables:
         assert _from_the_right(["a", "", "b"]) == ["b", "", "a"]
 
 
+class TestRuledCells:
+    """The cells of a ruled table are read from the characters of the page by code of their own (`_pdf_cell_text`), which
+    joined the letters of every line from left to right: 'ליג' for 'גיל'."""
+
+    _BODY = [(72, 780 - 14 * line, 10, "הקידבל תירבעב ךורא טסקט והז", False) for line in range(3)]
+    _COLUMNS, _TOP = (72, 172, 322), 700
+
+    def _rows(self, *rows: tuple[list, list], line: int = 12) -> list[str]:
+        """The rows read from a ruled table of two columns. A cell is a list of lines as on the page, each the place of its
+        right end before the right edge of the cell and its glyphs, each `line` under the one before."""
+        runs, height = list(self._BODY), 40
+        for number, row in enumerate(rows):
+            for right, cell in zip(self._COLUMNS[1:], row, strict=True):
+                for index, (end, glyphs) in enumerate(cell):
+                    x = right - end - _GLYPH * len(glyphs)
+                    runs.append((x, self._TOP - height * number - 14 - line * index, 10, glyphs, False))
+        bottom = self._TOP - height * len(rows)
+        rules = [(x, self._TOP, x, bottom) for x in self._COLUMNS]
+        rules += [(72, self._TOP - height * row, 322, self._TOP - height * row) for row in range(len(rows) + 1)]
+        drawn = b"".join(b"%d %d m %d %d l S\n" % rule for rule in rules)
+        text = convert(pdf_of_glyphs(runs, around=(drawn, b"")), "a.pdf", _OPTIONS).text
+        return [line for line in text.splitlines() if line.startswith("|") and "---" not in line]
+
+    def test_a_cell_is_read_in_its_direction(self):
+        rows = self._rows(([(5, "ליג")], [(5, "אלמ םש")]), ([(5, "30")], [(5, ".ןהכ דוד")]))
+
+        assert rows == ["| שם מלא | גיל |", "| דוד כהן. | 30 |"]
+
+    def test_a_line_wrapped_at_the_left_edge_is_joined(self):
+        """A line from right to left starts at the right edge and wraps at the left one. The lines of
+        the other cells end with room for the next word: they are lines of their own."""
+        rows = self._rows(([(5, "ליג")], [(5, "םש")]),
+                          ([(5, "תחא הרוש"), (5, "היינש")], [(5, "הזה אתב ךורא יכה טפשמה"), (5, "האבה הרושב")]),
+                          ([(5, "30")], [(5, "דוד"), (5, "ןהכ")]))
+
+        assert rows[1:] == ["| המשפט הכי ארוך בתא הזה בשורה הבאה | שורה אחת<br>שנייה |", "| דוד<br>כהן | 30 |"]
+
+    @pytest.mark.parametrize("number", ["$85.00", "\u20ac1,250.00", "+966112345678", "+966 11 234 5678", "+1 800.970.2337", "-5", "<5", "#12", "50%", "3.5%"])
+    def test_a_number_drawn_with_its_sign_as_from_the_left_keeps_it(self, number):
+        """Right-to-left text draws the sign of a number on the other side ('966+', '%50'): this one was set from left to
+        right. Read by the algorithm alone, the number came out as '5678 234 11 966+'."""
+        arabic = "غلبملا"
+        rows = self._rows(([(5, "مقر")], [(5, "مسا")]),
+                          ([(5, "1")], [(5, arabic), (10 + _GLYPH * len(arabic), number)]), line=0)
+
+        assert rows[1] == f"| المبلغ {number} | 1 |"
+
+    def test_a_hyphen_at_the_right_end_belongs_to_the_number_of_an_item(self):
+        """'-1' before its text on a page read from right to left is '1-'."""
+        rows = self._rows(([(5, "مقر")], [(5, "مسا")]), ([(5, "1")], [(5, "لوألا -1")]), line=0)
+
+        assert rows[1] == "| 1- الأول | 1 |"
+
+    @pytest.mark.parametrize("text", ["١٢ ٣٤", "٣ - ٤", "1,000 \ufdfc"])
+    def test_digits_and_signs_without_a_letter_are_left_as_they_stand(self, text):
+        chars = [{"text": letter, "x0": 5.0 * place, "x1": 5.0 * place + 5, "width": 5.0, "height": 10.0, "size": 10.0,
+                  "top": 0.0, "bottom": 10.0, "doctop": 0.0, "upright": True} for place, letter in enumerate(text)]
+
+        assert _cell_text(chars) == text
+
+    def test_a_cell_with_turned_characters_is_left_as_it_is(self):
+        chars = [{"text": letter, "x0": 5.0 * place, "x1": 5.0 * place + 5, "width": 5.0, "height": 10.0, "size": 10.0,
+                  "top": 0.0, "bottom": 10.0, "doctop": 0.0, "upright": place > 0} for place, letter in enumerate("ליג")]
+
+        assert _cell_text(chars) == _left_to_right_text(chars)
+
+    def test_a_number_set_apart_before_its_text_is_read_back(self):
+        rows = self._rows(([(5, "ליג")], [(5, "םש")]), ([(5, "1")], [(5, ".2"), (45, "ןושאר ףיעס")]), line=0)
+
+        assert rows[1] == "| 2. סעיף ראשון | 1 |"
+
+    def test_a_vowel_sign_drawn_at_its_own_height_belongs_to_its_line(self):
+        def char(text: str, x0: float, x1: float, top: float) -> dict:
+            return {"text": text, "x0": x0, "x1": x1, "width": x1 - x0, "height": 10.0, "size": 10.0, "top": top, "bottom": top + 10.0,
+                    "upright": True}
+
+        first = [char("ג", 10, 15, 0), char("ב", 15, 20, 0), char("א", 20, 25, 0), char("\u05b8", 22, 22, -4)]
+        second = [char("ו", 10, 15, 14), char("ה", 15, 20, 14), char("ד", 20, 25, 14), char("\u05b8", 22, 22, 18)]
+
+        assert _cell_text([*first, *second]) == "א\u05b8בג\nד\u05b8הו"
+
+    def test_a_cell_of_marks_alone_is_read(self):
+        mark = {"text": "\u064e", "x0": 10, "x1": 10, "width": 0.0, "height": 10.0, "size": 10.0, "top": 0.0, "bottom": 10.0, "doctop": 0.0,
+                "upright": True}
+
+        assert "\u064e" in _cell_text([mark, {**mark, "x0": 20, "x1": 20}])
+
+    def test_the_other_lines_of_such_a_cell_are_read_as_they_were(self):
+        rows = self._rows(([(5, "ליג")], [(5, "םש")]), ([(5, "30")], [(5, "David Cohen"), (5, "ןהכ דוד")]))
+
+        assert rows[1] == "| David Cohen<br>דוד כהן | 30 |"
+
+
 def _chars(units: list[tuple[str, float, float]]) -> list[dict]:
     return [{"text": text, "x0": x0, "x1": x1, "width": x1 - x0, "height": 10.0, "top": 0.0, "bottom": 10.0} for text, x0, x1 in units]
 
@@ -246,6 +340,34 @@ class TestGlyphsOfALine:
         chars = _chars([("ب", 0, 6), (" ", 6, 9), ("ا", 9, 15)])
 
         assert _text_from_chars(chars) == "ا ب"
+
+    def test_a_space_between_slanted_glyphs_is_a_space(self):
+        """A font that leans its letters by the text matrix has boxes that reach over the next glyph: measured by them, the
+        letter before a space covered it, and a line of Persian in italics came out as one word."""
+        def slanted(text: str, x0: float, width: float) -> dict:
+            return {"text": text, "x0": x0, "x1": x0 + width + 3.3, "width": width + 3.3, "height": 10.0, "matrix": (1, 0, 0.33, 1, 0, 0)}
+
+        line = [slanted("ב", 0, 5), slanted("א", 5, 5), slanted(" ", 10, 2.5), slanted("ד", 12.5, 5), slanted("ג", 17.5, 5)]
+        drawn_without_a_space_glyph = [line[0], line[1], line[3], line[4]]
+
+        assert _visual_units(line, 0.1) == ["ב", "א", " ", "ד", "ג"]
+        assert _text_from_chars(line) == _text_from_chars(drawn_without_a_space_glyph) == "גד אב"
+
+    def test_the_lean_of_a_space_is_no_part_of_its_place(self):
+        """The middle of a slanted space is that of the room it takes: here under the letter before it, and no space."""
+        def slanted(text: str, x0: float, width: float) -> dict:
+            return {"text": text, "x0": x0, "x1": x0 + width + 3.3, "width": width + 3.3, "height": 10.0, "matrix": (1, 0, 0.33, 1, 0, 0)}
+
+        assert _visual_units([slanted("ב", 0, 5), slanted(" ", 3, 2), slanted("א", 5, 5)], 0.1) == ["ב", "א"]
+
+    def test_a_line_of_slanted_signs_without_such_a_letter_is_measured_by_its_boxes(self):
+        """A paper draws the hook of an arrow with a Hebrew accent: the slanted formula around it is no Hebrew line, and got
+        spaces the line beside it has not ('\u03b8 ,')."""
+        def slanted(text: str, x0: float, width: float) -> dict:
+            return {"text": text, "x0": x0, "x1": x0 + width + 3.3, "width": width + 3.3, "height": 10.0, "matrix": (1, 0, 0.33, 1, 0, 0)}
+
+        assert " " not in _visual_units([slanted("\u0592", 0, 1), slanted("\u03b8", 5, 5), slanted(",", 12, 3)], 0.1)
+        assert " " in _visual_units([slanted("\u05d0", 0, 1), slanted("\u03b8", 5, 5), slanted(",", 12, 3)], 0.1)
 
     def test_a_line_without_such_letters_is_joined_as_it_was(self):
         assert _visual_units(_chars([("a", 0, 6), ("b", 6, 12)]), 0.1) == ["a", "b"]

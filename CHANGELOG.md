@@ -12,6 +12,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   valid one, and `100件` struck out before `500件` came out as `最大100件500件`. The tables, header rows and notes of a sheet are
   found as before, and a workbook with nothing struck gives the same text.
 
+### Fixed
+
+- **PDF: the words in the ruled tables of an Arabic, Hebrew, Persian or Urdu document are no longer written backwards.**
+  The text around a table was read in its direction, but each word in a cell came out letter by letter from the wrong
+  end, without a warning; tables of PDFs made by Hangul and Word without drawn rules as well. Of 82 PDFs in these
+  languages 14 were read so.
+- PDF: a line of Arabic, Hebrew, Persian or Urdu in slanted letters keeps the spaces between its words.
+
 ## [0.4.4] - 2026-12-19
 
 This release cuts a document for search, and lets a vision model correct what rules get wrong in a PDF. `result.chunks()`
