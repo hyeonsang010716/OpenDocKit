@@ -34,6 +34,7 @@ from opendockit.extractors._notation import chars_left
 from opendockit.extractors._openpyxl_reading import (
     _RAW_OUT_OF_RANGE_SERIALS,
     _READING,
+    JoinedRuns,
     MovedFormula,
     SharedFormula,
     _CellPicture,
@@ -69,6 +70,8 @@ from opendockit.extractors._sheet_layout import (
     _level_marked,
     _SheetRows,
     _until_long_empty_gap,
+    marked_run,
+    struck_text,
 )
 from opendockit.extractors._xlsx_parts import (
     _RELATIONSHIP_ID,
@@ -211,7 +214,8 @@ def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:  # noqa: 
     if styles_too_large:
         data, formats_cut = _with_bounded_number_formats(data)
     try:
-        # rich_text: read superscript/subscript on part of the characters in a cell (full load only — streaming gives plain text).
+        # rich_text: read superscript/subscript/strikethrough on part of the characters in a cell (streaming gives those of
+        # shared strings, and plain text for inline ones).
         workbook = _load_workbook(BytesIO(data), read_only=read_only, data_only=not formulas_only, rich_text=True)
     except (InvalidFileException, BadZipFile) as exc:
         raise CorruptedDocumentError("The XLSX document structure could not be read.") from exc
@@ -417,7 +421,12 @@ def _load_workbook(source: BytesIO, **options: bool) -> openpyxl.Workbook:
         reading.unread_sheets.clear()
         reading.cell_styles.clear()  # a repaired copy may carry other formats under the same ids
         reading.styles_by_id.clear()
-    return openpyxl.load_workbook(source, **options)
+    workbook = openpyxl.load_workbook(source, **options)
+    if reading is not None:
+        reading.struck_fonts = frozenset(index for index, font in enumerate(workbook._fonts) if font.strike)
+        reading.struck_styles = frozenset(index for index, style in enumerate(workbook._cell_styles)
+                                          if style.fontId in reading.struck_fonts) if reading.struck_fonts else frozenset()
+    return workbook
 
 
 def _without_repeated_sheets(data: bytes) -> tuple[bytes, bool]:
@@ -1016,6 +1025,8 @@ def _loaded_rows(sheet: object, max_cols: int, offset: int = 0) -> Iterator[tupl
     # that exist are yielded
     # (Pinned by: test_spreadsheet.py::TestXlsxRowsFarApart).
     # The row is filled in from the cells it has: built position by position, one cell in column CV made 100 calls per row
+    reading = _READING.get()
+    struck_fonts = reading.struck_fonts if reading is not None else frozenset()
     for row in sorted(by_row):
         cells = by_row[row]
         ordered: list[object] = [None] * max(cells)
@@ -1023,7 +1034,33 @@ def _loaded_rows(sheet: object, max_cols: int, offset: int = 0) -> Iterator[tupl
         for column in sorted(cells):
             ordered[column - 1] = cells[column]
             texts[column - 1] = _cell_text(cells[column])
+        if struck_fonts:
+            _strike_cells(cells, texts, struck_fonts)
         yield row, _with_xlsx_level_mark(ordered, texts)
+
+
+_TEXT_OF_RUNS = (CellRichText, JoinedRuns)
+
+
+def _strike_cells(cells: dict[int, object], texts: list[str], struck_fonts: frozenset[int]) -> None:
+    """Mark the texts of the cells whose font is struck through (`StruckText`). A cell of rich text was marked run by run
+    (`_struck_runs`). Excel strikes what was withdrawn, so without the mark a cancelled row read as a valid one
+    (Pinned by: test_spreadsheet_strikethrough.py::TestXlsx)."""
+    for column, cell in cells.items():
+        if cell._style.fontId in struck_fonts and texts[column - 1] and type(cell.value) not in _TEXT_OF_RUNS:
+            texts[column - 1] = struck_text(texts[column - 1])
+
+
+def _struck_runs(cell: object, text: str, number_format: str | None) -> str:
+    """`text`, the text of a rich-text cell, with the marks of its struck runs (`StruckText`). A run with a font of
+    its own is struck when that font says so; one without has the font of the cell."""
+    reading = _READING.get()
+    of_cell = reading is not None and _font_id(cell) in reading.struck_fonts
+    runs = [(piece, bool(piece.font.strike) if isinstance(piece, TextBlock) else of_cell) for piece in cell.value]
+    if not any(struck for _, struck in runs):
+        return text
+    joined = "".join(marked_run(*_run_text(piece), struck) for piece, struck in runs)
+    return struck_text(text, joined, lambda marked: format_cell(marked, number_format))
 
 
 def _streamed_rows(sheet: object, max_cols: int) -> Iterator[tuple[int, tuple[str, ...]]]:
@@ -1084,6 +1121,10 @@ def _streamed_row_texts(sheet: object, row: tuple, reading: _CellReading | None)
     """The texts of a streamed row (`_placed_cells`): what `_cell_text` gives for the `ReadOnlyCell` of each cell, with the
     indent mark of `_with_xlsx_level_mark`."""
     texts = ["" if cell is None else _parsed_cell_text(sheet, cell, reading) for cell in row]
+    if reading is not None and reading.struck_styles:
+        for index, cell in enumerate(row):   # as `_strike_cells`
+            if cell is not None and cell["style_id"] in reading.struck_styles and type(cell["value"]) not in _TEXT_OF_RUNS:
+                texts[index] = struck_text(texts[index])
     first = next((index for index, text in enumerate(texts) if text), None)
     if first is not None:
         texts[first] = _level_mark(ReadOnlyCell(sheet, **row[first]), texts[first])
@@ -1256,7 +1297,8 @@ def _full_cell_text(cell: object) -> str:
             value = from_excel(value, cell.parent.parent.epoch)
         except (OverflowError, ValueError):
             pass
-    return format_cell(value, number_format)
+    text = format_cell(value, number_format)
+    return _struck_runs(cell, text, number_format) if type(cell.value) is CellRichText else text
 
 
 def _number_format(cell: object) -> str | None:
@@ -1289,6 +1331,16 @@ def _format_id(cell: object) -> int | None:
     try:
         style = cell._style if hasattr(cell, "_style") else cell.style_array
         return style.numFmtId
+    except (AttributeError, IndexError, KeyError):
+        return None
+
+
+def _font_id(cell: object) -> int | None:
+    """The font index of the cell style, found as in `_format_id`, for a loaded or a streamed cell (Pinned by:
+    test_spreadsheet_strikethrough.py::TestXlsx::test_a_streamed_sheet_is_marked_too)."""
+    try:
+        style = cell._style if hasattr(cell, "_style") else cell.style_array
+        return style.fontId
     except (AttributeError, IndexError, KeyError):
         return None
 
@@ -1346,11 +1398,15 @@ _VERTICAL_ALIGN_SCRIPTS = {"superscript": SUPERSCRIPT, "subscript": SUBSCRIPT}
 
 
 def _rich_piece(piece: object) -> str:
-    if not isinstance(piece, TextBlock):
-        return _unescape_xstring(str(piece))
-    mark = _VERTICAL_ALIGN_SCRIPTS.get(getattr(piece.font, "vertAlign", None))
-    text = _unescape_xstring(piece.text)
+    text, mark = _run_text(piece)
     return mark_script(text, mark) if mark else text
+
+
+def _run_text(piece: object) -> tuple[str, str | None]:
+    """The text of a run and its script mark."""
+    if not isinstance(piece, TextBlock):
+        return _unescape_xstring(str(piece)), None
+    return _unescape_xstring(piece.text), _VERTICAL_ALIGN_SCRIPTS.get(getattr(piece.font, "vertAlign", None))
 
 
 # OOXML strings (ST_Xstring) write characters that cannot appear in XML as `_xHHHH_`. Excel only writes control characters

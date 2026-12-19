@@ -132,10 +132,10 @@ OpenDocument spreadsheets (`.ods`) follow the same rules for sheets, several tab
 - A cell with a time format (`h:mm` and so on) gives only the time, as Excel does, rounded to the second (a fractional-second format also stops at seconds). A negative time is `-01:30:00`. With a date format, a value outside the date range (99999999), 0 or a negative value comes out as the number. In Excel 2003 XML, a numeric cell with a date format also comes out as a date (the 1904 date system is not supported).
 - In `.xls`, when merged cells cover more than 500,000 cells, the merged value is kept in the first cell only (warning).
 - Among formats, fractions (`# ?/?`), scientific notation and conditional formats (`[<=9999999]…`) come out as the raw value.
-- A file with large cell data (sheet XML over 20 MB in total, roughly tens of thousands of rows) is read **without merged-cell information** (and without in-cell superscript/subscript marks).
+- A file with large cell data (sheet XML over 20 MB in total, roughly tens of thousands of rows) is read **without merged-cell information** (and without in-cell superscript/subscript marks when the file keeps its text inline, as some libraries write it).
 - A file whose pivot cache exceeds 1 MB, a file that references the same picture a very large number of times, and a file whose merge or hyperlink ranges cover more than 500,000 cells are also read without merged-cell information.
 - An abnormal file that points to the same sheet several times has that sheet read only once (warning).
-- A file whose cell style information violates the specification is read keeping only number and date display formats (warning; superscript/subscript applied to a whole cell is lost).
+- A file whose cell style information violates the specification is read keeping only number and date display formats (warning; superscript/subscript and strikethrough applied to a whole cell are lost).
 - Only in the large files read without merged-cell information as above: **5,000 consecutive empty rows are taken as the end of the sheet** (warning). Other files are read to the end.
 - Some abnormal xlsx files (broken styles produced by tools other than Excel) give `corrupted_document`.
 - An xlsx missing relationship information for pictures, tables or hyperlinks is read without those items (warning). Non-integer cell positions and merge attributes in Excel 2003 XML are ignored (warning).

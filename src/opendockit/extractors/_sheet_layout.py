@@ -12,10 +12,11 @@ import re
 from openpyxl.utils.cell import get_column_letter
 
 from opendockit._compat import sum
+from opendockit.extractors._inline import mark_script, mark_strike, resolve_scripts, resolve_strikes
 from opendockit.extractors._lists import cell_level_mark
 from opendockit.extractors._notation import comment_line
 from opendockit.extractors._sheet_format import _format_value
-from opendockit.markdown import join_blocks, render_table, solid_length
+from opendockit.markdown import clean_characters, join_blocks, render_table, solid_length
 from opendockit.models import IMAGE_MARKER, ConvertOptions, Extraction, Section, SectionKind, name_in_warning
 
 
@@ -48,6 +49,64 @@ _MAX_INDENT_LEVEL = 5
 _LEVEL_MARK = re.compile(r"└─* ")
 
 
+class StruckText(str):
+    """The text of a cell with struck-through characters. As a string it is the text without the marks, and `marked` is the same
+    text with them (`~~100~~500`).
+
+    Deliberate: everything that lays out a sheet (header rows, notes, a new table, a side-by-side table, indentation, the character
+    limit) reads the bare text, so a sheet with struck cells is cut into the same tables as the same sheet without, and one with
+    none is not touched. Marked from the start, `~~1,200~~` was no number any more and a header no header. The marks are written
+    when the sheet is drawn (`_drawn`, `_drawn_table`); a step that makes a new string of the text only loses them
+    (Pinned by: test_spreadsheet_strikethrough.py::TestLayoutIsThatOfTheBareText)."""
+
+    __slots__ = ("marked",)
+
+    marked: str
+
+    def __new__(cls, text: str, marked: str) -> "StruckText":
+        self = super().__new__(cls, text)
+        self.marked = marked
+        return self
+
+
+def struck_text(text: str, joined: str | None = None, formatted: Callable[[str], str] | None = None) -> str:
+    """`text`, the text of a cell, as a `StruckText`: wholly struck, or as in `joined`, its runs put together (`marked_run`) with
+    the temporary marks still in them, to which `formatted` applies the number format as it was applied to `text`. `text` itself
+    when nothing that can be seen is struck, or when it holds a picture."""
+    if not text.strip() or IMAGE_MARKER.search(text):
+        return text
+    marked = resolve_strikes(marked_run(text, None, True) if joined is None else joined)
+    if "~~" not in marked:
+        return text
+    marked = resolve_scripts(marked)
+    return StruckText(text.strip(), (formatted(marked) if formatted is not None else marked).strip())
+
+
+def marked_run(text: str, script: str | None, struck: bool) -> str:
+    """A run of a cell that holds struck text, with the temporary marks. Its characters are cleaned first: a run of nothing but
+    characters that cleaning removes left an empty `~~~~`, and the temporary marks are control characters, which a cell may
+    hold. A `~` at the edge of the run is escaped: `~3/5` struck came out as `~~~3/5~~`, which no reader takes for struck."""
+    text = _EDGE_TILDES.sub(lambda match: match.group().replace("~", "\\~"), clean_characters(text))
+    text = mark_script(text, script) if script else text
+    return mark_strike(text) if struck else text
+
+
+_EDGE_TILDES = re.compile(r"^[^\S\n]*~+|(?<!~)~+[^\S\n]*$", re.MULTILINE)
+
+
+def _drawn(value: str) -> str:
+    """The text of a cell as it is written: with the marks of its struck characters."""
+    return value.marked if type(value) is StruckText else value
+
+
+def _drawn_table(rows: list[list[str]], room: int | None) -> str:
+    """`render_table` of rows that may hold struck text: the title rows are found on the bare text (a title above numbers, a
+    note of the unit), and the cells are written with their marks."""
+    if not any(StruckText in map(type, row) for row in rows):
+        return render_table(rows, room=room)
+    return render_table(rows, room=room, written=[[_drawn(value) for value in row] for row in rows])
+
+
 def _level_marked(text: str, raw: str, indent: float) -> str:
     """Add the indent-level mark (`└ `, `└─ `, `_lists.cell_level_mark` — the same mark as list levels inside table cells) to the
     first text cell of a row (`text`, original text `raw`). Level = cell indent (`indent`) + one per two leading spaces (a single
@@ -66,7 +125,8 @@ def _level_marked(text: str, raw: str, indent: float) -> str:
     level = int(indent) + (max(spaces // 2, 1) if spaces else 0)
     if level <= 0 or _NUMBER_LIKE.fullmatch(text.strip()):
         return text
-    return cell_level_mark(min(level, _MAX_INDENT_LEVEL)) + text.strip()
+    mark = cell_level_mark(min(level, _MAX_INDENT_LEVEL))
+    return StruckText(mark + text, mark + text.marked) if type(text) is StruckText else mark + text.strip()
 
 
 def _collect_rows(rows: object, options: ConvertOptions, sheet_name: str, extraction: Extraction) -> list[list[str]]:
@@ -86,7 +146,8 @@ def _collect_rows(rows: object, options: ConvertOptions, sheet_name: str, extrac
     for raw in rows:
         # Pinned by: test_audit_spreadsheet.py::TestSheetDrawingStopsAtTheLimit::test_sparse_rows_cost_their_cells
         # Rows of text (as XLSX and XLS rows arrive) are stripped directly: what `_format_value` gives a string
-        values = [value.strip() if type(value) is str else "" if value is None else _format_value(value) for value in raw]
+        values = [value.strip() if type(value) is str else "" if value is None else value if type(value) is StruckText
+                  else _format_value(value) for value in raw]
         if not any(values):
             collected.append([])
             continue
@@ -301,7 +362,7 @@ def _table_blocks(rows: list[list[str]], across: _Across | None, budget: _Budget
         return blocks
     # Pinned by: test_audit_spreadsheet.py::TestSheetDrawingStopsAtTheLimit
     for table in _side_by_side(rows, across):
-        blocks.append(render_table(_header_without_level_mark(table), room=budget.left))
+        blocks.append(_drawn_table(_header_without_level_mark(table), budget.left))
         if budget.spend(blocks[-1]):
             break
     return blocks
@@ -335,10 +396,10 @@ def _header_summary(rows: list[list[str]]) -> tuple[str, list[list[str]]]:
 
     width = _width(data)
     header = rows[index]
-    extra = [value.strip() for value in header[width:] if value]
+    extra = [value for value in header[width:] if value]
     if not any(map(_is_number_or_formula, extra)) or not _looks_like_header(tuple(header[:width]), data[:_HEADER_PROBE_ROWS]):
         return "", rows
-    return " ".join(extra), [*rows[:index], header[:width], *rows[index + 1:]]
+    return " ".join(_drawn(value).strip() for value in extra), [*rows[:index], header[:width], *rows[index + 1:]]
 
 
 def _side_by_side(rows: list[list[str]], across: _Across | None) -> list[list[list[str]]]:
@@ -400,7 +461,14 @@ def _header_without_level_mark(rows: list[list[str]]) -> list[list[str]]:
     mark = _LEVEL_MARK.match(header[first])
     if mark is None:
         return rows
-    header[first] = header[first][mark.end():]
+    text = header[first]
+    bare = text[mark.end():]
+    if type(text) is StruckText:
+        # The mark stands before the strike, or inside it when it was typed in the cell
+        before, found, after = text.marked.partition(mark.group())
+        if found and before in ("", "~~"):
+            bare = StruckText(bare, before + after)
+    header[first] = bare
     return [*rows[:index], header, *rows[index + 1:]]
 
 
@@ -475,7 +543,7 @@ def _leading_note_rows(rows: list[list[str]], left: int) -> int:
 
 
 def _note_text(row: list[str]) -> str:
-    return next(value for value in row if value).strip()
+    return _drawn(next(value for value in row if value)).strip()
 
 
 def _starts_new_table(header: tuple[str, ...], width: int, block: list[list[str]], left: int, titled: bool) -> bool:

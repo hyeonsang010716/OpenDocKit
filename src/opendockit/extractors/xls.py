@@ -44,6 +44,8 @@ from opendockit.extractors._sheet_layout import (
     _level_marked,
     _repeat_merge,
     _SheetRows,
+    marked_run,
+    struck_text,
 )
 from opendockit.markdown import solid_length
 from opendockit.models import ConvertOptions, Extraction, name_in_warning
@@ -135,6 +137,7 @@ def _extract_xls(data: bytes, options: ConvertOptions) -> Extraction:
     holding_charts = _xls_sheets_holding_charts(stream)
     not_finite: list[tuple[int, int]] = []  # number cells whose value is not a finite number (NaN, infinity), left blank
     forms = _GridForms(extraction, options)
+    struck_fonts = _xls_struck_fonts(book)
     for sheet_index in range(book.nsheets):
         sheet = book.sheet_by_index(sheet_index)
         if sheet.visibility != 0 and not options.include_hidden_sheets:
@@ -148,7 +151,7 @@ def _extract_xls(data: bytes, options: ConvertOptions) -> Extraction:
 
         offset = _xls_first_used_column(sheet)  # the column limit counts from the first used column (`_first_used_column`)
         room = chars_left(extraction, options)
-        rows = _collect_rows((_xls_row(book, sheet, row_index, blank, options.max_sheet_cols, offset, not_finite)
+        rows = _collect_rows((_xls_row(book, sheet, row_index, blank, options.max_sheet_cols, offset, not_finite, struck_fonts)
                               for row_index in range(sheet.nrows)), options, sheet.name, extraction)
         across = _fill_xls_merges(sheet, rows, extraction.warnings, options.max_sheet_cols, offset)
         drawn = (_xls_drawing_blocks(drawings[sheet_index], sheet.name, extraction, options)
@@ -315,8 +318,9 @@ def _look_for_a_grid(forms: _GridForms, book: xlrd.book.Book, sheet: xlrd.sheet.
     def read(options: ConvertOptions, scratch: Extraction) -> tuple[list[list[str]], _Across]:
         width = options.max_sheet_cols
         not_finite: list[tuple[int, int]] = []
-        whole = _collect_rows((_xls_row(book, sheet, row_index, blank, width, offset, not_finite) for row_index in range(sheet.nrows)),
-                              options, sheet.name, scratch)
+        struck_fonts = _xls_struck_fonts(book)
+        whole = _collect_rows((_xls_row(book, sheet, row_index, blank, width, offset, not_finite, struck_fonts)
+                               for row_index in range(sheet.nrows)), options, sheet.name, scratch)
         if not_finite:
             raise ValueError   # a number past the limit may be left blank without a word: the sheet stays cut
         return whole, _fill_xls_merges(sheet, whole, scratch.warnings, width, offset)
@@ -339,14 +343,16 @@ def _xls_first_used_column(sheet: xlrd.sheet.Sheet) -> int:
 
 
 def _xls_row(book: xlrd.book.Book, sheet: xlrd.sheet.Sheet, row_index: int, blank: set[tuple[int, int]],
-             max_cols: int, offset: int = 0, not_finite: list[tuple[int, int]] | None = None) -> tuple[str, ...]:
+             max_cols: int, offset: int = 0, not_finite: list[tuple[int, int]] | None = None,
+             struck_fonts: frozenset[int] = frozenset()) -> tuple[str, ...]:
     """Cell texts of one XLS row. As for XLSX, it builds only up to the column limit, and the first value beyond the limit is placed
     at position limit+1 just so that the 'columns excluded' warning fires. `blank` is the formula cells emptied because the 0 in
     their result slot cannot be trusted; `offset` is the number of leading empty columns dropped from the row
     (`_xls_first_used_column`). A number cell that is not a finite number (NaN, infinity) is blank and is added to `not_finite`.
     It came out as `nan` / `inf`; an XLS has no text written for the cell to keep as XLSX and Excel 2003 XML do. A date cell
     is a number cell with a date format, and a cell past the column limit is not written, so it is not counted
-    (Pinned by: test_audit_spreadsheet.py::TestXlsNumberThatIsNotFinite)."""
+    (Pinned by: test_audit_spreadsheet.py::TestXlsNumberThatIsNotFinite). `struck_fonts` are the indexes of the fonts that are
+    struck through (`_xls_struck_fonts`): what they show is marked as in XLSX (`_sheet_layout.StruckText`)."""
     rich = sheet.rich_text_runlist_map
 
     def text(col: int) -> str:
@@ -358,8 +364,11 @@ def _xls_row(book: xlrd.book.Book, sheet: xlrd.sheet.Sheet, row_index: int, blan
                 not_finite.append((row_index, col))
             return ""
         if (row_index, col) in rich and cell.ctype == xlrd.XL_CELL_TEXT:
-            return _xls_rich_text(cell.value, rich[row_index, col], lambda index: _xls_escapement(book, index))
-        return _xls_cell_text(cell, book)
+            runs = rich[row_index, col]
+            shown = _xls_rich_text(cell.value, runs, lambda index: _xls_escapement(book, index))
+            return struck_text(shown, _xls_struck_runs(book, cell, runs, struck_fonts)) if struck_fonts else shown
+        shown = _xls_cell_text(cell, book)
+        return struck_text(shown) if struck_fonts and _xls_font(book, cell) in struck_fonts else shown
 
     length = sheet.row_len(row_index)
     values = [text(col) for col in range(offset, min(length, offset + max_cols))]
@@ -831,15 +840,43 @@ def _xls_rich_text(text: str, runs: list[tuple[int, int]], escapement: Callable[
     points. Taken as they were, every mark after an emoji landed one character early: `😀 m2` with a raised `2` came out as
     `😀 m2` instead of `😀 m^2` (Pinned by: test_spreadsheet.py::TestSuperscriptInCells::test_xls_run_after_an_emoji_marks_the_right_character).
     A position inside a surrogate pair goes to the character after it."""
+    pieces = []
+    for part, font in _xls_runs(text, runs):
+        mark = None if font is None else _XLS_SCRIPTS.get(escapement(font))
+        pieces.append(mark_script(part, mark) if mark else part)
+    return resolve_scripts("".join(pieces))
+
+
+_XLS_SCRIPTS = {1: SUPERSCRIPT, 2: SUBSCRIPT}
+
+
+def _xls_runs(text: str, runs: list[tuple[int, int]]) -> list[tuple[str, int | None]]:
+    """The pieces of a rich text, each with the index of its font (None: the font of the cell)."""
     if any(ord(character) > 0xFFFF for character in text):
         starts = list(itertools.accumulate((2 if ord(character) > 0xFFFF else 1 for character in text), initial=0))
         runs = [(bisect.bisect_left(starts, position), font) for position, font in runs]
     runs = sorted(runs)
-    pieces = [text[:runs[0][0]]] if runs else [text]
-    for (start, font), (end, _) in zip(runs, [*runs[1:], (len(text), 0)], strict=True):
-        mark = {1: SUPERSCRIPT, 2: SUBSCRIPT}.get(escapement(font))
-        pieces.append(mark_script(text[start:end], mark) if mark else text[start:end])
-    return resolve_scripts("".join(pieces))
+    pieces: list[tuple[str, int | None]] = [(text[:runs[0][0]] if runs else text, None)]
+    pieces += [(text[start:end], font) for (start, font), (end, _) in zip(runs, [*runs[1:], (len(text), 0)], strict=True)]
+    return pieces
+
+
+def _xls_struck_runs(book: xlrd.book.Book, cell: xlrd.sheet.Cell, runs: list[tuple[int, int]], struck_fonts: frozenset[int]) -> str:
+    """The rich text of a cell with the temporary marks of its struck, raised and lowered runs (`struck_text`)."""
+    parts = [(part, None if font is None else _XLS_SCRIPTS.get(_xls_escapement(book, font)),
+              (_xls_font(book, cell) if font is None else font) in struck_fonts) for part, font in _xls_runs(cell.value, runs)]
+    return "".join(marked_run(*part) for part in parts) if any(struck for _, _, struck in parts) else ""
+
+
+def _xls_struck_fonts(book: xlrd.book.Book) -> frozenset[int]:
+    return frozenset(index for index, font in enumerate(book.font_list) if font.struck_out)
+
+
+def _xls_font(book: xlrd.book.Book, cell: xlrd.sheet.Cell) -> int | None:
+    try:
+        return book.xf_list[cell.xf_index].font_index
+    except (AttributeError, IndexError, TypeError):
+        return None
 
 
 def _xls_escapement(book: xlrd.book.Book, font_index: int) -> int | None:
