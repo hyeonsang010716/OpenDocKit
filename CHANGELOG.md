@@ -31,7 +31,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: a line of Arabic, Hebrew, Persian or Urdu in slanted letters keeps the spaces between its words.
 - PDF: a page with text added by PyMuPDF in its built-in Chinese font keeps its tables and headings. The name of the font is
   written as a string there, and the page was read with simple extraction.
-- Finish reading compressed document parts once the stream has ended, including the last full chunk of an embedded picture.
+- **A document with bytes after the compressed data of a part no longer keeps `convert` running for ever.** In a file with more
+  than about 480 KB of compressed parts, a part of over 1 MB with such bytes, as some HWPX files have after each picture, was
+  read without end while the memory grew (0.4.2 to 0.4.4, on Python 3.11 and 3.12 and on releases of 3.13 and 3.14 before the
+  newest ones). Reading now stops where the compressed stream ends (#400).
 
 ## [0.4.4] - 2026-12-19
 
