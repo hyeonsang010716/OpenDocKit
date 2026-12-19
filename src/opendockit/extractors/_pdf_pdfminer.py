@@ -214,6 +214,7 @@ class _InflateBudget:
     grouping_cost: int = 0  # text-box grouping cost the Form XObjects of the page being read spent (`_PAGE_GROUPING_COST`, reset per page)
     figure_line_work: int = _LINE_GROUPING_WORK  # line-grouping work left to the Form XObjects of the page being read (`_LINE_GROUPING_WORK`)
     line_work: int | None = None  # line-grouping work left to the layout being grouped (None outside `group_textlines`)
+    grouping_boxes: bool = False  # a layout is being grouped by its text boxes: what lies between two is looked for (`_BOXES_BETWEEN`)
     line_spent_layout: object = None  # the layout whose line grouping gave up last: its boxes are not grouped (`_group_few_textboxes`)
     unruled_pages: set[int] = field(default_factory=set)  # pages whose ruled tables were not looked for (`_MAX_RULE_CROSSINGS`)
     long_texts: dict[int, tuple[object, bool]] = field(default_factory=dict)  # ToUnicode stream → a code of it stands for a long text
@@ -1627,10 +1628,10 @@ def _group_few_textboxes(self: LTLayoutContainer, laparams: object, boxes: list)
         groups = None
         if not isinstance(self, LTFigure):
             if cost <= _PAGE_GROUPING_COST:
-                groups = _grouped_to_a_bounded_depth(self, laparams, boxes)
+                groups = _grouped_to_a_bounded_depth(self, laparams, boxes, budget)
         elif budget.grouping_cost + cost <= _PAGE_GROUPING_COST:
             budget.grouping_cost += cost
-            groups = _grouped_to_a_bounded_depth(self, laparams, boxes)
+            groups = _grouped_to_a_bounded_depth(self, laparams, boxes, budget)
         if groups is not None:
             return groups
         budget.ungrouped_layouts += 1
@@ -1651,10 +1652,14 @@ def _group_few_textboxes(self: LTLayoutContainer, laparams: object, boxes: list)
 _GROUP_DEPTH_MAX = 200
 
 
-def _grouped_to_a_bounded_depth(self: LTLayoutContainer, laparams: object, boxes: list) -> list | None:
+def _grouped_to_a_bounded_depth(self: LTLayoutContainer, laparams: object, boxes: list, budget: _InflateBudget) -> list | None:
     """pdfminer's grouping of the text boxes of a layout, or None when its tree of groups is deeper than
     `_GROUP_DEPTH_MAX`: the caller orders the boxes without grouping."""
-    groups = _group_all_textboxes(self, laparams, boxes)
+    budget.grouping_boxes = True
+    try:
+        groups = _group_all_textboxes(self, laparams, boxes)
+    finally:
+        budget.grouping_boxes = False
     stack = [(group, 1) for group in groups]
     while stack:
         member, depth = stack.pop()
@@ -1683,11 +1688,23 @@ def _charge_line_work(budget: _InflateBudget, work: float) -> None:
         raise _LineGroupingSpent
 
 
+# How many of the boxes that reach into an area `Plane.find` gives while text boxes are grouped. `group_textboxes` asks it one
+# thing: whether the area around two boxes holds any box but the two. It made a set of every box there and took the two out,
+# so three boxes answer as all of them do, and the search can end at the third. Nothing else of the grouping changes, the order
+# of equally distant pairs (`_first_seen_order`) included. Between two boxes far apart on a page of hundreds lies most of the
+# page, and for every pair all of it was looked through: a paper of 23 pages took 29 seconds, 24 of them here, and takes 11
+# (Pinned by: test_pdf_box_grouping.py).
+_BOXES_BETWEEN = 3
+
+
 def _find_counted(self: Plane, bbox: tuple[float, float, float, float]) -> object:
-    """`Plane.find` that, inside `group_textlines` during a conversion, first charges the objects in the cells it will look
+    """`Plane.find` that, while text boxes are grouped, ends at `_BOXES_BETWEEN` of them, and that, inside `group_textlines`
+    during a conversion, first charges the objects in the cells it will look
     through (and, before counting them, the number of cells). The function is not copied (Pinned by:
     test_audit_pdf_text.py::TestTooMuchLineGrouping::test_each_kind_of_work_counts_towards_the_allowance)."""
     budget = _INFLATE_BUDGET.get()
+    if budget is not None and budget.grouping_boxes:
+        return islice(_find_unbounded(self, bbox), _BOXES_BETWEEN)
     if budget is not None and budget.line_work is not None:
         x0, y0, x1, y1 = (max(self.x0, bbox[0]), max(self.y0, bbox[1]), min(self.x1, bbox[2]), min(self.y1, bbox[3]))
         if x0 < x1 and y0 < y1:

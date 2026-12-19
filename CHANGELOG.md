@@ -12,6 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   valid one, and `100件` struck out before `500件` came out as `最大100件500件`. The tables, header rows and notes of a sheet are
   found as before, and a workbook with nothing struck gives the same text.
 
+### Changed
+
+- PDF: pages of hundreds of separate pieces of text (drawings and charts in papers) are put in order faster, with the same
+  text: one paper of 23 pages takes 11 seconds instead of 29. Most documents take as long as before.
+
 ### Fixed
 
 - **PDF: the words in the ruled tables of an Arabic, Hebrew, Persian or Urdu document are no longer written backwards.**
