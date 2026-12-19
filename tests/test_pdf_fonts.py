@@ -8,6 +8,7 @@ import struct
 import zlib
 
 from pdfminer import pdffont
+from pdfminer.cmapdb import CMapDB
 import pytest
 
 from opendockit import ConvertOptions, DocumentTooLargeError, convert
@@ -1257,3 +1258,55 @@ class TestToUnicodeOfOneByte:
         text = convert(self._page(b"<0000>"), "a.pdf", ConvertOptions(page_markers=False)).text
 
         assert text.replace(" ", "") == "Cr\u00e8mebr\u00fbl\u00e9e,p\u00e2t\u00e9,velout\u00e9:800Ft"
+
+
+class TestCMapWithoutItsBase:
+    """Four predefined CMaps of the specification reached pdfminer without the table Adobe builds them on: they held the
+    half-width Latin letters and, in the vertical ones, some marks and kana. A bill of a Japanese ministry names two of them for
+    an MS Mincho that is not embedded."""
+
+    @staticmethod
+    def _page(encoding: str, ordering: str, *lines: bytes) -> bytes:
+        down = encoding.endswith("V")
+        content = b"".join(b"BT /F1 12 Tf %d %d Td <%s> Tj ET\n" % (
+            500 - 24 * number if down else 60, 780 if down else 760 - 18 * number, line.hex().encode())
+            for number, line in enumerate(lines))
+        return _raw_pdf({
+            1: b"<< /Type /Catalog /Pages 2 0 R >>", 2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            4: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
+            5: b"<< /Type /Font /Subtype /Type0 /BaseFont /Mincho /Encoding /%s /DescendantFonts [6 0 R] >>" % encoding.encode(),
+            6: b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Mincho /DW 1000 /W [1 94 500 231 632 500 13648 13742 500] "
+               b"/CIDSystemInfo << /Registry (Adobe) /Ordering (%s) /Supplement 2 >> /FontDescriptor 7 0 R >>" % ordering.encode(),
+            7: b"<< /Type /FontDescriptor /FontName /Mincho /Flags 7 /FontBBox [0 -137 1000 859] /ItalicAngle 0 /Ascent 859 "
+               b"/Descent -140 /CapHeight 709 /StemV 78 >>"})
+
+    @pytest.mark.parametrize("encoding", ["UniJIS-UCS2-HW-H", "UniJIS-UCS2-HW-V"])
+    def test_the_japanese_of_such_a_font_is_read(self, encoding):
+        """Only '2026' and the marks came out, with no warning."""
+        lines = ["日本国憲法の「規定」は、2026年に改正された。", "テレビとラジオの放送を、次のように定める。"]
+        result = convert(self._page(encoding, "Japan1", *(line.encode("utf-16-be") for line in lines)), "a.pdf",
+                         ConvertOptions(page_markers=False))
+
+        assert "".join(result.text.split()) == "".join(lines)
+        assert not result.warnings
+
+    @pytest.mark.parametrize("encoding", ["ETenms-B5-H", "ETenms-B5-V"])
+    def test_the_chinese_of_such_a_font_is_read(self, encoding):
+        """The second bytes of the characters were read as Latin letters ('kBuv]')."""
+        lines = ["中華民國憲法「規定」，2026年修正。", "電視與廣播，依下列規定。"]
+        result = convert(self._page(encoding, "CNS1", *(line.encode("big5") for line in lines)), "a.pdf",
+                         ConvertOptions(page_markers=False))
+
+        assert "".join(result.text.split()) == "".join(lines)
+        assert not result.warnings
+
+    def test_every_cmap_holds_what_the_one_it_is_built_on_holds(self):
+        """Its own codes stay (the digit 0 is the half-width one, CID 247), the others are those of the base, and the base
+        itself is left as it was."""
+        whole = CMapDB.get_cmap("UniJIS-UCS2-HW-H")
+        base = CMapDB.get_cmap("UniJIS-UCS2-H")
+
+        assert list(whole.decode("0年".encode("utf-16-be"))) == [247, *base.decode("年".encode("utf-16-be"))]
+        assert list(base.decode("0".encode("utf-16-be"))) == [17]
+        assert CMapDB.get_cmap("UniJIS-UCS2-HW-V").is_vertical() and not whole.is_vertical()
