@@ -54,6 +54,7 @@ CHECKED = {
     "openpyxl.worksheet._reader:WorksheetReader.bind_row_dimensions": {"746775391c551f4c"},
     "openpyxl.worksheet._reader:from_excel": {"a9340bc17bf0d338"},
     "openpyxl.worksheet._reader:parse_richtext_string": {"d4ca2d44c3e0c9bf"},
+    "pdfminer.cmapdb:CMapDB._load_data": {"ac0983fcb2dc7577"},
     "pdfminer.cmapdb:CMapParser.do_keyword": {"53b8c285a34c3779"},
     "pdfminer.cmapdb:FileUnicodeMap.add_cid2unichr": {"be954e96b69dac77"},
     "pdfminer.layout:LTLayoutContainer.group_textboxes": {"610472926f032fa3"},
@@ -125,6 +126,7 @@ RELIED_ON = {
 _PRIVATE_ASSIGNMENTS = {
     "_get_row": "openpyxl.worksheet._read_only:ReadOnlyWorksheet._get_row",
     "_get_size": "openpyxl.worksheet._read_only:ReadOnlyWorksheet._get_size",
+    "_load_data": "pdfminer.cmapdb:CMapDB._load_data",
     "_objects": "pdfplumber.page:FilteredPage.objects",
     "_pages": "pdfplumber.pdf:PDF.pages",
     "_parse_hexstring": "pdfminer.pdfinterp:PDFContentParser._parse_hexstring",

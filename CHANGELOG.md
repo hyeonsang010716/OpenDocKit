@@ -42,6 +42,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: pages of Japanese vertical writing (縦書き: bills, the official gazette) are read column by column from the right, tier by tier, with their tables.
   Their characters came out scattered one by one. Every other page reads as before
   ([docs/limitations.md](docs/limitations.md)).
+- PDF: Japanese and Chinese set in a font that is not embedded and named by the encodings `UniJIS-UCS2-HW-H`, `UniJIS-UCS2-HW-V`, `ETenms-B5-H` or `ETenms-B5-V` is read.
+  Only the digits and marks came out of the Japanese, and Latin letters of the Chinese, with no warning.
 
 - Japanese text and CSV in Shift_JIS without a stated charset are read as Japanese. They were read as Korean (CP949) and came out
   as rare Hangul (`걁묉괨됷`) without a warning. Korean text reads as before.
