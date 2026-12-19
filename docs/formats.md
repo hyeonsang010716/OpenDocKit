@@ -178,6 +178,10 @@ Section unit: the whole document. Design notes: [decisions/hwp.md](decisions/hwp
 - `preserve_table_structure=True` keeps body tables as HTML grids, including empty tables, single rows and columns,
   and nested tables. It marks the guide text of unfilled fields with `[Unfilled field]`. Layout boxes stay tables,
   so text in them may lose inferred heading levels. Footnotes, conversion limits and page layout are unchanged.
+- `preserve_hangul_structure=True` also includes all headers and footers in indexed `<header>` and `<footer>` blocks.
+  Each index numbers occurrences within that type. It does not identify a page. Footnotes and endnotes use
+  `[^fn1]` and `[^en2]` with one sequence across both kinds. Empty notes are labelled `[Empty note]`.
+  Image filters and the existing ordering of floating tables still apply.
 - Text boxes.
 - Footnotes.
 - **Equations → LaTeX**.

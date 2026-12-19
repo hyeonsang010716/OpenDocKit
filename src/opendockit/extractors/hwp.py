@@ -40,10 +40,13 @@ from opendockit.extractors._hangul import (
     emphasis_pieces,
     floating_among_the_words,
     form_caption,
+    hangul_options,
     header_by_default,
     is_frame,
     link_end,
     link_start,
+    marked_margin,
+    note_label,
     preview_has_words,
 )
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_script, mark_strike
@@ -434,7 +437,7 @@ class HwpRenderer:
         # set by the section definition (secd).
         self._numberings: dict[tuple[int, int], Numbering] = {}
         self._outline_numbering = 1
-        self._options = options
+        self._options = hangul_options(options)
         self._extraction = extraction or Extraction()
         self._load_bin = load_bin
         self._note_count = 0
@@ -555,7 +558,7 @@ class HwpRenderer:
                 flush()
                 blocks.append(self._render_table(control))
             elif kind in ("fn  ", "en  "):
-                self._render_note(control, buffer)
+                self._render_note(control, buffer, endnote=kind == "en  ")
             elif kind in ("head", "foot"):
                 self._collect_header_footer(control, self.headers if kind == "head" else self.footers)
             elif kind == "gso ":
@@ -874,7 +877,7 @@ class HwpRenderer:
             self._numberings[key] = Numbering(self._heads.numberings[numbering_id - 1])
         return self._numberings[key].advance(level), level
 
-    def _render_note(self, control: Record, buffer: list[str]) -> None:
+    def _render_note(self, control: Record, buffer: list[str], *, endnote: bool) -> None:
         """A footnote or endnote: `[^n]` in place and `[^n]: text` at the end. The number is taken once the text is known, so a
         note without text leaves neither reference nor definition and the notes after it stay consecutive; a note inside a note is
         left out, as in RTF and ODF — Markdown cannot reference it from a definition, and numbering it first gave the outer note's
@@ -889,11 +892,13 @@ class HwpRenderer:
         finally:
             self._note_depth -= 1
             self._grids.pop()
-        if not note.strip():
+        structured = self._options.preserve_hangul_structure
+        if not note.strip() and not structured:
             return
         self._note_count += 1
-        buffer.append(f"[^{self._note_count}]")
-        self.notes.append(f"[^{self._note_count}]: {note}")
+        label = note_label(self._note_count, endnote, structured)
+        buffer.append(label)
+        self.notes.append(f"{label}: {note if note.strip() else '[Empty note]'}")
 
     @contextmanager
     def _own_numbering(self) -> Iterator[None]:
@@ -922,6 +927,8 @@ class HwpRenderer:
         finally:
             self._grids.pop()
             self._plain_header = False
+        if self._options.preserve_hangul_structure:
+            text = marked_margin(text, found is self.headers, len(found) + 1)
         if not chosen:
             # Only the words of the header: the pictures it registered are taken back with their placeholders, and a header that
             # is not written takes back its notes, which would be left without a reference. Its OLE objects are taken back too: they

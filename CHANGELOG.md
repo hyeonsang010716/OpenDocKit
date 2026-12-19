@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- `--preserve-hangul-structure` also labels headers, footers, footnotes and endnotes in HWP and HWPX documents.
 - `--preserve-table-structure` retains HWP and HWPX body tables as HTML grids and labels unfilled field guides.
 - `--preserve-empty-cells` (`ConvertOptions(preserve_empty_cells=True)`) keeps blank rows and columns in partially filled
   HWP and HWPX form tables (#396).

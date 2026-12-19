@@ -266,6 +266,8 @@ _SWITCHES = (
     ("--hidden-sheets", "include_hidden_sheets", True, "also convert the hidden sheets of a workbook"),
     ("--preserve-empty-cells", "preserve_empty_cells", True, "keep empty rows and columns in HWP and HWPX form tables"),
     ("--preserve-table-structure", "preserve_table_structure", True, "write HWP and HWPX body tables as HTML grids"),
+    ("--preserve-hangul-structure", "preserve_hangul_structure", True,
+     "keep HWP and HWPX grids, mark headers and footers, and distinguish footnotes from endnotes"),
     ("--no-speaker-notes", "include_speaker_notes", False, "leave out the speaker notes of slides"),
     ("--no-footnotes", "include_footnotes", False, "leave out footnotes and endnotes"),
     ("--keep-repeated-page-lines", "remove_repeated_page_lines", False,

@@ -23,6 +23,7 @@ result = convert(data, "deck.pptx", options)
 | `include_hidden_sheets` | `False` | Hidden sheets (XLSX, XLS, ODS) |
 | `preserve_empty_cells` | `False` | Keep empty rows and columns of partially filled HWP and HWPX form tables as HTML cells |
 | `preserve_table_structure` | `False` | Write Hangul body tables as HTML grids, including layout boxes. Mark unfilled field guides with `[Unfilled field]`. Implies `preserve_empty_cells`. |
+| `preserve_hangul_structure` | `False` | Keep HWP and HWPX table structure, label each header and footer, and distinguish footnotes and endnotes. Respects `include_footnotes`. |
 | `include_headers_footers` | `False` | Headers and footers of DOCX, ODT, RTF, DOC, HWP and HWPX (usually noise). HWP and HWPX headers that hold words are written even when off — Hangul forms put their number and title there — without their pictures |
 | `include_footnotes` | `True` | Footnotes as `[^n]: …` at the end of the document (PDF: not applied — its notes stay at the bottom of each page) |
 | `keep_links` | `True` | Hyperlinks as `[text](url)` (http, https and mailto only). `False`: only the link text |
@@ -110,7 +111,8 @@ Values are checked when `ConvertOptions` is created.
 - `None` means "no limit" and is accepted for `max_chars`, `max_pages`, `max_images` and `pdf_time_budget`.
 - A value of the wrong type — `None` for any other limit, `2.5`, `"100"`, `True` — raises `TypeError`.
 - The switches (`page_markers`, `extract_images`, `decode_images`, `keep_links`, `keep_emphasis`, `include_speaker_notes`, `include_hidden_sheets`,
-  `include_headers_footers`, `include_footnotes`, `remove_repeated_page_lines`, `preserve_empty_cells`, `preserve_table_structure`)
+  `include_headers_footers`, `include_footnotes`, `remove_repeated_page_lines`, `preserve_empty_cells`, `preserve_table_structure`,
+  `preserve_hangul_structure`)
   accept only `True` and `False`. Anything else —
   `0`, `1`, `None`, `"false"` — raises `TypeError`: a string would always count as true, and a number hides a mix-up with a limit.
 - A whole number written as a float (`max_chars=5e5`) is accepted as an integer.
@@ -255,6 +257,7 @@ error (exit code 2).
 | `--hidden-sheets` | `include_hidden_sheets=True` |
 | `--preserve-empty-cells` | `preserve_empty_cells=True` |
 | `--preserve-table-structure` | `preserve_table_structure=True` |
+| `--preserve-hangul-structure` | `preserve_hangul_structure=True` |
 | `--no-speaker-notes` | `include_speaker_notes=False` |
 | `--no-footnotes` | `include_footnotes=False` |
 | `--keep-repeated-page-lines` | `remove_repeated_page_lines=False` |

@@ -35,11 +35,14 @@ from opendockit.extractors._hangul import (
     emphasis_pieces,
     floating_among_the_words,
     form_caption,
+    hangul_options,
     has_text,
     header_by_default,
     is_frame,
     link_end,
     link_start,
+    marked_margin,
+    note_label,
     preview_has_words,
 )
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_script, mark_strike
@@ -282,7 +285,7 @@ class HwpxRenderer:
         # first advanced it (None: not counted yet), to be put back when the branch is passed over (`_render_switch`)
         self._numbering_undo: list[dict[tuple[str, str], dict[int, int] | None]] = []
         self._outline_numbering = "1"
-        self._options = options
+        self._options = hangul_options(options)
         self._extraction = extraction
         self._load_binary = load_binary
         self._note_count = 0
@@ -704,6 +707,9 @@ class HwpxRenderer:
                 finally:
                     self._grids.pop()
                     self._plain_header = False
+                found = self.headers if name == "header" else self.footers
+                if self._options.preserve_hangul_structure:
+                    text = marked_margin(text, name == "header", len(found) + 1)
                 if not self._options.include_headers_footers:
                     # Only the words of the header: the pictures it registered are taken back with their placeholders
                     del self._extraction.images[pictures:]
@@ -712,14 +718,13 @@ class HwpxRenderer:
                     self._unread = unread
                     text = header_by_default(text)
                     # A header that is not written takes back its notes and comments, which would be left without a reference
-                    if not text or text in (self.headers if name == "header" else self.footers):
+                    if not text or text in found:
                         del self.notes[notes:], self.memos[memos:], self._memo_ids[memos:]
                         self._note_count = note_count
-                elif text in (self.headers if name == "header" else self.footers):
+                elif text in found:
                     # A header written once has its comments once: repeated, its comment lines came out once per copy
                     # (Pinned by: test_hwp.py::TestHwpMemo::test_comment_of_a_repeated_header_is_written_once)
                     del self.memos[memos:], self._memo_ids[memos:]
-                found = self.headers if name == "header" else self.footers
                 if text and text not in found:
                     found[text] = None
                     # Every header is written before the body, so it is counted when first seen; footers after the body.
@@ -742,11 +747,13 @@ class HwpxRenderer:
         finally:
             self._note_depth -= 1
             self._grids.pop()
-        if not text.strip():
+        structured = self._options.preserve_hangul_structure
+        if not text.strip() and not structured:
             return
         self._note_count += 1
-        buffer.append(f"[^{self._note_count}]")
-        self.notes.append(f"[^{self._note_count}]: {text}")
+        label = note_label(self._note_count, _local(note) == "endNote", structured)
+        buffer.append(label)
+        self.notes.append(f"{label}: {text if text.strip() else '[Empty note]'}")
 
     @contextmanager
     def _own_numbering(self) -> Iterator[None]:
