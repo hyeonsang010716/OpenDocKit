@@ -1,6 +1,6 @@
 """Make the format twins of a folder of reference Markdown, for the twins scorecard (`evals/README.md`).
 
-    uv run python evals/make_twins.py <reference-dir> <target-dir>
+    uv run python evals/make_twins.py [--pandoc-only] <reference-dir> <target-dir>
 
 Each reference `<name>.md` — the hand-checked Markdown of a benchmark document — is written by pandoc as a DOCX that says
 its structure outright (heading styles, tables, lists), and that DOCX is saved by LibreOffice as ODT, RTF and PDF
@@ -17,6 +17,10 @@ A reference written in Hebrew or Arabic letters is laid out from right to left (
 The Markdown goes through HTML on its way to DOCX: the references write their tables as HTML, which pandoc reads as
 tables only from HTML. That HTML is kept as a twin of its own (`/html`, a whole page with a head), and pandoc writes
 it as an EPUB too (`/epub`).
+
+`--pandoc-only` makes these three (DOCX, HTML, EPUB) and needs no LibreOffice. They are the same wherever that version of
+pandoc makes them, so CI scores them against the baselines (`.github/workflows/twins.yml`); what LibreOffice saves
+depends on the fonts of the machine.
 """
 
 from pathlib import Path
@@ -72,11 +76,13 @@ def _tables_from_the_right(document: Path) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        print("usage: make_twins.py <reference-dir> <target-dir>", file=sys.stderr)
+    given = [argument for argument in sys.argv[1:] if argument != "--pandoc-only"]
+    pandoc_only = len(given) < len(sys.argv) - 1
+    if len(given) != 2:
+        print("usage: make_twins.py [--pandoc-only] <reference-dir> <target-dir>", file=sys.stderr)
         return 2
-    references, target = Path(sys.argv[1]), Path(sys.argv[2])
-    for tool in ("soffice", "pandoc"):
+    references, target = Path(given[0]), Path(given[1])
+    for tool in ("pandoc",) if pandoc_only else ("soffice", "pandoc"):
         if shutil.which(tool) is None:
             print(f"{tool} is not on the path", file=sys.stderr)
             return 2
@@ -108,6 +114,9 @@ def main() -> int:
             if html is None or _run(command, _PANDOC_SECONDS, stdin=html) is None:
                 out.unlink(missing_ok=True)
         print(f"{name:12} {len(list(folder.iterdir())):4}")
+
+    if pandoc_only:
+        return 0
 
     # A profile of its own, so a LibreOffice the user has open is not the one that converts
     with tempfile.TemporaryDirectory() as profile:

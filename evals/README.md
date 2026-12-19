@@ -413,8 +413,11 @@ state of the machine they were made on. Made again on the same machine with the 
 of the 200 PDFs came out with another text in each of the two PDF folders, and the Japanese, Chinese and Korean script
 twins in both: LibreOffice draws a character its font lacks in some other font it finds, and in the twins checked it
 had found another one (a Korean display font where it had taken another before), with the scores of some moving by
-more than 0.02. So they run where they were made, not in CI, and a copy of the twins that matches the baselines is
-kept rather than made again.
+more than 0.02. So the twins LibreOffice saves (ODT, RTF, PDF) run where they were made, not in CI, and a copy of them
+that matches the baselines is kept rather than made again. DOCX, HTML and EPUB are written by pandoc alone, and the same
+version writes the same documents anywhere: made again in December 2026, none of the 600 gave another text. The `Twins`
+workflow makes these three (`make_twins.py --pandoc-only`) and scores them, the script twins of the same formats and the
+recall of the DOCX twins on pull requests that touch what those readers use.
 
 ## Script twins: one text in nineteen languages
 
@@ -474,8 +477,8 @@ the text a PDF says its glyphs stand for was read and 0.740 before lines were re
   stands between two spaces, a whole line or sentence, and a line break in a PDF paragraph ends one. NID is the measure
   there.
 
-They depend on the versions of pandoc and LibreOffice and on the fonts of the machine that made them, as the format
-twins do, so they run where they were made.
+The ones LibreOffice saves depend on the versions and the fonts of the machine that made them, as the format twins do,
+and run where they were made; DOCX, HTML and EPUB run in CI too (the `Twins` workflow).
 
 ## Recall: is every word of the document there?
 
