@@ -92,6 +92,30 @@ def _entries_over(stream: bytes, lengths: list[int], *, directory_at: int = 0) -
     return local + directory + end
 
 
+def test_a_full_last_chunk_finishes_the_member(monkeypatch):
+    """A reader needs no further input after it has produced the last full chunk of a picture."""
+    payload = b"Z" * _package._CHECK_CHUNK
+    archive = BytesIO()
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as target:
+        target.writestr("BinData/image.bmp", payload)
+        info = target.getinfo("BinData/image.bmp")
+    original = zlib.decompressobj
+
+    class Reader:
+        def __init__(self, window):
+            self.stream = original(window)
+
+        def decompress(self, data, size):
+            assert not self.stream.eof
+            return self.stream.decompress(data, size)
+
+        def __getattr__(self, name):
+            return getattr(self.stream, name)
+
+    monkeypatch.setattr(zlib, "decompressobj", Reader)
+    assert b"".join(_package._member_pieces(archive.getbuffer(), info)) == payload
+
+
 class TestSizesTheDirectoryUnderstates:
     """zipfile cuts a member to the size the central directory states after it has decompressed all the member holds. A
     document of 2 MB that stated 100 bytes for a part of 1.9 GB passed the check on the directory and took 1.9 GB in

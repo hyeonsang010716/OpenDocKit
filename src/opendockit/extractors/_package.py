@@ -196,7 +196,8 @@ def _member_pieces(data: memoryview, info: zipfile.ZipInfo) -> Iterator[bytes]:
             if not piece:
                 break
             start += len(piece)
-            while True:
+            # A member is complete at the end of its DEFLATE stream, as in zipfile.ZipExtFile.
+            while not inflater.eof:
                 given = inflater.decompress(piece, _CHECK_CHUNK)
                 if given:
                     yield given

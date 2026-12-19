@@ -26,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: a line of Arabic, Hebrew, Persian or Urdu in slanted letters keeps the spaces between its words.
 - PDF: a page with text added by PyMuPDF in its built-in Chinese font keeps its tables and headings. The name of the font is
   written as a string there, and the page was read with simple extraction.
+- Finish reading compressed document parts once the stream has ended, including the last full chunk of an embedded picture.
 
 ## [0.4.4] - 2026-12-19
 
