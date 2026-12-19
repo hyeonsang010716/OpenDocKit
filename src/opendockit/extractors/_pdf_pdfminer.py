@@ -1037,8 +1037,16 @@ _SYMBOL_FONT_NAMES = {"symbol": "symbol", "symbolmt": "symbol", "wingdings": "wi
 
 
 @lru_cache(maxsize=256)
-def _symbol_font(fontname: str) -> str | None:
-    """pdfminer font name ('ABCDEF+Wingdings-Regular', 'Wingdings2,Bold') → symbol font table name. None if not a symbol font."""
+def _symbol_font(fontname: object) -> str | None:
+    """pdfminer font name ('ABCDEF+Wingdings-Regular', 'Wingdings2,Bold') → symbol font table name. None if not a symbol font.
+
+    PyMuPDF writes the names of the fonts it adds (`china-s`) as strings, not as names, and pdfminer hands those on as bytes: the
+    lookup raised, and the page was read without its tables and headings (Pinned by:
+    test_pdf_fonts.py::TestFontNameWrittenAsAString)."""
+    if isinstance(fontname, bytes):
+        fontname = fontname.decode("latin-1")
+    if not isinstance(fontname, str):
+        return None
     name = re.sub(r"^[A-Z]{6}\+", "", fontname)
     return _SYMBOL_FONT_NAMES.get(re.split(r"[,-]", name, maxsplit=1)[0].replace(" ", "").lower())
 
@@ -1058,7 +1066,7 @@ def _symbol_font_glyph(char: LTChar, font: object) -> None:
     if len(text) != 1 or text in _SYMBOL_BULLETS or text.isspace():
         return
     basefont = getattr(font, "basefont", None)
-    name = _symbol_font(char.fontname) or (_symbol_font(basefont) if isinstance(basefont, str) else None)
+    name = _symbol_font(char.fontname) or _symbol_font(basefont)
     if not name:
         return
     if 0xF020 <= ord(text) <= 0xF0FF:
