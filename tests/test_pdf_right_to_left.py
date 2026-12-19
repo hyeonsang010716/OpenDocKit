@@ -360,6 +360,15 @@ class TestGlyphsOfALine:
 
         assert _visual_units([slanted("ב", 0, 5), slanted(" ", 3, 2), slanted("א", 5, 5)], 0.1) == ["ב", "א"]
 
+    def test_a_line_of_slanted_signs_without_such_a_letter_is_measured_by_its_boxes(self):
+        """A paper draws the hook of an arrow with a Hebrew accent: the slanted formula around it is no Hebrew line, and got
+        spaces the line beside it has not ('\u03b8 ,')."""
+        def slanted(text: str, x0: float, width: float) -> dict:
+            return {"text": text, "x0": x0, "x1": x0 + width + 3.3, "width": width + 3.3, "height": 10.0, "matrix": (1, 0, 0.33, 1, 0, 0)}
+
+        assert " " not in _visual_units([slanted("\u0592", 0, 1), slanted("\u03b8", 5, 5), slanted(",", 12, 3)], 0.1)
+        assert " " in _visual_units([slanted("\u05d0", 0, 1), slanted("\u03b8", 5, 5), slanted(",", 12, 3)], 0.1)
+
     def test_a_line_without_such_letters_is_joined_as_it_was(self):
         assert _visual_units(_chars([("a", 0, 6), ("b", 6, 12)]), 0.1) == ["a", "b"]
         assert _logical(["a", "b", " ", "1", "."]) == "ab 1."

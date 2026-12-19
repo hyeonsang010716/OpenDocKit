@@ -14,6 +14,7 @@ from opendockit._compat import sum
 from opendockit.extractors._pdf_artifacts import _is_sideways, _sideways_paragraphs
 from opendockit.extractors._pdf_bidi import (
     _RIGHT_TO_LEFT,
+    _holds_leftward_letter,
     _is_mark,
     _mostly_leftwards,
 )
@@ -347,8 +348,7 @@ def _holds_leftward_text(chars: list[dict]) -> bool:
     """Whether a cell holds Hebrew or Arabic letters and nothing but upright characters (a cell with others is left as it
     is, `_read_sideways_cells`). Digits and signs of these scripts alone do not say how the cell was set: such a cell is
     left as it is too."""
-    return (any(letter.isalpha() for letter in _RIGHT_TO_LEFT.findall("".join(char["text"] for char in chars)))
-            and all(char.get("upright", True) for char in chars))
+    return _holds_leftward_letter(chars) and all(char.get("upright", True) for char in chars)
 
 
 def _lines_with_leftward_text(chars: list[dict]) -> list[tuple[list[dict], str]]:

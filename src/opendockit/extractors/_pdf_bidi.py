@@ -281,6 +281,12 @@ def _mostly_leftwards(units: Sequence[str]) -> bool:
     return sum(kind in ("R", "AL") for kind in kinds) > sum(kind == "L" for kind in kinds)
 
 
+def _holds_leftward_letter(chars: Sequence[dict]) -> bool:
+    """Whether a Hebrew or Arabic letter is among the characters: a digit, a sign or a mark of these scripts is none (a
+    formula draws the hook of an arrow with a Hebrew accent)."""
+    return any(letter.isalpha() for letter in _RIGHT_TO_LEFT.findall("".join(char["text"] for char in chars)))
+
+
 def _lean(char: dict) -> float:
     """How much wider the box of a slanted glyph is than the room the glyph takes in its line: a font that leans its
     letters by the text matrix (synthetic italic) has boxes that reach over the glyph to their right.
@@ -296,7 +302,12 @@ def _visual_units(ordered: Sequence[dict], word_gap: float) -> list[str]:
     for a gap wider than `word_gap` times the size of the character after it (not for a space glyph drawn under the
     letter beside it), and the marks drawn on a letter joined to the letter they stand over, after it. A mark has no
     width of its own to speak of and is placed over its letter, so its place in the row from left to right says
-    nothing: it belongs to the letter under its middle."""
+    nothing: it belongs to the letter under its middle.
+
+    Slanted glyphs are measured without their lean (`_lean`) in a line with a Hebrew or Arabic letter only: the formulas of
+    a paper, slanted as well, are read as the lines beside them (Pinned by: test_pdf_right_to_left.py::TestGlyphsOfALine::
+    test_a_line_of_slanted_signs_without_such_a_letter_is_measured_by_its_boxes)."""
+    lean = _lean if _holds_leftward_letter(ordered) else lambda _: 0.0
     units: list[str] = []
     previous: dict | None = None  # the letter before, when no space stands between
     waiting = ""  # marks that stand over the letter to come
@@ -306,9 +317,9 @@ def _visual_units(ordered: Sequence[dict], word_gap: float) -> list[str]:
             # A space glyph that moves nothing — the letter beside it covers the place it is drawn at — is no space: a
             # browser draws the zero-width non-joiner inside a Persian word (U+200C, between 'می' and 'شود') as the space glyph of its font
             middle = (char["x0"] + char["x1"]) / 2
-            middle -= _lean(char) / 2
+            middle -= lean(char) / 2
             if any(0 <= beside < len(ordered) and ordered[beside]["text"].strip()
-                   and ordered[beside]["x0"] <= char["x0"] + 0.01 and ordered[beside]["x1"] - _lean(ordered[beside]) > middle
+                   and ordered[beside]["x0"] <= char["x0"] + 0.01 and ordered[beside]["x1"] - lean(ordered[beside]) > middle
                    for beside in (index - 1, index + 1)):
                 continue
             units.append(" ")
@@ -320,7 +331,7 @@ def _visual_units(ordered: Sequence[dict], word_gap: float) -> list[str]:
             else:
                 waiting += text
             continue
-        if previous is not None and char["x0"] - previous["x1"] + _lean(previous) > word_gap * max(char["width"], char["height"]):
+        if previous is not None and char["x0"] - previous["x1"] + lean(previous) > word_gap * max(char["width"], char["height"]):
             units.append(" ")
         units.append(text + waiting)
         waiting = ""
