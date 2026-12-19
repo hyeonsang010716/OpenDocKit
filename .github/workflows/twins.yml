@@ -1,0 +1,73 @@
+name: Twins
+
+# The structure of DOCX, HTML and EPUB on the twins (evals/README.md): the hand-checked references of the PDF benchmark
+# and one text in nineteen languages, written in each format by a fixed version of pandoc. No mean may fall. The twins
+# LibreOffice saves (ODT, RTF, PDF) depend on the fonts of the machine and are scored where the baselines were made.
+on:
+  pull_request:
+    paths:
+      - "src/opendockit/*.py"
+      - "src/opendockit/extractors/*.py"
+      - "!src/opendockit/extractors/pdf.py"
+      - "!src/opendockit/extractors/_pdf*.py"
+      - "evals/**"
+      - "uv.lock"
+      - ".github/workflows/twins.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PANDOC: 3.9.0.2   # the version the baselines were written with; another writes other files
+
+jobs:
+  twins:
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+      - run: uv sync --locked --python 3.12
+      - name: Install pandoc
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/pandoc.deb" \
+            "https://github.com/jgm/pandoc/releases/download/$PANDOC/pandoc-$PANDOC-1-amd64.deb"
+          sudo dpkg -i "$RUNNER_TEMP/pandoc.deb"
+      - name: Fetch the references
+        run: |
+          git lfs install
+          sh evals/fetch_corpus.sh "$RUNNER_TEMP/corpus"
+          uv run python evals/fetch_script_texts.py "$RUNNER_TEMP/scripts"
+      - name: Make the twins
+        run: |
+          uv run python evals/make_twins.py --pandoc-only \
+            "$RUNNER_TEMP/corpus/opendataloader-bench/ground-truth/markdown" "$RUNNER_TEMP/made/twins"
+          uv run python evals/make_twins.py --pandoc-only "$RUNNER_TEMP/scripts" "$RUNNER_TEMP/made/scripts"
+      - name: Score against the baselines
+        run: |
+          failed=0
+          for format in docx html epub; do
+            echo "::group::Format twins, $format"
+            uv run python -m evals.run --plain --documents "$RUNNER_TEMP/made/twins/$format" \
+              --gold "$RUNNER_TEMP/corpus/opendataloader-bench/ground-truth/markdown" \
+              --baseline "evals/baselines/twins-$format.json" || failed=1
+            echo "::endgroup::"
+            echo "::group::Script twins, $format"
+            uv run python -m evals.run --plain --documents "$RUNNER_TEMP/made/scripts/$format" \
+              --gold "$RUNNER_TEMP/scripts" --baseline "evals/baselines/scripts-$format.json" || failed=1
+            echo "::endgroup::"
+          done
+          exit $failed
+      - name: Words of the DOCX twins missing from the output
+        if: ${{ !cancelled() }}
+        run: >
+          uv run python -m evals.recall
+          --documents "$RUNNER_TEMP/made/twins/docx"
+          --baseline evals/baselines/recall-twins-docx.json
