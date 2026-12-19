@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- XLSX and XLS: struck-through cells and characters are written `~~text~~`, as in the other formats. A cancelled row read as a
+  valid one, and `100件` struck out before `500件` came out as `最大100件500件`. The tables, header rows and notes of a sheet are
+  found as before, and a workbook with nothing struck gives the same text.
+
 ## [0.4.4] - 2026-12-19
 
 This release cuts a document for search, and lets a vision model correct what rules get wrong in a PDF. `result.chunks()`

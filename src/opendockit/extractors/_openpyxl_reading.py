@@ -103,6 +103,8 @@ class _CellReading:
     # number-format id → what `_cell_text` needs to know of that format, for the workbook being read (`spreadsheet._cell_style`)
     cell_styles: dict[int, object] = field(default_factory=dict)
     styles_by_id: dict[object, object] = field(default_factory=dict)  # cell-format index → the same, for streamed cells
+    struck_fonts: frozenset[int] = frozenset()  # indexes of the workbook's fonts that are struck through (`spreadsheet._strike_cells`)
+    struck_styles: frozenset[int] = frozenset()  # cell-format indexes with such a font, for streamed cells
 
 
 # Deliberate: the cell interpretation of openpyxl's sheet parser (`WorkSheetParser.parse_cell`) and the place that knows the number
@@ -170,7 +172,19 @@ def _tolerant_parse_cell(parser: object, element: object) -> dict:
                 cell["value"] = from_ISO8601(text.replace(" ", "T", 1)) or cell["value"]
             except ValueError:
                 pass
+    if reading.struck_styles and cell["style_id"] in reading.struck_styles and type(cell["value"]) is str:
+        inline = element.find(_openpyxl_sheet_reader.INLINE_STRING)
+        if inline is not None and inline.find(_STRING_RUN) is not None:
+            cell["value"] = JoinedRuns(cell["value"])
     return cell
+
+
+class JoinedRuns(str):
+    """The text of an inline string whose runs were not kept (a streamed sheet), in a cell with a struck font. Which of its
+    characters are struck is not known, so none is marked: a valid run would read as withdrawn (Pinned by:
+    test_spreadsheet_strikethrough.py::TestXlsx::test_runs_that_are_not_known_are_not_marked)."""
+
+    __slots__ = ()
 
 
 def _checked(cell: dict) -> dict:

@@ -922,7 +922,7 @@ def _html_cell(value: str) -> str:
 
 
 def render_table(rows: list[list[str | None]], *, merged_titles_only: bool = False, headless: bool = False,
-                 room: int | None = None) -> str:
+                 room: int | None = None, written: list[list[str | None]] | None = None) -> str:
     """Turn a two-dimensional list of cells into a GFM Markdown table.
 
     - A line break inside a cell becomes `<br>` (a Markdown table row has to be one line).
@@ -942,9 +942,12 @@ def render_table(rows: list[list[str | None]], *, merged_titles_only: bool = Fal
     first row were read as column names (Pinned by: test_core_html.py::TestNameValueTablesWithRowHeaders).
 
     `room` stops writing rows once the output is certain to be over the character limit (as in `TableGrid.render`).
+
+    `written` is the same table with the cells as they are written, when that is not the text they are judged by: the struck
+    cells of a sheet (`_sheet_layout._drawn_table`). Which rows are titles and which columns are kept is decided on `rows`.
     """
     return _render_rows(rows, merged_titles_only=merged_titles_only, headless=headless,
-                        room=None if room is None else _Room(room))
+                        room=None if room is None else _Room(room), written=written)
 
 
 class _Room:
@@ -996,7 +999,7 @@ def _once_per_text(clean: Callable[[str], T]) -> Callable[[str], T]:
 
 
 def _render_rows(rows: list[list[str | None]], *, merged_titles_only: bool = False, headless: bool = False,
-                 room: _Room | None = None) -> str:
+                 room: _Room | None = None, written: list[list[str | None]] | None = None) -> str:
     """`render_table` that stops writing rows once `room` is used up (`TableGrid.render`). Which rows, columns and title the table
     has is decided on all the rows first, so the rows written are exactly the front of the table drawn to the end."""
     # Only the filled cells of a row are kept ({column: cleaned text}), and a row of the grid is built from them when it is
@@ -1017,13 +1020,21 @@ def _render_rows(rows: list[list[str | None]], *, merged_titles_only: bool = Fal
     if not filled_rows:
         return ""
     keep = sorted(used)
+    shown_rows = filled_rows if written is None else [
+        {col: clean(cells[col] or "") for col in filled} for cells, filled in zip(
+            (cells for cells, row in zip(written, rows, strict=True) if any(cell and clean(cell) for cell in row)),
+            filled_rows, strict=True)]
 
     def grid(index: int) -> list[str]:
         filled = filled_rows[index]
         return [filled.get(col, "") for col in keep]
 
+    def shown(index: int) -> list[str]:
+        filled = shown_rows[index]
+        return [filled.get(col, "") for col in keep]
+
     if len(keep) == 1:
-        return "\n\n".join(_within((_uncell(grid(index)[0]) for index in range(len(filled_rows))), room))
+        return "\n\n".join(_within((_uncell(shown(index)[0]) for index in range(len(filled_rows))), room))
 
     # A title row at the top of a table (a horizontally merged title, or title + unit) used as the header row would lose the column
     # names, so it is moved into a paragraph above the table. The rows are walked by index and the grid cut once: cut after every
@@ -1039,23 +1050,23 @@ def _render_rows(rows: list[list[str | None]], *, merged_titles_only: bool = Fal
         if title is None or (merged_titles_only and sum(1 for cell in top if cell) == 1
                              and _has_open_cell(kept_rows[len(titles)], keep)):
             break
-        titles.append(_uncell(title))
+        titles.append(_uncell(title if written is None else " ".join(filter(None, shown(len(titles))))))
     if titles:
         for filled in filled_rows[:len(titles)]:
             for col in filled:
                 used[col] -= 1
         keep = [col for col in keep if used[col]]
         if len(keep) == 1:
-            return "\n\n".join(_within(chain(titles, (_uncell(grid(index)[0])
+            return "\n\n".join(_within(chain(titles, (_uncell(shown(index)[0])
                                                       for index in range(len(titles), len(filled_rows)))), room))
 
     body = range(len(titles), len(filled_rows))
-    header = ["" for _ in keep] if headless else grid(body[0])
+    header = ["" for _ in keep] if headless else shown(body[0])
     lines = [
         "| " + " | ".join(header) + " |",
         "| " + " | ".join("---" for _ in keep) + " |",
     ]
-    parts = _within(chain(titles, lines, ("| " + " | ".join(grid(index)) + " |" for index in body[0 if headless else 1:])), room)
+    parts = _within(chain(titles, lines, ("| " + " | ".join(shown(index)) + " |" for index in body[0 if headless else 1:])), room)
     return "\n\n".join(part for part in [*parts[:len(titles)], "\n".join(parts[len(titles):])] if part)
 
 

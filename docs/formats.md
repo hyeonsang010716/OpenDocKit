@@ -125,6 +125,7 @@ Tables:
 - Hidden sheets are excluded.
 - Column limit (also for XLS), counted from the first column in use.
 - Sub-items expressed by cell indent or leading spaces are marked with `└` (not for CSV).
+- Strikethrough of a cell or of part of its text → `~~text~~` (XLSX and XLS).
 
 Cell values:
 
