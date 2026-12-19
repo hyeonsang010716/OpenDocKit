@@ -312,7 +312,8 @@ class TestMembersZipfileCannotReach:
 class TestBytesAfterTheEndOfTheStream:
     """The compressed size of a member can cover bytes after its DEFLATE stream: a public HWPX file keeps the CRC-32 and the size of
     each picture there, as gzip does. Once the stream had ended, zlib handed those bytes back each time they were fed to it, and the
-    loop fed them again for ever: `convert` did not return, and its memory grew."""
+    loop fed them again for ever: `convert` did not return, and its memory grew. Python 3.13.18 and 3.14.11 no longer hand them
+    back; 3.12.16 and 3.14.7 do."""
 
     @pytest.fixture(autouse=True)
     def _no_read_past_the_end(self, monkeypatch):
@@ -354,10 +355,14 @@ class TestBytesAfterTheEndOfTheStream:
             for name in source.namelist():
                 target.writestr(name, source.read(name))
             target.writestr("BinData/image1.bmp", member)
-            # Written as it is, then named a deflated member in the directory, which is what zipfile and the count read
+            # Written as it is, then named a deflated member in the directory and in its local header: zipfile refuses a member
+            # whose two headers name different methods (from Python 3.14.11 on)
             picture = target.getinfo("BinData/image1.bmp")
             picture.compress_type, picture.file_size, picture.CRC = zipfile.ZIP_DEFLATED, len(payload), zlib.crc32(payload)
-        data = buffer.getvalue()
+        written = bytearray(buffer.getvalue())
+        struct.pack_into("<H", written, picture.header_offset + 8, zipfile.ZIP_DEFLATED)
+        struct.pack_into("<III", written, picture.header_offset + 14, zlib.crc32(payload), len(member), len(payload))
+        data = bytes(written)
         with zipfile.ZipFile(BytesIO(data)) as archive:
             assert archive.read("BinData/image1.bmp") == payload
 
