@@ -1367,6 +1367,75 @@ def emf_bytes(texts: list[tuple], *, unicode: bool = True) -> bytes:
     return header + b"".join(records)
 
 
+def dib_bytes(picture) -> tuple[bytes, bytes]:
+    """A Pillow picture as a device-independent bitmap: the header with its colour table, and the pixels."""
+    import io
+    import struct
+
+    buffer = io.BytesIO()
+    picture.save(buffer, "BMP")
+    data = buffer.getvalue()
+    pixels_at, = struct.unpack_from("<I", data, 10)
+    return data[14:pixels_at], data[pixels_at:]
+
+
+def wmf_of_records(*records: tuple[int, bytes]) -> bytes:
+    """A WMF with the Aldus header of the given records, each (function, body)."""
+    import struct
+
+    written = [struct.pack("<IH", (6 + len(body)) // 2, function) + body for function, body in (*records, (0, b""))]
+    body = b"".join(written)
+    header = struct.pack("<HHHIHIH", 1, 9, 0x0300, (18 + len(body)) // 2, 0, max(map(len, written)) // 2, 0)
+    return struct.pack("<IHhhhhHI", 0x9AC6CDD7, 0, 0, 0, 1000, 1000, 1440, 0) + b"\x00\x00" + header + body
+
+
+def wmf_stretch_dib(picture, *, top: int = 0, left: int = 0, operation: int = 0x00CC0020, source: tuple | None = None,
+                    usage: int = 0, flipped: bool = False) -> tuple[int, bytes]:
+    """The META_STRETCHDIB record that draws a Pillow picture at its own size, for `wmf_of_records`. `source` is the part
+    drawn: (x, y, width, height)."""
+    import struct
+
+    header, pixels = dib_bytes(picture)
+    x, y, width, height = source or (0, 0, *picture.size)
+    body = struct.pack("<IH8h", operation, usage, height, width, y, x, -height if flipped else height, width, top, left)
+    return 0x0F43, body + header + pixels + b"\x00" * (len(pixels) % 2)
+
+
+def emf_of_records(*records: tuple[int, bytes]) -> bytes:
+    """An EMF of the given records, each (type, body)."""
+    import struct
+
+    written = [struct.pack("<II", kind, 8 + len(body)) + body for kind, body in (*records, (14, struct.pack("<III", 0, 0, 20)))]
+    body = bytes(32) + b" EMF" + struct.pack("<IIIHH", 0x10000, 0, len(written) + 1, 0, 0) + bytes(36)
+    return struct.pack("<II", 1, 8 + len(body)) + body + b"".join(written)
+
+
+def emf_stretch_di_bits(picture, *, dib: tuple[bytes, bytes] | None = None, usage: int = 0) -> tuple[int, bytes]:
+    """The EMR_STRETCHDIBITS record that draws a Pillow picture at its own size, for `emf_of_records`; `dib` is its bitmap
+    (header, pixels) when it is not the one of `dib_bytes`."""
+    import struct
+
+    header, pixels = dib or dib_bytes(picture)
+    width, height = picture.size
+    fields = struct.pack("<4i6i4IIIii", 0, 0, width, height, 0, 0, 0, 0, width, height, 80, len(header), 80 + len(header),
+                         len(pixels), usage, 0x00CC0020, width, height)
+    return 81, fields + header + pixels
+
+
+def emf_blt(picture, *, stretch: bool, operation: int = 0x00CC0020, box: tuple[int, int, int, int] | None = None) -> tuple[int, bytes]:
+    """The EMR_STRETCHBLT or EMR_BITBLT record that draws a Pillow picture at its own size, or fills `box` (left, top, width,
+    height) without one."""
+    import struct
+
+    header, pixels = dib_bytes(picture) if picture else (b"", b"")
+    left, top, width, height = box or (0, 0, *picture.size)
+    at = 108 if stretch else 100
+    places = (at, len(header), at + len(header), len(pixels)) if picture else (0, 0, 0, 0)
+    fields = struct.pack("<4i4iI2i6fI", 0, 0, width, height, left, top, width, height, operation, 0, 0, 1, 0, 0, 1, 0, 0, 0)
+    fields += struct.pack("<5I", 0, *places) + (struct.pack("<2i", width, height) if stretch else b"")
+    return 77 if stretch else 76, fields + header + pixels
+
+
 def wmf_bytes(texts: list[tuple], *, placeable: bool = True, extended: bool = True) -> bytes:
     """A WMF that draws `texts`, each (text bytes, x, y, face, charset): a font (META_CREATEFONTINDIRECT) is created and
     selected before each, which is drawn with META_EXTTEXTOUT (or META_TEXTOUT when not `extended`)."""
