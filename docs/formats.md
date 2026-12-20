@@ -173,6 +173,11 @@ Section unit: the whole document. Design notes: [decisions/hwp.md](decisions/hwp
 - Captions of tables, pictures and equations, including their automatic numbers, under or above the object as the
   document sets them.
 - A table that only frames text (the box around a summary) is written as that text.
+- With `preserve_empty_cells=True`, a multi-column table with content and an empty row or column is written as HTML
+  to keep the blank fields in place. Text frames, wholly empty tables and tables of one row directly in the body
+  without a caption (written as a line of text: `성명 | (blank) | 서명 | (blank)` gives `성명 서명`) keep their usual
+  treatment. The text grows with the blank cells, so a long document can reach `max_chars` with the option and not
+  without it.
 - Text boxes.
 - Footnotes.
 - **Equations → LaTeX**.

@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- `--preserve-empty-cells` (`ConvertOptions(preserve_empty_cells=True)`) keeps blank rows and columns in partially filled
+  HWP and HWPX form tables (#396).
 - XLSX and XLS: struck-through cells and characters are written `~~text~~`, as in the other formats. A cancelled row read as a
   valid one, and `100件` struck out before `500件` came out as `最大100件500件`. The tables, header rows and notes of a sheet are
   found as before, and a workbook with nothing struck gives the same text.

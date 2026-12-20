@@ -1198,7 +1198,8 @@ class TableGrid:
     table containing a table (`embed`) is HTML as well.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, preserve_empty_cells: bool = False) -> None:
+        self._preserve_empty_cells = preserve_empty_cells
         self._cells: dict[tuple[int, int], str] = {}
         # The placed cells (row, column, row span, column span, text) — in placement order. A cell placed on a spot an earlier cell
         # occupies is not added (the cell placed first wins, as in Markdown).
@@ -1350,10 +1351,10 @@ class TableGrid:
         page, whose top row is a title only when it is a merged cell, and no row under it is)."""
         if self._embedded:
             return None
-        return self._html(self._grid(filled_only=True), titled=titles)
+        return self._html(self._grid(filled_only=not self._preserve_empty_cells), titled=titles)
 
     def _draw(self, *, headless: bool = False) -> str:
-        rows = self._grid(filled_only=True)
+        rows = self._grid(filled_only=not self._preserve_empty_cells)
         if not self._embedded:
             return self._html(rows, headless=headless) or _render_rows(rows, headless=headless, room=self._room)
         self._drawn = set()
@@ -1469,7 +1470,7 @@ class TableGrid:
             if not inline:
                 return table._draw()
             table._drawn = set()
-            return table._html(table._grid(filled_only=True), force=True, inline=True) or ""
+            return table._html(table._grid(filled_only=not table._preserve_empty_cells), force=True, inline=True) or ""
         finally:
             table._room = None
 
@@ -1478,8 +1479,8 @@ class TableGrid:
         return _EMBED.sub(lambda match: self._nested(match, inline=True), html) if self._embedded else html
 
     def _axes(self, *, filled_only: bool) -> tuple[list[int], list[int]]:
-        """The rows and columns of the grid: those where a cell was placed, or with `filled_only` (a drawing) those where one
-        holds text — `render` removes the rows and columns without any anyway, and `flatten` writes no blank line for them.
+        """The rows and columns where a cell was placed. With `filled_only` (the default drawing and `flatten`), only
+        those where a cell holds text. A form can keep the positions of blank cells by using the full set.
         The bottom rows over the grid cell limit, or over what is left of the conversion's grid budget
         (`_CONVERSION_GRID_BUDGET`), are dropped."""
         if filled_only in self._axes_built:
@@ -1527,13 +1528,18 @@ class TableGrid:
         visible in the Markdown grid is not lost in HTML either (a spot not covered by a start cell keeps the grid's text).
         At most `titled` rows are taken out as titles when it is given (`spanning_html`).
         """
-        row_keys, col_keys = self._axes(filled_only=True)
+        row_keys, col_keys = self._axes(filled_only=not self._preserve_empty_cells)
         has_lines = _once_per_text(lambda cell: bool(_cell_lines(cell)))
         filled = [[has_lines(cell) for cell in row] for row in rows]
         kept_rows = [index for index, row in enumerate(filled) if any(row)]
         if not kept_rows:
             return None
         kept_cols = _filled_columns(filled, kept_rows)
+        # A blank field can be the only cell in a row or column. Keep its position without
+        # promoting the first value to a title (Pinned by: test_hwp_frames.py::TestPreserveEmptyCells).
+        if self._preserve_empty_cells and (blank := self._with_blank_fields(row_keys, col_keys, kept_rows, kept_cols)):
+            kept_rows, kept_cols = blank
+            force = headless = True
         if inline and len(kept_cols) == 1:
             lines = []
             for row in kept_rows:
@@ -1592,6 +1598,22 @@ class TableGrid:
                     break
         lines.append("</table>")
         return "\n\n".join([*titles, ("" if inline else "\n").join(lines)])
+
+    def _with_blank_fields(self, row_keys: list[int], col_keys: list[int], kept_rows: list[int],
+                           kept_cols: list[int]) -> tuple[list[int], list[int]] | None:
+        """The kept rows and columns together with the others where a cell starts, a blank one, as they hold no text; None
+        when that adds none, or when the table is one column, which is a box and not a form.
+
+        A row or column that merged cells only cover holds no text either, but no field is blank there: kept, it would turn a
+        table without a blank cell into HTML without a header row
+        (Pinned by: test_hwp_frames.py::TestPreserveEmptyCells::test_a_row_or_column_that_merged_cells_cover_is_not_blank)."""
+        rows = {row_keys[index] for index in kept_rows}.union(origin[0] for origin in self._origins)
+        cols = {col_keys[index] for index in kept_cols}.union(origin[1] for origin in self._origins)
+        all_rows = [index for index, key in enumerate(row_keys) if key in rows]
+        all_cols = [index for index, key in enumerate(col_keys) if key in cols]
+        if len(all_cols) == 1 or (len(all_rows) == len(kept_rows) and len(all_cols) == len(kept_cols)):
+            return None
+        return all_rows, all_cols
 
     def _starts(self, row_keys: list[int], col_keys: list[int], kept_rows: list[int],
                 kept_cols: list[int]) -> tuple[dict[tuple[int, int], tuple[str, int, int]], set[tuple[int, int]]]:

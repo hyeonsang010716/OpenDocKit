@@ -21,6 +21,7 @@ result = convert(data, "deck.pptx", options)
 | `max_sheet_cols` | 100 | Column limit per sheet (a warning when exceeded). Counted from the leftmost column that has a value; in XLSX and XLS a form on a grid of narrow columns (under two characters wide on average, values in no more columns than the limit, within 256 columns) is read whole, as long as the document stays within half of `max_chars`; for large XLSX read in streaming mode, XLSX with formulas that have no value, Excel 2003 XML and CSV it is counted from column A. The number of rows is not limited — the only size limit is `max_chars` |
 | `include_speaker_notes` | `True` | Speaker notes (PPTX, ODP, PPT) |
 | `include_hidden_sheets` | `False` | Hidden sheets (XLSX, XLS, ODS) |
+| `preserve_empty_cells` | `False` | Keep empty rows and columns of partially filled HWP and HWPX form tables as HTML cells. Not for a table of one row directly in the body without a caption, which stays a line of text. The text gets longer (up to 1.7 times in long documents with many blank cells) and counts against `max_chars`: a document near the limit can be cut with the option and not without it |
 | `include_headers_footers` | `False` | Headers and footers of DOCX, ODT, RTF, DOC, HWP and HWPX (usually noise). HWP and HWPX headers that hold words are written even when off — Hangul forms put their number and title there — without their pictures |
 | `include_footnotes` | `True` | Footnotes as `[^n]: …` at the end of the document (PDF: not applied — its notes stay at the bottom of each page) |
 | `keep_links` | `True` | Hyperlinks as `[text](url)` (http, https and mailto only). `False`: only the link text |
@@ -108,7 +109,7 @@ Values are checked when `ConvertOptions` is created.
 - `None` means "no limit" and is accepted for `max_chars`, `max_pages`, `max_images` and `pdf_time_budget`.
 - A value of the wrong type — `None` for any other limit, `2.5`, `"100"`, `True` — raises `TypeError`.
 - The switches (`page_markers`, `extract_images`, `decode_images`, `keep_links`, `keep_emphasis`, `include_speaker_notes`, `include_hidden_sheets`,
-  `include_headers_footers`, `include_footnotes`, `remove_repeated_page_lines`) accept only `True` and `False`. Anything else —
+  `include_headers_footers`, `include_footnotes`, `remove_repeated_page_lines`, `preserve_empty_cells`) accept only `True` and `False`. Anything else —
   `0`, `1`, `None`, `"false"` — raises `TypeError`: a string would always count as true, and a number hides a mix-up with a limit.
 - A whole number written as a float (`max_chars=5e5`) is accepted as an integer.
 - NaN and infinity (`float("nan")`, `float("inf")`) raise `ValueError`. To remove the time limit use `pdf_time_budget=None`.
@@ -250,6 +251,7 @@ error (exit code 2).
 | `--no-emphasis` | `keep_emphasis=False` |
 | `--headers-footers` | `include_headers_footers=True` |
 | `--hidden-sheets` | `include_hidden_sheets=True` |
+| `--preserve-empty-cells` | `preserve_empty_cells=True` |
 | `--no-speaker-notes` | `include_speaker_notes=False` |
 | `--no-footnotes` | `include_footnotes=False` |
 | `--keep-repeated-page-lines` | `remove_repeated_page_lines=False` |
