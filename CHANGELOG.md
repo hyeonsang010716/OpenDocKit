@@ -14,6 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   that picture, its bands joined where a program cut it. It was left as `[Image]` with a warning.
 - DOC and PPT without LibreOffice: the pictures are read, each on its slide or after its paragraph. They were left out.
   Headers and footers, charts and the pictures of Word 6.0 / 95 files still need LibreOffice, and a warning says so.
+- `metadata["modified"]`: when a document says it was last changed, in ISO 8601, for PDF, DOCX, PPTX, XLSX, DOC, PPT, XLS,
+  HWP, HWPX, OpenDocument and EPUB. The LangChain, LlamaIndex, Dify, Open WebUI and MCP integrations hand it on.
+- `metadata` of XLSX has the author, and that of XLS, and of DOC and PPT without LibreOffice, the title and the author.
 
 ### Fixed
 

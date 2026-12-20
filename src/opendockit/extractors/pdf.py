@@ -201,6 +201,7 @@ from opendockit.extractors._pdf_table_filters import (
 from opendockit.extractors._pdf_tagged_tables import _extract_tagged_tables, _page_tagged_tables, _tagged_tables
 from opendockit.extractors._pdf_unmapped import _CID, _is_lost_table, _leave_out_lost_pieces, _unmapped_glyphs
 from opendockit.extractors._pdf_vertical import _turned_page
+from opendockit.extractors._properties import moment
 from opendockit.markdown import solid_length
 from opendockit.models import ConvertOptions, Extraction, Section, SectionKind, name_in_warning
 
@@ -1850,14 +1851,14 @@ def _beyond_view(line: dict, view: tuple[float, float, float, float]) -> bool:
 
 
 def _metadata(decoded: dict, infos: list[dict]) -> dict[str, str]:
-    """The title and author from the document information. String values are decoded again from the original bytes
+    """The title, the author and the last change from the document information. String values are decoded again from the original bytes
     (`infos`) instead of the values decoded by pdfplumber (`decoded`)."""
     raw: dict = {}
     for info in infos:
         raw.update(info)
 
     metadata = {}
-    for key, source in (("title", "Title"), ("author", "Author")):
+    for key, source in (("title", "Title"), ("author", "Author"), ("modified", "ModDate")):
         try:
             value = resolve1(raw.get(source))
         except Exception:  # noqa: BLE001 — like pdfplumber, skip a value that cannot be resolved (reading the document continues)
@@ -1867,6 +1868,8 @@ def _metadata(decoded: dict, infos: list[dict]) -> dict[str, str]:
             value = value.decode("utf-8", errors="replace")
         if isinstance(value, str) and value.strip():
             metadata[key] = value.strip()
+    if modified := moment(metadata.pop("modified", None)):
+        metadata["modified"] = modified
     return metadata
 
 

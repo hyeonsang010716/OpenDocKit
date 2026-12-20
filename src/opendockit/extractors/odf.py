@@ -46,6 +46,7 @@ from opendockit.extractors._lists import cell_level_mark, format_number, is_plac
 from opendockit.extractors._mathml import MATH_IGNORED, base_child, literal, mathml_structure, text_leaf
 from opendockit.extractors._notation import TableBudget, chars_left, comment_line, format_dutmal, note_table, omitted_rows_warning
 from opendockit.extractors._package import decimal_int
+from opendockit.extractors._properties import moment
 
 # Splitting a sheet into tables, title rows and merge filling are the spreadsheet extractor's rules. They are imported as they are
 # (private names, nothing edited there) so that an ODS sheet and the XLSX it was saved from come out the same — an exception to the
@@ -1881,7 +1882,8 @@ def _extract_slides(renderer: _Renderer, body: etree._Element, extraction: Extra
 
 
 def _metadata(meta: etree._Element | None) -> dict[str, str]:
-    """Title and author from meta.xml (`dc:title`; `meta:initial-creator`, else `dc:creator`). A broken meta.xml gives none."""
+    """Title, author and last change from meta.xml (`dc:title`; `meta:initial-creator`, else `dc:creator`; `dc:date`). A broken
+    meta.xml gives none."""
     metadata: dict[str, str] = {}
     properties = meta.find(f"{{{_OFFICE}}}meta") if meta is not None else None
     if properties is None:
@@ -1893,6 +1895,8 @@ def _metadata(meta: etree._Element | None) -> dict[str, str]:
             if text:
                 metadata[key] = text
                 break
+    if modified := moment(properties.findtext(f"{{{_DC}}}date")):
+        metadata["modified"] = modified
     return metadata
 
 

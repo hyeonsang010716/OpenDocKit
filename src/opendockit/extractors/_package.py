@@ -18,6 +18,7 @@ from lxml import etree
 
 from opendockit._compat import sum
 from opendockit.extractors import zipfile_decompresses
+from opendockit.extractors._properties import last_change
 from opendockit.extractors._xml import (
     _BLANK,
     _EBCDIC_START,
@@ -67,6 +68,10 @@ _XML_CONTENT_TYPES = {"application/xml", "text/xml"}
 _CORE_PROPERTIES = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties"
 # Content type of the document-properties part; the libraries load only such a part as their properties part (`core_properties`)
 _CORE_PROPERTIES_TYPE = "application/vnd.openxmlformats-package.core-properties+xml"
+_CREATOR = "{http://purl.org/dc/elements/1.1/}creator"
+_MODIFIED = "{http://purl.org/dc/terms/}modified"
+# A properties part holds a few hundred bytes (4 KB at most in 471 public workbooks)
+_MAX_PROPERTIES_BYTES = 64 * 1024
 
 
 def decimal_int(value: str | None, default: T, *, signed: bool = False) -> int | T:
@@ -740,8 +745,8 @@ def main_document_part(package: object) -> object:
 
 
 def core_properties(package: object) -> dict[str, str]:
-    """Title (`title`) and author (`author`) from the package's document properties (docProps/core.xml). Only what is written is
-    included.
+    """Title (`title`), author (`author`) and last change (`modified`) from the package's document properties
+    (docProps/core.xml). Only what is written is included.
 
     `core_properties` of python-docx / python-pptx builds default properties (title 'Word Document' / 'PowerPoint Presentation') when
     the part is missing, so a title the document does not have came out as metadata (Pinned by: test_office.py::
@@ -764,10 +769,26 @@ def core_properties(package: object) -> dict[str, str]:
     try:
         # python-docx reads the values through the part's `core_properties`; a python-pptx part holds them itself
         properties = getattr(part, "core_properties", part)
-        values = {"title": properties.title, "author": properties.author}
+        values = {"title": properties.title, "author": properties.author,
+                  "modified": last_change(properties._element.findtext(_MODIFIED))}
     except (AttributeError, KeyError, ValueError, TypeError):
         return {}
     return {name: value for name, value in values.items() if isinstance(value, str) and value}
+
+
+def workbook_properties(archive: zipfile.ZipFile) -> dict[str, str]:
+    """The author and the last change an XLSX states in docProps/core.xml, read from the part itself: openpyxl gives a
+    workbook that states neither the author 'openpyxl' and the moment of reading (Pinned by: test_document_dates.py::
+    TestOfficePackages::test_a_workbook_that_states_nothing_gives_nothing). Like the title they are an extra, so a part that
+    does not read gives none, and it is not charged to the markup of the workbook."""
+    try:
+        if archive.getinfo("docProps/core.xml").file_size > _MAX_PROPERTIES_BYTES:
+            return {}
+        root = etree.fromstring(archive.read("docProps/core.xml"), parser=_xml_parser())
+    except (KeyError, etree.XMLSyntaxError, *ZIP_MEMBER_ERRORS):
+        return {}
+    author, modified = " ".join((root.findtext(_CREATOR) or "").split()), last_change(root.findtext(_MODIFIED))
+    return {key: value for key, value in (("author", author), ("modified", modified)) if value}
 
 
 # A part name as Office writes it: letters, then digits, a dot and a short extension (`image1.png`, `numbering.xml`). Only such

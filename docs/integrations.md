@@ -36,13 +36,14 @@ in the metadata.
 | `source` | The path that was given |
 | `format` | `pdf`, `docx`, `hwp`, … (detected from the content) |
 | `title`, `author`, `page_count`, `slide_count`, `sheet_count`, `encoding`, … | What the document says about itself, when it does |
+| `modified` | When the document says it was last changed, in ISO 8601: `2024-03-05T10:20:30+09:00`, without a zone where the document states none. Not read from RTF, HTML and mail |
 | `section_kind`, `section_index`, `section_title` | In `sections` and `chunks` mode: `page` / `slide` / `sheet`, its number from 1, and its title when it has one. A page, sheet or slide without text is left out (a slide that is only a title is kept), so the numbers can have gaps |
 | `headings`, `start`, `end` | In `chunks` mode: the titles of the headings it stands under, joined with ` > ` (absent when there are none), and the place of its content in the Markdown of the whole file |
 | `warnings` | One line per warning the converter raised (a hidden sheet left out, a scanned page without text, …): the first 200 of a document, then one line that counts the rest. Absent when there are none |
 | `exceeded` | `True` when `max_chars` stopped the conversion. Absent otherwise |
 
 Every value is a string, an integer or a boolean, because vector stores reject anything else. The LlamaIndex reader
-keeps `warnings`, `exceeded`, `headings`, `start` and `end` out of the text LlamaIndex embeds and sends to the LLM with each node, and `source` out of
+keeps `warnings`, `exceeded`, `headings`, `start` and `end` out of the text LlamaIndex embeds and sends to the LLM with each node, and `source` and `modified` out of
 the embedded text (`excluded_embed_metadata_keys`, `excluded_llm_metadata_keys`): many warnings made the metadata longer
 than a chunk.
 

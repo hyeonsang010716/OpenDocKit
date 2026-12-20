@@ -58,12 +58,12 @@ from opendockit.extractors._notation import (
 )
 from opendockit.extractors._ole import OleFile, OleStreams
 from opendockit.extractors._package import decimal_int, parse_part
+from opendockit.extractors._properties import property_set
 from opendockit.markdown import TableGrid, join_blocks, render_table, solid_length
 from opendockit.models import ConvertOptions, Extraction, Section, SectionKind
 
 
 # Maximum size read from the summary information stream. Only the title and author strings are needed.
-_SUMMARY_MAX_BYTES = 64 * 1024
 
 
 _HWPTAG_BEGIN = 0x10
@@ -1927,51 +1927,14 @@ def _preview_text(streams: OleStreams) -> str:
 
 
 def _summary_metadata(streams: OleStreams) -> dict[str, str]:
-    """HWP keeps summary information not in the standard SummaryInformation but in a property set with its own name (ID 2 title, 4 author).
-
-    olefile's `getproperties` is not used. It trusts the value count as is, and a 21KB file with 8 bytes changed to FF hung looping
-    4.3 billion times
-    (Pinned by: test_hwp.py::TestHwpSummaryInformation). Only the two needed strings are read directly within the stream size, and
-    anything out of range is dropped.
-    """
+    """HWP keeps summary information not in the standard SummaryInformation but in a property set with its own name
+    (`_properties.property_set`; its strings of bytes are Korean whatever code page it names)."""
     name = "\x05HwpSummaryInformation"
     if not streams.exists(name):
         return {}
     try:
-        stream = streams.read(name)[:_SUMMARY_MAX_BYTES]
+        stream = streams.read(name)
     except OSError:
         return {}  # summary information is supplementary. Even if broken it must not block converting the body
 
-    properties = _summary_strings(stream)
-    metadata = {}
-    for key, property_id in (("title", 2), ("author", 4)):
-        value = properties.get(property_id, "").strip("\x00 ").strip()
-        if value:
-            metadata[key] = value
-    return metadata
-
-
-def _summary_strings(stream: bytes) -> dict[int, str]:
-    """Extract only the string properties (VT_LPSTR, VT_LPWSTR) from the first section of a property set stream (MS-OLEPS). Other types
-    and out-of-range values are skipped."""
-    if len(stream) < 48:
-        return {}
-    section = int.from_bytes(stream[44:48], "little")
-    if section + 8 > len(stream):
-        return {}
-    count = min(int.from_bytes(stream[section + 4:section + 8], "little"), (len(stream) - section - 8) // 8)
-
-    strings = {}
-    for index in range(count):
-        entry = section + 8 + index * 8
-        property_id = int.from_bytes(stream[entry:entry + 4], "little")
-        value_at = section + int.from_bytes(stream[entry + 4:entry + 8], "little")
-        if value_at + 8 > len(stream):
-            continue
-        kind = int.from_bytes(stream[value_at:value_at + 4], "little")
-        length = int.from_bytes(stream[value_at + 4:value_at + 8], "little")
-        if kind == 0x1F and value_at + 8 + length * 2 <= len(stream):
-            strings[property_id] = stream[value_at + 8:value_at + 8 + length * 2].decode("utf-16-le", errors="replace")
-        elif kind == 0x1E and value_at + 8 + length <= len(stream):
-            strings[property_id] = stream[value_at + 8:value_at + 8 + length].decode("cp949", errors="replace")
-    return strings
+    return property_set(stream, "cp949")
