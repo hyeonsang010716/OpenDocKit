@@ -203,6 +203,23 @@ class TestTimingTestsAreRunAgain:
         assert sum(runs[f"slow{index}"] for index in range(6)) == 6 + 3
 
 
+class TestATestThatStandsStill:
+    """A job of CI ended at its time limit in the middle of the timing tests and nothing said which one it was in."""
+
+    @pytest.mark.timing
+    def test_its_stack_is_printed(self, pytestconfig, tmp_path):
+        assert float(pytestconfig.getini("faulthandler_timeout")) == 300
+        (tmp_path / "pytest.ini").write_text("[pytest]\nfaulthandler_timeout = 1\n", encoding="utf-8")
+        (tmp_path / "test_inner.py").write_text("import time\n\n\ndef test_stands_still():\n    time.sleep(2)\n", encoding="utf-8")
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
+
+        run = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "test_inner.py"], cwd=tmp_path,
+                             env=environment, capture_output=True, text=True, timeout=120)
+
+        assert run.returncode == 0, run.stdout + run.stderr   # it goes on
+        assert "in test_stands_still" in run.stderr, run.stderr
+
+
 class TestFullSpeed:
     """`run_at_full_speed` of `tests/conftest.py`: the processes of a run ask Windows not to put them on the efficiency cores
     of a hybrid CPU, where the bounds in seconds of the timing tests do not hold."""
