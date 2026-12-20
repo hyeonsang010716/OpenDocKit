@@ -78,7 +78,9 @@ jobs:
       # Tests that assert on wall-clock time run on their own, one at a time, so busy workers cannot fail them.
       - name: Timing tests (serial)
         if: ${{ !cancelled() }}
-        run: uv run pytest -m timing --durations=15
+        # A test that stands still ends the run here, with its stack printed (`faulthandler_timeout` in pyproject.toml): a job
+        # that ran into its own time limit left no log at all.
+        run: uv run pytest -m timing --durations=15 -o faulthandler_exit_on_timeout=true
 
   code-page-949:
     # Korean Windows runs programs in code page 949 by default, and the runners in 1252. The suite is run once more by a copy
