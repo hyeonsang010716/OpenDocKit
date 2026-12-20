@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- PPT read through LibreOffice: boxes that say only `<date/time>`, `<footer>` or `<header>`, which LibreOffice writes for empty
+  areas of a page, are no longer part of the slides and the speaker notes.
+
 ## [0.4.5] - 2026-12-20
 
 This release ends a conversion that never returned: in 0.4.2 to 0.4.4 one file, such as some HWPX files with pictures, could

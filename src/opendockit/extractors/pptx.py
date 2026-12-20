@@ -31,7 +31,13 @@ from pptx.table import _Row
 from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, UnsupportedFormatError
 from opendockit.extractors._charts import related_loader, render_chart, render_chartex, render_smartart
-from opendockit.extractors._converted import drops_clock_fields, is_clock_text_field
+from opendockit.extractors._converted import (
+    DATE_PLACEHOLDER,
+    NOTES_PLACEHOLDER_WORDS,
+    SLIDE_PLACEHOLDER_WORDS,
+    drops_clock_fields,
+    is_clock_text_field,
+)
 from opendockit.extractors._inline import (
     LINK_OPEN,
     SUBSCRIPT,
@@ -348,6 +354,7 @@ def _render_slide(slide: object, index: int, options: ConvertOptions, extraction
                   unread_ole: list[object], authors: dict[str, str]) -> Section:
     unreadable = _drop_unreadable_shapes(slide.shapes._spTree)
     _drop_clock_fields(slide.shapes._spTree)
+    _drop_placeholder_words(slide.shapes._spTree, SLIDE_PLACEHOLDER_WORDS)
     _unwrap_alternate_content(slide.shapes._spTree, slide.part)
 
     # Only the shape used as the title is left out of the body. Leaving out every title placeholder made the text of a second title
@@ -457,6 +464,7 @@ def _speaker_notes(notes_slide: object) -> str:
     """
     _drop_unreadable_shapes(notes_slide.shapes._spTree)
     _drop_clock_fields(notes_slide.shapes._spTree)
+    _drop_placeholder_words(notes_slide.shapes._spTree, NOTES_PLACEHOLDER_WORDS)
     # A text box wrapped in `mc:AlternateContent` is unwrapped as on a slide: it is not a shape for python-pptx, so a wrapped
     # box on the notes page was dropped with its text
     # (Pinned by: test_office_cells_and_notes.py::TestPptxSpeakerNoteLevels::
@@ -513,6 +521,24 @@ def _drop_clock_fields(tree: object) -> None:
         return
     for element in [element for element in tree.iter(f"{{{_DRAWING}}}fld") if is_clock_text_field(element.get("type"))]:
         element.getparent().remove(element)
+
+
+def _drop_placeholder_words(tree: object, words: frozenset[str]) -> None:
+    """In a deck LibreOffice converted from a .ppt, take the boxes out of the in-memory copy that say one of `words` (`<date/time>`,
+    `<footer>`, on a notes page `<header>`) and nothing else: what Impress shows in an empty area of the page, not text of the .ppt. Most of
+    the speaker notes of such a deck held nothing but these words. Only on a page with a `<date/time>` box: `<footer>` alone is
+    a tag a slide on HTML may show. A placeholder (a title `<footer>`) is the author's: LibreOffice writes
+    plain boxes (Pinned by: test_legacy.py::TestPlaceholderWords)."""
+    if not drops_clock_fields():
+        return
+    boxes = []
+    for shape in tree.iter(f"{{{_PRESENTATION}}}sp"):
+        word = "".join(text.text or "" for text in shape.iter(f"{{{_DRAWING}}}t")).strip()
+        if word in words and shape.find(f".//{{{_PRESENTATION}}}nvPr/{{{_PRESENTATION}}}ph") is None:
+            boxes.append((shape, word))
+    if any(word == DATE_PLACEHOLDER for _, word in boxes):
+        for shape, _ in boxes:
+            shape.getparent().remove(shape)
 
 
 def _title_shape(slide: object) -> object | None:

@@ -6,6 +6,9 @@ does not keep the result Word stored. The same file then gave another text on ev
 dates and times of the minute it was converted; `Bug60942.doc`: '12/12/97' read as the day of the conversion). Those fields
 are left out (docs/decisions/legacy-office.md). A field that does not update itself keeps its text: LibreOffice writes a
 locked Word field with `w:fldLock`, and a fixed date of a .ppt as plain text.
+
+The footer, header and date areas of a page of a .ppt come back as text boxes that say `<footer>`, `<header>` and
+`<date/time>`, what Impress shows in an empty area. They are left out too (`SLIDE_PLACEHOLDER_WORDS`, `NOTES_PLACEHOLDER_WORDS`).
 """
 
 from collections.abc import Iterator
@@ -19,6 +22,12 @@ _CONVERTED: ContextVar[bool] = ContextVar("converted_by_libreoffice", default=Fa
 # The Word fields whose value is the time they are updated at: DATE and TIME, whatever their switches (`\@ "dd/MM/yy"`)
 _CLOCK_INSTRUCTION = re.compile(r"\s*(?:DATE|TIME)(?![^\s\\])", re.IGNORECASE)
 _ON = frozenset(("1", "true", "on"))
+# What the boxes say that LibreOffice writes for the areas of a page of a .ppt (`pptx._drop_placeholder_words`). `<footer>` and
+# `<header>` are tags of HTML as well, which a slide may show; `<date/time>` is no tag, and stands on every page LibreOffice
+# writes the others on. A slide has no header area: `<header>` came back on notes pages only
+DATE_PLACEHOLDER = "<date/time>"
+SLIDE_PLACEHOLDER_WORDS = frozenset((DATE_PLACEHOLDER, "<footer>"))
+NOTES_PLACEHOLDER_WORDS = SLIDE_PLACEHOLDER_WORDS | {"<header>"}
 
 
 @contextmanager

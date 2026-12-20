@@ -5,6 +5,7 @@ tests in `TestRealLibreOffice` start the real program; they are skipped when it 
 because one start takes seconds and should not compete with the parallel group.
 """
 
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -469,6 +470,64 @@ class TestClockFields:
             convert(_doc(), "a.doc")
 
         assert "작성일: 2026-12-11" in convert(_docx_with_date_fields(), "a.docx").text
+
+
+def _pptx_with_boxes(slide_words: Sequence[str], notes_words: Sequence[str], title: str = "") -> bytes:
+    """A deck with one text box for each word, on the slide and on the notes page."""
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[5 if title else 6])
+    if title:
+        slide.shapes.title.text = title
+    slide.shapes.add_textbox(Inches(1), Inches(1), Inches(3), Inches(1)).text_frame.text = "본문 글"
+    for word in slide_words:
+        slide.shapes.add_textbox(Inches(1), Inches(2), Inches(3), Inches(1)).text_frame.text = word
+    slide.notes_slide.notes_text_frame.text = "발표 메모"
+    for word in notes_words:
+        box = slide.shapes.add_textbox(Inches(1), Inches(2), Inches(3), Inches(1))
+        box.text_frame.text = word
+        slide.notes_slide.shapes._spTree.append(box._element)   # moved: python-pptx adds no box to a notes page
+    buffer = BytesIO()
+    presentation.save(buffer)
+    return buffer.getvalue()
+
+
+class TestPlaceholderWords:
+    """LibreOffice writes the empty date, footer and header areas of a page of a .ppt as text boxes that say what Impress
+    shows there. Of 332 decks 24 had them in their speaker notes, most of them with nothing else, and 5 on slides."""
+
+    _WORDS = ("<footer>", "<header>", "<date/time>")
+
+    def test_boxes_of_a_converted_ppt_are_left_out(self, runner):
+        runner.result = _pptx_with_boxes(["<date/time>", "<footer>"], self._WORDS)
+
+        assert convert(_ppt(), "a.ppt").text == "## Slide 1\n\n본문 글\n\n> Speaker notes: 발표 메모"
+
+    def test_tags_of_html_without_the_date_are_the_text_of_the_author(self, runner):
+        runner.result = _pptx_with_boxes(["<footer>", "<header>"], ["<footer>"])
+
+        text = convert(_ppt(), "a.ppt").text
+
+        assert text.count("footer") == 2 and text.count("header") == 1
+
+    def test_what_libreoffice_does_not_write_on_a_slide_is_kept(self, runner):
+        """A slide has no header area, and the areas come back as plain boxes: a title `<footer>` is the author's."""
+        runner.result = _pptx_with_boxes(["<date/time>", "<header>"], [], title="<footer>")
+
+        text = convert(_ppt(), "a.ppt").text
+
+        assert "date/time" not in text and "header" in text and text.startswith("## Slide 1: ") and "footer" in text
+
+    def test_words_within_other_text_are_kept(self, runner):
+        runner.result = _pptx_with_boxes(["<date/time>", "The <footer> element", "Fill in <date/time> here"], [])
+
+        text = convert(_ppt(), "a.ppt").text
+
+        assert "element" in text and "Fill in" in text and text.count("date/time") == 1
+
+    def test_a_pptx_read_as_itself_keeps_them(self):
+        text = convert(_pptx_with_boxes(["<date/time>"], self._WORDS), "a.pptx").text
+
+        assert text.count("date/time") == 2 and "footer" in text and "header" in text
 
 
 class TestEncryption:
