@@ -1044,7 +1044,8 @@ def extract_ppt_natively(data: bytes, options: ConvertOptions) -> Extraction:
                     if not streams.exists(_PPT95_TEXT):
                         raise
                     # no more than can be written: the bytes of a character are four at most
-                    text, encoding = decode_text(streams.read(_PPT95_TEXT)[:4 * options.max_chars + _PPT95_TEXT_MIN])
+                    written_max = None if options.max_chars is None else 4 * options.max_chars + _PPT95_TEXT_MIN
+                    text, encoding = decode_text(streams.read(_PPT95_TEXT)[:written_max])
             pictures = _ppt_pictures(streams, stream, options) if text is None else None
     except (OSError, PptFormatError, struct.error, ValueError) as exc:
         raise UnsupportedFormatError(_NOT_INSTALLED.format(name="PowerPoint", extension="ppt", modern="PPTX")) from exc

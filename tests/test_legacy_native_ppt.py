@@ -355,6 +355,12 @@ class TestPowerPoint95:
         assert sizes == [4 * 1000 + 4096]
         assert result.text.startswith("word\n\nword")
 
+    def test_without_a_limit_on_characters(self):
+        """It was refused as a corrupted file: the cut of the text was counted from the limit."""
+        data = ole_container({**self._OLD, "Text_Content": b"Goals\rShip by April\r"})
+
+        assert convert(data, "deck.ppt", ConvertOptions(max_chars=None)).text == "Goals\n\nShip by April"
+
     def test_the_code_page_is_read_from_the_text_and_bytes_that_are_no_text_are_said(self):
         korean = "\uc62c\ud574\uc758 \ubaa9\ud45c\ub294 \uc548\uc815\uc801\uc778 \uc11c\ube44\uc2a4\uc785\ub2c8\ub2e4\r".encode("cp949") * 5
 

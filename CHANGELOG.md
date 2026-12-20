@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PPT without LibreOffice: a PowerPoint 95 presentation converted with `max_chars=None` is read. It was refused as corrupted.
 - PPT read through LibreOffice: boxes that say only `<date/time>`, `<footer>` or `<header>`, which LibreOffice writes for empty
   areas of a page, are no longer part of the slides and the speaker notes.
 - HTML and mail: a page or message that declares Shift_JIS, EUC-JP, GB2312, GB18030, Big5 or EUC-KR and holds a few broken
