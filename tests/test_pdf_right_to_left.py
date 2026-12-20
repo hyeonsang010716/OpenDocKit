@@ -4,11 +4,12 @@ the reader brings each line back to the order it is read in."""
 import pytest
 
 from opendockit import ConvertOptions, convert
-from opendockit.extractors._pdf_bidi import _PAGE_READING, _logical, _page_reading, _Reading, _visual_units
+from opendockit.extractors._pdf_bidi import _PAGE_READING, _logical, _page_reading, _Reading, _signs_kept, _visual_units
 from opendockit.extractors._pdf_cell_text import _cell_text, _left_to_right_text
 from opendockit.extractors._pdf_chars import _text_from_chars
 from opendockit.extractors._pdf_paragraphs import _from_the_right
 from tests.builder import pdf_of_glyphs
+from tests.timing import fastest
 
 
 _OPTIONS = ConvertOptions(page_markers=False)
@@ -258,7 +259,8 @@ class TestRuledCells:
 
         assert rows[1:] == ["| המשפט הכי ארוך בתא הזה בשורה הבאה | שורה אחת<br>שנייה |", "| דוד<br>כהן | 30 |"]
 
-    @pytest.mark.parametrize("number", ["$85.00", "\u20ac1,250.00", "+966112345678", "+966 11 234 5678", "+1 800.970.2337", "-5", "<5", "#12", "50%", "3.5%"])
+    @pytest.mark.parametrize("number", ["$85.00", "\u20ac1,250.00", "+966112345678", "+966 11 234 5678", "+1 800.970.2337", "-5", "<5", "#12", "50%", "3.5%",
+                                        "+5%", "-3.2%", "<5%", "-$5"])
     def test_a_number_drawn_with_its_sign_as_from_the_left_keeps_it(self, number):
         """Right-to-left text draws the sign of a number on the other side ('966+', '%50'): this one was set from left to
         right. Read by the algorithm alone, the number came out as '5678 234 11 966+'."""
@@ -267,6 +269,14 @@ class TestRuledCells:
                           ([(5, "1")], [(5, arabic), (10 + _GLYPH * len(arabic), number)]), line=0)
 
         assert rows[1] == f"| المبلغ {number} | 1 |"
+
+    @pytest.mark.timing
+    @pytest.mark.parametrize("text", ["1", "1,", "5%"])
+    def test_a_long_line_of_digits_takes_linear_time(self, text):
+        """The end of a percentage was looked for from every digit: a PDF of 2 KB with 32,000 digits in a cell took 15 s."""
+        short, long = (list(text * (length // len(text))) for length in (2_000, 16_000))
+
+        assert fastest(lambda: _signs_kept(long)) < 30 * fastest(lambda: _signs_kept(short))
 
     def test_a_hyphen_at_the_right_end_belongs_to_the_number_of_an_item(self):
         """'-1' before its text on a page read from right to left is '1-'."""

@@ -39,10 +39,14 @@ _PAGE_READING: ContextVar[_Reading] = ContextVar("pdf_page_reading", default=_Re
 
 # A number drawn with its sign where left-to-right text has it. After Arabic letters the algorithm draws it on the other side
 # ('966+', '%50'), so this one shows a number that was set from left to right, and it reads so: a telephone number with all
-# its groups, an amount, a percentage. A hyphen or a comparison shows it only at the left end of the line, where its text ends: elsewhere
-# '-1' is as often the number of an item ('1-').
-_NUMBER_WITH_SIGN = re.compile(r"(?:\(\+\d+\)|\+\d+)(?:[ .-]\d+)*|[#$\u20ac\u00a3\u00a5\u20a9]\d+(?:[.,]\d+)*|\d+(?:[.,]\d+)*[%\u066a](?!\d)"
-                               r"|^[-\u2212<>\u2264\u2265\u00b1]\d+(?:[.,]\d+)*(?![\d/-])")
+# its groups, an amount, a percentage, with a sign on its left too ('+5%', '-$5'). A hyphen or a comparison shows it only at the
+# left end of the line, where its text ends: elsewhere '-1' is as often the number of an item ('1-').
+# A percentage is looked for only where a number begins: tried from each digit, a line of 32,000 digits took 15 seconds
+# (Pinned by: test_pdf_right_to_left.py::TestRuledCells::test_a_long_line_of_digits_takes_linear_time).
+_NUMBER_WITH_SIGN = re.compile(
+    r"(?:^[-\u2212<>\u2264\u2265\u00b1]|\+|(?<!\d)(?<!\d[.,]))\d++(?:[.,]\d++)*+[%\u066a](?!\d)"
+    r"|(?:\(\+\d+\)|\+\d+)(?:[ .-]\d+)*|(?:^[-\u2212])?[#$\u20ac\u00a3\u00a5\u20a9]\d+(?:[.,]\d+)*"
+    r"|^[-\u2212<>\u2264\u2265\u00b1]\d+(?:[.,]\d+)*(?![\d/-])")
 
 
 def _signs_kept(units: Sequence[str]) -> list[str]:
@@ -50,20 +54,22 @@ def _signs_kept(units: Sequence[str]) -> list[str]:
     unit, so that it keeps its sign and the order of its groups. For the cells of tables, where numbers stand in such
     fields; a number in the text of the body is read by the algorithm alone.
     Pinned by: test_pdf_right_to_left.py::TestRuledCells::test_a_number_drawn_with_its_sign_as_from_the_left_keeps_it."""
-    kept = list(units)
-    while kept and not kept[0].strip():
-        del kept[0]
+    first = next((index for index, unit in enumerate(units) if unit.strip()), len(units))
+    units = units[first:]
     starts = {}
     place = 0
-    for index, unit in enumerate(kept):
+    for index, unit in enumerate(units):
         starts[place] = index
         place += len(unit)
-    starts[place] = len(kept)
-    for found in reversed(list(_NUMBER_WITH_SIGN.finditer("".join(kept)))):
+    starts[place] = len(units)
+    kept: list[str] = []
+    done = 0
+    for found in _NUMBER_WITH_SIGN.finditer("".join(units)):
         start, end = starts.get(found.start()), starts.get(found.end())
         if start is not None and end is not None:
-            kept[start:end] = [found.group()]
-    return kept
+            kept += [*units[done:start], found.group()]
+            done = end
+    return [*kept, *units[done:]]
 
 
 def _is_mark(text: str) -> bool:
