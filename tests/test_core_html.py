@@ -265,6 +265,21 @@ class TestMathMl:
 
         assert result.text == "값 $a_{n}$ 을 본다."
 
+    @pytest.mark.parametrize("words", ["Alternative text not available", "x squared plus 1 = the total", "엑스 제곱 더하기 일"])
+    def test_alttext_in_words_is_not_the_formula(self, words):
+        """Every one of the 10,283 formulas of a book read `$Alternative text not available$`."""
+        html = f'<p>Let <math alttext="{words}"><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><mn>1</mn></math>.</p>'
+
+        assert convert(html.encode(), "a.html").text == "Let $x^2+1$."
+
+    @pytest.mark.parametrize("html, expected", [
+        ('<math alttext="x squared plus one"></math>', "$x squared plus one$"),                    # nothing else says it
+        ('<math alttext="x\\mbox{ if odd }"><mi>y</mi></math>', "$x\\mbox{ if odd }$"),            # LaTeX with words in it
+        ('<math alttext="a+b"><mi>a</mi><mo>+</mo><mi>b</mi></math>', "$a+b$"),
+    ])
+    def test_any_other_alttext_is_used_as_written(self, html, expected):
+        assert convert(f"<p>{html}</p>".encode(), "a.html").text == expected
+
     @staticmethod
     def _wikipedia_formula(display: bool) -> str:
         """A formula as a saved Wikipedia article holds it (MediaWiki's Math extension): the MathML in a `display: none` copy
