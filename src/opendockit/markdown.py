@@ -1537,9 +1537,8 @@ class TableGrid:
         kept_cols = _filled_columns(filled, kept_rows)
         # A blank field can be the only cell in a row or column. Keep its position without
         # promoting the first value to a title (Pinned by: test_hwp_frames.py::TestPreserveEmptyCells).
-        if self._preserve_empty_cells and len(col_keys) > 1 and (len(kept_rows) < len(rows) or len(kept_cols) < len(col_keys)):
-            kept_rows = list(range(len(rows)))
-            kept_cols = list(range(len(col_keys)))
+        if self._preserve_empty_cells and (blank := self._with_blank_fields(row_keys, col_keys, kept_rows, kept_cols)):
+            kept_rows, kept_cols = blank
             force = headless = True
         if inline and len(kept_cols) == 1:
             lines = []
@@ -1599,6 +1598,22 @@ class TableGrid:
                     break
         lines.append("</table>")
         return "\n\n".join([*titles, ("" if inline else "\n").join(lines)])
+
+    def _with_blank_fields(self, row_keys: list[int], col_keys: list[int], kept_rows: list[int],
+                           kept_cols: list[int]) -> tuple[list[int], list[int]] | None:
+        """The kept rows and columns together with the others where a cell starts, a blank one, as they hold no text; None
+        when that adds none, or when the table is one column, which is a box and not a form.
+
+        A row or column that merged cells only cover holds no text either, but no field is blank there: kept, it would turn a
+        table without a blank cell into HTML without a header row
+        (Pinned by: test_hwp_frames.py::TestPreserveEmptyCells::test_a_row_or_column_that_merged_cells_cover_is_not_blank)."""
+        rows = {row_keys[index] for index in kept_rows}.union(origin[0] for origin in self._origins)
+        cols = {col_keys[index] for index in kept_cols}.union(origin[1] for origin in self._origins)
+        all_rows = [index for index, key in enumerate(row_keys) if key in rows]
+        all_cols = [index for index, key in enumerate(col_keys) if key in cols]
+        if len(all_cols) == 1 or (len(all_rows) == len(kept_rows) and len(all_cols) == len(kept_cols)):
+            return None
+        return all_rows, all_cols
 
     def _starts(self, row_keys: list[int], col_keys: list[int], kept_rows: list[int],
                 kept_cols: list[int]) -> tuple[dict[tuple[int, int], tuple[str, int, int]], set[tuple[int, int]]]:

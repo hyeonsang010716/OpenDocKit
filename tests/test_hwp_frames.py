@@ -15,6 +15,7 @@ import pytest
 from opendockit import ConvertOptions, convert
 from opendockit.extractors import _hangul
 from opendockit.extractors.hwp import TAG_BORDER_FILL, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_TABLE
+from opendockit.markdown import TableGrid
 from tests import builder
 from tests.test_hwp import _fake_hwp
 
@@ -117,6 +118,38 @@ class TestPreserveEmptyCells:
         cells = [(0, 0, 2, 1, "성명", "box"), (0, 1, 1, 1, "", "box"), (1, 1, 1, 1, "", "box")]
         result = convert(_hwpx(cells, 2, 2), "form.hwpx", ConvertOptions(preserve_empty_cells=True))
         assert '<tr><td rowspan="2">성명</td><td></td></tr>\n<tr><td></td></tr>' in result.text
+
+    @pytest.mark.parametrize("kind", ["hwp", "hwpx"])
+    def test_a_row_or_column_that_merged_cells_cover_is_not_blank(self, monkeypatch, kind):
+        # no cell of its own in the second column, then none in the second row
+        column = [cell for r in range(3) for cell in ((r, 0, 1, 2, f"항목{r}", "box"), (r, 2, 1, 1, f"값{r}", "box"))]
+        row = [(0, 0, 2, 1, "구분", "box"), (0, 1, 2, 1, "금액", "box"), (2, 0, 1, 1, "가", "box"), (2, 1, 1, 1, "1", "box")]
+        for cells, columns in ((column, 3), (row, 2)):
+            data = _hwp(monkeypatch, cells, 3, columns) if kind == "hwp" else _hwpx(cells, 3, columns)
+            result = convert(data, f"a.{kind}", ConvertOptions(preserve_empty_cells=True))
+            assert result.text == convert(data, f"a.{kind}").text
+            assert "| --- | --- |" in result.text
+
+    def test_a_blank_field_beside_a_column_that_merged_cells_cover(self):
+        cells = [cell for r in range(2) for cell in ((r, 0, 1, 2, f"항목{r}", "box"), (r, 2, 1, 1, "", "box"))]
+        result = convert(_hwpx(cells, 2, 3), "a.hwpx", ConvertOptions(preserve_empty_cells=True))
+        assert "<table>\n<tr><td>항목0</td><td></td></tr>\n<tr><td>항목1</td><td></td></tr>\n</table>" in result.text
+
+    def test_a_one_column_table_in_a_cell_stays_a_box(self):
+        # one column by its cells, two by the span each is written with
+        for preserve in (False, True):
+            inner, outer = TableGrid(preserve_empty_cells=preserve), TableGrid(preserve_empty_cells=preserve)
+            for row, text in enumerate(["가", "", "나"]):
+                inner.place(row, 0, text, col_span=2)
+            inner.reach(2, 1)
+            outer.place(0, 0, "양식")
+            outer.place(0, 1, outer.embed(inner))
+            assert "<th>가<br>나</th>" in outer.render()
+
+    def test_a_table_of_one_row_stays_a_line(self):
+        cells = [(0, c, 1, 1, text, "box") for c, text in enumerate(["성명", "", "서명", ""])]
+        result = convert(_hwpx(cells, 1, 4), "a.hwpx", ConvertOptions(preserve_empty_cells=True))
+        assert result.text == "앞 문단\n\n성명 서명\n\n뒤 문단"
 
     def test_a_summary_frame_stays_text(self):
         assert convert(_hwpx(_SUMMARY, 3, 3), "a.hwpx", ConvertOptions(preserve_empty_cells=True)).text == _SUMMARY_TEXT
