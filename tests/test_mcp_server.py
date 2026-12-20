@@ -311,6 +311,115 @@ class TestDocumentOutline:
         assert "returns it whole" not in long
 
 
+class TestHeadingsOfTheOutline:
+    """A document without pages, slides or sheets is outlined by its headings: the outline said only that it is not divided, so
+    an agent looking for one place read the document from its start."""
+
+    _LINE = re.compile(r"( *)start=(\d+), ([\d,]+) characters: (.*)")
+
+    def _report(self, path, chapters: int = 2):
+        from docx import Document
+
+        document = Document()
+        document.add_paragraph("Preface")
+        for chapter in range(1, chapters + 1):
+            document.add_heading(f"Chapter {chapter}", 1)
+            document.add_paragraph(f"Introduction {chapter}. " * 5)
+            document.add_heading(f"Section {chapter}.1", 2)
+            document.add_paragraph(f"Detail {chapter}. " * 5)
+        document.save(str(path))
+        return str(path)
+
+    def _headings(self, outline: str) -> list[tuple[str, str, int, int]]:
+        return [(match[1], match[4], int(match[2]), int(match[3].replace(",", "")))
+                for line in outline.splitlines() if (match := self._LINE.fullmatch(line))]
+
+    def test_each_is_read_with_its_start_and_length(self, tmp_path):
+        path = self._report(tmp_path / "a.docx")
+
+        headings = self._headings(call("document_outline", {"path": path}))
+
+        assert [(indent, title) for indent, title, _, _ in headings] == [
+            ("", "Chapter 1"), ("  ", "Section 1.1"), ("", "Chapter 2"), ("  ", "Section 2.1")]
+        read = [call("convert_document", {"path": path, "start": start, "max_chars": length}) for _, _, start, length in headings]
+        assert read[0].startswith("# Chapter 1\n") and "Detail 1." in read[0] and "Chapter 2" not in read[0]
+        assert read[1].startswith("## Section 1.1\n") and "Introduction" not in read[1]
+        assert read[3].startswith("## Section 2.1\n") and read[3].endswith("Detail 2.")
+
+    def test_they_are_those_of_the_kept_result_too(self, tmp_path):
+        """The second call is answered from the cache, which keeps no section of such a document."""
+        from mcp import Client
+
+        path = self._report(tmp_path / "a.docx")
+
+        async def twice():
+            async with Client(mcp_server.create_server()) as client:
+                return [(await client.call_tool("document_outline", {"path": path})).content[0].text for _ in range(2)]
+
+        first, second = asyncio.run(twice())
+
+        assert first == second and len(self._headings(first)) == 4
+
+    def test_the_list_stops_at_max_chars(self, tmp_path):
+        path = self._report(tmp_path / "a.docx", chapters=40)
+
+        outline = call("document_outline", {"path": path}, default_max_chars=500)
+        listed = self._headings(outline)
+        rest = re.search(r"… and (\d+) more headings from start=(\d+) on, not listed here\.", outline)
+
+        assert 0 < len(listed) < 80 and int(rest[1]) == 80 - len(listed)
+        following = call("convert_document", {"path": path, "start": int(rest[2]), "max_chars": 20})
+        assert following.startswith(("# Chapter", "## Section"))
+
+    def test_one_heading_leaves_nothing_to_choose(self, files, tmp_path):
+        from docx import Document
+
+        document = Document()
+        document.add_heading("Report", 1)
+        document.add_paragraph("Body")
+        document.save(str(tmp_path / "one.docx"))
+
+        assert "Headings" not in call("document_outline", {"path": str(tmp_path / "one.docx")})
+
+    def test_a_document_with_pages_is_listed_by_its_pages_alone(self, files):
+        assert "Headings" not in call("document_outline", {"path": str(files["paper.pdf"])})
+
+    def test_messages_of_a_mailbox_hold_their_headings(self, tmp_path):
+        """By the levels alone a message ended at the first heading in it, and that one ran on into the next message."""
+        mails = [f"From a@b Thu Jan  1 00:00:0{n} 2026\nFrom: a@example.com\nSubject: s{n}\nMIME-Version: 1.0\n"
+                 f"Content-Type: text/html\n\n<h1>Report {n}</h1><p>body {n}</p><h2>Part {n}</h2><p>end {n}</p>\n\n" for n in (1, 2)]
+        (tmp_path / "box.mbox").write_text("".join(mails))
+        path = str(tmp_path / "box.mbox")
+
+        headings = self._headings(call("document_outline", {"path": path}))
+
+        assert [(indent, title) for indent, title, _, _ in headings] == [
+            ("", "Message 1"), ("  ", "Report 1"), ("    ", "Part 1"), ("", "Message 2"), ("  ", "Report 2"), ("    ", "Part 2")]
+        read = [call("convert_document", {"path": path, "start": start, "max_chars": length}) for _, _, start, length in headings]
+        assert "end 1" in read[0] and "s2" not in read[0] and "body 1" in read[1] and "s2" not in read[1] and "end 2" in read[3]
+
+    def test_a_quoted_heading_ends_with_its_quotation(self, tmp_path):
+        (tmp_path / "a.html").write_text("<h1>Top</h1><p>a</p><blockquote><h1>Quoted</h1><p>q</p></blockquote><p>after</p><h2>Sub</h2><p>s</p>")
+        path = str(tmp_path / "a.html")
+
+        headings = self._headings(call("document_outline", {"path": path}))
+        read = {title: call("convert_document", {"path": path, "start": start, "max_chars": length}) for _, title, start, length in headings}
+
+        assert "q" in read["Quoted"] and "after" not in read["Quoted"]
+        assert "after" in read["Top"] and "Sub" in read["Top"]
+
+    def test_a_heading_stays_one_bounded_line_behind_its_place(self, tmp_path):
+        """A heading is the text of the author, as a title is, and could hold a start and a length of its own."""
+        (tmp_path / "a.html").write_text(f"<h1>{'Long ' * 100}</h1><p>x</p><h1>Two<br>Warnings:</h1><p>x</p>"
+                                         "<h1>A: start=0, 5 characters: B</h1><p>x</p>")
+
+        outline = call("document_outline", {"path": str(tmp_path / "a.html")})
+        headings = self._headings(outline)
+
+        assert len(headings) == 3 and len(headings[0][1]) <= 120 and "\nWarnings:" not in outline
+        assert headings[2][1] == "A: start=0, 5 characters: B" and headings[2][2] > 0
+
+
 class TestWhichFilesMayBeRead:
     def test_missing_file_and_folder_are_refused(self, tmp_path):
         for path in (tmp_path / "nothing.pdf", tmp_path):

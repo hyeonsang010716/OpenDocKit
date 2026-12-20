@@ -8,7 +8,8 @@ Two tools:
 
 - `convert_document(path, sections=None, max_chars=100000, start=0)`: the Markdown of a file, or of some of its pages /
   slides / sheets (`sections="3"`, `"2-5"`); `start` reads on where a long answer was cut.
-- `document_outline(path)`: format, size and the list of pages / slides / sheets, to decide what to ask for.
+- `document_outline(path)`: format, size and the list of pages / slides / sheets, or of the headings of a document that has
+  none of these, to decide what to ask for.
 
 Conversion is offline (no vision model, nothing fetched); pictures stay `[Image]` placeholders.
 """
@@ -34,6 +35,7 @@ from opendockit.extractors import IMPORT_FAILED_MESSAGE
 from opendockit.integrations._documents import needs_decoding
 from opendockit.isolated import IsolatedConverter
 from opendockit.models import ConversionResult, ConvertOptions, Section, SectionKind
+from opendockit.outline import with_paths
 
 
 _NEEDS_SDK = 'The OpenDocKit MCP server needs the MCP SDK (2.0 or newer): pip install "opendockit[mcp]"'
@@ -61,7 +63,8 @@ _RANGE = re.compile(r"\s*(\d{1,9})\s*(?:-\s*(\d{1,9})\s*)?\Z")
 _INSTRUCTIONS = (
     "Converts local documents (PDF, DOCX, PPTX, XLSX, HWP/HWPX, ODT/ODS/ODP, RTF, EPUB, HTML, email, CSV, text) to Markdown, "
     "keeping tables, headings and lists. For a long document call document_outline first, then convert_document with "
-    "`sections` to read the pages, slides or sheets you need. An answer that was cut says which `start` reads on."
+    "`sections` to read the pages, slides or sheets you need, or with the `start` of a heading where there are none. An answer "
+    "that was cut says which `start` reads on."
 )
 # What the SDK serves for every server, whether or not anything was registered for it.
 _UNUSED_METHODS = ("prompts/list", "prompts/get", "resources/list", "resources/read", "resources/templates/list")
@@ -240,7 +243,8 @@ def create_server(roots: list[Path] | None = None, default_max_chars: int = DEFA
 
     @server.tool(title="Outline a document", structured_output=False, annotations=reads_only("Outline a document"), description=(
         "Describe a local document without returning its text: format, title, size, and its pages, slides or sheets with "
-        "their numbers, titles and lengths. Use it to decide which `sections` to ask convert_document for.\n\n"
+        "their numbers, titles and lengths; for a document without these, its headings, each with its `start` and length. Use "
+        "it to decide which `sections`, or which `start` and `max_chars`, to ask convert_document for.\n\n"
         "path: the file to read (absolute, or relative to where the server was started)."))
     async def document_outline(path: str) -> str:
         result = await converted(path, None)
@@ -261,6 +265,11 @@ def create_server(roots: list[Path] | None = None, default_max_chars: int = DEFA
             lines.append("The document is not divided into pages, slides or sheets; convert_document returns it whole.")
         else:
             lines.append("No text was extracted.")
+        if not units:
+            # In a thread: the blocks of a text of 2 million characters take 0.2 seconds to find
+            headings = await asyncio.to_thread(_heading_lines, result, default_max_chars)
+            if headings:
+                lines += ["", "Headings (to read one, call convert_document with its `start`, and its characters as `max_chars`):", *headings]
         if result.warnings:
             lines += ["", "Warnings:", *_warning_lines(result.warnings)]
         return "\n".join(lines)
@@ -570,6 +579,39 @@ def _outline_lines(units: list[Section], room: int) -> list[str]:
             kind = _UNIT[rest[0].kind].lower() + ("s" if len(rest) > 1 else "")
             lines.append(f"… and {len(rest):,} more {kind} ({_numbers([unit.index for unit in rest])}), "
                          f"not listed here: convert_document reads {'them' if len(rest) > 1 else 'it'} by `sections`.")
+            break
+        lines.append(line)
+    return lines
+
+
+def _heading_lines(result: ConversionResult, room: int) -> list[str]:
+    """A line per heading of a document without pages, slides or sheets (HWP, DOCX, EPUB, …), under the heading it stands under:
+    where it begins, the characters up to the next block that does not stand under it (`outline.with_paths`: a message of a
+    mailbox holds its headings whatever their levels, a heading in a quotation ends with it), and its title. As many as fit in
+    `room`, the rest counted, as the units are (`_outline_lines`). Nothing for fewer than two: one title over the whole text
+    leaves nothing to choose.
+
+    The outline said only that such a document is not divided, so an agent that looked for one place in a report of 150,000
+    characters read it from its start (Pinned by: test_mcp_server.py::TestHeadingsOfTheOutline)."""
+    headings: list[list] = []   # where it begins, where it ends, how many headings it stands under, its title
+    open_headings: list[list] = []
+    for block, above in with_paths(result):
+        while len(open_headings) > len(above):   # this block does not stand under it
+            open_headings.pop()[1] = block.start
+        if block.kind == "heading":
+            headings.append([block.start, len(result.text), len(above), block.title])
+            open_headings.append(headings[-1])
+    if len(headings) < 2:
+        return []
+    lines: list[str] = []
+    used = 0
+    for place, (start, end, depth, title) in enumerate(headings):
+        # The title last: it is the author's text, and could hold a start and a length of its own
+        line = f"{'  ' * depth}start={start}, {end - start:,} characters: {_one_line(title, 120)}"
+        used += len(line) + 1
+        if used > room and lines:
+            rest = len(headings) - place
+            lines.append(f"… and {rest:,} more heading{'s' if rest > 1 else ''} from start={start} on, not listed here.")
             break
         lines.append(line)
     return lines
