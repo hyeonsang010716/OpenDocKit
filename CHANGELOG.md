@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-20
+
+This release ends a conversion that never returned: in 0.4.2 to 0.4.4 one file, such as some HWPX files with pictures, could
+keep `convert` running and its memory growing. Updating is recommended wherever files come from outside. Struck-through text
+of XLSX and XLS is written `~~text~~`, so a cancelled row no longer reads as a valid one. In PDF, a page whose fonts do not
+say what its characters are is handed over as a picture and named in a warning, and the tables of Arabic, Hebrew, Persian and
+Urdu documents are no longer written backwards. `--preserve-empty-cells` keeps the blank fields of HWP and HWPX forms in
+place; it is off by default. Over 7,596 local documents in other formats than PDF, the text of 7,584 is the same as in 0.4.4
+and 12 sheets gain only the marks of struck text. Of 11,955 PDFs 56 changed, all but one (a single character) in the ways named
+here. None that was read is refused, no default changed and no dependency was added.
+
 ### Added
 
 - `--preserve-empty-cells` (`ConvertOptions(preserve_empty_cells=True)`) keeps blank rows and columns in partially filled
@@ -21,6 +32,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **A document with bytes after the compressed data of a part no longer keeps `convert` running for ever.** In a file with more
+  than about 480 KB of compressed parts, a part of over 1 MB with such bytes, as some HWPX files have after each picture, was
+  read without end while the memory grew (0.4.2 to 0.4.4, on Python 3.11 and 3.12 and on releases of 3.13 and 3.14 before the
+  newest ones). Reading now stops where the compressed stream ends (#400).
 - **PDF: a page whose fonts do not say what its characters are is handed over as a picture, and named.** Such a page looks
   right and gives no text: whole documents came out as empty headings and empty tables, and the only warning was the one a
   paper lacking two signs of a formula gets. A page that loses 30 % of its characters or more is now treated like a scanned
@@ -33,10 +48,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: a line of Arabic, Hebrew, Persian or Urdu in slanted letters keeps the spaces between its words.
 - PDF: a page with text added by PyMuPDF in its built-in Chinese font keeps its tables and headings. The name of the font is
   written as a string there, and the page was read with simple extraction.
-- **A document with bytes after the compressed data of a part no longer keeps `convert` running for ever.** In a file with more
-  than about 480 KB of compressed parts, a part of over 1 MB with such bytes, as some HWPX files have after each picture, was
-  read without end while the memory grew (0.4.2 to 0.4.4, on Python 3.11 and 3.12 and on releases of 3.13 and 3.14 before the
-  newest ones). Reading now stops where the compressed stream ends (#400).
 
 ## [0.4.4] - 2026-12-19
 
@@ -2390,7 +2401,8 @@ First public release.
 - `examples/`: sample documents for every format with their converted output.
 - Optional `heic` extra for HEIC/HEIF images (kept out of the default install because its wheels bundle GPL/LGPL codecs).
 
-[Unreleased]: https://github.com/hyeonsang010716/OpenDocKit/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/hyeonsang010716/OpenDocKit/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.5
 [0.4.4]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.4
 [0.4.3]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.3
 [0.4.2]: https://github.com/hyeonsang010716/OpenDocKit/releases/tag/v0.4.2
