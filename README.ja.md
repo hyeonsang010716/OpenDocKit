@@ -295,7 +295,7 @@ openclaw skills install @hyeonsang010716/opendockit
 ```
 
 このスキルには `opendockit` コマンドが必要です。`openclaw skills info opendockit` でそのインストール方法 `uv tool install
-opendockit==0.4.4` が表示されます。あとは新しいセッションで、手元のマシンにあるファイルについてエージェントに尋ねるだけです。エージェントはコマンドを実行し、長いドキュメントは分割して読み、API キーは不要です。スキルが何を実行するかは
+opendockit==0.4.5` が表示されます。あとは新しいセッションで、手元のマシンにあるファイルについてエージェントに尋ねるだけです。エージェントはコマンドを実行し、長いドキュメントは分割して読み、API キーは不要です。スキルが何を実行するかは
 [plugins/openclaw-plugin/README.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/plugins/openclaw-plugin/README.md) を参照してください。
 
 ### Dify
