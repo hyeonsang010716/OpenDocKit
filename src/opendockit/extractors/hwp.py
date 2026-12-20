@@ -58,12 +58,9 @@ from opendockit.extractors._notation import (
 )
 from opendockit.extractors._ole import OleFile, OleStreams
 from opendockit.extractors._package import decimal_int, parse_part
-from opendockit.extractors._properties import property_set
+from opendockit.extractors._properties import SUMMARY_MAX_BYTES, property_set
 from opendockit.markdown import TableGrid, join_blocks, render_table, solid_length
 from opendockit.models import ConvertOptions, Extraction, Section, SectionKind
-
-
-# Maximum size read from the summary information stream. Only the title and author strings are needed.
 
 
 _HWPTAG_BEGIN = 0x10
@@ -1933,7 +1930,7 @@ def _summary_metadata(streams: OleStreams) -> dict[str, str]:
     if not streams.exists(name):
         return {}
     try:
-        stream = streams.read(name)
+        stream = streams.read(name, SUMMARY_MAX_BYTES)
     except OSError:
         return {}  # summary information is supplementary. Even if broken it must not block converting the body
 

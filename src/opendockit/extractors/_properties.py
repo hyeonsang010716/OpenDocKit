@@ -10,6 +10,7 @@ from io import BytesIO
 import re
 import struct
 
+from opendockit.extractors._codecs import portable_codec
 from opendockit.extractors._ole import OleFile, OleStreams
 
 
@@ -27,7 +28,8 @@ _LEFT_BY_A_LIBRARY = frozenset(("2013-12-23T23:15:00Z", "2013-01-27T09:15:58Z"))
 _ISO = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})"
                   r"(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.[0-9]{1,12})?)?\s?(Z|[+-][0-9]{2}:?[0-9]{2})?)?")
 _PDF = re.compile(r"(?:D:)?([0-9]{4})([0-9]{2})([0-9]{2})"
-                  r"(?:([0-9]{2})([0-9]{2})([0-9]{2})?(Z|[+-][0-9]{2}'?(?:[0-9]{2})?)?.{0,6})?", re.DOTALL)
+                  r"(?:([0-9]{2})([0-9]{2})([0-9]{2})?(?:(Z|[+-][0-9]{2}[':]?(?:[0-9]{2})?)|(?![0-9])).{0,6})?",
+                  re.DOTALL)
 
 
 def moment(text: object) -> str | None:
@@ -81,17 +83,17 @@ def property_set(stream: bytes, encoding: str | None = None) -> dict[str, str]:
     page = values.get(_CODE_PAGE)
     errors = "replace"
     if encoding is None:
-        encoding = _CODE_PAGES.get(page, f"cp{page}") if isinstance(page, int) else "ascii"
+        encoding = portable_codec(_CODE_PAGES.get(page, f"cp{page}")) if isinstance(page, int) else "ascii"
         errors = "strict"
     found = {}
     for key, number in (("title", _TITLE), ("author", _AUTHOR)):
         value = values.get(number)
         if isinstance(value, bytes):
             try:
-                value = value.decode(encoding, errors)
-            except (UnicodeDecodeError, LookupError):
+                value = value.decode(encoding, errors).split("\x00")[0] if encoding else None
+            except UnicodeDecodeError:
                 continue
-        if isinstance(value, str) and (value := value.split("\x00")[0].strip()):
+        if isinstance(value, str) and (value := value.strip("\x00 ").strip()):
             found[key] = value
     saved = values.get(_LAST_SAVED)
     if isinstance(saved, int) and (modified := _from_filetime(saved)):
@@ -126,13 +128,14 @@ def _values(stream: bytes) -> dict[int, str | bytes | int]:
             continue
         kind, length = struct.unpack_from("<II", stream, value_at)
         start = value_at + 8
-        if kind == _WIDE and start + length * 2 <= len(stream):
+        texts = number in (_TITLE, _AUTHOR)
+        if texts and kind == _WIDE and start + length * 2 <= len(stream):
             values[number] = stream[start:start + length * 2].decode("utf-16-le", errors="replace")
-        elif kind == _BYTES and start + length <= len(stream):
+        elif texts and kind == _BYTES and start + length <= len(stream):
             values[number] = stream[start:start + length]
-        elif kind == _INT16:
+        elif number == _CODE_PAGE and kind == _INT16:
             values[number] = length & 0xFFFF
-        elif kind == _FILETIME and start + 4 <= len(stream):
+        elif number == _LAST_SAVED and kind == _FILETIME and start + 4 <= len(stream):
             values[number] = int.from_bytes(stream[value_at + 4:value_at + 12], "little")
     return values
 
@@ -142,6 +145,6 @@ def ole_summary(data: bytes) -> dict[str, str]:
     try:
         with OleFile(BytesIO(data)) as ole:
             streams = OleStreams(ole, len(data))
-            return property_set(streams.read("\x05SummaryInformation"))
+            return property_set(streams.read("\x05SummaryInformation", SUMMARY_MAX_BYTES))
     except (OSError, ValueError, struct.error):  # no container, a damaged one, or no such stream
         return {}

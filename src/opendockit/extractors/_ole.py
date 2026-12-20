@@ -88,8 +88,11 @@ class OleStreams:
             raise OSError("no such stream")
         return entry.size
 
-    def read(self, name: str) -> bytes:
-        """The bytes of the stream, at most the size of the file. OSError when there is no such stream (as `OleFileIO.openstream`)."""
+    def read(self, name: str, most: int | None = None) -> bytes:
+        """The bytes of the stream, at most the size of the file; of a longer one the first `most`. OSError when there is
+        no such stream (as `OleFileIO.openstream`)."""
         size = self.size(name)
+        if most is not None and size > most >= self._ole.minisectorcutoff:  # (a size below that is read from the mini stream)
+            size = most
         entry = self._entry(name)
         return self._ole._open(entry.isectStart, size).read()  # `openstream` without its name search

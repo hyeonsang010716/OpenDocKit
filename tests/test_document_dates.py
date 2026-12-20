@@ -12,6 +12,7 @@ import pytest
 
 from opendockit import convert
 from opendockit.extractors import _properties, legacy
+from opendockit.extractors._ole import OleFile, OleStreams
 from opendockit.extractors._properties import moment, property_set
 from tests import builder
 from tests.test_epub import _epub
@@ -49,6 +50,7 @@ class TestMoment:
         ("2024-03-05", "2024-03-05"),
         ("D:20240305102030+09'00'", "2024-03-05T10:20:30+09:00"),
         ("D:20240305102030-03'30", "2024-03-05T10:20:30-03:30"),
+        ("D:20240305102030+05:30", "2024-03-05T10:20:30+05:30"),
         ("D:20240305102030Z00'00'", "2024-03-05T10:20:30Z"),
         ("D:20240305102030+00'00'", "2024-03-05T10:20:30Z"),
         ("20240305102030", "2024-03-05T10:20:30"),
@@ -58,7 +60,7 @@ class TestMoment:
         assert moment(stated) == expected
 
     @pytest.mark.parametrize("stated", [
-        None, 7, "", "yesterday", "2024-13-05T10:20:30Z", "2024-02-30", "D:20240305992030Z", "2024", "２０２４-03-05",
+        None, 7, "", "yesterday", "2024-13-05T10:20:30Z", "2024-02-30", "D:20240305992030Z", "D:2024030510203Z", "2024", "２０２４-03-05",
         "0001-01-01T00:00:00Z", "1601-01-01T00:00:00Z", "1970-01-01T00:00:00Z",   # a date never set, a counter at zero
         "2024-03-05" + " " * 100_000 + "x",
     ])
@@ -179,6 +181,19 @@ class TestPropertySet:
     @pytest.mark.parametrize("page", [(1, 0x02, struct.pack("<I", 7)), (1, 0x1F, _wide("\x00")), (9, 0x02, struct.pack("<I", 0))])
     def test_a_code_page_that_is_none(self, page):
         assert property_set(_summary_stream([page, (4, 0x1E, _bytes(b"\xb1\xe8"))])) == {}
+
+    @pytest.mark.parametrize("page", [1, 51949])
+    def test_a_code_page_only_windows_reads_is_none(self, page):
+        """Python lends such a code page from Windows, and one file gave another author there (`_codecs.portable_codec`)."""
+        assert property_set(_summary_stream([(1, 0x02, struct.pack("<I", page)), (4, 0x1E, _bytes(b"\xb1\xe8"))])) == {}
+
+    def test_a_number_repeated_with_another_type_does_not_take_the_text_away(self):
+        stream = _summary_stream([(2, 0x1F, _wide("\x00제목")), (2, 0x02, struct.pack("<I", 5)), (13, 0x1F, _wide("2024"))])
+        assert property_set(stream, "cp949") == {"title": "제목"}
+
+    def test_no_more_of_a_large_stream_is_read(self):
+        with OleFile(BytesIO(builder.ole_file({"\x05SummaryInformation": bytes(300_000)}))) as ole:
+            assert len(OleStreams(ole, 400_000).read("\x05SummaryInformation", 65_536)) == 65_536
 
     def test_a_date_out_of_range_is_left_out(self):
         for ticks in (0, 2**64 - 1, 2**63):
