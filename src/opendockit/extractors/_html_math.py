@@ -288,8 +288,10 @@ _LEAVES = ["mi", "mn", "mo", "mtext", "ms"]
 
 def _shows_something(math: Tag) -> bool:
     """Whether the presentation MathML holds a character to see: the empty parts of a fraction, an invisible operator or a
-    replacement character say less than the words."""
-    return (any(unicodedata.category(char)[0] not in "CZ" and char != "\ufffd" for leaf in math.find_all(_LEAVES) for char in _text(leaf))
+    replacement character say less than the words. The fences an author wrote are seen, also around nothing: the empty set."""
+    shown = [_text(leaf) for leaf in math.find_all(_LEAVES)]
+    shown += [str(fence.get(side, "")) for fence in math.find_all("mfenced") for side in ("open", "close")]
+    return (any(unicodedata.category(char)[0] not in "CZ" and char != "\ufffd" for text in shown for char in text)
             and bool(_mathml_latex(math, 0).strip()))
 
 

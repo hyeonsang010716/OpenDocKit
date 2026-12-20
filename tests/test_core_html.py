@@ -283,6 +283,8 @@ class TestMathMl:
         ('<math alttext="x squared plus one"></math>', "$x squared plus one$"),                    # nothing else says it
         ('<math alttext="sum of xx and yy"><mo>&#x2062;</mo></math>', "$sum of xx and yy$"),
         ('<math alttext="sum of xx and yy"><mfrac><mrow/><mrow/></mfrac></math>', "$sum of xx and yy$"),
+        ('<math alttext="the empty set"><mfenced open="{" close="}"><mrow><mspace width="1em"/></mrow></mfenced></math>', "$\\{ \\}$"),
+        ('<math alttext="sum of xx and yy"><mfenced></mfenced></math>', "$sum of xx and yy$"),
         ('<math alttext="sum of xx and yy"><mi>&#xfffd;</mi></math>', "$sum of xx and yy$"),
         ('<math alttext="sum of xx and yy"><apply><plus/><ci>xx</ci><ci>yy</ci></apply></math>', "$sum of xx and yy$"),
         ('<math alttext="x\\mbox{ if odd }"><mi>y</mi></math>', "$x\\mbox{ if odd }$"),            # LaTeX with words in it
