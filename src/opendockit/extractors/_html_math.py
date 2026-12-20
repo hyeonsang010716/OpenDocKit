@@ -1,6 +1,7 @@
 """MathML and equations kept as pictures or scripts → LaTeX."""
 
 import re
+import unicodedata
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 from bs4.element import PageElement, PreformattedString
@@ -270,7 +271,7 @@ def _math_source(math: Tag) -> str | None:
                 return _unwrapped(text)
 
     text = " ".join(str(math.get("alttext", "")).split())
-    if _WORDS.search(text) and not _TEX_SIGN.search(text) and _mathml_latex(math, 0).strip():
+    if _WORDS.search(text) and not _TEX_SIGN.search(text) and _shows_something(math):
         return None  # words for a screen reader, not LaTeX: the MathML is the formula
     return _unwrapped(text) if text else None
 
@@ -278,8 +279,18 @@ def _math_source(math: Tag) -> str | None:
 # An `alttext` in words: two words side by side and no sign of TeX. A maker that has no text for a formula writes the same
 # sentence for every one, and a book of 10,283 formulas read `$Alternative text not available$` for each of them
 # (Pinned by: test_core_html.py::TestMathMl::test_alttext_in_words_is_not_the_formula).
-_WORDS = re.compile(r"[^\W\d_]{2,} [^\W\d_]{2,}")
+# Two letters on each side say as much as whole words: those took 26 seconds for one word of 80,000 letters, tried again from
+# each of them (Pinned by: test_core_html.py::TestMathMl::test_time_of_a_long_word_in_the_alttext).
+_WORDS = re.compile(r"[^\W\d_]{2} [^\W\d_]{2}")
 _TEX_SIGN = re.compile(r"[\\^_{}]")
+_LEAVES = ["mi", "mn", "mo", "mtext", "ms"]
+
+
+def _shows_something(math: Tag) -> bool:
+    """Whether the presentation MathML holds a character to see: the empty parts of a fraction, an invisible operator or a
+    replacement character say less than the words."""
+    return (any(unicodedata.category(char)[0] not in "CZ" and char != "\ufffd" for leaf in math.find_all(_LEAVES) for char in _text(leaf))
+            and bool(_mathml_latex(math, 0).strip()))
 
 
 def _unwrapped(latex: str) -> str:

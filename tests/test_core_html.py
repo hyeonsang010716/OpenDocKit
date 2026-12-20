@@ -265,6 +265,13 @@ class TestMathMl:
 
         assert result.text == "값 $a_{n}$ 을 본다."
 
+    @pytest.mark.timing
+    def test_time_of_a_long_word_in_the_alttext(self):
+        def page(size: int) -> bytes:
+            return f'<p>Let <math alttext="{"a" * size}"><mi>x</mi></math>.</p>'.encode()
+
+        assert fastest(lambda: convert(page(80_000), "a.html")) < fastest(lambda: convert(page(1000), "a.html")) + 1
+
     @pytest.mark.parametrize("words", ["Alternative text not available", "x squared plus 1 = the total", "엑스 제곱 더하기 일"])
     def test_alttext_in_words_is_not_the_formula(self, words):
         """Every one of the 10,283 formulas of a book read `$Alternative text not available$`."""
@@ -274,6 +281,10 @@ class TestMathMl:
 
     @pytest.mark.parametrize("html, expected", [
         ('<math alttext="x squared plus one"></math>', "$x squared plus one$"),                    # nothing else says it
+        ('<math alttext="sum of xx and yy"><mo>&#x2062;</mo></math>', "$sum of xx and yy$"),
+        ('<math alttext="sum of xx and yy"><mfrac><mrow/><mrow/></mfrac></math>', "$sum of xx and yy$"),
+        ('<math alttext="sum of xx and yy"><mi>&#xfffd;</mi></math>', "$sum of xx and yy$"),
+        ('<math alttext="sum of xx and yy"><apply><plus/><ci>xx</ci><ci>yy</ci></apply></math>', "$sum of xx and yy$"),
         ('<math alttext="x\\mbox{ if odd }"><mi>y</mi></math>', "$x\\mbox{ if odd }$"),            # LaTeX with words in it
         ('<math alttext="a+b"><mi>a</mi><mo>+</mo><mi>b</mi></math>', "$a+b$"),
     ])
