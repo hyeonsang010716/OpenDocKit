@@ -1,6 +1,7 @@
 """MathML and equations kept as pictures or scripts → LaTeX."""
 
 import re
+import unicodedata
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 from bs4.element import PageElement, PreformattedString
@@ -25,10 +26,10 @@ def _put_math(soup: BeautifulSoup) -> None:
     (Pinned by: test_core_html.py::TestMathMl).
 
     The LaTeX the document wrote is used first: `<annotation encoding="application/x-tex">` (LaTeXML, MathJax) or, without it,
-    `alttext` (Wikipedia's `{\\displaystyle …}` is stripped from either, `_unwrapped`). The whole element is replaced so that
-    presentation MathML and the annotation text do not run together and give the same expression twice. With neither, the
-    presentation MathML is unfolded LaTeX-style (`_mathml_latex`). The replacement method is the same as `_put_form_values`
-    (in-place span, linear time).
+    `alttext` (Wikipedia's `{\\displaystyle …}` is stripped from either, `_unwrapped`) that is not a description in words. The
+    whole element is replaced so that presentation MathML and the annotation text do not run together and give the same
+    expression twice. With neither, the presentation MathML is unfolded LaTeX-style (`_mathml_latex`). The replacement method is
+    the same as `_put_form_values` (in-place span, linear time).
     """
     for math in _maths_holding_page_blocks(soup):
         math.unwrap()
@@ -261,7 +262,8 @@ def _maths_holding_page_blocks(soup: BeautifulSoup) -> list[Tag]:
 
 
 def _math_source(math: Tag) -> str | None:
-    """The LaTeX of the equation as the document wrote it. None if there is none."""
+    """The LaTeX of the equation as the document wrote it. None if there is none, or only a description in words of a formula
+    the MathML itself gives."""
     for annotation in math.find_all("annotation"):
         if str(annotation.get("encoding", "")).strip().lower() in _TEX_ENCODINGS:
             text = " ".join(_text(annotation).split())
@@ -269,7 +271,28 @@ def _math_source(math: Tag) -> str | None:
                 return _unwrapped(text)
 
     text = " ".join(str(math.get("alttext", "")).split())
+    if _WORDS.search(text) and not _TEX_SIGN.search(text) and _shows_something(math):
+        return None  # words for a screen reader, not LaTeX: the MathML is the formula
     return _unwrapped(text) if text else None
+
+
+# An `alttext` in words: two words side by side and no sign of TeX. A maker that has no text for a formula writes the same
+# sentence for every one, and a book of 10,283 formulas read `$Alternative text not available$` for each of them
+# (Pinned by: test_core_html.py::TestMathMl::test_alttext_in_words_is_not_the_formula).
+# Two letters on each side say as much as whole words: those took 26 seconds for one word of 80,000 letters, tried again from
+# each of them (Pinned by: test_core_html.py::TestMathMl::test_time_of_a_long_word_in_the_alttext).
+_WORDS = re.compile(r"[^\W\d_]{2} [^\W\d_]{2}")
+_TEX_SIGN = re.compile(r"[\\^_{}]")
+_LEAVES = ["mi", "mn", "mo", "mtext", "ms"]
+
+
+def _shows_something(math: Tag) -> bool:
+    """Whether the presentation MathML holds a character to see: the empty parts of a fraction, an invisible operator or a
+    replacement character say less than the words. The fences an author wrote are seen, also around nothing: the empty set."""
+    shown = [_text(leaf) for leaf in math.find_all(_LEAVES)]
+    shown += [str(fence.get(side, "")) for fence in math.find_all("mfenced") for side in ("open", "close")]
+    return (any(unicodedata.category(char)[0] not in "CZ" and char != "\ufffd" for text in shown for char in text)
+            and bool(_mathml_latex(math, 0).strip()))
 
 
 def _unwrapped(latex: str) -> str:
