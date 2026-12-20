@@ -12,9 +12,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   with the `start` and the length that read it with `convert_document`.
 - Pictures: a WMF or EMF that only wraps a bitmap (pasted photos, screenshots and graphs in older Office documents) is read as
   that picture, its bands joined where a program cut it. It was left as `[Image]` with a warning.
+- DOC and PPT without LibreOffice: the pictures are read, each on its slide or after its paragraph. They were left out.
+  Headers and footers, charts and the pictures of Word 6.0 / 95 files still need LibreOffice, and a warning says so.
 
 ### Fixed
 
+- PPT without LibreOffice: a PowerPoint 95 presentation converted with `max_chars=None` is read. It was refused as corrupted.
 - PPT read through LibreOffice: boxes that say only `<date/time>`, `<footer>` or `<header>`, which LibreOffice writes for empty
   areas of a page, are no longer part of the slides and the speaker notes.
 - HTML and mail: a page or message that declares Shift_JIS, EUC-JP, GB2312, GB18030, Big5 or EUC-KR and holds a few broken

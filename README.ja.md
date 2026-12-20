@@ -103,9 +103,9 @@ Arm64 版 Python を使う Windows on Arm、32 ビット版 Python を使う Win
 pip がソースからビルドしようとするため、Rust と C のツールチェーンが必要になります
 ([詳細](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/limitations.md#platforms))。
 
-オプション: 旧形式の `.doc` や `.ppt` ファイルを画像、ヘッダーとフッター、グラフまで含めて読み取るには、[LibreOffice](https://www.libreoffice.org/) をインストールしてください(`brew install --cask libreoffice`、`apt install libreoffice`、
+オプション: 旧形式の `.doc` や `.ppt` ファイルをヘッダーとフッター、グラフまで含めて読み取るには、[LibreOffice](https://www.libreoffice.org/) をインストールしてください(`brew install --cask libreoffice`、`apt install libreoffice`、
 `winget install TheDocumentFoundation.LibreOffice`)。そのほかのすべての形式と、`.doc`
-や `.ppt` のテキスト、表、見出し、リスト、ノート、強調は、OpenDocKit 自身が読み取ります。
+や `.ppt` のテキスト、表、見出し、リスト、ノート、強調、画像は、OpenDocKit 自身が読み取ります。
 
 ## クイックスタート
 
@@ -340,13 +340,13 @@ opendockit-open-webui --host 0.0.0.0     # 次に Open WebUI で: Documents → 
 | ODT · ODS · ODP | ドキュメント / シート / スライド | パッケージから直接読み取り: 見出し、リスト、結合セル、グラフ、数式 → LaTeX、発表者ノート |
 | RTF | ドキュメント | 組み込みパーサー: 旧来のコードページ(CP949)、結合セルを含む表、リスト、脚注、画像 |
 | EPUB | ドキュメント | 読み順どおりの章、書籍内に格納された画像、メタデータ |
-| DOC · PPT | ドキュメント / スライド | LibreOffice がインストールされていればそれで変換し、DOCX / PPTX と同様に読み取り。なければどちらも Python で読み取り(テキスト、表、見出し、リスト、ノート、強調。画像は含まない) |
+| DOC · PPT | ドキュメント / スライド | LibreOffice がインストールされていればそれで変換し、DOCX / PPTX と同様に読み取り。なければどちらも Python で読み取り(テキスト、表、見出し、リスト、ノート、強調、画像) |
 | HTML · MHTML | ドキュメント | rowspan/colspan を含む表、レイアウト用の表の展開、MathML → LaTeX、非表示要素の除去 |
 | メール(`.eml`、mbox) | ドキュメント | ヘッダー、HTML またはプレーンテキストの本文、転送されたメッセージ、カレンダーの招待 |
 | TXT · Markdown | ドキュメント | 文字コードの判別(UTF-8、CP949、Shift_JIS、UTF-16、Windows-1252) |
 | 画像 | ドキュメント / ページ | JPEG、PNG、WebP、GIF、BMP、TIFF、AVIF、`heic` extra 使用時は HEIC — Vision モデルが説明 |
 
-旧形式の `.doc` と `.ppt` ファイルの画像には LibreOffice のインストールが必要です。それ以外はすべて
+旧形式の `.doc` と `.ppt` ファイルのヘッダーとフッター、グラフには LibreOffice のインストールが必要です。それ以外はすべて
 OpenDocKit 自身が読み取ります。各形式で何を復元できるかの
 完全な一覧は [docs/formats.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/formats.md) に、できないことの率直な一覧は
 [docs/limitations.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/limitations.md) にあります。
@@ -435,7 +435,7 @@ PDF は公開 Web 上の 8,410,703 個の中から、ラウンドの告知時点
   Docling のスコアが高くなっています(Docling 0.487、OpenDocKit 0.439)。kordoc はこのラウンドの 321 個の PDF を 96 秒で読みましたが、OpenDocKit は 406 秒かかりました。
 - **OCR はありません。** スキャンや画像には、接続する Vision モデル(OpenAI、Claude、Gemini)が必要です。
 - **その他。** Kreuzberg ははるかに高速で、Unstructured は DOCX と ODT で 0.996(OpenDocKit は 0.992)を記録します。
-  また、旧形式の `.doc` と `.ppt` ファイルの画像には LibreOffice が必要です。
+  また、旧形式の `.doc` と `.ppt` ファイルのヘッダーとフッター、グラフには LibreOffice が必要です。
 
 ## サンプル
 

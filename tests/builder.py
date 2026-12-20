@@ -512,6 +512,25 @@ def escher_record(record_type: int, payload: bytes = b"", *, version: int = 0, i
     return struct.pack("<HHI", version | (instance << 4), record_type, len(payload)) + payload
 
 
+def escher_shape(spid: int, properties: tuple[tuple[int, int], ...] = (), *, flags: int = 0) -> bytes:
+    """A shape of an Office drawing (OfficeArtSpContainer): its number, flags and (property, value) pairs."""
+    options = escher_record(0xF00B, b"".join(struct.pack("<HI", *each) for each in properties), version=3, instance=len(properties))
+    return escher_record(0xF004, escher_record(0xF00A, struct.pack("<II", spid, flags), version=2) + options, version=0xF)
+
+
+def doc_picture(*blips: bytes, number: int = 7, kept_as: int = 0x64) -> bytes:
+    """A picture in the line of a .doc as the Data stream keeps it: the PICF header, the shape that shows picture `number` of the
+    document's store, and an entry of the store for each of `blips`. Kept as 8 it is the WMF `blips[0]` itself."""
+    body = blips[0] if kept_as == 8 else (b"\x03a.b" if kept_as == 0x66 else b"") + escher_shape(1, ((0x4104, number),)) + b"".join(
+        escher_record(0xF007, struct.pack("<BB16sHIIIBBBB", 6, 6, bytes(16), 0xFF, len(blip), 1, 0, 0, 0, 0, 0) + blip) for blip in blips)
+    return struct.pack("<IHH", 68 + len(body), 68, kept_as) + bytes(60) + body
+
+
+def doc_picture_at(cp: int, place: int, more: bytes = b"") -> tuple[int, int, bytes]:
+    """The run of `doc_bytes(looks=...)` that makes the character at `cp` the picture at `place` of the Data stream."""
+    return cp, cp + 1, struct.pack("<HBHI", 0x0855, 1, 0x6A03, place) + more
+
+
 def xls_text_box(text: str, *, object_type: int = 6, unicode: bool = True) -> bytes:
     """Record group for one text box: MSODRAWING, OBJ, MSODRAWING, TXO, CONTINUE (text), CONTINUE (formatting).
     object_type 0x19 is a comment."""
@@ -881,7 +900,9 @@ def doc_bytes(paragraphs: list[tuple[str, int, str]], *, styles: tuple[int, ...]
               list_definitions: tuple[tuple[tuple, ...], ...] = (), lists: tuple[tuple, ...] | None = None,
               style_items: dict[int, tuple[int | None, int | None]] | None = None,
               row_cells: dict[int, tuple] | None = None, fonts: tuple[str, ...] = (),
-              note_marks: dict[int, str] | None = None) -> bytes:
+              note_marks: dict[int, str] | None = None, data_stream: bytes = b"",
+              anchored: tuple[tuple[int, bytes], ...] = (), blips: tuple[bytes, ...] = (),
+              box_shapes: tuple[int, ...] = ()) -> bytes:
     """A Word 97-2003 document ([MS-DOC]) built in memory: each (text, istd, kind) is one paragraph of the main text in
     the style `istd` (the style of built-in identifier `styles[istd]`: 1 to 9 are the headings), ended by a paragraph
     mark, or for `kind` "cell" by a cell mark, or for "row" by the mark of a row (an empty paragraph with the TTP sprm).
@@ -906,7 +927,11 @@ def doc_bytes(paragraphs: list[tuple[str, int, str]], *, styles: tuple[int, ...]
     [, sprms written after it[, sprms of the page when the row is written in the Data stream (`huge_rows`)]]]).
     `fonts` are the names of the font table (SttbfFfn), which a sprmCSymbol of `looks` names by its place.
     `note_marks` gives the footnote at an index a mark of its own (`*`), typed in the text and before the note in
-    place of the automatic number."""
+    place of the automatic number.
+    `data_stream` opens the Data stream (pictures in the line: `doc_picture`, named by a sprmCPicLocation of `looks`).
+    Each of `anchored` is (the number of a shape, the records of its drawing: `escher_shape`) of the next `\\x08` of the main
+    text; `blips` are the pictures of the document's store, whose records stand at the end of the WordDocument stream.
+    `box_shapes` are the numbers of the shapes the `boxes` are in (PlcftxbxTxt)."""
     import struct
 
     main = ""
@@ -939,7 +964,7 @@ def doc_bytes(paragraphs: list[tuple[str, int, str]], *, styles: tuple[int, ...]
     # FKP pages of the paragraph runs, after the text, on 512-byte boundaries
     word += bytes(-len(word) % 512)
     runs, at = [], text_at
-    data = bytearray()
+    data = bytearray(data_stream)
     for paragraph_text, istd, kind in paragraphs:
         size = (len(paragraph_text.encode("utf-16-le")) + 2) if utf16 else len(paragraph_text) + 1
         grpprl = _doc_item_sprms((items or {}).get(len(runs)))
@@ -1047,6 +1072,20 @@ def doc_bytes(paragraphs: list[tuple[str, int, str]], *, styles: tuple[int, ...]
 
     add(33, b"\x02" + struct.pack("<I", 12 + 4) + struct.pack("<II", 0, len(raw) // 2 if utf16 else len(text))
         + struct.pack("<HIH", 0, text_at if utf16 else (text_at * 2) | 0x40000000, 0))
+    if box_shapes:
+        edges = [sum(len(box) + 1 for box, _ in boxes[:index]) for index in range(len(boxes) + 1)]
+        add(56, struct.pack(f"<{len(edges)}I", *edges) + b"".join(bytes(14) + struct.pack("<II", shape, 0) for shape in box_shapes))
+    if anchored:
+        at_cps = [index for index, char in enumerate(main) if char == "\x08"]
+        add(40, struct.pack(f"<{len(at_cps) + 1}I", *at_cps, len(main))
+            + b"".join(struct.pack("<I", number) + bytes(22) for number, _ in anchored))
+        entries = b""
+        for blip in blips:
+            entries += escher_record(0xF007, struct.pack("<BB16sHIIIBBBB", 6, 6, bytes(16), 0xFF, len(blip), 1, len(word), 0, 0, 0, 0))
+            word += blip
+        drawing = escher_record(0xF003, escher_shape(0x400, flags=5) + b"".join(shape for _, shape in anchored), version=0xF)
+        add(50, escher_record(0xF000, escher_record(0xF001, entries, version=0xF), version=0xF)
+            + b"\x00" + escher_record(0xF002, drawing, version=0xF))
     stsh = struct.pack("<H", 18) + struct.pack("<HH", len(styles), 10) + bytes(14)
     for istd, sti in enumerate(styles):
         std = struct.pack("<H", sti) + bytes(8) + struct.pack("<H", 0) + b"\x00\x00"
@@ -1126,7 +1165,7 @@ def doc_bytes(paragraphs: list[tuple[str, int, str]], *, styles: tuple[int, ...]
     streams = {"WordDocument": bytes(word), "1Table": bytes(table)}
     if data:
         streams["Data"] = bytes(data)
-    return ole_container(streams)
+    return (ole_container if sum(map(len, streams.values())) < 50_000 else ole_file)(streams)
 
 
 def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]], *, outline: bool = False,  # noqa: C901
@@ -1135,7 +1174,9 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
               objects: dict[int, tuple[bytes, str, bool]] | None = None,
               tables: dict[int, list[tuple]] | None = None, table_flag: int = 1,
               table_properties: bytes | None = None, table_first_text: str | None = None, notes_table: list[tuple] | None = None,
-              fonts: list[str] | None = None, styles: dict[str, list[tuple[int, int | None, int | None]] | bytes] | None = None):
+              fonts: list[str] | None = None, styles: dict[str, list[tuple[int, int | None, int | None]] | bytes] | None = None,
+              store: list[bytes | None] | None = None, pictures: dict[int, list[tuple]] | None = None,
+              object_picture: int = 0, pictures_first: bool = False, notes_picture: int = 0):
     """A PowerPoint 97-2003 presentation ([MS-PPT]) built in memory: each (title, [(text type, text)], notes) is a slide
     whose text boxes hold its title (text type 0) and its texts, with a notes page holding `notes`. With `outline` the
     slide texts are kept in the document's list of slides and the text boxes refer to them (OutlineTextRefAtom). `listed`
@@ -1155,8 +1196,19 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
     the names of the document's fonts, by index; `styles` gives a text (by what it reads) the record of how it is written
     (StyleTextPropAtom): one paragraph, then a run of characters for each (count, index of the font, index of the font
     of its symbols[, look: 1 bold, 2 italic, 4 raised, 8 lowered]), the mark of the end of the text counted in the last;
-    bytes are the record as it is."""
+    bytes are the record as it is. `store` holds the records of the document's pictures (`xls_png_blip`, `xls_emf_blip`; None is an
+    entry without one), kept in the stream "Pictures"; `pictures` puts on a slide (by index) a shape for each (number in the
+    store from 1, flags of the shape[, its properties instead of the number]) after its texts ( after its properties the
+    shape may hold more of them, in their second record), and `object_picture` is the number the shape of an object shows;
+    with `pictures_first` the shapes of the pictures come first, and `notes_picture` is one on every notes page."""
     import struct
+
+    def shape_options(number: int, flags: int = 0, properties: tuple[tuple[int, int], ...] = (),
+                      more: tuple[tuple[int, int], ...] = ()) -> bytes:
+        properties = properties or ((0x007F, 0), (0x4104, number))
+        return (record(0xF00A, struct.pack("<II", 1024, flags))
+                + record(0xF00B, b"".join(struct.pack("<HI", *each) for each in properties), instance=len(properties))
+                + (record(0xF122, b"".join(struct.pack("<HI", *each) for each in more), instance=len(more)) if more else b""))
 
     def style(text: str) -> bytes:
         runs = (styles or {}).get(text)
@@ -1200,7 +1252,7 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
         info = record(0x03F9, struct.pack("<IIBBHI", 0, 0, 0, 0, 0x04, 0)) if index in hidden else b""
         shape = b""
         if objects and index in objects:  # a shape whose client data names the object (ExObjRefAtom)
-            shape = record(0xF004, record(0xF011, record(0x0BC1, struct.pack("<I", 100 + index)), container=True),
+            shape = record(0xF004, (shape_options(object_picture) if object_picture else b"") + record(0xF011, record(0x0BC1, struct.pack("<I", 100 + index)), container=True),
                            container=True)
         def table_group(cells: list[tuple]) -> bytes:
             properties = (record(0xF122, struct.pack("<HI", 0x039F, table_flag), instance=1)
@@ -1219,13 +1271,17 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
 
         if tables and index in tables:
             shape += table_group(tables[index])
+        for number, flags, *properties in (pictures or {}).get(index, []):
+            one = record(0xF004, shape_options(number, flags, *properties), container=True)
+            shape = one + shape if pictures_first else shape + one
         offsets[persist] = len(stream)
         stream += record(0x03EE, atom + info + boxes + shape + number_box, container=True)
         slide_ids.append((persist, all_texts))
         persist += 1
         if notes:
             offsets[persist] = len(stream)
-            stream += record(0x03F0, text_box(2, notes) + (table_group(notes_table) if notes_table else b"") + number_box,
+            stream += record(0x03F0, text_box(2, notes) + (table_group(notes_table) if notes_table else b"") + number_box
+                             + (record(0xF004, shape_options(notes_picture), container=True) if notes_picture else b""),
                              container=True)
             notes_ids.append((persist, notes_slide_id))
             persist += 1
@@ -1243,6 +1299,14 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
         entities = b"".join(record(0x0FB7, name.encode("utf-16-le").ljust(64, b"\x00") + bytes(4), instance=index)
                             for index, name in enumerate(fonts))
         document = record(0x03F2, record(0x07D5, entities, container=True), container=True) + document
+    held = b""
+    if store is not None:
+        entries = b""
+        for picture in store:
+            place = len(held) if picture is not None else 0xFFFFFFFF
+            entries += record(0xF007, struct.pack("<BB16sHIIIBBBB", 6, 6, bytes(16), 0xFF, len(picture or b""), 1, place, 0, 0, 0, 0))
+            held += picture or b""
+        document += record(0x040B, record(0xF000, record(0xF001, entries, container=True), container=True), container=True)
     embeds = b""
     stored: dict[bytes, int] = {}  # objects of the same bytes share one storage
     for index, (container_bytes, prog_id, compressed) in sorted((objects or {}).items()):
@@ -1276,7 +1340,7 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
     current = record(0x0FF6, struct.pack("<III", 0x14, 0xE391C05F, edit_at) + bytes(8))
     if streams:
         return bytes(stream), current
-    return ole_container({"PowerPoint Document": bytes(stream), "Current User": current})
+    return ole_container({"PowerPoint Document": bytes(stream), "Current User": current, **({"Pictures": held} if held else {})})
 
 
 # MTEF ("Equation Native" of Equation Editor 3.0 and MathType), built record by record. Versions 2 and 3 put the record

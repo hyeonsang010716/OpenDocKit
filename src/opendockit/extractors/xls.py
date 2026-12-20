@@ -12,8 +12,6 @@ from io import BytesIO, StringIO
 import itertools
 import math
 import struct
-import sys
-import zlib
 
 import olefile
 import xlrd
@@ -23,6 +21,7 @@ from opendockit.exceptions import CorruptedDocumentError, EncryptedDocumentError
 from opendockit.extractors._codecs import lent_by_windows
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_script, resolve_scripts
 from opendockit.extractors._notation import chars_left
+from opendockit.extractors._officeart import METAFILES, picture_file
 from opendockit.extractors._ole import OleFile, OleStreams
 from opendockit.extractors._sheet_format import (
     _format_within_length,
@@ -468,9 +467,6 @@ _OBJECT_CHOICES = frozenset((0x0B, 0x0C))  # form control check boxes and option
 _OBJECT_CHECK_STATES = (0x12, 0x0A)
 _ESCHER_STORE_ENTRY, _ESCHER_OPTIONS = 0xF007, 0xF00B
 _ESCHER_PICTURE_INDEX = 0x0104  # shape property pib: index into the global picture store (1-based)
-_ESCHER_METAFILES = frozenset((0xF01A, 0xF01B, 0xF01C))  # EMF, WMF, PICT
-_ESCHER_BITMAPS = frozenset((0xF01D, 0xF01E, 0xF01F, 0xF029, 0xF02A))  # JPEG, PNG, DIB, TIFF, JPEG (CMYK)
-_ESCHER_DIB = 0xF01F
 
 
 def _xls_drawings(stream: bytes, options: ConvertOptions) -> list[list[str | bytes | None]] | None:
@@ -711,8 +707,8 @@ class _XlsPictureStore:
             if self._entries is None:
                 self._entries = _escher_store_entries(self.data)
             entry = self._entries[index - 1] if index and index <= len(self._entries) else None
-            picture = _escher_picture(self.data, entry, self.budget) if entry else None
-            if picture and entry[0] in _ESCHER_METAFILES:
+            picture = picture_file(self.data, entry, self.budget) if entry else None
+            if picture and entry[0] in METAFILES:
                 self.budget -= len(picture)
             self._pictures[index] = picture
         return self._pictures[index]
@@ -771,43 +767,6 @@ def _escher_store_entries(store: bytearray) -> list[tuple[int, int, int, int] | 
         version_instance, picture_type, picture_length = struct.unpack_from("<HHI", store, picture_at)
         entries.append((picture_type, version_instance >> 4, picture_at + 8, min(picture_length, end - picture_at - 8)))
     return entries
-
-
-def _escher_picture(store: bytearray, entry: tuple[int, int, int, int], max_bytes: int) -> bytes | None:
-    """Picture record → picture file bytes. The leading header (1–2 identifiers + 1 marker byte; a 34-byte header for metafiles) is
-    stripped.
-
-    Metafiles (EMF, WMF) may be deflate-compressed. The inflated size is bounded by `max_bytes` (the document's remaining
-    decompression limit). A DIB is a bitmap without a file header, so a BMP header is prepended. None when it cannot be read.
-    """
-    picture_type, instance, start, length = entry
-    end = start + length
-    start += 16 * (1 + (instance & 1))  # an odd instance value means two identifiers
-    if picture_type in _ESCHER_METAFILES:
-        if start + 34 > end:
-            return None
-        payload = bytes(store[start + 34:end])
-        if store[start + 32] != 0:  # 0 = deflate, 0xFE = no compression
-            return payload or None
-        try:
-            # zlib takes the length as a C ssize_t (`hwp._read_stream_to_end`)
-            payload = zlib.decompressobj().decompress(payload, min(max_bytes + 1, sys.maxsize))
-        except zlib.error:
-            return None
-        return payload if payload and len(payload) <= max_bytes else None
-    if picture_type not in _ESCHER_BITMAPS or start + 1 >= end:
-        return None
-
-    payload = bytes(store[start + 1:end])
-    if picture_type != _ESCHER_DIB:
-        return payload
-    if len(payload) < 40:
-        return None
-    (header_size,), (bit_count, compression), (colors_used,) = (
-        struct.unpack_from("<I", payload), struct.unpack_from("<HI", payload, 14), struct.unpack_from("<I", payload, 32))
-    palette = 4 * (colors_used or (1 << bit_count if bit_count <= 8 else 0))
-    masks = 12 if compression == 3 and header_size == 40 else 0  # color masks of BI_BITFIELDS
-    return b"BM" + struct.pack("<IHHI", 14 + len(payload), 0, 0, 14 + header_size + palette + masks) + payload
 
 
 def _xls_drawing_blocks(items: list[str | bytes | None], sheet_name: str, extraction: Extraction,

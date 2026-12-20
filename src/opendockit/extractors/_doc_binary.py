@@ -1,8 +1,8 @@
 """Word 97-2003 (.doc) read in Python, for a machine without LibreOffice: the text of the main document from its piece
 table, its paragraphs, its tables from their cell and row marks, its headings from the built-in heading styles, its
 fields by their results, its hyperlinks, the numbers and bullets of its lists, its footnotes and endnotes and its text
-boxes ([MS-DOC]); of a Word 6.0 / 95 file its text. Pictures, headers and footers and comments are not read: with LibreOffice installed
-the document goes through it as before (`legacy.extract_doc`).
+boxes ([MS-DOC]), and where its pictures stand (`_doc_pictures`); of a Word 6.0 / 95 file its text. Headers and footers and
+comments are not read: with LibreOffice installed the document goes through it as before (`legacy.extract_doc`).
 
 Every length the file states is checked against the stream it points into, the pieces are read in CP order once each,
 and the characters, pieces, pages and styles read are bounded: a damaged or hostile file ends with fewer paragraphs,
@@ -11,6 +11,7 @@ never with a hang or a text larger than its own stream.
 
 from array import array
 from bisect import bisect_right
+from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from itertools import groupby
@@ -19,6 +20,7 @@ import struct
 import unicodedata
 
 from opendockit._compat import sum
+from opendockit.extractors._doc_pictures import PICTURE_SPRMS, SPRM_FORM_DATA, SPRM_PICTURE_PLACE, DocPictures, PicturePlace
 from opendockit.extractors._encoding import decode_text
 from opendockit.extractors._inline import (
     LINK_OPEN,
@@ -45,6 +47,7 @@ _FC_FONTS = 15  # SttbfFfn
 _SPRM_SYMBOL = 0x6A09
 _SYMBOL_PLACE = "("  # the character that stands in the text where a symbol is
 _FONTS_MAX = 4096
+_FC_PLCF_SPA, _FC_DRAWINGS, _FC_BOXES = 40, 50, 56  # PlcfSpaMom, DggInfo, PlcftxbxTxt
 _FC_FND_REF, _FC_FND_TXT, _FC_END_REF, _FC_END_TXT = 2, 3, 46, 47
 # Word 6.0 / 95: its identifier, and the flag of a file saved fast (its text in pieces)
 _WORD6_IDENT = 0xA5DC
@@ -141,6 +144,10 @@ class Paragraph:
     inner: int = 0
     # whether it is a title by its look (`_TitleLooks`, `legacy.extract_doc_natively`)
     title: bool = False
+    # the pictures that stand in it, written after its text: kept apart from the text, they change nothing of how it is read
+    pictures: tuple[PicturePlace, ...] = ()
+    # what is written for them (`legacy.extract_doc_natively`)
+    shown_pictures: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,17 +196,19 @@ class DocList:
 @dataclass(slots=True)
 class DocContent:
     """What is read of a document: the paragraphs of the main document, its notes as (label, text) in the order of their
-    references, and the paragraphs of its text boxes."""
+    references, and the paragraphs of its text boxes, each with its pictures."""
 
     paragraphs: list[Paragraph]
     notes: list[tuple[str, str]]
-    boxes: list[str]
+    boxes: list[tuple[str, tuple[PicturePlace, ...]]]
     lists: list[DocList | None] = field(default_factory=list)
 
 
-def read_doc(word: bytes, table: bytes, data: bytes = b"", *, links: bool = True, emphasis: bool = True) -> DocContent:
+def read_doc(word: bytes, table: bytes, data: bytes = b"", *, links: bool = True, emphasis: bool = True,
+             pictures: bool = False) -> DocContent:
     """The main document, notes and text boxes of a Word 97-2003 file, from its WordDocument, table and Data streams.
-    Without `links` the result of a HYPERLINK field is its text; without `emphasis` bold and italic are not marked."""
+    Without `links` the result of a HYPERLINK field is its text; without `emphasis` bold and italic are not marked. With
+    `pictures` the paragraphs say which pictures stand in them."""
     fib = _Fib(word)
     pieces = _pieces(table, fib.fc_lcb(_FC_CLX))
     counts = fib.story_lengths()
@@ -208,7 +217,10 @@ def read_doc(word: bytes, table: bytes, data: bytes = b"", *, links: bool = True
     properties = _paragraph_properties(word, table, fib.fc_lcb(_FC_PLCF_BTE_PAPX), data)
     text_end = counts[0]
     starts = [sum(counts[:index]) for index in range(len(counts))]
-    runs = _character_runs(word, table, fib.fc_lcb(_FC_PLCF_BTE_CHPX))
+    named: list[tuple[int, int, int]] | None = [] if pictures else None
+    runs = _character_runs(word, table, fib.fc_lcb(_FC_PLCF_BTE_CHPX), named)
+    drawn = DocPictures(table, data, named, fib.fc_lcb(_FC_PLCF_SPA), fib.fc_lcb(_FC_DRAWINGS)) if named is not None else None
+    marked = characters  # (below, a mark of a picture is also what stands for a sign that is not written)
     characters = _with_symbols(characters, offsets, runs, table, fib.fc_lcb(_FC_FONTS))
     characters = _with_section_ends(characters, table, fib.fc_lcb(_FC_PLCF_SED), text_end)
     looks = _Looks(runs, *_style_looks(table, fib.fc_lcb(_FC_STSHF)), 0 if emphasis else _BOLD | _ITALIC, properties)
@@ -226,12 +238,68 @@ def read_doc(word: bytes, table: bytes, data: bytes = b"", *, links: bool = True
                 markers[cp] = f"[^{label}]"
                 notes.append((label, text))
     boxes_text = characters[starts[5]:starts[5] + counts[5]]
-    boxes = [text for text in _shown_paragraphs(boxes_text.replace("\x07", "\r").split("\r"), links, looks,
-                                                offsets[starts[5]:starts[5] + counts[5]]) if text]
+    box_texts = _shown_paragraphs(boxes_text.replace("\x07", "\r").split("\r"), links, looks, offsets[starts[5]:starts[5] + counts[5]])
+    in_boxes = _pictures_shown(drawn, marked, offsets, looks, starts[5], starts[5] + counts[5])
+    in_text = _pictures_shown(drawn, marked, offsets, looks, 0, text_end)
+    if drawn is not None and in_boxes:
+        frames = drawn.boxes_of_pictures_only(marked, starts[5], starts[5] + counts[5], fib.fc_lcb(_FC_BOXES))
+        kept = []
+        for at, place in in_boxes:  # (the frames are in the order of the text, none over another)
+            index = bisect_right(frames, at, key=_run_start) - 1
+            if index >= 0 and at < frames[index][1]:
+                in_text.append((frames[index][2], place))
+            else:
+                kept.append((at, place))
+        in_boxes = kept
+        in_text.sort(key=lambda picture: picture[0])
+    ends = [match.start() for match in _PARAGRAPH_END.finditer(characters, starts[5], starts[5] + counts[5])]
+    boxes = [(text, shown) for text, shown in zip(box_texts, _by_paragraph(in_boxes, ends, len(box_texts)), strict=True) if text or shown]
     lists = _lists(table, fib.fc_lcb(_FC_PLF_LST), fib.fc_lcb(_FC_PLF_LFO))
     items = _Items(lists, _style_lists(table, fib.fc_lcb(_FC_STSHF))) if any(lists) else None
-    paragraphs = _paragraphs(characters[:text_end], offsets[:text_end], properties, styles, markers, looks, links, items)
+    paragraphs = _paragraphs(characters[:text_end], offsets[:text_end], properties, styles, markers, looks, links, items, in_text)
     return DocContent(paragraphs, notes, boxes, lists)
+
+
+def _pictures_shown(pictures: DocPictures | None, characters: str, offsets: list[int], looks: "_Looks", start: int,
+                    end: int) -> list[tuple[int, PicturePlace]]:
+    """(position, place) of the pictures in `characters[start:end]` that are shown: not hidden or deleted text, and not in the
+    instruction of a field (what Word keeps there is not on the page), by the rules of the text around them."""
+    found = pictures.find(characters, offsets, start, end) if pictures is not None else []
+    if not found:
+        return found
+    if looks.some_gone:
+        found = [(at, place) for at, place in found if not looks.gone_at(offsets[at], looks.style_at(offsets[at]))]
+    shown = []
+    fields: list[bool] = []
+    hidden = 0  # paragraphs an open instruction has run over, as in `_paragraphs`
+    marks = _FIELD_MARK.finditer(characters, start, end)
+    mark = next(marks, None)
+    for at, place in found:
+        while mark is not None and mark.start() < at:
+            char = mark.group()
+            if char == "\x13":
+                fields.append(False)
+            elif char == "\x14" and fields:
+                fields[-1] = True
+            elif char == "\x15" and fields:
+                fields.pop()
+            elif char in "\r\x07":
+                hidden = hidden + 1 if fields and not all(fields) else 0
+                if hidden > _INSTRUCTION_PARAGRAPHS:
+                    fields.clear()
+                    hidden = 0
+            mark = next(marks, None)
+        if all(fields):
+            shown.append((at, place))
+    return shown
+
+
+def _by_paragraph(pictures: list[tuple[int, PicturePlace]], ends: list[int], count: int) -> list[tuple[PicturePlace, ...]]:
+    """The pictures of each of `count` paragraphs, the marks of whose ends are at `ends`."""
+    parts: list[list[PicturePlace]] = [[] for _ in range(count)]
+    for at, place in pictures:
+        parts[min(bisect_right(ends, at), count - 1)].append(place)
+    return [tuple(part) for part in parts]
 
 
 def read_word6(word: bytes) -> DocContent:
@@ -658,9 +726,11 @@ def _table_sprms(buffer: bytes, at: int, end: int) -> (
 
 def _paragraphs(characters: str, offsets: list[int], runs: list[tuple[int, int, _Properties]],
                 levels: dict[int, int], markers: dict[int, str] | None = None, looks: "_Looks | None" = None,
-                links: bool = True, items: "_Items | None" = None) -> list[Paragraph]:
+                links: bool = True, items: "_Items | None" = None,
+                pictures: list[tuple[int, PicturePlace]] | None = None) -> list[Paragraph]:
     """The paragraphs of the text: each ends at a paragraph mark (CR) or a cell mark (BEL), and takes the properties of
-    the run that holds its mark; fields are shown by their results, and the characters as they are written (`_Looks`)."""
+    the run that holds its mark; fields are shown by their results, and the characters as they are written (`_Looks`).
+    Each takes the `pictures` that stand before its mark and in no paragraph before it."""
     starts = [run[0] for run in runs]
     paragraphs = []
     first = 0  # the place of the first character of the paragraph
@@ -676,6 +746,16 @@ def _paragraphs(characters: str, offsets: list[int], runs: list[tuple[int, int, 
         if not markers or "\x02" not in part:
             return part
         return [markers.get(start + place, char) if char == "\x02" else char for place, char in enumerate(part)]
+
+    waiting = deque(pictures or ())
+
+    def standing(end: int) -> tuple[PicturePlace, ...]:
+        if not waiting:
+            return ()
+        taken = []
+        while waiting and waiting[0][0] < end:
+            taken.append(waiting.popleft()[1])
+        return tuple(taken)
 
     titles = _TitleLooks(looks, characters, offsets) if looks is not None else None  # (`Paragraph.title`)
     for match in _PARAGRAPH_END.finditer(characters):
@@ -708,7 +788,7 @@ def _paragraphs(characters: str, offsets: list[int], runs: list[tuple[int, int, 
             if carried:
                 if in_table:
                     # nothing to run on into before a table: the paragraph is what it was
-                    paragraphs.append(Paragraph(text="".join(carried), level=own[0], item=own[1]))
+                    paragraphs.append(Paragraph(text="".join(carried), level=own[0], item=own[1], pictures=standing(start)))
                 else:
                     text = "".join(carried) + text
                 carried.clear()
@@ -723,6 +803,8 @@ def _paragraphs(characters: str, offsets: list[int], runs: list[tuple[int, int, 
                                     # mark of a row of a table inside a cell — not of a mark that says it is both)
                                     cells=properties.cells if (char == "\x07") != (properties.inner == INNER_ROW) else None,
                                     depth=properties.depth, inner=properties.inner if char != "\x07" else 0))
+        if waiting and not paragraphs[-1].row_end and paragraphs[-1].inner != INNER_ROW:  # (the mark of a row is written nowhere)
+            paragraphs[-1].pictures = standing(index)
         if titles is not None:
             titles.see(paragraphs[-1], start, index, properties.istd, joined)
     if first < len(characters):  # text after the last mark
@@ -731,8 +813,8 @@ def _paragraphs(characters: str, offsets: list[int], runs: list[tuple[int, int, 
         tail = between(first, len(characters))
         carried.append(_shown_text(tail, fields, written if written and len(written) == len(tail) else None, links))
         own = (0, None)
-    if carried:
-        paragraphs.append(Paragraph(text="".join(carried), level=own[0], item=own[1]))
+    if carried or waiting:
+        paragraphs.append(Paragraph(text="".join(carried), level=own[0], item=own[1], pictures=standing(len(characters))))
     if titles is not None:
         titles.mark()
     return paragraphs
@@ -806,9 +888,9 @@ class _Items:
         return ilfo - 1, min(ilvl or 0, _LIST_LEVELS - 1)
 
 
-def _character_sprms(buffer: bytes, at: int, end: int) -> list[tuple[int, int]]:
+def _character_sprms(buffer: bytes, at: int, end: int, of_pictures: dict[int, int] | None = None) -> list[tuple[int, int]]:
     """(sprm, operand) of the character sprms read (`_TOGGLES`, superscript and subscript, the character style) among
-    those between `at` and `end`."""
+    those between `at` and `end`; those that name a picture (`_doc_pictures`) go to `of_pictures`, when given."""
     found = []
     while at + 2 <= end:
         sprm = struct.unpack_from("<H", buffer, at)[0]
@@ -828,6 +910,8 @@ def _character_sprms(buffer: bytes, at: int, end: int) -> list[tuple[int, int]]:
             found.append((sprm, struct.unpack_from("<H", buffer, at)[0]))
         elif sprm == _SPRM_SYMBOL:
             found.append((sprm, struct.unpack_from("<I", buffer, at)[0]))  # the font, then the number in it
+        elif of_pictures is not None and sprm in PICTURE_SPRMS:
+            of_pictures[sprm] = int.from_bytes(buffer[at:at + operand], "little")
         at += operand
     return found
 
@@ -1095,8 +1179,10 @@ def _run_start(run: tuple) -> int:
     return run[0]
 
 
-def _character_runs(word: bytes, table: bytes, plcf: tuple[int, int]) -> list[tuple[int, int, list[tuple[int, int]]]]:
-    """(stream offset start, end, sprms read) of the character runs of the CHPX FKP pages that hold one, in order."""
+def _character_runs(word: bytes, table: bytes, plcf: tuple[int, int],
+                    pictures: list[tuple[int, int, int]] | None = None) -> list[tuple[int, int, list[tuple[int, int]]]]:
+    """(stream offset start, end, sprms read) of the character runs of the CHPX FKP pages that hold one, in order. With
+    `pictures`, the runs that name a picture are added to it: (start, end, offset of the picture in the Data stream)."""
     at, length = plcf
     if length < 12 or at + length > len(table):
         return []
@@ -1120,10 +1206,16 @@ def _character_runs(word: bytes, table: bytes, plcf: tuple[int, int]) -> list[tu
             offset = fkp[(crun + 1) * 4 + run] * 2
             if offset == 0:
                 continue
-            sprms = _character_sprms(fkp, offset + 1, min(offset + 1 + fkp[offset], 511))
+            of_pictures: dict[int, int] | None = {} if pictures is not None else None
+            sprms = _character_sprms(fkp, offset + 1, min(offset + 1 + fkp[offset], 511), of_pictures)
+            # (with sprmCFData the place is that of the data of a form field)
+            if of_pictures and SPRM_PICTURE_PLACE in of_pictures and not of_pictures.get(SPRM_FORM_DATA):
+                pictures.append((fcs[run], fcs[run + 1], of_pictures[SPRM_PICTURE_PLACE]))
             if sprms:
                 runs.append((fcs[run], fcs[run + 1], sprms))
     runs.sort(key=lambda run: run[0])
+    if pictures:
+        pictures.sort()
     return runs
 
 
@@ -1275,6 +1367,7 @@ _CP1252 = {byte: bytes([byte]).decode("cp1252") for byte in range(0x80, 0xA0) if
 HEADING_MAX_CHARS = 120
 _SCRIPT_MARKS = dict.fromkeys(range(0x02, 0x07))  # (the temporary marks of strikes and scripts: `_TitleLooks`)
 _PARAGRAPH_END = re.compile("[\r\x07]")
+_FIELD_MARK = re.compile("[\x13\x14\x15\r\x07]")
 _SURROGATE = re.compile("[\ud800-\udfff]")
 
 
@@ -1492,6 +1585,9 @@ def doc_blocks(paragraphs: list[Paragraph]) -> list[tuple[int, str] | DocTable]:
         text = paragraph.text.strip()
         return paragraph.mark + text if text and paragraph.mark else text
 
+    def in_cell(paragraph: Paragraph) -> str:
+        return " ".join(part for part in (written(paragraph), paragraph.shown_pictures) if part)
+
     def end_tables(depth: int) -> None:
         """End the tables deeper than `depth`: each is a part of the cell it stands in, the outermost a block."""
         while len(open_tables) > depth:
@@ -1513,7 +1609,7 @@ def doc_blocks(paragraphs: list[Paragraph]) -> list[tuple[int, str] | DocTable]:
             table = open_tables[-1]
             if depth > 1:
                 # (what the mark of a row holds, which is nothing in a real document, is a cell of its own)
-                table.cell.append(written(paragraph)) if inner != INNER_ROW or paragraph.text.strip() else None
+                table.cell.append(in_cell(paragraph)) if inner != INNER_ROW or paragraph.text.strip() else None
                 if inner:
                     parts_left -= 1
                     if table.cell:
@@ -1526,7 +1622,7 @@ def doc_blocks(paragraphs: list[Paragraph]) -> list[tuple[int, str] | DocTable]:
                 if table.row:
                     table.end_row(paragraph.cells)
             else:
-                table.cell.append(written(paragraph))
+                table.cell.append(in_cell(paragraph))
                 if paragraph.cell_end:
                     table.end_cell()
             continue
@@ -1534,5 +1630,7 @@ def doc_blocks(paragraphs: list[Paragraph]) -> list[tuple[int, str] | DocTable]:
         text = written(paragraph)
         if text:
             blocks.append((min(paragraph.level, 6), text))
+        if paragraph.shown_pictures:
+            blocks.append((0, paragraph.shown_pictures))
     end_tables(0)
     return blocks

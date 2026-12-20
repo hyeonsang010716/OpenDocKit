@@ -104,9 +104,9 @@ Arm64 Python을 쓰는 Windows on Arm, 32비트 Python을 쓰는 Windows, Intel 
 없어서 pip가 소스에서 빌드하려 하는데, 여기에는 Rust와 C 빌드 도구가 필요합니다
 ([자세히](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/limitations.md#platforms)).
 
-선택 사항: 구형 `.doc`와 `.ppt` 파일을 그림, 머리말·꼬리말, 차트까지 읽으려면 [LibreOffice](https://www.libreoffice.org/)를
+선택 사항: 구형 `.doc`와 `.ppt` 파일을 머리말·꼬리말과 차트까지 읽으려면 [LibreOffice](https://www.libreoffice.org/)를
 설치하세요 (`brew install --cask libreoffice`, `apt install libreoffice`, `winget install TheDocumentFoundation.LibreOffice`).
-그 밖의 형식, 그리고 `.doc`와 `.ppt`의 글, 표, 제목, 목록, 주석, 강조는 모두 OpenDocKit이 직접 읽습니다.
+그 밖의 형식, 그리고 `.doc`와 `.ppt`의 글, 표, 제목, 목록, 주석, 강조, 그림은 모두 OpenDocKit이 직접 읽습니다.
 
 ## 빠른 시작
 
@@ -342,13 +342,13 @@ opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → Ext
 | ODT · ODS · ODP | 문서 / 시트 / 슬라이드 | 패키지를 직접 읽음: 제목, 목록, 병합 셀, 차트, 수식 → LaTeX, 발표자 노트 |
 | RTF | 문서 | 내장 파서: 구형 코드 페이지(CP949), 병합 셀이 있는 표, 목록, 각주, 그림 |
 | EPUB | 문서 | 읽는 순서대로의 장, 책에 포함된 그림, 메타데이터 |
-| DOC · PPT | 문서 / 슬라이드 | LibreOffice가 설치되어 있으면 이를 통해 변환한 뒤 DOCX / PPTX처럼 읽음; 없으면 둘 다 Python으로 읽음 (글, 표, 제목, 목록, 주석, 강조; 그림 제외) |
+| DOC · PPT | 문서 / 슬라이드 | LibreOffice가 설치되어 있으면 이를 통해 변환한 뒤 DOCX / PPTX처럼 읽음; 없으면 둘 다 Python으로 읽음 (글, 표, 제목, 목록, 주석, 강조, 그림) |
 | HTML · MHTML | 문서 | rowspan/colspan이 있는 표, 레이아웃용 표 풀기, MathML → LaTeX, 숨겨진 요소 제거 |
 | 이메일 (`.eml`, mbox) | 문서 | 헤더, HTML 또는 일반 텍스트 본문, 전달된 메시지, 일정 초대 |
 | TXT · Markdown | 문서 | 인코딩 감지 (UTF-8, CP949, Shift_JIS, UTF-16, Windows-1252) |
 | 이미지 | 문서 / 페이지 | JPEG, PNG, WebP, GIF, BMP, TIFF, AVIF, 그리고 `heic` 추가 기능으로 HEIC — 비전 모델이 설명 |
 
-구형 `.doc`와 `.ppt`의 그림은 LibreOffice가 설치되어 있어야 하고, 나머지는 모두 OpenDocKit이 직접 읽습니다. 형식별로
+구형 `.doc`와 `.ppt`의 머리말·꼬리말과 차트는 LibreOffice가 설치되어 있어야 하고, 나머지는 모두 OpenDocKit이 직접 읽습니다. 형식별로
 무엇을 복원하는지는 [docs/formats.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/formats.md)에,
 무엇을 못 하는지는 [docs/limitations.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/limitations.md)에
 숨김없이 적어 두었습니다.
@@ -436,7 +436,7 @@ opendockit-open-webui --host 0.0.0.0     # then in Open WebUI: Documents → Ext
   라운드의 PDF 321개를 kordoc은 96초에 읽었고 OpenDocKit은 406초가 걸렸습니다.
 - **OCR 없음.** 스캔과 이미지는 직접 연결하는 비전 모델(OpenAI, Claude, Gemini)이 필요합니다.
 - **그 밖에.** Kreuzberg가 훨씬 빠르고, DOCX와 ODT는 Unstructured가 0.996으로 OpenDocKit의 0.992보다 높으며,
-  옛 `.doc`와 `.ppt`의 그림은 LibreOffice가 있어야 읽습니다.
+  옛 `.doc`와 `.ppt`의 머리말·꼬리말과 차트는 LibreOffice가 있어야 읽습니다.
 
 ## 예제
 

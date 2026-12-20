@@ -219,7 +219,7 @@ OpenDocument spreadsheets (`.ods`) follow the same rules for sheets, several tab
 
 ### What is dropped or changed
 
-- Legacy `.doc` is converted when the server has LibreOffice installed (the result carries a warning that the document went through LibreOffice, and takes a few seconds longer); otherwise it is read in Python, without its pictures, headers and footers, comments and equations (a warning says so). Only a file that reader cannot read gives `unsupported_format` → advise "save as DOCX and upload".
+- Legacy `.doc` is converted when the server has LibreOffice installed (the result carries a warning that the document went through LibreOffice, and takes a few seconds longer); otherwise it is read in Python, without its headers and footers, comments and equations (a warning says so). Only a file that reader cannot read gives `unsupported_format` → advise "save as DOCX and upload".
 - A docx saved in Strict Open XML format is read like any other. Only one whose content still cannot be read gives `unsupported_format` → advise "save again as a normal Word Document (.docx)".
 - Headers and footers are excluded by default (usually noise).
 - Hyperlinks come out as `[text](url)` (http, https and mailto only) and bold / italic as `**bold**` / `*italic*`; a paragraph or cell that is bold throughout is not marked. Hidden text is not included. Comments (review comments) are added at the end of the document as `> Comment(author, on "passage"): text`.
@@ -248,7 +248,7 @@ OpenDocument spreadsheets (`.ods`) follow the same rules for sheets, several tab
 
 ### What is dropped or changed
 
-- Legacy `.ppt` is converted when the server has LibreOffice installed (with a warning that the document went through LibreOffice); otherwise it is read in Python, without its pictures, charts and links (a warning says so); a PowerPoint 95 file may give its text only. Only a file that reader cannot read gives `unsupported_format` → advise "save as PPTX and upload".
+- Legacy `.ppt` is converted when the server has LibreOffice installed (with a warning that the document went through LibreOffice); otherwise it is read in Python, without its charts and links (a warning says so); a PowerPoint 95 file may give its text only. Only a file that reader cannot read gives `unsupported_format` → advise "save as PPTX and upload".
 - A pptx saved in Strict Open XML format gives `unsupported_format` → advise "save again as a normal PowerPoint Presentation (.pptx)".
 - Shapes themselves (arrows, diagram shapes) are not extracted as pictures. Only the text inside shapes remains.
 - An abnormal file that lists the same slide several times has that slide read once (warning).

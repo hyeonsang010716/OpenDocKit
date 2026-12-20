@@ -7,8 +7,9 @@ import pytest
 from opendockit import ConvertOptions, convert
 from opendockit.exceptions import EncryptedDocumentError, UnsupportedFormatError
 from opendockit.extractors import _ppt_binary, legacy
+from opendockit.extractors._officeart import InflateBudget, PictureStream
 from opendockit.extractors._ppt_binary import read_ppt
-from tests.builder import ole_container, ole_file, ppt_bytes
+from tests.builder import emf_bytes, ole_container, ole_file, png_bytes, ppt_bytes, xls_emf_blip, xls_png_blip
 
 
 @pytest.fixture(autouse=True)
@@ -172,7 +173,7 @@ class TestTables:
     def test_the_warning_names_tables_among_what_is_kept(self):
         warning = convert(ppt_bytes([("Survey", [], None)], tables={0: _cells(self._ROWS)}), "deck.ppt").warnings[0]
 
-        assert "titles, tables and speaker notes" in warning and "pictures and charts are not" in warning
+        assert "titles, tables, pictures and speaker notes" in warning and "charts are not" in warning
 
     def test_a_group_with_more_cells_than_the_bound_is_read_as_before(self, monkeypatch):
         from opendockit.extractors import _ppt_binary
@@ -353,6 +354,12 @@ class TestPowerPoint95:
 
         assert sizes == [4 * 1000 + 4096]
         assert result.text.startswith("word\n\nword")
+
+    def test_without_a_limit_on_characters(self):
+        """It was refused as a corrupted file: the cut of the text was counted from the limit."""
+        data = ole_container({**self._OLD, "Text_Content": b"Goals\rShip by April\r"})
+
+        assert convert(data, "deck.ppt", ConvertOptions(max_chars=None)).text == "Goals\n\nShip by April"
 
     def test_the_code_page_is_read_from_the_text_and_bytes_that_are_no_text_are_said(self):
         korean = "\uc62c\ud574\uc758 \ubaa9\ud45c\ub294 \uc548\uc815\uc801\uc778 \uc11c\ube44\uc2a4\uc785\ub2c8\ub2e4\r".encode("cp949") * 5
@@ -583,3 +590,143 @@ class TestLevelsOfBodyParagraphs:
         record = struct.pack("<IHI", 3, 1, 0) + struct.pack("<II", len(text) + 1, 0)
 
         assert convert(ppt_bytes([("T", [(1, text)], None)], styles={text: record}), "a.ppt").text == "## Slide 1: T\n\n- Fruit\n- Apple"
+
+
+class TestPictures:
+    """The pictures of a slide, from the stream "Pictures" through the document's picture store."""
+
+    _STORE = [xls_png_blip(png_bytes(200, 120)), xls_png_blip(png_bytes(140, 90, seed=3))]
+
+    def _result(self, pictures, *, texts=((0, "One"), (4, "First text.")), store=None, options=None, **more):
+        title, *rest = [text for _, text in texts] or [None]
+        slides = [(title, [(4, text) for text in rest], None), ("Two", [(4, "Second text.")], None)]
+        return convert(ppt_bytes(slides, store=store or self._STORE, pictures=pictures, **more), "deck.ppt", options or ConvertOptions())
+
+    def test_a_picture_stands_on_its_slide(self):
+        """Neither the order of the store nor that of the stream says the slide: the shape does."""
+        result = self._result({0: [(2, 0)], 1: [(1, 0)]})
+
+        assert result.text == ("## Slide 1: One\n\nFirst text.\n\n[Image]\n\n## Slide 2: Two\n\nSecond text.\n\n[Image]")
+        assert [(image.width, image.height) for image in result.images] == [(140, 90), (200, 120)]
+        assert result.warnings == [legacy.NATIVE_PPT_WARNING]
+
+    def test_a_picture_not_on_a_slide_is_left_out(self):
+        """The store keeps pictures of deleted slides, masters and backgrounds too."""
+        result = self._result({0: [(1, 0x0008), (1, 0x0400), (0, 0), (9, 0)]})
+
+        assert result.images == [] and "[Image" not in result.text
+
+    @pytest.mark.parametrize("properties, shown", [
+        (((0x0180, 3), (0x4186, 1)), True),
+        (((0x0180, 3), (0x4186, 1), (0x01BF, 0x00100010)), True),
+        (((0x0180, 3), (0x4186, 1), (0x01BF, 0x00100000)), False),   # not filled
+        (((0x0180, 2), (0x4186, 1)), False),                         # a texture
+        (((0x4186, 1),), False),
+    ])
+    def test_a_shape_filled_with_a_picture(self, properties, shown):
+        assert bool(self._result({0: [(0, 0, properties)]}).images) == shown
+
+    def test_a_slide_of_a_picture_keeps_the_text_of_the_list_of_slides(self):
+        """A shape with a picture is no text: the text kept in the list of slides was taken only for a slide without any."""
+        data = ppt_bytes([("Goals", [], None)], store=self._STORE, pictures={0: [(1, 0)]}, outline=True)
+        stream_text = convert(data.replace(struct.pack("<HHII", 0, 0x0F9E, 4, 0), struct.pack("<HHII", 0, 0x0F9D, 4, 0)), "deck.ppt").text
+
+        assert stream_text == "## Slide 1: Goals\n\n[Image]"
+
+    def test_a_drawing_gives_the_text_drawn_in_it(self):
+        result = self._result({0: [(1, 0)]}, store=[xls_emf_blip(emf_bytes([("Q3 revenue", 0, 0)]))])
+
+        assert "[Image: Q3 revenue]" in result.text and any("unreadable format" in warning for warning in result.warnings)
+
+    def test_the_picture_of_an_equation_is_its_latex(self):
+        from tests.builder import equation_object, mtef_char, mtef_equation, mtef_line
+
+        equation = equation_object(mtef_equation(mtef_line(mtef_char("x"))))
+        data = ppt_bytes([("Math", [], None)], objects={0: (equation, "Equation.3", True)}, store=self._STORE, object_picture=1)
+
+        result = convert(data, "deck.ppt")
+        assert "$x$" in result.text and result.images == []
+
+    def test_a_picture_that_cannot_be_read_leaves_its_place(self):
+        broken = self._STORE[0][:4] + struct.pack("<I", 10 ** 6) + self._STORE[0][8:]
+        for store in ([broken], [None, broken]):
+            result = self._result({0: [(len(store), 0)]}, store=store)
+
+            assert "First text.\n\n[Image]" in result.text and result.images == []
+            assert any("unreadable format" in warning for warning in result.warnings)
+
+    def test_no_pictures_on_request(self):
+        result = self._result({0: [(1, 0)]}, options=ConvertOptions(extract_images=False))
+
+        assert result.images == [] and "[Image" not in result.text
+
+    def test_the_budget_of_decompressed_pictures(self):
+        blips = [xls_emf_blip(emf_bytes([(text, 0, 0)]) + bytes(3_000_000)) for text in ("first", "second")]
+
+        text = self._result({0: [(1, 0), (2, 0), (1, 0)]}, store=blips, options=ConvertOptions(max_uncompressed_bytes=5_000_000)).text
+        assert text.count("[Image: first]") == 2 and "second" not in text
+
+    def test_a_hidden_shape_shows_none(self):
+        hidden, stated_visible = 0x00020002, 0x00020000
+        for flags, shown in ((hidden, 0), (stated_visible, 1), (0x0002, 1)):
+            assert len(self._result({0: [(0, 0, ((0x4104, 1), (0x03BF, flags)))]}).images) == shown
+            assert len(self._result({0: [(1, 0, (), ((0x03BF, flags),)), (2, 0)]}).images) == shown + 1
+
+    def test_a_picture_after_one_not_shown_is(self):
+        assert len(self._result({0: [(1, 0x0008), (2, 0)]}).images) == 1
+
+    def test_a_picture_before_an_equation_is_not_the_equations(self):
+        from tests.builder import equation_object, mtef_char, mtef_equation, mtef_line
+
+        data = ppt_bytes([("Math", [], None)], objects={0: (equation_object(mtef_equation(mtef_line(mtef_char("x")))), "Equation.3", True)},
+                         store=self._STORE, pictures={0: [(1, 0)]}, pictures_first=True)
+
+        assert convert(data, "deck.ppt").text == "## Slide 1: Math\n\n[Image]\n\n$x$"
+
+    def test_a_picture_on_a_notes_page_is_left_out(self):
+        data = ppt_bytes([("One", [], "Say this.")], store=self._STORE, notes_picture=1)
+
+        assert convert(data, "deck.ppt").text == "## Slide 1: One\n\n> Speaker notes: Say this."
+
+    @pytest.mark.parametrize("colours", [0xFFFFFFFF, 10 ** 6])
+    def test_a_damaged_picture_does_not_cost_the_text(self, colours):
+        """The count of colours of a bitmap past every size was an error that took the document with it."""
+        header = struct.pack("<IiiHHIIiiII", 40, 70, 70, 1, 24, 0, 0, 0, 0, colours, 0)
+        blip = struct.pack("<HHI", 0x7A80, 0xF01F, 17 + 40 + 100) + bytes(17) + header + bytes(100)
+        result = self._result({0: [(1, 0), (2, 0)]}, store=[blip, self._STORE[0]])
+
+        assert "First text.\n\n[Image]\n\n[Image]" in result.text and len(result.images) == 1
+
+    def test_a_metafile_past_the_budget_does_not_cost_the_text(self):
+        """One kept without compression took the budget below nothing, and the next was an error."""
+        plain = emf_bytes([("first", 0, 0)]) + bytes(300_000)
+        raw = struct.pack("<HHI", 0x3D40, 0xF01A, 50 + len(plain)) + bytes(16) + struct.pack("<I24xIBB", len(plain), len(plain), 0xFE, 0xFE) + plain
+        store = [raw, xls_emf_blip(emf_bytes([("second", 0, 0)]))]
+        pictures = PictureStream(b"".join(store), InflateBudget(len(plain)))
+
+        assert pictures.file(0) == plain and pictures.file(len(raw)) == b""
+
+    @pytest.mark.parametrize("kind, instance", [(0xF01D, 0x46A0), (0xF01A, 0x3D40)])
+    def test_records_inside_each_other_take_no_more_than_the_stream(self, kind, instance):
+        """A thousand records of a picture, each within the one before, were a thousand copies of the stream."""
+        size, count = 400_000, 1000
+        stream = bytearray(size)
+        for place in range(0, 8 * count, 8):
+            struct.pack_into("<HHI", stream, place, instance, kind, size - place - 8)
+        stream[8 * count:] = b"\xfe" * (size - 8 * count)   # (of a metafile: kept without compression)
+        pictures = PictureStream(bytes(stream), InflateBudget(10 ** 9))
+
+        assert sum(len(pictures.file(place)) for place in range(0, 8 * count, 8)) <= size
+
+    def test_bounds(self, monkeypatch):
+        monkeypatch.setattr(_ppt_binary, "_PICTURES_MAX", 3)
+        assert self._result({0: [(1, 0)] * 2, 1: [(2, 0)] * 2}).text.count("[Image") == 3
+        monkeypatch.setattr(_ppt_binary, "_PROPERTIES_MAX", 3)
+        assert self._result({0: [(1, 0)], 1: [(2, 0)]}).text.count("[Image") == 1
+
+    def test_the_copy_for_powerpoint_97_has_its_own(self):
+        inner, current = ppt_bytes([("Both", [], None)], store=self._STORE, pictures={0: [(1, 0)]}, streams=True)
+        data = ole_file({"Current User": bytes(20), "PowerPoint Document": bytes(64), "PP97_DUALSTORAGE/Current User": current,
+                         "PP97_DUALSTORAGE/PowerPoint Document": inner, "PP97_DUALSTORAGE/Pictures": b"".join(self._STORE)})
+
+        assert convert(data, "deck.ppt").text == "## Slide 1: Both\n\n[Image]"

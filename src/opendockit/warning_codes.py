@@ -53,8 +53,8 @@ WARNING_CODES: dict[str, str] = {
     "preview_text": "The body could not be read, and the preview text the program saved in the file was used (it may "
                     "hold only the beginning).",
     "converted_elsewhere": "A legacy document was converted by LibreOffice before it was read: the layout may differ.",
-    "reader_missing": "A legacy document was read without LibreOffice, which is not installed: pictures, headers and "
-                      "footers are not kept. Installing LibreOffice reads them.",
+    "reader_missing": "A legacy document was read without LibreOffice, which is not installed: headers, footers and "
+                      "charts are not kept. Installing LibreOffice reads them.",
     "read_differently": "The document was read in a way other than usual (another parser, another order), so some "
                         "content may be placed or kept differently.",
     "no_text": "No text was extracted.",
@@ -221,7 +221,7 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
                      r"was converted instead of the body\."),
     ("converted_elsewhere", r"The document was converted with LibreOffice before reading, so layout details may differ "
                             r"from the original\."),
-    ("reader_missing", r"The (?:Word 97-2003 document|PowerPoint 97-2003 presentation|PowerPoint 95 presentation) "
+    ("reader_missing", r"The (?:Word 97-2003 document|Word 6\.0 / 95 document|PowerPoint 97-2003 presentation|PowerPoint 95 presentation) "
                        r"was read without LibreOffice: .*"),
     ("read_differently", r"(?:The installed lxml bundles an HTML parser older than libxml2 2\.14 .*|This page is too "
                          r"large or too deeply nested to read with the HTML5 parser, .*)"),

@@ -99,7 +99,7 @@ to Markdown with their tables and headings as well. One document can also be sen
 The engine reads PDF, DOCX, PPTX, XLSX, HWP, HWPX, DOC, PPT, XLS, ODT, ODS, ODP, RTF, EPUB, HTML, MHTML, mail (`.eml`),
 CSV and TSV. It stores the whole document as Markdown, without page markers. A scan, or a file that holds only pictures (without alternative text), has no text to store, so LightRAG
 marks it failed with a sentence that says so; send scans to an engine that reads images. What the converter skipped or
-approximated is kept with the document (`parse_warnings`). `.doc` and `.ppt` are read without LibreOffice (text, tables, headings, notes; no pictures); with LibreOffice on the machine they go through it, pictures included.
+approximated is kept with the document (`parse_warnings`). `.doc` and `.ppt` are read without LibreOffice (text, tables, headings, notes, pictures); with LibreOffice on the machine they go through it.
 
 The engine takes no options. It stores a document of up to 10,000,000 characters whole; a longer one is marked failed,
 not stored in part. It converts in a thread of LightRAG's process, as LightRAG's own local engines do, so the memory
@@ -216,7 +216,7 @@ is listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io
   the file says; whether the agent acts on it is the agent's and the client's business, so let it read only the folders
   you would hand it yourself.
 - **Offline.** No vision model and nothing fetched: a picture stays a placeholder and a scanned page comes back empty, with a warning.
-  Legacy `.doc` / `.ppt` are read without LibreOffice (text, tables, headings, notes; no pictures); with LibreOffice on the machine they go through it, pictures included.
+  Legacy `.doc` / `.ppt` are read without LibreOffice (text, tables, headings, notes, pictures); with LibreOffice on the machine they go through it.
 
 ### Hermes Agent plugin
 
@@ -321,7 +321,7 @@ The first release with the loader is 0.3.12; pin the version you have tested (`=
 
 - Each file is converted offline in a worker process of its own, ended after 2 minutes or at 2 GB; `--workers` files at once (2), `--queue` more waiting (16), and a file past that is refused with 503 at once.
 - Pictures keep their placeholders, alt text included; nothing is sent to a vision model, so a scanned PDF fails with
-  "No text could be extracted from this file." Legacy `.doc` and `.ppt` are read without LibreOffice (text, tables, headings, notes; no pictures); with LibreOffice in the loader's image they go through it, pictures included.
+  "No text could be extracted from this file." Legacy `.doc` and `.ppt` are read without LibreOffice (text, tables, headings, notes, pictures); with LibreOffice in the loader's image they go through it.
 - Every failure is a fixed sentence Open WebUI shows to the user (`The file is too large (maximum 50MB).`, `The Office
   document is password-protected. …`), and the loader's log names no file.
 - A file over 50 MB is refused (`--max-file-mb`; every file waiting in the queue is held in memory), and so is a document
