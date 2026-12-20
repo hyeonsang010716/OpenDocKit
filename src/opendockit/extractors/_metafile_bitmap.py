@@ -19,6 +19,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 import struct
 
+from opendockit._compat import sum
+
 
 _RECORDS_MAX = 200_000
 _SRCCOPY = 0x00CC0020
