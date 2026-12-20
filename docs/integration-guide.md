@@ -88,7 +88,7 @@ Branch on `code`; the message can be displayed as is.
 - A failed description is not an error: the picture stays as `[Image]` and a warning is added. Retrying calls the model again only for the failed ones.
 - When the model returns an **empty answer** (and the confirmation query is empty too), it is a failed description: `[Image]` and a warning remain (it can be retried).
 - Known issue: a **refusal** the model writes as an ordinary sentence ("I can't help with that") goes into the text as the description. A refusal Claude reports as one (`AnthropicImageDescriber`) is a failed description.
-- WMF and EMF pictures (common in HWP and legacy Office) cannot be rendered; they stay as placeholders with the text drawn in
+- WMF and EMF pictures (common in HWP and legacy Office) cannot be rendered, unless they only wrap a bitmap; they stay as placeholders with the text drawn in
   them (`[Image: Q3 revenue]`), or `[Image]` when they draw none, and a warning reports how many.
 - Pictures inside documents (including scans of ID cards and signatures) are sent to the provider of the describer in use (OpenAI, Anthropic or Google) → if your service handles sensitive documents, consider a notice on the upload screen.
 
@@ -241,7 +241,7 @@ OpenDocument spreadsheets (`.ods`) follow the same rules for sheets, several tab
 - **Charts → data tables** (values keep their digits; a combo chart gives all series, a scatter chart X·Y pairs; axis titles are one line under the title; date categories are like `2026-01-01`).
 - **SmartArt → nested lists**.
 - Speaker notes (included by default; can be turned off with `include_speaker_notes`).
-- Pictures (including inside grouped shapes) and the preview picture of pasted Excel and Word objects (OLE). If the preview is EMF or WMF: `[Image]` (with the text drawn in it, such as an icon's caption) plus a warning. The content inside the object is not read.
+- Pictures (including inside grouped shapes) and the preview picture of pasted Excel and Word objects (OLE). If the preview is a drawing in EMF or WMF: `[Image]` (with the text drawn in it, such as an icon's caption) plus a warning. The content inside the object is not read.
 - Text of shapes that contain newer features such as equations (`mc:AlternateContent`). Equations inside text boxes (equation editor) → LaTeX format.
 - Strikethrough text → `~~text~~` (body and table cells; not marked in slide titles and speaker notes).
 - Slide comments (review comments) are added at the end of the slide as `> Comment(author): text`.

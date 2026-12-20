@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - MCP server: `document_outline` lists the headings of a document without pages, slides or sheets (HWP, HWPX, DOCX, EPUB), each
   with the `start` and the length that read it with `convert_document`.
+- Pictures: a WMF or EMF that only wraps a bitmap (pasted photos, screenshots and graphs in older Office documents) is read as
+  that picture, its bands joined where a program cut it. It was left as `[Image]` with a warning.
 
 ### Fixed
 

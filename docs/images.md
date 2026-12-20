@@ -43,7 +43,7 @@ rest of this paragraph is about the first. It needs the optional extra, `pip ins
 | XLSX, XLS | Pictures attached to a sheet (placed after the table) |
 | HWP, HWPX | Pictures in the body, inside tables and in grouped objects (`BinData`) |
 | ODT, ODS, ODP | Pictures stored in the package or written inline (`office:binary-data`), with their title or description as alt text; in a sheet they follow the table. Linked pictures are never fetched |
-| RTF | The data of every `\pict` group (PNG, JPEG; WMF and EMF stay placeholders), where the picture stands. The copy kept for old readers (`\nonshppict`) is skipped |
+| RTF | The data of every `\pict` group (PNG, JPEG; WMF and EMF stay placeholders, unless they only wrap a bitmap), where the picture stands. The copy kept for old readers (`\nonshppict`) is skipped |
 | EPUB | Pictures stored in the book and shown by a chapter, up to 20 MB each and 64 MB per book. SVG pictures and remote pictures keep only their alt text |
 | DOC, PPT | As DOCX and PPTX, from the file LibreOffice converts them to; without LibreOffice their pictures are not read |
 | HTML | Pictures embedded as `data:` URIs, and picture parts saved inside MHTML. **External URLs are never fetched** (SSRF prevention) — only the alt text is kept |
@@ -67,7 +67,7 @@ The thresholds are `min_image_side` and `repeated_image_threshold` in [`ConvertO
 - An 8-bit RGBA PNG that needs no change (within the long side, not turned, not animated) is passed on as its own file rather than compressed again, with its text, EXIF and XMP chunks removed and its colour profile written as a re-encoded one writes it — the same pixels and the same metadata left out as a re-encoded one, without most of the cost. A file with anything unusual in it (data in the end chunk or past the rows of the picture, a second, unreadable or misplaced colour profile) is re-encoded instead.
 - EXIF rotation is corrected.
 - The prepared pictures of one document take at most `max_uncompressed_bytes` (500 MB by default) together. A picture can grow far beyond its file when re-encoded; pictures past the bound keep their `[Image]` placeholder (scanned pages are prepared first) and a warning is added.
-- A picture inside a document is read only when it is one of the raster formats decoded in this process (JPEG, PNG, GIF, BMP, TIFF, WEBP, AVIF, HEIC with the extra, ICO, JPEG 2000, PCX, PPM); anything else — EPS, WMF / EMF, and rare formats such as TGA or PSD — keeps its `[Image]` placeholder. A WMF or EMF
+- A picture inside a document is read only when it is one of the raster formats decoded in this process (JPEG, PNG, GIF, BMP, TIFF, WEBP, AVIF, HEIC with the extra, ICO, JPEG 2000, PCX, PPM) or a WMF or EMF that only wraps such a bitmap, as Office wrote many pasted photos and screenshots; anything else — EPS, WMF / EMF, and rare formats such as TGA or PSD — keeps its `[Image]` placeholder. A WMF or EMF
   without alt text gets the text drawn in it instead: `[Image: Membership 2011]` (the labels of a chart, the boxes of a
   diagram, the caption of an object shown as an icon).
 - A JPEG larger than about 179 million pixels is decoded at reduced size; a progressive JPEG of that size is refused as too large, because its decoder needs the memory of the whole picture.

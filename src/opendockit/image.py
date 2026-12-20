@@ -15,6 +15,7 @@ import zlib
 
 from PIL import Image, ImageChops, ImageMath, ImageOps, JpegImagePlugin
 
+from opendockit.extractors._metafile_bitmap import metafile_bitmap
 from opendockit.models import quiet_warnings
 
 
@@ -30,7 +31,8 @@ _HEIF_BRANDS = (b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1")
 
 # The only Pillow readers a picture is offered to: raster formats decoded inside this process. Left to itself `Image.open`
 # tries every plugin, and an EPS reached the PostScript plugin, which starts Ghostscript on the file. Deliberate: EPS, WMF/EMF
-# (drawn through Windows GDI, and documented as placeholders) and the scientific/container stubs are not listed
+# (drawn through Windows GDI, and documented as placeholders, but for the bitmap one may wrap) and the scientific/container
+# stubs are not listed
 # (Pinned by: test_audit_runtime.py::TestPictureFormatAllowList::test_eps_is_refused_without_reaching_the_postscript_plugin).
 # A JPEG that is an MPO is read by the JPEG reader. A name Pillow has not registered is a KeyError, hence the HEIF condition.
 _OPEN_FORMATS = ("JPEG", "PNG", "GIF", "BMP", "TIFF", "WEBP", "AVIF", *(("HEIF",) if HEIF_AVAILABLE else ()),
@@ -499,7 +501,10 @@ def _open_within_pixel_limit(data: bytes, max_side: int) -> Image.Image:
     rejects it in its limit check, so the JPEG decoder is opened directly (global settings such as `MAX_IMAGE_PIXELS` are not
     changed). If it is still over the limit after reduction, or the format cannot be read reduced (PNG, TIFF, a progressive
     JPEG, ...), raise `ImageTooLarge`.
+
+    A WMF or EMF that only wraps a bitmap is that bitmap (`_metafile_bitmap`); any other is refused as a format not read.
     """
+    data = metafile_bitmap(data) or data
     try:
         opened = Image.open(BytesIO(data), formats=_OPEN_FORMATS)
     except Image.DecompressionBombError:
