@@ -83,6 +83,7 @@ _JUDGED_PLACES = 1000
 # A run of three or more non-ASCII bytes. Accents and punctuation in Western European text sit one or two at a time between
 # ASCII letters, while Cyrillic, Greek or Thai text and text in multi-byte encodings runs on for whole words.
 _HIGH_BYTE_RUN = re.compile(rb"[\x80-\xff]{3}")
+_HIGH_BYTE_RUNS = re.compile(rb"[\x80-\xff]{3,}")
 # The letters outside ASCII of the languages written in the Latin code pages of Windows and in ISO 8859-2, a language a row,
 # lowercase (`_one_alphabet_page`). Signs a language sets inside or against its words stand with its letters: the Spanish
 # `¿ ¡ º ª`.
@@ -182,6 +183,11 @@ _INITIALS = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
 _MEDIALS = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
 _FINALS = "ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"
 _FILLER_SEQUENCE = re.compile("\u3164([\u3131-\u3163])([\u3131-\u3163])([\u3131-\u3164])")
+# The codecs of `_DECLARED_CODECS` and Python that write a character in two bytes or more: one broken byte fails the strict
+# reading of the whole text (`_declared_though_damaged`).
+_MULTI_BYTE_CODECS = frozenset((_KOREAN_LEGACY, "cp932", "euc_jp", "gbk", "gb18030", "big5", "big5hkscs", "cp950"))
+# At most one broken spot for this many characters outside ASCII that read whole, for a text to be in the charset it declares.
+_WHOLE_PER_BROKEN = 5
 # Tail of the encoding name when decoding inserted replacement characters (�).
 _REPLACED = "(replaced)"
 # Control characters common in text files (tab, line breaks, form feed, ESC). Allowed by the printable check of BOM-less UTF-16
@@ -199,8 +205,10 @@ def decode_text(data: bytes, declared: str | None = None, *, markup: bool = Fals
     character per broken one; replacement) → declared charset, strict → BOM-less UTF-16 → strict CP949 → CP949 with
     replacement (only when very few bytes are broken) → the Latin code page whose alphabet the letters fit
     (`_alphabet_page`) → statistical detection, without the readings nobody writes (`_written_readings`), and Windows-31J
-    where it holds kana and the guess is not Japanese (`_japanese_by_its_kana`) → UTF-8 with replacement characters. The name
-    of an encoding decoded with replacement characters (�) gets `(replaced)` appended (`decoding_warning` turns it into a warning).
+    where it holds kana and the guess is not Japanese (`_japanese_by_its_kana`) → UTF-8 with replacement characters. A
+    reading of the last two with replacement characters gives way to the declared multi-byte charset when that one leaves fewer
+    (`_declared_though_damaged`). The name of an encoding decoded with replacement characters (�) gets `(replaced)` appended
+    (`decoding_warning` turns it into a warning).
     Checking CP949 before statistical detection is deliberate: charset-normalizer sometimes misjudges short CP949 Hangul as
     UTF-16, Big5 etc. and emits unrelated characters in the Hangul syllable range. Strict CP949 decoding mostly fails on
     Latin-family text, so false positives are few (GB2312 and EUC-JP, which have the same byte structure, lean toward CP949
@@ -217,9 +225,10 @@ def decode_text(data: bytes, declared: str | None = None, *, markup: bool = Fals
     (`_accents_read_as_cp949` — `Situação` became `Situa豫o`). Known accepted gap: CP949 text whose only non-ASCII characters are
     extended Hangul before a letter (`A햏B`), or one or two hanja against a Latin letter (`李OK`), is read as Windows-1252.
 
-    A declared charset is trusted only when strict decoding succeeds (UTF-8 labeled EUC-KR is caught first by strict UTF-8). Only
-    Windows-1252/ISO-8859-1 declarations, which servers and editors attach by default, are checked after strict CP949 decoding —
-    nearly every byte decodes strictly, so a CP949 page labeled ISO-8859-1 would be garbled as a whole
+    A declared charset is trusted only when strict decoding succeeds (UTF-8 labeled EUC-KR is caught first by strict UTF-8),
+    or over a guess that is damaged more. Only Windows-1252/ISO-8859-1 declarations, which servers and editors attach by
+    default, are checked after strict CP949 decoding — nearly every byte decodes strictly, so a CP949 page labeled ISO-8859-1
+    would be garbled as a whole
     (Pinned by: test_text_html.py::TestHtmlDeclaredCharset).
 
     `markup` means HTML: statistical detection runs on the text with the tags removed. The ASCII letters of the tags blur the
@@ -320,7 +329,55 @@ def decode_text(data: bytes, declared: str | None = None, *, markup: bool = Fals
         text = _strict(data, page)
         if text is not None:
             return text, page
-    return _guessed(data, sample, sparse=sparse)
+    return _declared_though_damaged(data, codec, _guessed(data, sample, sparse=sparse))
+
+
+def _declared_though_damaged(data: bytes, codec: str | None, reading: tuple[str, str]) -> tuple[str, str]:
+    """`reading`, or the text in the multi-byte charset it declares (`codec`) with replacement characters, when that leaves
+    fewer broken spots.
+
+    A declared charset is used only when it decodes strictly, so one broken byte sent a whole page or mail to the guess: a
+    Shift_JIS page of 370,000 characters came out as replacement characters and stray letters, one broken byte did it to any page
+    or mail in EUC-JP, GBK or Big5. Asked only when the guess of `decode_text` (`_guessed`) ends in a reading with replacement
+    characters: a text read whole keeps that reading, whatever it declares. The declared charset then needs `_WHOLE_PER_BROKEN`
+    whole characters outside ASCII for each broken spot, and fewer broken spots than `reading` has - but for a guess of UTF-16,
+    where nearly every pair of bytes is a character and the number of broken spots says nothing.
+
+    A broken spot is passed in two ways, as a pair and as a byte, and the one that leaves fewer is taken: a pair the codec
+    does not know is one character, but behind a byte that is missing only a step of one byte finds the pairs again.
+
+    Three kinds of text are kept from it, as their bytes are pairs of these charsets too, with fewer broken spots by chance, and
+    a false declaration turned them into other characters. Latin text: its accents stand alone between ASCII letters, so it is
+    not asked when fewer than half of the bytes outside ASCII stand in runs of three or more (45 % at most in ten languages;
+    of text in these charsets one in a hundred, of Big5 one in twenty-five, has fewer than half). Korean: it is not asked of what the step before
+    takes for damaged Korean (`_mostly_korean_with_few_replacements`). UTF-8: not of bytes that hold at least one whole
+    character of UTF-8 for each spot broken in it, as a page in UTF-8 labelled `shift_jis` whose titles were cut inside a
+    character; of text in these charsets about one in a hundred does. Known accepted gaps: damaged GBK text that reads as
+    mostly Hangul (one in ten) stays so; and where a byte is missing, not changed, some characters behind it are read out of
+    step
+    (Pinned by: test_text_html.py::TestDeclaredCharsetWithABrokenByte)."""
+    text, encoding = reading
+    if codec not in _MULTI_BYTE_CODECS or not encoding.endswith(_REPLACED):
+        return reading
+    high = len(data.translate(None, _SEVEN_BITS))
+    if 2 * (len(data) - len(_HIGH_BYTE_RUNS.sub(b"", data))) < high:
+        return reading
+    utf8 = data.decode("utf-8", errors="replace")
+    if _whole_characters(utf8) >= utf8.count("\ufffd"):
+        return reading
+    declared = min((data.decode(codec, errors=handler) for handler in _PASSING_BROKEN_SPOTS.get(codec, (_CP949_PAIR_REPLACE, "replace"))),
+                   key=lambda text: text.count("\ufffd"))
+    broken = declared.count("\ufffd")
+    if broken * _WHOLE_PER_BROKEN > _whole_characters(declared):
+        return reading
+    if broken >= text.count("\ufffd") and not encoding.startswith(("utf_16", "utf_32")):
+        return reading
+    return (_with_filler_syllables(declared) if codec == _KOREAN_LEGACY else declared), f"{codec}{_REPLACED}"
+
+
+def _whole_characters(text: str) -> int:
+    """How many characters outside ASCII the text holds that are no replacement characters."""
+    return len(text) - len(text.encode("ascii", errors="ignore")) - text.count("\ufffd")
 
 
 def _guessed(data: bytes, sample: bytes, *, sparse: bool) -> tuple[str, str]:
@@ -772,16 +829,23 @@ def _as_declared(data: bytes, codec: str) -> tuple[str | None, str]:
 def _vendor_character(error: UnicodeDecodeError) -> tuple[str, int]:
     """The character of a pair of EUC-JP that the codec does not read, when it is in a row Japanese systems fill
     (`_VENDOR_ROWS`): the same row and cell of Windows-31J. Any other byte fails the reading as before."""
-    data, start = error.object, error.start
+    character = _vendor_character_at(error.object, error.start)
+    if character is None:
+        raise error
+    return character, error.start + 2
+
+
+def _vendor_character_at(data: bytes, start: int) -> str | None:
+    """The vendor character of the pair at `start` of EUC-JP bytes (`_vendor_character`), None when there is none."""
     if isinstance(data, bytes) and start + 1 < len(data) and data[start] - 0xA0 in _VENDOR_ROWS and 0xA1 <= data[start + 1] <= 0xFE:
         row, cell = data[start] - 0xA0, data[start + 1] - 0xA0
         lead = (row + 1) // 2 + (0x80 if row <= 62 else 0xC0)
         trail = cell + (0x3F if cell <= 63 else 0x40) if row % 2 else cell + 0x9E
         try:
-            return bytes((lead, trail)).decode("cp932"), start + 2
+            return bytes((lead, trail)).decode("cp932")
         except UnicodeDecodeError:
             pass
-    raise error
+    return None
 
 
 _VENDOR_PAIRS = "opendockit.jis_vendor_pairs"
@@ -1067,7 +1131,8 @@ def _alphabet_bytes() -> tuple[tuple[str, dict[int, str], frozenset[int], re.Pat
 
 
 def _replace_double_byte(error: UnicodeDecodeError) -> tuple[str, int]:
-    """Replace an undecodable CP949 double-byte character (lead 0x81~0xFE, trail 0x41 or above) with one replacement character.
+    """Replace an undecodable double-byte character (lead 0x81~0xFE, trail 0x41 or above) with one replacement character, in
+    CP949 and the other charsets that write a character in such a pair (`_declared_though_damaged`).
 
     The default `replace` skips only one byte, so the trail byte paired up with the lead byte of the next character and
     unrelated characters followed.
@@ -1080,6 +1145,28 @@ def _replace_double_byte(error: UnicodeDecodeError) -> tuple[str, int]:
 
 _CP949_PAIR_REPLACE = "opendockit.cp949_pair_replace"
 codecs.register_error(_CP949_PAIR_REPLACE, _replace_double_byte)
+
+
+def _vendor_character_or_byte(error: UnicodeDecodeError) -> tuple[str, int]:
+    """The character Japanese systems add to EUC-JP at a pair the codec does not read (`\u2460` is no damage), a replacement
+    character for any other byte. Nothing is raised and caught here: a decoder passes one error object for all the broken
+    spots of a text, and each raise of it added to its traceback - 20 MB took 5 GB
+    (Pinned by: test_text_html.py::TestDeclaredCharsetWithABrokenByte::test_many_broken_spots_of_euc_jp_take_no_memory)."""
+    character = _vendor_character_at(error.object, error.start)
+    return (character, error.start + 2) if character is not None else ("\ufffd", error.start + 1)
+
+
+def _vendor_character_or_pair(error: UnicodeDecodeError) -> tuple[str, int]:
+    """As `_vendor_character_or_byte`, with one replacement character for a pair (both bytes 0xA1 or above)."""
+    data, start = error.object, error.start
+    pair = data[start] >= 0xA1 and start + 1 < len(data) and data[start + 1] >= 0xA1
+    return _vendor_character_at(data, start) or "\ufffd", start + (2 if pair else 1)
+
+
+codecs.register_error("opendockit.jis_vendor_or_byte", _vendor_character_or_byte)
+codecs.register_error("opendockit.jis_vendor_or_pair", _vendor_character_or_pair)
+# The ways a broken spot of a declared charset is passed (`_declared_though_damaged`), where they are not those of CP949.
+_PASSING_BROKEN_SPOTS = {"euc_jp": ("opendockit.jis_vendor_or_pair", "opendockit.jis_vendor_or_byte")}
 
 
 def decoding_warning(encoding: str) -> str | None:

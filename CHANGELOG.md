@@ -15,6 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - PPT read through LibreOffice: boxes that say only `<date/time>`, `<footer>` or `<header>`, which LibreOffice writes for empty
   areas of a page, are no longer part of the slides and the speaker notes.
+- HTML and mail: a page or message that declares Shift_JIS, EUC-JP, GB2312, GB18030, Big5 or EUC-KR and holds a few broken
+  bytes is read in it, with a mark at each broken place. One broken byte garbled the whole text.
 
 ## [0.4.5] - 2026-12-20
 

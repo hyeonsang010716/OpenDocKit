@@ -3,12 +3,13 @@
 import base64
 import codecs
 import time
+import tracemalloc
 import unicodedata
 
 import pytest
 
 from opendockit import ConvertOptions, DocumentFormat, convert
-from opendockit.extractors._encoding import decode_text
+from opendockit.extractors._encoding import _declared_though_damaged, decode_text
 from tests.timing import allowed, fastest
 
 
@@ -2430,6 +2431,136 @@ class TestDeclaredUtf8WithABrokenByte:
 
     def test_undeclared_text_keeps_the_threshold(self):
         assert decode_text(b"caf\xc3\xa9 \xe2\x82")[1] != "utf-8(replaced)"
+
+
+class TestDeclaredCharsetWithABrokenByte:
+    """A declared charset was used only when it decoded strictly: one broken byte in a page or mail declaring Shift_JIS, EUC-JP,
+    GBK or Big5 garbled the whole of it."""
+
+    _JAPANESE = "政府は今年の上半期中に地域の医療格差を縮小するための対策をまとめ、予算を編成することにした。"
+    _SIMPLIFIED = "政府决定在今年上半年内制定缩小地区医疗差距的对策，并与有关部门一起编制预算，以便尽快实施。"
+    _TRADITIONAL = "政府決定在今年上半年內制定縮小地區醫療差距的對策，並與有關部門一起編制預算，以便儘快實施。"
+    _KOREAN = "정부는 올해 안에 지역 의료 격차를 줄이기 위한 대책을 마련하고 예산을 편성하기로 했다. "
+    # A lead byte before a space: broken in every one of these charsets, and the text goes on behind it
+    _BROKEN = b"\x81 "
+
+    @pytest.mark.parametrize(("declared", "codec", "text"), [
+        ("Shift_JIS", "cp932", _JAPANESE), ("EUC-JP", "euc_jp", _JAPANESE), ("gb2312", "gbk", _SIMPLIFIED),
+        ("gb18030", "gb18030", _SIMPLIFIED), ("big5", "big5", _TRADITIONAL), ("big5-hkscs", "big5hkscs", _TRADITIONAL),
+    ])
+    def test_only_the_broken_spot_is_lost(self, declared, codec, text):
+        data = text.encode(codec) + self._BROKEN + text.encode(codec)
+
+        assert decode_text(data, declared) == (f"{text}� {text}", f"{codec}(replaced)")
+
+    def test_korean_with_too_many_broken_spots_for_the_korean_step(self):
+        piece = "촛불 이벤트를 생각해 보셨나요"
+        data = self._BROKEN.join([piece.encode("cp949")] * 4)
+
+        assert decode_text(data, "ks_c_5601-1987") == ("� ".join([piece] * 4), "cp949(replaced)")
+
+    def test_characters_japanese_systems_add_to_euc_jp_are_no_broken_spots(self):
+        """`AD A1` is a circled one, which the codec of Python does not read (`_vendor_character`)."""
+        text = self._JAPANESE.encode("euc_jp")
+
+        decoded, encoding = decode_text(text + b"\xad\xa1" + self._BROKEN + text, "euc-jp")
+
+        assert (decoded, encoding) == (f"{self._JAPANESE}①� {self._JAPANESE}", "euc_jp(replaced)")
+
+    def test_page_and_mail(self):
+        body = b"<p>" + (self._JAPANESE.encode("cp932") + self._BROKEN) * 2 + b"</p>"
+        page = convert(b'<html><head><meta charset="Shift_JIS"></head><body>' + body + b"</body></html>", "a.html")
+        mail = convert(b"From: a@example.com\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=Shift_JIS\r\n"
+                       b"Content-Transfer-Encoding: base64\r\n\r\n" + base64.encodebytes(b"<html><body>" + body + b"</body></html>"), "a.eml")
+
+        for result in (page, mail):
+            assert result.text.count(self._JAPANESE) == 2
+            assert result.warnings == ["The text was read as CP932, but some bytes could not be decoded and were replaced with �."]
+
+    @pytest.mark.parametrize("declared", ["gb2312", "gb18030", "euc-jp", "big5", "shift_jis"])
+    def test_damaged_korean_with_a_false_declaration_stays_korean(self, declared):
+        """Its bytes are pairs of GBK and EUC-JP too, and one of the two broken spots is none there: `C9 A1` is a character."""
+        text = self._KOREAN * 5
+        data = text.encode("cp949") + b"\xc9\xa1 \xff " + text.encode("cp949")
+
+        assert decode_text(data, declared) == (f"{text}� � {text}", "cp949(replaced)")
+
+    @pytest.mark.parametrize("declared", ["gb2312", "shift_jis", "euc-jp", "big5", "euc-kr"])
+    @pytest.mark.parametrize("text", ["Le café est fermé à midi. Réservé à la clientèle.", "Olá, já está lá, até já."])
+    def test_text_another_reading_takes_whole_is_left_alone(self, declared, text):
+        """Western text under the label a server adds does not decode as declared; it is read whole as Windows-1252."""
+        assert decode_text(text.encode("cp1252"), declared) == (text, "cp1252")
+
+    @pytest.mark.parametrize("declared", ["shift_jis", "gb2312", "gb18030", "euc-kr", "euc-jp", "big5"])
+    def test_utf8_with_a_false_declaration_loses_only_its_broken_spots(self, declared):
+        """A list of titles cut inside a character, in a page of UTF-8 that says something else: nearly all pairs of its bytes
+        are characters of these charsets too, and the whole page was read as them."""
+        data = b"".join(b"<li>" + self._JAPANESE[start:].encode()[:29] + b"</li>\n" for start in (0, 3, 7, 9))
+
+        decoded, _ = decode_text(data, declared)
+
+        assert decoded == "".join(f"<li>{self._JAPANESE[start:start + 9]}�</li>\n" for start in (0, 3, 7, 9))
+
+    def test_guess_with_fewer_broken_spots_is_kept(self):
+        """Hebrew under a false `gb18030`, of which the guess reads all but one byte (the guess is handed over here: it moves
+        with the version of charset-normalizer)."""
+        data = ("הממשלה החליטה לגבש השנה צעדים לצמצום הפערים הרפואיים בין האזורים " * 3).encode("cp1255") + b"\xff"
+        guess = (data.decode("cp1255", errors="replace"), "cp1255(replaced)")
+
+        assert guess[0].count("�") == 1 and data.decode("gb18030", errors="replace").count("�") > 1
+        assert _declared_though_damaged(data, "gb18030", guess) == guess
+
+    def test_letter_behind_a_broken_byte_of_euc_jp_is_kept(self):
+        """The second byte of a pair is 0xA1 or above there: a picture text in Shift_JIS within the page took a letter each."""
+        text = self._JAPANESE.encode("euc_jp")
+
+        assert decode_text(text + b"\xb4A\xff \xb4B" + text, "euc-jp")[0] == f"{self._JAPANESE}�A� �B{self._JAPANESE}"
+
+    @pytest.mark.parametrize("codec", ["gbk", "cp932"])
+    def test_latin_text_with_a_false_declaration_keeps_its_letters(self, codec):
+        """Each accent took the ASCII letter behind it into a Chinese character, or became half-width kana (the guess is handed
+        over here)."""
+        text = "Rząd zdecydował, że w pierwszej połowie roku przygotuje środki zmniejszające różnice między regionami. "
+        data = (text * 2).encode("cp1250") + self._BROKEN
+        guess = (data.decode("utf-8", errors="replace"), "utf-8(replaced)")
+
+        assert _declared_though_damaged(data, codec, guess) == guess
+
+    def test_text_behind_a_missing_byte_is_found_again(self):
+        data = self._SIMPLIFIED.encode("gbk")
+        missing = data[:20] + data[21:]
+
+        assert decode_text(missing * 3, "gb2312")[0].count(self._SIMPLIFIED[-20:]) == 3
+
+    @pytest.mark.parametrize(("codec", "pair"), [("gbk", b"\xaa\xa1"), ("euc_jp", b"\xa9\xa1")])
+    def test_pair_of_no_character_is_one_broken_spot(self, codec, pair):
+        text = self._JAPANESE if codec == "euc_jp" else self._SIMPLIFIED
+
+        data = text.encode(codec) + pair + text.encode(codec)
+        guess = (data.decode("utf-8", errors="replace"), "utf-8(replaced)")   # handed over: some guesses know the pair
+
+        assert _declared_though_damaged(data, codec, guess) == (f"{text}�{text}", f"{codec}(replaced)")
+
+    def test_declaration_needs_five_whole_characters_for_each_broken_spot(self):
+        """Bytes of no text in particular hold pairs of every one of these charsets."""
+        few, enough = (b"\x81 ".join([self._TRADITIONAL[:count].encode("big5")] * 12) for count in (4, 6))
+
+        assert decode_text(few, "big5")[1] != "big5(replaced)"
+        assert decode_text(enough, "big5")[1] == "big5(replaced)"
+
+    def test_many_broken_spots_of_euc_jp_take_no_memory(self):
+        """The decoder hands one error object to the handler for all the broken spots: raised there again for each, its
+        traceback grew with every one, and 20 MB took 5 GB."""
+        data = (self._JAPANESE.encode("euc_jp") + self._BROKEN) * 2000
+        tracemalloc.start()
+        try:
+            decoded, encoding = decode_text(data, "euc-jp")
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+        assert encoding == "euc_jp(replaced)" and decoded.count("�") == 2000
+        assert peak < 20 * len(data)
 
 
 class TestAsciiUtf16WithoutBom:
