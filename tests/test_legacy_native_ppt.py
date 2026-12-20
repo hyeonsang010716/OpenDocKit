@@ -666,12 +666,54 @@ class TestPictures:
         text = self._result({0: [(1, 0), (2, 0), (1, 0)]}, store=blips, options=ConvertOptions(max_uncompressed_bytes=5_000_000)).text
         assert text.count("[Image: first]") == 2 and "second" not in text
 
-    def test_records_inside_each_other_take_no_more_than_the_stream(self):
-        """A thousand records of a JPEG, each within the one before, were a thousand copies of the stream."""
+    def test_a_hidden_shape_shows_none(self):
+        hidden, stated_visible = 0x00020002, 0x00020000
+        for flags, shown in ((hidden, 0), (stated_visible, 1), (0x0002, 1)):
+            assert len(self._result({0: [(0, 0, ((0x4104, 1), (0x03BF, flags)))]}).images) == shown
+            assert len(self._result({0: [(1, 0, (), ((0x03BF, flags),)), (2, 0)]}).images) == shown + 1
+
+    def test_a_picture_after_one_not_shown_is(self):
+        assert len(self._result({0: [(1, 0x0008), (2, 0)]}).images) == 1
+
+    def test_a_picture_before_an_equation_is_not_the_equations(self):
+        from tests.builder import equation_object, mtef_char, mtef_equation, mtef_line
+
+        data = ppt_bytes([("Math", [], None)], objects={0: (equation_object(mtef_equation(mtef_line(mtef_char("x")))), "Equation.3", True)},
+                         store=self._STORE, pictures={0: [(1, 0)]}, pictures_first=True)
+
+        assert convert(data, "deck.ppt").text == "## Slide 1: Math\n\n[Image]\n\n$x$"
+
+    def test_a_picture_on_a_notes_page_is_left_out(self):
+        data = ppt_bytes([("One", [], "Say this.")], store=self._STORE, notes_picture=1)
+
+        assert convert(data, "deck.ppt").text == "## Slide 1: One\n\n> Speaker notes: Say this."
+
+    @pytest.mark.parametrize("colours", [0xFFFFFFFF, 10 ** 6])
+    def test_a_damaged_picture_does_not_cost_the_text(self, colours):
+        """The count of colours of a bitmap past every size was an error that took the document with it."""
+        header = struct.pack("<IiiHHIIiiII", 40, 70, 70, 1, 24, 0, 0, 0, 0, colours, 0)
+        blip = struct.pack("<HHI", 0x7A80, 0xF01F, 17 + 40 + 100) + bytes(17) + header + bytes(100)
+        result = self._result({0: [(1, 0), (2, 0)]}, store=[blip, self._STORE[0]])
+
+        assert "First text.\n\n[Image]\n\n[Image]" in result.text and len(result.images) == 1
+
+    def test_a_metafile_past_the_budget_does_not_cost_the_text(self):
+        """One kept without compression took the budget below nothing, and the next was an error."""
+        plain = emf_bytes([("first", 0, 0)]) + bytes(300_000)
+        raw = struct.pack("<HHI", 0x3D40, 0xF01A, 50 + len(plain)) + bytes(16) + struct.pack("<I24xIBB", len(plain), len(plain), 0xFE, 0xFE) + plain
+        store = [raw, xls_emf_blip(emf_bytes([("second", 0, 0)]))]
+        pictures = PictureStream(b"".join(store), InflateBudget(len(plain)))
+
+        assert pictures.file(0) == plain and pictures.file(len(raw)) == b""
+
+    @pytest.mark.parametrize("kind, instance", [(0xF01D, 0x46A0), (0xF01A, 0x3D40)])
+    def test_records_inside_each_other_take_no_more_than_the_stream(self, kind, instance):
+        """A thousand records of a picture, each within the one before, were a thousand copies of the stream."""
         size, count = 400_000, 1000
         stream = bytearray(size)
         for place in range(0, 8 * count, 8):
-            struct.pack_into("<HHI", stream, place, 0x46A0, 0xF01D, size - place - 8)
+            struct.pack_into("<HHI", stream, place, instance, kind, size - place - 8)
+        stream[8 * count:] = b"\xfe" * (size - 8 * count)   # (of a metafile: kept without compression)
         pictures = PictureStream(bytes(stream), InflateBudget(10 ** 9))
 
         assert sum(len(pictures.file(place)) for place in range(0, 8 * count, 8)) <= size

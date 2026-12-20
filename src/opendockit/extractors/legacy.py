@@ -157,6 +157,11 @@ NATIVE_WARNING = ("The Word 97-2003 document was read without LibreOffice: its t
                   "read the rest.")
 
 
+# A Word 6.0 / 95 document read the same way (`_doc_binary.read_word6`)
+NATIVE_WORD6_WARNING = ("The Word 6.0 / 95 document was read without LibreOffice: its text is kept; its pictures, tables, headings, "
+                        "notes, headers and footers are not. Install LibreOffice to read the rest.")
+
+
 # The presentation was read without LibreOffice, by the reader in Python (`extract_ppt_natively`)
 NATIVE_PPT_WARNING = ("The PowerPoint 97-2003 presentation was read without LibreOffice: the text, titles, tables, "
                       "pictures and speaker notes of its slides are kept, with bold, italic, raised and lowered characters; charts "
@@ -967,7 +972,7 @@ def extract_doc_natively(data: bytes, options: ConvertOptions) -> Extraction:
         blocks += (escape_block_marks(inline(text)), shown(pictures))
     blocks += [f"[^{label}]: {escape_block_marks(inline(text))}" for label, text in content.notes if text]
     extraction.sections.append(Section(SectionKind.DOCUMENT, 1, join_blocks(blocks)))
-    extraction.warnings.append(NATIVE_WARNING)
+    extraction.warnings.append(NATIVE_WORD6_WARNING if word[:2] == b"\xdc\xa5" else NATIVE_WARNING)
     return extraction
 
 

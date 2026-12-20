@@ -221,7 +221,7 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
                      r"was converted instead of the body\."),
     ("converted_elsewhere", r"The document was converted with LibreOffice before reading, so layout details may differ "
                             r"from the original\."),
-    ("reader_missing", r"The (?:Word 97-2003 document|PowerPoint 97-2003 presentation|PowerPoint 95 presentation) "
+    ("reader_missing", r"The (?:Word 97-2003 document|Word 6\.0 / 95 document|PowerPoint 97-2003 presentation|PowerPoint 95 presentation) "
                        r"was read without LibreOffice: .*"),
     ("read_differently", r"(?:The installed lxml bundles an HTML parser older than libxml2 2\.14 .*|This page is too "
                          r"large or too deeply nested to read with the HTML5 parser, .*)"),

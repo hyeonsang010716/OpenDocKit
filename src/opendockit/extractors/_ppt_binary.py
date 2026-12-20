@@ -16,7 +16,7 @@ import zlib
 from opendockit._compat import sum
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_emphasis, mark_script
 from opendockit.extractors._mtef import is_equation, ole_equation_latex
-from opendockit.extractors._officeart import NOT_DRAWN, SHAPE_FLAGS, STORE_ENTRY, shape_picture
+from opendockit.extractors._officeart import NOT_DRAWN, SHAPE_FLAGS, STORE_ENTRY, is_hidden, shape_picture
 from opendockit.extractors._symbols import symbol_font_text
 
 
@@ -448,6 +448,9 @@ class _Records:
                 if place >= 0:
                     texts.append((_PICTURE, place))
                     picture_end = shape_end
+            elif record_type == _SHAPE_PROPERTIES[1] and body < picture_end:
+                if texts and texts[-1][0] == _PICTURE and is_hidden(self._properties(instance, body, end)):
+                    texts.pop()
             elif record_type == _SHAPE_GROUP:
                 table = self._table(body, end, outline, used) if tables else None
                 if table is not None:
@@ -515,14 +518,16 @@ class _Records:
                 break
         return places
 
+    def _properties(self, count: int, body: int, end: int) -> bytes:
+        """The `count` properties of a shape from `body`, none once `_PROPERTIES_MAX` are read."""
+        count = min(count, (end - body) // 6)
+        self._properties_left -= count
+        return self._document[body:body + 6 * count] if self._properties_left >= 0 else b""
+
     def _picture(self, count: int, body: int, end: int) -> int:
         """Where the picture is that a shape shows, or is filled with as in PPTX (a texture is none), by the `count`
         properties of the shape from `body`; -1 for none."""
-        count = min(count, (end - body) // 6)
-        self._properties_left -= count
-        if self._properties_left < 0 or self._pictures_left <= 0:
-            return -1
-        number = shape_picture(self._document[body:body + 6 * count])
+        number = shape_picture(self._properties(count, body, end)) if self._pictures_left > 0 else 0
         if not 0 < number <= len(self.pictures):
             return -1
         self._pictures_left -= 1

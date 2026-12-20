@@ -242,9 +242,15 @@ def read_doc(word: bytes, table: bytes, data: bytes = b"", *, links: bool = True
     in_boxes = _pictures_shown(drawn, marked, offsets, looks, starts[5], starts[5] + counts[5])
     in_text = _pictures_shown(drawn, marked, offsets, looks, 0, text_end)
     if drawn is not None and in_boxes:
-        for first, last, anchor in drawn.boxes_of_pictures_only(marked, starts[5], starts[5] + counts[5], fib.fc_lcb(_FC_BOXES)):
-            in_text += [(anchor, place) for at, place in in_boxes if first <= at < last]
-            in_boxes = [(at, place) for at, place in in_boxes if not first <= at < last]
+        frames = drawn.boxes_of_pictures_only(marked, starts[5], starts[5] + counts[5], fib.fc_lcb(_FC_BOXES))
+        kept = []
+        for at, place in in_boxes:  # (the frames are in the order of the text, none over another)
+            index = bisect_right(frames, at, key=_run_start) - 1
+            if index >= 0 and at < frames[index][1]:
+                in_text.append((frames[index][2], place))
+            else:
+                kept.append((at, place))
+        in_boxes = kept
         in_text.sort(key=lambda picture: picture[0])
     ends = [match.start() for match in _PARAGRAPH_END.finditer(characters, starts[5], starts[5] + counts[5])]
     boxes = [(text, shown) for text, shown in zip(box_texts, _by_paragraph(in_boxes, ends, len(box_texts)), strict=True) if text or shown]
@@ -782,7 +788,7 @@ def _paragraphs(characters: str, offsets: list[int], runs: list[tuple[int, int, 
             if carried:
                 if in_table:
                     # nothing to run on into before a table: the paragraph is what it was
-                    paragraphs.append(Paragraph(text="".join(carried), level=own[0], item=own[1]))
+                    paragraphs.append(Paragraph(text="".join(carried), level=own[0], item=own[1], pictures=standing(start)))
                 else:
                     text = "".join(carried) + text
                 carried.clear()

@@ -1165,7 +1165,7 @@ def doc_bytes(paragraphs: list[tuple[str, int, str]], *, styles: tuple[int, ...]
     streams = {"WordDocument": bytes(word), "1Table": bytes(table)}
     if data:
         streams["Data"] = bytes(data)
-    return ole_container(streams)
+    return (ole_container if sum(map(len, streams.values())) < 50_000 else ole_file)(streams)
 
 
 def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]], *, outline: bool = False,  # noqa: C901
@@ -1176,7 +1176,7 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
               table_properties: bytes | None = None, table_first_text: str | None = None, notes_table: list[tuple] | None = None,
               fonts: list[str] | None = None, styles: dict[str, list[tuple[int, int | None, int | None]] | bytes] | None = None,
               store: list[bytes | None] | None = None, pictures: dict[int, list[tuple]] | None = None,
-              object_picture: int = 0):
+              object_picture: int = 0, pictures_first: bool = False, notes_picture: int = 0):
     """A PowerPoint 97-2003 presentation ([MS-PPT]) built in memory: each (title, [(text type, text)], notes) is a slide
     whose text boxes hold its title (text type 0) and its texts, with a notes page holding `notes`. With `outline` the
     slide texts are kept in the document's list of slides and the text boxes refer to them (OutlineTextRefAtom). `listed`
@@ -1198,13 +1198,17 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
     of its symbols[, look: 1 bold, 2 italic, 4 raised, 8 lowered]), the mark of the end of the text counted in the last;
     bytes are the record as it is. `store` holds the records of the document's pictures (`xls_png_blip`, `xls_emf_blip`; None is an
     entry without one), kept in the stream "Pictures"; `pictures` puts on a slide (by index) a shape for each (number in the
-    store from 1, flags of the shape[, its properties instead of the number]) after its texts, and `object_picture` is the number the shape of an object shows."""
+    store from 1, flags of the shape[, its properties instead of the number]) after its texts ( after its properties the
+    shape may hold more of them, in their second record), and `object_picture` is the number the shape of an object shows;
+    with `pictures_first` the shapes of the pictures come first, and `notes_picture` is one on every notes page."""
     import struct
 
-    def shape_options(number: int, flags: int = 0, properties: tuple[tuple[int, int], ...] = ()) -> bytes:
+    def shape_options(number: int, flags: int = 0, properties: tuple[tuple[int, int], ...] = (),
+                      more: tuple[tuple[int, int], ...] = ()) -> bytes:
         properties = properties or ((0x007F, 0), (0x4104, number))
         return (record(0xF00A, struct.pack("<II", 1024, flags))
-                + record(0xF00B, b"".join(struct.pack("<HI", *each) for each in properties), instance=len(properties)))
+                + record(0xF00B, b"".join(struct.pack("<HI", *each) for each in properties), instance=len(properties))
+                + (record(0xF122, b"".join(struct.pack("<HI", *each) for each in more), instance=len(more)) if more else b""))
 
     def style(text: str) -> bytes:
         runs = (styles or {}).get(text)
@@ -1268,14 +1272,16 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
         if tables and index in tables:
             shape += table_group(tables[index])
         for number, flags, *properties in (pictures or {}).get(index, []):
-            shape += record(0xF004, shape_options(number, flags, *properties), container=True)
+            one = record(0xF004, shape_options(number, flags, *properties), container=True)
+            shape = one + shape if pictures_first else shape + one
         offsets[persist] = len(stream)
         stream += record(0x03EE, atom + info + boxes + shape + number_box, container=True)
         slide_ids.append((persist, all_texts))
         persist += 1
         if notes:
             offsets[persist] = len(stream)
-            stream += record(0x03F0, text_box(2, notes) + (table_group(notes_table) if notes_table else b"") + number_box,
+            stream += record(0x03F0, text_box(2, notes) + (table_group(notes_table) if notes_table else b"") + number_box
+                             + (record(0xF004, shape_options(notes_picture), container=True) if notes_picture else b""),
                              container=True)
             notes_ids.append((persist, notes_slide_id))
             persist += 1

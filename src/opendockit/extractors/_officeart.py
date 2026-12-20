@@ -20,11 +20,20 @@ NOT_DRAWN = 0x0008 | 0x0400
 _PICTURE, _FILL_KIND, _FILL_PICTURE, _FILL_FLAGS = 0x0104, 0x0180, 0x0186, 0x01BF
 _FILL_IS_PICTURE = 3
 _FILL_STATED, _FILLED = 1 << 20, 1 << 4
+# Whether a shape is hidden: bit 1 of 0x03BF, stated when bit 17 is set
+_GROUP_FLAGS, _HIDDEN_STATED, _HIDDEN = 0x03BF, 1 << 17, 1 << 1
+
+
+def is_hidden(properties: bytes) -> bool:
+    """Whether the properties of a shape say that it is hidden. Both records of them may (OfficeArtFOPT and
+    OfficeArtTertiaryFOPT)."""
+    return any(name & 0x3FFF == _GROUP_FLAGS and value & _HIDDEN_STATED and value & _HIDDEN
+               for name, value in struct.iter_unpack("<HI", properties))
 
 
 def shape_picture(properties: bytes) -> int:
     """The number (from 1) in the store of the picture a shape shows, or is filled with, by its properties (the fixed part of
-    OfficeArtFOPT: a whole number of six-byte entries); 0 for none. A texture is none, as in PPTX."""
+    OfficeArtFOPT: a whole number of six-byte entries); 0 for none. A texture is none, and a hidden shape shows none, as in PPTX."""
     own = fill = kind = 0
     filled = True
     for name, value in struct.iter_unpack("<HI", properties):
@@ -37,6 +46,8 @@ def shape_picture(properties: bytes) -> int:
             kind = value
         elif name == _FILL_FLAGS and value & _FILL_STATED:
             filled = bool(value & _FILLED)
+        elif name == _GROUP_FLAGS and value & _HIDDEN_STATED and value & _HIDDEN:
+            return 0
     return own or (fill if kind == _FILL_IS_PICTURE and filled else 0)
 
 
@@ -59,7 +70,7 @@ def picture_file(store: bytes | bytearray, entry: tuple[int, int, int, int], max
             return payload or None
         try:
             # zlib takes the length as a C ssize_t (`hwp._read_stream_to_end`)
-            payload = zlib.decompressobj().decompress(payload, min(max_bytes + 1, sys.maxsize))
+            payload = zlib.decompressobj().decompress(payload, min(max(max_bytes, 0) + 1, sys.maxsize))
         except zlib.error:
             return None
         return payload if payload and len(payload) <= max_bytes else None
@@ -75,7 +86,10 @@ def picture_file(store: bytes | bytearray, entry: tuple[int, int, int, int], max
         struct.unpack_from("<I", payload), struct.unpack_from("<HI", payload, 14), struct.unpack_from("<I", payload, 32))
     palette = 4 * (colors_used or (1 << bit_count if bit_count <= 8 else 0))
     masks = 12 if compression == 3 and header_size == 40 else 0  # color masks of BI_BITFIELDS
-    return b"BM" + struct.pack("<IHHI", 14 + len(payload), 0, 0, 14 + header_size + palette + masks) + payload
+    offset = 14 + header_size + palette + masks
+    if offset > len(payload) + 14:  # (a damaged count of colours: it was an error that took the document with it)
+        return None
+    return b"BM" + struct.pack("<IHHI", 14 + len(payload), 0, 0, offset) + payload
 
 
 @dataclass(slots=True)
@@ -88,8 +102,8 @@ class InflateBudget:
 class PictureStream:
     """The pictures kept in a stream of a document, each read once, by the place of its record.
 
-    Their bytes are bounded: the compressed ones inflate to what `budget` leaves, and the others are no more than the
-    stream together, which holds each once. Records made to lie inside each other took a copy of the stream each."""
+    Their bytes are bounded: the records read are no more than the stream together, which holds each once, and the
+    metafiles, which may be compressed, no more than what `budget` leaves. Records made to lie inside each other took a copy of the stream each."""
 
     def __init__(self, stream: bytes, budget: InflateBudget) -> None:
         self._stream = stream
@@ -110,14 +124,16 @@ class PictureStream:
         if place + 8 + length > len(self._stream):
             return b""
         entry = (record_type, head >> 4, place + 8, length)
-        if record_type in METAFILES:
-            picture = picture_file(self._stream, entry, self._budget.left) or b""
-            self._budget.left -= len(picture)
-            return picture
-        if record_type not in BITMAPS or length > self._copied_left:
+        if record_type not in METAFILES | BITMAPS or length > self._copied_left:
             return b""
         self._copied_left -= length
-        return picture_file(self._stream, entry, 0) or b""
+        try:
+            picture = picture_file(self._stream, entry, self._budget.left) or b""
+        except struct.error:   # a damaged picture is its own loss, never that of the text
+            return b""
+        if record_type in METAFILES:
+            self._budget.left = max(self._budget.left - len(picture), 0)
+        return picture
 
     def piece(self, start: int, end: int) -> bytes:
         """The bytes from `start` to `end`, for a picture kept there without a record."""

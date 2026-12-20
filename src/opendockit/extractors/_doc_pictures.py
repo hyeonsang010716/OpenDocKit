@@ -15,7 +15,7 @@ from itertools import pairwise
 import re
 import struct
 
-from opendockit.extractors._officeart import NOT_DRAWN, SHAPE_FLAGS, STORE_ENTRY, shape_picture
+from opendockit.extractors._officeart import BITMAPS, METAFILES, NOT_DRAWN, SHAPE_FLAGS, STORE_ENTRY, is_hidden, shape_picture
 
 
 SPRM_PICTURE_PLACE, SPRM_FORM_DATA = 0x6A03, 0x0806
@@ -24,13 +24,14 @@ _IN_LINE, _ANCHORED = "\x01", "\x08"
 # The PICF before a picture: its length in all, its own length, and how the picture is kept
 _PICF_SIZE = 68
 _KEPT_AS_SHAPE, _KEPT_AS_SHAPE_WITH_NAME, _KEPT_AS_WMF = 0x64, 0x66, 0x08
-_SHAPE_GROUP, _SHAPE, _SHAPE_PROPERTIES = 0xF003, 0xF004, 0xF00B
+_SHAPE_GROUP, _SHAPE_PROPERTIES, _MORE_PROPERTIES = 0xF003, 0xF00B, 0xF122
 _ANCHOR_SIZE = 26  # an SPA, the data of PlcfSpaMom
 _BOX_SIZE, _BOX_SHAPE = 22, 14  # an FTXBXS, the data of PlcftxbxTxt, and where in it the number of the shape is
 _SHOWN = re.compile(r"[^\x00-\x20]")
-# Bounds: pictures of a document, records of drawings walked
+# Bounds: pictures of a document, records of drawings walked, properties of shapes looked through
 _PICTURES_MAX = 20_000
 _RECORDS_MAX = 1_000_000
+_PROPERTIES_MAX = 5_000_000
 _DEPTH_MAX = 32
 
 
@@ -52,6 +53,7 @@ class DocPictures:
         self._table, self._data = table, data
         self._runs = runs
         self._records_left = _RECORDS_MAX
+        self._properties_left = _PROPERTIES_MAX
         self._in_data: dict[int, PicturePlace | None] = {}  # each picture of the Data stream is looked at once
         self._shape_at = self._anchors(anchors)
         self._shapes = self._drawn(drawings) if self._shape_at else {}
@@ -125,11 +127,19 @@ class DocPictures:
         shows = False
         for version, instance, record_type, body, stop, _ in self._records(self._data, at, end):
             if record_type == _SHAPE_PROPERTIES and not shows:
-                shows = shape_picture(self._data[body:body + 6 * min(instance, (stop - body) // 6)]) > 0
+                shows = shape_picture(self._properties(self._data, instance, body, stop)) > 0
             elif record_type == STORE_ENTRY:
                 held = _held(self._data, body, stop)
                 return PicturePlace(held) if shows and held >= 0 else None
+            elif record_type in METAFILES | BITMAPS:  # (the record itself, without an entry around it)
+                return PicturePlace(body - 8) if shows else None
         return None
+
+    def _properties(self, stream: bytes, count: int, body: int, end: int) -> bytes:
+        """The `count` properties of a shape from `body`, none once `_PROPERTIES_MAX` are read."""
+        count = min(count, (end - body) // 6)
+        self._properties_left -= count
+        return stream[body:body + 6 * count] if self._properties_left >= 0 else b""
 
     def _anchors(self, plc: tuple[int, int]) -> dict[int, int]:
         """position → number of the shape anchored there."""
@@ -152,7 +162,7 @@ class DocPictures:
         pictures: dict[int, list[PicturePlace]] = {}
         while at + 8 <= end:
             group_end = group = shape = 0
-            shown = True
+            shown, added = True, False
             stop = min(at + 8 + struct.unpack_from("<I", self._table, at + 4)[0], end)
             for version, instance, record_type, body, after, depth in self._records(self._table, at, stop):
                 if record_type == STORE_ENTRY:
@@ -161,13 +171,17 @@ class DocPictures:
                     group_end, group = after, 0  # (the group around all the shapes of a drawing, at depth 1, is none)
                 elif record_type == SHAPE_FLAGS and after - body >= 8:
                     shape, flags = struct.unpack_from("<II", self._table, body)
-                    shown = not flags & NOT_DRAWN
+                    shown, added = not flags & NOT_DRAWN, False
                     if body < group_end:
                         group = shape = group or shape
                 elif record_type == _SHAPE_PROPERTIES and shown:
-                    number = shape_picture(self._table[body:body + 6 * min(instance, (after - body) // 6)])
+                    number = shape_picture(self._properties(self._table, instance, body, after))
                     if 0 < number <= len(store) and 0 < store[number - 1] < 0xFFFFFFFF:
                         pictures.setdefault(shape, []).append(PicturePlace(store[number - 1], in_text_stream=True))
+                        added = True
+                elif record_type == _MORE_PROPERTIES and added and is_hidden(self._properties(self._table, instance, body, after)):
+                    pictures[shape].pop()
+                    added = False
             at = stop + 1
         return pictures
 
