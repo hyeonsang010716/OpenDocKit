@@ -1410,15 +1410,30 @@ def emf_of_records(*records: tuple[int, bytes]) -> bytes:
     return struct.pack("<II", 1, 8 + len(body)) + body + b"".join(written)
 
 
-def emf_stretch_di_bits(picture) -> tuple[int, bytes]:
-    """The EMR_STRETCHDIBITS record that draws a Pillow picture at its own size, for `emf_of_records`."""
+def emf_stretch_di_bits(picture, *, dib: tuple[bytes, bytes] | None = None, usage: int = 0) -> tuple[int, bytes]:
+    """The EMR_STRETCHDIBITS record that draws a Pillow picture at its own size, for `emf_of_records`; `dib` is its bitmap
+    (header, pixels) when it is not the one of `dib_bytes`."""
     import struct
 
-    header, pixels = dib_bytes(picture)
+    header, pixels = dib or dib_bytes(picture)
     width, height = picture.size
     fields = struct.pack("<4i6i4IIIii", 0, 0, width, height, 0, 0, 0, 0, width, height, 80, len(header), 80 + len(header),
-                         len(pixels), 0, 0x00CC0020, width, height)
+                         len(pixels), usage, 0x00CC0020, width, height)
     return 81, fields + header + pixels
+
+
+def emf_blt(picture, *, stretch: bool, operation: int = 0x00CC0020, box: tuple[int, int, int, int] | None = None) -> tuple[int, bytes]:
+    """The EMR_STRETCHBLT or EMR_BITBLT record that draws a Pillow picture at its own size, or fills `box` (left, top, width,
+    height) without one."""
+    import struct
+
+    header, pixels = dib_bytes(picture) if picture else (b"", b"")
+    left, top, width, height = box or (0, 0, *picture.size)
+    at = 108 if stretch else 100
+    places = (at, len(header), at + len(header), len(pixels)) if picture else (0, 0, 0, 0)
+    fields = struct.pack("<4i4iI2i6fI", 0, 0, width, height, left, top, width, height, operation, 0, 0, 1, 0, 0, 1, 0, 0, 0)
+    fields += struct.pack("<5I", 0, *places) + (struct.pack("<2i", width, height) if stretch else b"")
+    return 77 if stretch else 76, fields + header + pixels
 
 
 def wmf_bytes(texts: list[tuple], *, placeable: bool = True, extended: bool = True) -> bytes:
