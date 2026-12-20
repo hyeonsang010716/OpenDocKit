@@ -269,8 +269,9 @@ This page lists what OpenDocKit does not restore, restores only approximately, o
 
 - **With LibreOffice installed** they are converted by it, and fidelity is LibreOffice's reading of the file: content
   it does not carry over (some table layouts) is lost before OpenDocKit sees it.
-- **Without LibreOffice** they are read in Python, with a warning. A `.doc` then loses its pictures, headers and
-  footers, comments, equations and charts; a `.ppt` its pictures, charts, links and comments. A PowerPoint 95 file
+- **Without LibreOffice** they are read in Python, with a warning. A `.doc` then loses its headers and
+  footers, comments, and the values of its equations and charts (their pictures are kept); a `.ppt` its links, comments and
+  the values of its charts. A PowerPoint 95 file
   that holds no PowerPoint 97 copy gives its text only, not slide by slide, and a Word 6.0 / 95 file its text only.
   When LibreOffice is found but cannot be started the file is refused (`UnsupportedFormatError`): the reader in
   Python is not tried then.

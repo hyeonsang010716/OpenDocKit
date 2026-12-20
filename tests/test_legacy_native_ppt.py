@@ -7,6 +7,7 @@ import pytest
 from opendockit import ConvertOptions, convert
 from opendockit.exceptions import EncryptedDocumentError, UnsupportedFormatError
 from opendockit.extractors import _ppt_binary, legacy
+from opendockit.extractors._officeart import InflateBudget, PictureStream
 from opendockit.extractors._ppt_binary import read_ppt
 from tests.builder import emf_bytes, ole_container, ole_file, png_bytes, ppt_bytes, xls_emf_blip, xls_png_blip
 
@@ -665,7 +666,7 @@ class TestPictures:
         stream = bytearray(size)
         for place in range(0, 8 * count, 8):
             struct.pack_into("<HHI", stream, place, 0x46A0, 0xF01D, size - place - 8)
-        pictures = _ppt_binary.PictureStream(bytes(stream), 10 ** 9)
+        pictures = PictureStream(bytes(stream), InflateBudget(10 ** 9))
 
         assert sum(len(pictures.file(place)) for place in range(0, 8 * count, 8)) <= size
 

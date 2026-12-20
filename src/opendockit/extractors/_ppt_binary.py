@@ -16,7 +16,7 @@ import zlib
 from opendockit._compat import sum
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_emphasis, mark_script
 from opendockit.extractors._mtef import is_equation, ole_equation_latex
-from opendockit.extractors._officeart import BITMAPS, METAFILES, picture_file
+from opendockit.extractors._officeart import NOT_DRAWN, SHAPE_FLAGS, STORE_ENTRY, shape_picture
 from opendockit.extractors._symbols import symbol_font_text
 
 
@@ -49,19 +49,8 @@ _SHAPE_GROUP = 0xF003
 _SHAPE = 0xF004
 _SHAPE_PROPERTIES = (0xF00B, 0xF122)
 _CHILD_ANCHOR = 0xF00F
-# The flags of a shape (OfficeArtFSP) that say it is deleted, or is the background of the slide
-_SHAPE_FLAGS = 0xF00A
-_NOT_ON_THE_SLIDE = 0x0008 | 0x0400
-# A shape shows a picture when its properties name an entry (from 1) of the document's picture store (pib, 0x0104). An
-# entry (OfficeArtFBSE) says where in the stream "Pictures" the record of its picture is.
-_PICTURE_PROPERTY = 0x0104
-# One filled with a picture names it in fillBlip (0x0186), with the kind of fill (fillType, 0x0180: 3 is a picture over the
-# whole shape, 2 a texture) and whether the shape is filled at all (bit 4 of 0x01BF, stated when bit 20 is set)
-_FILL_KIND, _FILL_PICTURE, _FILL_FLAGS = 0x0180, 0x0186, 0x01BF
-_FILL_IS_PICTURE = 3
-_FILL_STATED, _FILLED = 1 << 20, 1 << 4
+# Holds the document's picture store ([MS-ODRAW]); an entry of it says where in the stream "Pictures" its picture is
 _DRAWING_GROUP = 0x040B
-_STORE_ENTRY = 0xF007
 _TABLE_PROPERTIES = 0x039F
 _TABLE = -2
 # Cells of one table at most, and how far apart (in the units of the anchors, 576 to the inch) two edges may be and be one
@@ -119,42 +108,6 @@ class Slide:
     texts: list[tuple[str, "str | Table | int"]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     hidden: bool = False
-
-
-class PictureStream:
-    """The pictures kept in the stream "Pictures" of a presentation, each read once, by the place of its record.
-
-    Their bytes are bounded: the compressed ones inflate to `max_inflated_bytes` together, and the others are no more than the
-    stream together, which holds each once. Records made to lie inside each other took a copy of the stream each."""
-
-    def __init__(self, stream: bytes, max_inflated_bytes: int) -> None:
-        self._stream = stream
-        self._inflated_left = max_inflated_bytes
-        self._copied_left = len(stream)
-        self._files: dict[int, bytes] = {}
-
-    def file(self, place: int) -> bytes:
-        """The picture file whose record is at `place`, empty when there is none that can be read."""
-        if place not in self._files:
-            self._files[place] = self._read(place)
-        return self._files[place]
-
-    def _read(self, place: int) -> bytes:
-        header = _header(self._stream, place)
-        if header is None:
-            return b""
-        _, instance, record_type, length = header
-        if place + 8 + length > len(self._stream):
-            return b""
-        entry = (record_type, instance, place + 8, length)
-        if record_type in METAFILES:
-            picture = picture_file(self._stream, entry, self._inflated_left) or b""
-            self._inflated_left -= len(picture)
-            return picture
-        if record_type not in BITMAPS or length > self._copied_left:
-            return b""
-        self._copied_left -= length
-        return picture_file(self._stream, entry, 0) or b""
 
 
 def read_ppt(document: bytes, current_user: bytes, *, pictures: bool = False) -> list[Slide]:
@@ -488,8 +441,8 @@ class _Records:
                 continue
             if record_type == _SHAPE:
                 shape_end, shown = end, True
-            elif record_type == _SHAPE_FLAGS and end - body >= 8:
-                shown = not struct.unpack_from("<I", self._document, body + 4)[0] & _NOT_ON_THE_SLIDE
+            elif record_type == SHAPE_FLAGS and end - body >= 8:
+                shown = not struct.unpack_from("<I", self._document, body + 4)[0] & NOT_DRAWN
             elif record_type == _SHAPE_PROPERTIES[0]:
                 place = self._picture(instance, body, end) if shown and self.pictures else -1
                 if place >= 0:
@@ -556,7 +509,7 @@ class _Records:
         for _, _, record_type, body, end in self._children(root[1], root[2]):
             if record_type == _DRAWING_GROUP:
                 for _, _, inner, start, stop in self._children(body, end):
-                    if inner == _STORE_ENTRY:
+                    if inner == STORE_ENTRY:
                         place = struct.unpack_from("<I", self._document, start + 28)[0] if stop - start >= 36 else 0xFFFFFFFF
                         places.append(-1 if place == 0xFFFFFFFF else place)
                 break
@@ -569,19 +522,7 @@ class _Records:
         self._properties_left -= count
         if self._properties_left < 0 or self._pictures_left <= 0:
             return -1
-        own = fill = kind = 0
-        filled = True
-        for name, value in struct.iter_unpack("<HI", self._document[body:body + 6 * count]):
-            name &= 0x3FFF
-            if name == _PICTURE_PROPERTY:
-                own = value
-            elif name == _FILL_PICTURE:
-                fill = value
-            elif name == _FILL_KIND:
-                kind = value
-            elif name == _FILL_FLAGS and value & _FILL_STATED:
-                filled = bool(value & _FILLED)
-        number = own or (fill if kind == _FILL_IS_PICTURE and filled else 0)
+        number = shape_picture(self._document[body:body + 6 * count])
         if not 0 < number <= len(self.pictures):
             return -1
         self._pictures_left -= 1

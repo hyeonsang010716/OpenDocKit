@@ -103,9 +103,9 @@ pip install "opendockit[open-webui]"  # + Open WebUI 文档加载器
 会尝试从源码构建，这需要 Rust 和 C 编译工具链
 （[详情](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/limitations.md#platforms)）。
 
-可选：如需连同图片、页眉页脚和图表读取旧版 `.doc` 和 `.ppt` 文件，请安装 [LibreOffice](https://www.libreoffice.org/)
+可选：如需连同页眉页脚和图表读取旧版 `.doc` 和 `.ppt` 文件，请安装 [LibreOffice](https://www.libreoffice.org/)
 （`brew install --cask libreoffice`、`apt install libreoffice`、`winget install TheDocumentFoundation.LibreOffice`）。
-其他所有格式，以及 `.doc` 和 `.ppt` 的文本、表格、标题、列表、注释和强调，都由 OpenDocKit 自己读取。
+其他所有格式，以及 `.doc` 和 `.ppt` 的文本、表格、标题、列表、注释、强调和图片，都由 OpenDocKit 自己读取。
 
 ## 快速开始
 
@@ -331,13 +331,13 @@ opendockit-open-webui --host 0.0.0.0     # 然后在 Open WebUI 中：Documents 
 | ODT · ODS · ODP | 文档 / 工作表 / 幻灯片 | 直接读取文件包：标题、列表、合并单元格、图表、公式 → LaTeX、演讲者备注 |
 | RTF | 文档 | 内置解析器：旧式代码页（CP949）、带合并单元格的表格、列表、脚注、图片 |
 | EPUB | 文档 | 按阅读顺序排列的章节、书中内嵌的图片、元数据 |
-| DOC · PPT | 文档 / 幻灯片 | 安装了 LibreOffice 时通过它转换，然后按 DOCX / PPTX 读取；未安装时两者都由 Python 读取（文本、表格、标题、列表、注释、强调；不含图片） |
+| DOC · PPT | 文档 / 幻灯片 | 安装了 LibreOffice 时通过它转换，然后按 DOCX / PPTX 读取；未安装时两者都由 Python 读取（文本、表格、标题、列表、注释、强调、图片） |
 | HTML · MHTML | 文档 | 带 rowspan/colspan 的表格、展开布局用表格、MathML → LaTeX、移除隐藏元素 |
 | 电子邮件（`.eml`、mbox） | 文档 | 邮件头、HTML 或纯文本正文、转发的邮件、日历邀请 |
 | TXT · Markdown | 文档 | 编码检测（UTF-8、CP949、Shift_JIS、UTF-16、Windows-1252） |
 | 图片 | 文档 / 页 | JPEG、PNG、WebP、GIF、BMP、TIFF、AVIF，以及通过 `heic` 附加组件支持的 HEIC —— 由视觉模型描述 |
 
-旧版 `.doc` 和 `.ppt` 的图片需要安装 LibreOffice，其余格式都由 OpenDocKit 自己读取。每种格式能还原哪些内容，见
+旧版 `.doc` 和 `.ppt` 的页眉页脚和图表需要安装 LibreOffice，其余格式都由 OpenDocKit 自己读取。每种格式能还原哪些内容，见
 [docs/formats.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/formats.md)；它做不到的事情，如实列在
 [docs/limitations.md](https://github.com/hyeonsang010716/OpenDocKit/blob/main/docs/limitations.md) 中。
 
@@ -421,7 +421,7 @@ opendockit-open-webui --host 0.0.0.0     # 然后在 Open WebUI 中：Documents 
   这一轮的 321 个 PDF，kordoc 用 96 秒读完，OpenDocKit 用了 406 秒。
 - **没有 OCR。** 扫描件和图片需要你接入的视觉模型（OpenAI、Claude 或 Gemini）。
 - **其他方面。** Kreuzberg 快得多，Unstructured 在 DOCX 和 ODT 上得分 0.996，OpenDocKit 为 0.992；
-  旧版 `.doc` 和 `.ppt` 的图片需要 LibreOffice。
+  旧版 `.doc` 和 `.ppt` 的页眉页脚和图表需要 LibreOffice。
 
 ## 示例
 

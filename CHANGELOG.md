@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   with the `start` and the length that read it with `convert_document`.
 - Pictures: a WMF or EMF that only wraps a bitmap (pasted photos, screenshots and graphs in older Office documents) is read as
   that picture, its bands joined where a program cut it. It was left as `[Image]` with a warning.
+- DOC and PPT without LibreOffice: the pictures are read, each on its slide or after its paragraph. They were left out; only
+  headers and footers and charts still need LibreOffice.
 
 ### Fixed
 

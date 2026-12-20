@@ -47,6 +47,7 @@ from opendockit.extractors._doc_binary import (
     read_word6,
     table_stream_name,
 )
+from opendockit.extractors._doc_pictures import PicturePlace
 from opendockit.extractors._encoding import decode_text, decoding_warnings
 from opendockit.extractors._inline import (
     merge_emphasis_marks,
@@ -57,9 +58,10 @@ from opendockit.extractors._inline import (
 )
 from opendockit.extractors._lists import DOCX_NUMBER_SHAPES, Numbering, NumberLevel, cell_level_mark, list_item_prefix
 from opendockit.extractors._notation import omitted_rows_warning
+from opendockit.extractors._officeart import InflateBudget, PictureStream
 from opendockit.extractors._ole import OleFile, OleStreams
 from opendockit.extractors._package import fits_uncompressed
-from opendockit.extractors._ppt_binary import LEVEL_MARK, PictureStream, PptFormatError, read_ppt
+from opendockit.extractors._ppt_binary import LEVEL_MARK, PptFormatError, read_ppt
 from opendockit.extractors.docx import _HEADING_MAX_CHARS, extract_docx
 from opendockit.extractors.pptx import extract_pptx
 from opendockit.markdown import TableGrid, escape_block_marks, join_blocks, render_table
@@ -150,8 +152,8 @@ _CURRENT_USER_ENCRYPTED_TOKEN = 0xF3D1C4DF
 
 
 # The document was read without LibreOffice, by the reader in Python (`extract_doc_natively`)
-NATIVE_WARNING = ("The Word 97-2003 document was read without LibreOffice: its text, tables, headings, notes and text boxes "
-                  "are kept; pictures and headers and footers are not. Install LibreOffice to "
+NATIVE_WARNING = ("The Word 97-2003 document was read without LibreOffice: its text, tables, headings, notes, text boxes "
+                  "and pictures are kept; headers and footers are not. Install LibreOffice to "
                   "read the rest.")
 
 
@@ -877,18 +879,21 @@ _STRIKE_AND_SCRIPT_MARKS = dict.fromkeys(range(0x02, 0x07))
 def extract_doc_natively(data: bytes, options: ConvertOptions) -> Extraction:
     """A Word 97-2003 or Word 6.0 / 95 document read in Python (`_doc_binary`), for a machine without LibreOffice: its
     text, paragraphs, tables, headings by the built-in heading styles, notes and text boxes, and one warning that names
-    what is not read (pictures, headers and footers). A file it cannot read gets the advice given
+    what is not read (headers and footers). A file it cannot read gets the advice given
     before it existed: install LibreOffice, or save the file as DOCX (Pinned by: test_legacy_native.py)."""
     try:
         with OleFile(BytesIO(data)) as ole:
             streams = OleStreams(ole, len(data))
             word = streams.read("WordDocument")
+            data_stream = b""
             if word[:2] == b"\xdc\xa5":
                 content = read_word6(word)
             else:
-                data_stream = streams.read("Data") if streams.exists("Data") else b""
+                if streams.exists("Data"):
+                    data_stream = streams.read("Data")
                 content = read_doc(word, streams.read(table_stream_name(word)), data_stream,
-                                   links=options.keep_links, emphasis=options.keep_emphasis)
+                                   links=options.keep_links, emphasis=options.keep_emphasis,
+                                   pictures=options.extract_images)
     except (OSError, DocFormatError, struct.error, ValueError) as exc:
         # what the reader in Python cannot read, LibreOffice may: the advice is the one given before it existed
         raise UnsupportedFormatError(_NOT_INSTALLED.format(name="Word", extension="doc", modern="DOCX")) from exc
@@ -948,17 +953,36 @@ def extract_doc_natively(data: bytes, options: ConvertOptions) -> Extraction:
     _headings_by_look(content.paragraphs, typed, inline)
     blocks = []
     extraction = Extraction()
+    shown = _doc_pictures(data_stream, word, extraction, options)
+    for paragraph in content.paragraphs:
+        if paragraph.pictures:
+            paragraph.shown_pictures = shown(paragraph.pictures)
     for block in doc_blocks(content.paragraphs):
         if isinstance(block, tuple):
             level, text = block
             blocks.append(f"{'#' * level} {text}" if level else text)
         else:
             blocks.append(_doc_table(block, options, extraction))
-    blocks += [escape_block_marks(inline(text)) for text in content.boxes]
+    for text, pictures in content.boxes:
+        blocks += (escape_block_marks(inline(text)), shown(pictures))
     blocks += [f"[^{label}]: {escape_block_marks(inline(text))}" for label, text in content.notes if text]
     extraction.sections.append(Section(SectionKind.DOCUMENT, 1, join_blocks(blocks)))
     extraction.warnings.append(NATIVE_WARNING)
     return extraction
+
+
+def _doc_pictures(data: bytes, word: bytes, extraction: Extraction,
+                  options: ConvertOptions) -> Callable[[tuple[PicturePlace, ...]], str]:
+    """What is written for pictures: each is registered in the order it is asked for."""
+    budget = InflateBudget(options.max_uncompressed_bytes)
+    in_data, in_word = PictureStream(data, budget), PictureStream(word, budget)
+
+    def shown(places: tuple[PicturePlace, ...]) -> str:
+        files = (in_word.file(place.start) if place.in_text_stream
+                 else in_data.piece(place.start, place.end) if place.end else in_data.file(place.start) for place in places)
+        return " ".join(extraction.add_image(file) for file in files)
+
+    return shown
 
 
 def _headings_by_look(paragraphs: list, typed: dict[int, str], inline: Callable[[str, bool], str]) -> None:
@@ -991,7 +1015,7 @@ def _ppt_pictures(streams: OleStreams, name: str, options: ConvertOptions) -> Pi
         stream = streams.read(name) if options.extract_images and streams.exists(name) else b""
     except OSError:
         stream = b""
-    return PictureStream(stream, options.max_uncompressed_bytes)
+    return PictureStream(stream, InflateBudget(options.max_uncompressed_bytes))
 
 
 def extract_ppt_natively(data: bytes, options: ConvertOptions) -> Extraction:

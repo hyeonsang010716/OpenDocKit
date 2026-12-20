@@ -381,12 +381,12 @@ Section unit: document (`.doc`), slide (`.ppt`). These binary formats are read *
 - Without LibreOffice a `.doc` (Word 97-2003, and the text of Word 6.0 / 95) is read in Python: its text, paragraphs,
   tables, headings by the built-in heading styles, footnotes and endnotes as `[^n]`, field results, hyperlinks, bold, italic, strike-through, superscript and subscript
   (read as in DOCX: what a run sets itself, and the character styles Strong and Emphasis) the numbers and bullets of lists (counted as in DOCX, also before a heading its style numbers) and text boxes (after
-  the body). Tables keep their merged cells and the tables inside their cells. Hidden text and text deleted with the changes tracked are left out. A character inserted as a symbol is the character of its font (Symbol, Wingdings, the symbol fonts of WordPerfect). Pictures, headers and footers, comments and equations are not read; one warning names the pictures and the headers and footers. On 254
+  the body). Tables keep their merged cells and the tables inside their cells. Hidden text and text deleted with the changes tracked are left out. A character inserted as a symbol is the character of its font (Symbol, Wingdings, the symbol fonts of WordPerfect). Pictures stand after the paragraph that holds them or that they are anchored in (of a text box with text, after that text). Headers and footers, comments, the pictures of notes and equations (their picture is kept) are not read; one warning names the headers and footers. On 254
   public government documents it keeps 99.6% of the words the LibreOffice route writes, about a hundred times faster.
   Without LibreOffice a `.ppt` (PowerPoint 97-2003) is read in Python too: each slide's title, its texts (a body
   placeholder's paragraphs as a bulleted list), its tables, its equations (Equation Editor 3.0 and MathType, as LaTeX)
   and its speaker notes, as from a PPTX, with bold, italic, raised and lowered characters and the characters of
-  symbol fonts. Pictures and charts are not read, and one warning says so; links are not written. A PowerPoint 95 presentation is read from the PowerPoint 97 copy it holds, or else gives its text in slide order as one section, with a warning. On 207 public government presentations it keeps 99.1% of the words
+  symbol fonts, and the pictures on the slide, also one that fills a shape. Charts are read as their picture only, and one warning says so; links are not written. A PowerPoint 95 presentation is read from the PowerPoint 97 copy it holds, or else gives its text in slide order as one section, with a warning. On 207 public government presentations it keeps 99.1% of the words
   the LibreOffice route writes, in 0.7 s against
   369 s. A file either reader cannot read is rejected with `UnsupportedFormatError` and advice to install LibreOffice
   or save the file as DOCX / PPTX. Set `OPENDOCKIT_SOFFICE=` (empty) to switch the bridge off so that no subprocess is
