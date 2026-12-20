@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- MCP server: `document_outline` lists the headings of a document without pages, slides or sheets (HWP, HWPX, DOCX, EPUB), each
+  with the `start` and the length that read it with `convert_document`.
+
 ### Fixed
 
 - PPT read through LibreOffice: boxes that say only `<date/time>`, `<footer>` or `<header>`, which LibreOffice writes for empty

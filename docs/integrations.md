@@ -195,7 +195,7 @@ is listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io
 | Tool | What it returns |
 | --- | --- |
 | `convert_document(path, sections=None, max_chars=100000, start=0)` | The Markdown of the file, or of some of its pages / slides / sheets: `sections="3"` or `"2-5"`, the numbers `document_outline` shows. `start` is the character to begin at, to read on where an answer was cut. Warnings follow the text |
-| `document_outline(path)` | Format, title, size, and the list of pages / slides / sheets with their titles and lengths — no text. The list stops at the server's `--max-chars` and counts the rest with their numbers |
+| `document_outline(path)` | Format, title, size, and the list of pages / slides / sheets with their titles and lengths — no text. For a document without these (HWP, HWPX, DOCX, EPUB, …) its headings, each with the `start` and the length to read it with. The list stops at the server's `--max-chars` and counts the rest |
 
 - **The answer is bounded.** One call returns at most `max_chars` characters of the document (100,000 unless the agent
   asks for more or the server is started with `--max-chars`), followed by a short note and the converter's warnings when
