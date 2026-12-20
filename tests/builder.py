@@ -1135,7 +1135,9 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
               objects: dict[int, tuple[bytes, str, bool]] | None = None,
               tables: dict[int, list[tuple]] | None = None, table_flag: int = 1,
               table_properties: bytes | None = None, table_first_text: str | None = None, notes_table: list[tuple] | None = None,
-              fonts: list[str] | None = None, styles: dict[str, list[tuple[int, int | None, int | None]] | bytes] | None = None):
+              fonts: list[str] | None = None, styles: dict[str, list[tuple[int, int | None, int | None]] | bytes] | None = None,
+              store: list[bytes | None] | None = None, pictures: dict[int, list[tuple]] | None = None,
+              object_picture: int = 0):
     """A PowerPoint 97-2003 presentation ([MS-PPT]) built in memory: each (title, [(text type, text)], notes) is a slide
     whose text boxes hold its title (text type 0) and its texts, with a notes page holding `notes`. With `outline` the
     slide texts are kept in the document's list of slides and the text boxes refer to them (OutlineTextRefAtom). `listed`
@@ -1155,8 +1157,15 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
     the names of the document's fonts, by index; `styles` gives a text (by what it reads) the record of how it is written
     (StyleTextPropAtom): one paragraph, then a run of characters for each (count, index of the font, index of the font
     of its symbols[, look: 1 bold, 2 italic, 4 raised, 8 lowered]), the mark of the end of the text counted in the last;
-    bytes are the record as it is."""
+    bytes are the record as it is. `store` holds the records of the document's pictures (`xls_png_blip`, `xls_emf_blip`; None is an
+    entry without one), kept in the stream "Pictures"; `pictures` puts on a slide (by index) a shape for each (number in the
+    store from 1, flags of the shape[, its properties instead of the number]) after its texts, and `object_picture` is the number the shape of an object shows."""
     import struct
+
+    def shape_options(number: int, flags: int = 0, properties: tuple[tuple[int, int], ...] = ()) -> bytes:
+        properties = properties or ((0x007F, 0), (0x4104, number))
+        return (record(0xF00A, struct.pack("<II", 1024, flags))
+                + record(0xF00B, b"".join(struct.pack("<HI", *each) for each in properties), instance=len(properties)))
 
     def style(text: str) -> bytes:
         runs = (styles or {}).get(text)
@@ -1200,7 +1209,7 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
         info = record(0x03F9, struct.pack("<IIBBHI", 0, 0, 0, 0, 0x04, 0)) if index in hidden else b""
         shape = b""
         if objects and index in objects:  # a shape whose client data names the object (ExObjRefAtom)
-            shape = record(0xF004, record(0xF011, record(0x0BC1, struct.pack("<I", 100 + index)), container=True),
+            shape = record(0xF004, (shape_options(object_picture) if object_picture else b"") + record(0xF011, record(0x0BC1, struct.pack("<I", 100 + index)), container=True),
                            container=True)
         def table_group(cells: list[tuple]) -> bytes:
             properties = (record(0xF122, struct.pack("<HI", 0x039F, table_flag), instance=1)
@@ -1219,6 +1228,8 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
 
         if tables and index in tables:
             shape += table_group(tables[index])
+        for number, flags, *properties in (pictures or {}).get(index, []):
+            shape += record(0xF004, shape_options(number, flags, *properties), container=True)
         offsets[persist] = len(stream)
         stream += record(0x03EE, atom + info + boxes + shape + number_box, container=True)
         slide_ids.append((persist, all_texts))
@@ -1243,6 +1254,14 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
         entities = b"".join(record(0x0FB7, name.encode("utf-16-le").ljust(64, b"\x00") + bytes(4), instance=index)
                             for index, name in enumerate(fonts))
         document = record(0x03F2, record(0x07D5, entities, container=True), container=True) + document
+    held = b""
+    if store is not None:
+        entries = b""
+        for picture in store:
+            place = len(held) if picture is not None else 0xFFFFFFFF
+            entries += record(0xF007, struct.pack("<BB16sHIIIBBBB", 6, 6, bytes(16), 0xFF, len(picture or b""), 1, place, 0, 0, 0, 0))
+            held += picture or b""
+        document += record(0x040B, record(0xF000, record(0xF001, entries, container=True), container=True), container=True)
     embeds = b""
     stored: dict[bytes, int] = {}  # objects of the same bytes share one storage
     for index, (container_bytes, prog_id, compressed) in sorted((objects or {}).items()):
@@ -1276,7 +1295,7 @@ def ppt_bytes(slides: list[tuple[str | None, list[tuple[int, str]], str | None]]
     current = record(0x0FF6, struct.pack("<III", 0x14, 0xE391C05F, edit_at) + bytes(8))
     if streams:
         return bytes(stream), current
-    return ole_container({"PowerPoint Document": bytes(stream), "Current User": current})
+    return ole_container({"PowerPoint Document": bytes(stream), "Current User": current, **({"Pictures": held} if held else {})})
 
 
 # MTEF ("Equation Native" of Equation Editor 3.0 and MathType), built record by record. Versions 2 and 3 put the record

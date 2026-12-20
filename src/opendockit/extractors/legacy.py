@@ -59,7 +59,7 @@ from opendockit.extractors._lists import DOCX_NUMBER_SHAPES, Numbering, NumberLe
 from opendockit.extractors._notation import omitted_rows_warning
 from opendockit.extractors._ole import OleFile, OleStreams
 from opendockit.extractors._package import fits_uncompressed
-from opendockit.extractors._ppt_binary import LEVEL_MARK, PptFormatError, read_ppt
+from opendockit.extractors._ppt_binary import LEVEL_MARK, PictureStream, PptFormatError, read_ppt
 from opendockit.extractors.docx import _HEADING_MAX_CHARS, extract_docx
 from opendockit.extractors.pptx import extract_pptx
 from opendockit.markdown import TableGrid, escape_block_marks, join_blocks, render_table
@@ -156,8 +156,8 @@ NATIVE_WARNING = ("The Word 97-2003 document was read without LibreOffice: its t
 
 
 # The presentation was read without LibreOffice, by the reader in Python (`extract_ppt_natively`)
-NATIVE_PPT_WARNING = ("The PowerPoint 97-2003 presentation was read without LibreOffice: the text, titles, tables and "
-                      "speaker notes of its slides are kept, with bold, italic, raised and lowered characters; pictures and charts "
+NATIVE_PPT_WARNING = ("The PowerPoint 97-2003 presentation was read without LibreOffice: the text, titles, tables, "
+                      "pictures and speaker notes of its slides are kept, with bold, italic, raised and lowered characters; charts "
                       "are not. Install LibreOffice to "
                       "read the rest.")
 
@@ -972,7 +972,7 @@ def _headings_by_look(paragraphs: list, typed: dict[int, str], inline: Callable[
         paragraphs[place].text = " ".join(inline(text, False).split())
 
 
-def _ppt97_copy(streams: OleStreams) -> "list | None":
+def _ppt97_copy(streams: OleStreams, pictures: bool) -> "list | None":
     """The slides of the PowerPoint 97 copy a presentation saved for both versions holds, None when it holds none
     that reads. A copy that says it is encrypted is reported as the presentation itself would be."""
     try:
@@ -980,23 +980,33 @@ def _ppt97_copy(streams: OleStreams) -> "list | None":
         token = current_user[_CURRENT_USER_TOKEN_OFFSET:_CURRENT_USER_TOKEN_OFFSET + 4]
         if len(token) == 4 and int.from_bytes(token, "little") == _CURRENT_USER_ENCRYPTED_TOKEN:
             raise EncryptedDocumentError(_ENCRYPTED)
-        return read_ppt(streams.read(_PPT_DUAL_STORAGE + "PowerPoint Document"), current_user)
+        return read_ppt(streams.read(_PPT_DUAL_STORAGE + "PowerPoint Document"), current_user, pictures=pictures)
     except (OSError, PptFormatError, struct.error, ValueError):
         return None
 
 
+def _ppt_pictures(streams: OleStreams, name: str, options: ConvertOptions) -> PictureStream:
+    """The stream of pictures of a presentation, one of none when it has none or it cannot be read: the text is kept."""
+    try:
+        stream = streams.read(name) if options.extract_images and streams.exists(name) else b""
+    except OSError:
+        stream = b""
+    return PictureStream(stream, options.max_uncompressed_bytes)
+
+
 def extract_ppt_natively(data: bytes, options: ConvertOptions) -> Extraction:
     """A PowerPoint 97-2003 presentation read in Python (`_ppt_binary`), for a machine without LibreOffice: each slide's
-    title, texts (a body placeholder's paragraphs as a bulleted list), tables and speaker notes, and one warning that names
-    what is not read (pictures, charts). A file it cannot read gets the advice given before it existed:
+    title, texts (a body placeholder's paragraphs as a bulleted list), tables, pictures and speaker notes, and one warning
+    that names what is not read (charts). A file it cannot read gets the advice given before it existed:
     install LibreOffice, or save the file as PPTX (Pinned by: test_legacy_native.py)."""
     try:
         with OleFile(BytesIO(data)) as ole:
             streams = OleStreams(ole, len(data))
             text = None
+            stream = "Pictures"
             current_user = streams.read("Current User")
             try:
-                slides = read_ppt(streams.read("PowerPoint Document"), current_user)
+                slides = read_ppt(streams.read("PowerPoint Document"), current_user, pictures=options.extract_images)
             except (OSError, PptFormatError, struct.error, ValueError):
                 # A PowerPoint 95 presentation is another format under the same stream names: its `Current User` is
                 # not the record of PowerPoint 97. One saved for both versions holds itself again as PowerPoint 97;
@@ -1004,12 +1014,14 @@ def extract_ppt_natively(data: bytes, options: ConvertOptions) -> Extraction:
                 # (Pinned by: test_legacy_native_ppt.py::TestPowerPoint95)
                 if len(current_user) >= 4 and struct.unpack_from("<H", current_user, 2)[0] == _CURRENT_USER_RECORD:
                     raise
-                slides = _ppt97_copy(streams)
+                slides = _ppt97_copy(streams, options.extract_images)
+                stream = _PPT_DUAL_STORAGE + stream
                 if slides is None:
                     if not streams.exists(_PPT95_TEXT):
                         raise
                     # no more than can be written: the bytes of a character are four at most
                     text, encoding = decode_text(streams.read(_PPT95_TEXT)[:4 * options.max_chars + _PPT95_TEXT_MIN])
+            pictures = _ppt_pictures(streams, stream, options) if text is None else None
     except (OSError, PptFormatError, struct.error, ValueError) as exc:
         raise UnsupportedFormatError(_NOT_INSTALLED.format(name="PowerPoint", extension="ppt", modern="PPTX")) from exc
     extraction = Extraction()
@@ -1039,6 +1051,9 @@ def extract_ppt_natively(data: bytes, options: ConvertOptions) -> Extraction:
         for role, text in slide.texts:
             if role == "equation":
                 blocks.append(text)  # LaTeX whose own syntax characters are escaped (`_mtef`)
+                continue
+            if role == "picture":
+                blocks.append(extraction.add_image(pictures.file(text)))
                 continue
             if role == "table":
                 grid = TableGrid()

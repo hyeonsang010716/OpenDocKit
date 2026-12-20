@@ -1,6 +1,6 @@
 """PowerPoint 97-2003 (.ppt) read in Python, for a machine without LibreOffice: the text of each slide in order, its
-title, its tables (groups of shapes in this format, `_Records._table`) and its speaker notes ([MS-PPT]). Pictures and
-charts are not read: with LibreOffice installed the presentation goes through it as before (`legacy.extract_ppt`).
+title, its tables (groups of shapes in this format, `_Records._table`), its pictures and its speaker notes ([MS-PPT]). Charts
+are not read: with LibreOffice installed the presentation goes through it as before (`legacy.extract_ppt`).
 
 The slides are found as PowerPoint finds them: the last edit named by the Current User stream, the chain of edits
 before it and their persist directories, the document's list of slides, and each slide's container. Every offset is
@@ -16,6 +16,7 @@ import zlib
 from opendockit._compat import sum
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_emphasis, mark_script
 from opendockit.extractors._mtef import is_equation, ole_equation_latex
+from opendockit.extractors._officeart import BITMAPS, METAFILES, picture_file
 from opendockit.extractors._symbols import symbol_font_text
 
 
@@ -48,6 +49,19 @@ _SHAPE_GROUP = 0xF003
 _SHAPE = 0xF004
 _SHAPE_PROPERTIES = (0xF00B, 0xF122)
 _CHILD_ANCHOR = 0xF00F
+# The flags of a shape (OfficeArtFSP) that say it is deleted, or is the background of the slide
+_SHAPE_FLAGS = 0xF00A
+_NOT_ON_THE_SLIDE = 0x0008 | 0x0400
+# A shape shows a picture when its properties name an entry (from 1) of the document's picture store (pib, 0x0104). An
+# entry (OfficeArtFBSE) says where in the stream "Pictures" the record of its picture is.
+_PICTURE_PROPERTY = 0x0104
+# One filled with a picture names it in fillBlip (0x0186), with the kind of fill (fillType, 0x0180: 3 is a picture over the
+# whole shape, 2 a texture) and whether the shape is filled at all (bit 4 of 0x01BF, stated when bit 20 is set)
+_FILL_KIND, _FILL_PICTURE, _FILL_FLAGS = 0x0180, 0x0186, 0x01BF
+_FILL_IS_PICTURE = 3
+_FILL_STATED, _FILLED = 1 << 20, 1 << 4
+_DRAWING_GROUP = 0x040B
+_STORE_ENTRY = 0xF007
 _TABLE_PROPERTIES = 0x039F
 _TABLE = -2
 # Cells of one table at most, and how far apart (in the units of the anchors, 576 to the inch) two edges may be and be one
@@ -63,6 +77,8 @@ _CSTRING = 0x0FBA
 _OLE_STORAGE = 0x1011
 # The text type given to an equation read from an OLE object on the slide
 _EQUATION = -1
+# The entry of a picture among the texts of a slide: (`_PICTURE`, where its record is in the stream "Pictures")
+_PICTURE = -3
 # An equation object's storage is decompressed to this size at most (real ones are a few kilobytes)
 _STORAGE_MAX = 4_000_000
 # and all the storages of a presentation to this size together
@@ -76,6 +92,9 @@ _EDITS_MAX = 1000
 _RECORDS_MAX = 2_000_000
 _SLIDES_MAX = 10_000
 _CHARS_MAX = 20_000_000
+# and the properties of shapes looked through for a picture, and pictures on the slides
+_PROPERTIES_MAX = 5_000_000
+_PICTURES_MAX = 20_000
 _DEPTH_MAX = 32
 
 
@@ -93,17 +112,54 @@ class Table:
 @dataclass(slots=True)
 class Slide:
     """One slide: its title (None when it has none), its other texts in order as (role, text) — the role "body" for a body
-    placeholder's paragraphs, "equation" for the LaTeX of an equation object, "table" for a `Table`, "text" for any other
-    — and its speaker notes."""
+    placeholder's paragraphs, "equation" for the LaTeX of an equation object, "table" for a `Table`, "picture" for the place of
+    a picture (`PictureStream`), "text" for any other — and its speaker notes."""
 
     title: str | None = None
-    texts: list[tuple[str, "str | Table"]] = field(default_factory=list)
+    texts: list[tuple[str, "str | Table | int"]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     hidden: bool = False
 
 
-def read_ppt(document: bytes, current_user: bytes) -> list[Slide]:
-    """The slides of a PowerPoint 97-2003 presentation, from its "PowerPoint Document" and "Current User" streams."""
+class PictureStream:
+    """The pictures kept in the stream "Pictures" of a presentation, each read once, by the place of its record.
+
+    Their bytes are bounded: the compressed ones inflate to `max_inflated_bytes` together, and the others are no more than the
+    stream together, which holds each once. Records made to lie inside each other took a copy of the stream each."""
+
+    def __init__(self, stream: bytes, max_inflated_bytes: int) -> None:
+        self._stream = stream
+        self._inflated_left = max_inflated_bytes
+        self._copied_left = len(stream)
+        self._files: dict[int, bytes] = {}
+
+    def file(self, place: int) -> bytes:
+        """The picture file whose record is at `place`, empty when there is none that can be read."""
+        if place not in self._files:
+            self._files[place] = self._read(place)
+        return self._files[place]
+
+    def _read(self, place: int) -> bytes:
+        header = _header(self._stream, place)
+        if header is None:
+            return b""
+        _, instance, record_type, length = header
+        if place + 8 + length > len(self._stream):
+            return b""
+        entry = (record_type, instance, place + 8, length)
+        if record_type in METAFILES:
+            picture = picture_file(self._stream, entry, self._inflated_left) or b""
+            self._inflated_left -= len(picture)
+            return picture
+        if record_type not in BITMAPS or length > self._copied_left:
+            return b""
+        self._copied_left -= length
+        return picture_file(self._stream, entry, 0) or b""
+
+
+def read_ppt(document: bytes, current_user: bytes, *, pictures: bool = False) -> list[Slide]:
+    """The slides of a PowerPoint 97-2003 presentation, from its "PowerPoint Document" and "Current User" streams. With
+    `pictures` the places of the pictures are among the texts of the slides."""
     persist = _persist_directory(document, _current_edit(current_user))
     reader = _Records(document)
     root = _record_at(document, persist.get(persist.pop(-1), -1), _DOCUMENT)
@@ -112,6 +168,8 @@ def read_ppt(document: bytes, current_user: bytes) -> list[Slide]:
     slides_list = reader.slide_list(root)
     notes_by_id = reader.notes_list(root)
     reader.equations = reader.equation_objects(root, persist)
+    if pictures:
+        reader.pictures = reader.picture_places(root)
     slides = []
     for persist_id, outline in slides_list[:_SLIDES_MAX]:
         container = _record_at(document, persist.get(persist_id, -1), _SLIDE)
@@ -121,10 +179,12 @@ def read_ppt(document: bytes, current_user: bytes) -> list[Slide]:
         if container is not None:
             texts, notes_id = reader.slide_texts(container, outline)
             slide.hidden = reader.hidden
-        if not texts:
-            texts = outline  # the text kept in the list of slides, for a slide whose shapes hold none of their own
+        if all(kind == _PICTURE for kind, _ in texts):
+            texts = outline + texts  # the text kept in the list of slides, for a slide whose shapes hold none of their own
         for kind, text in texts:
-            if isinstance(text, Table):
+            if isinstance(text, int):
+                slide.texts.append(("picture", text))
+            elif isinstance(text, Table):
                 slide.texts.append(("table", text))
             elif kind in _TITLE_TYPES and slide.title is None and text.split():
                 # A title box holding only spaces is no title: it took the place of the title typed in the next one, which
@@ -337,6 +397,10 @@ class _Records:
         # characters decoded in all: slides of the list that name the same container decode its text once more each
         self._decoded = 0
         self.equations: dict[int, str] = {}  # object id → LaTeX of the equation objects (`equation_objects`)
+        # place of each picture of the document's store, in its order, -1 for none (`picture_places`)
+        self.pictures: list[int] = []
+        self._properties_left = _PROPERTIES_MAX
+        self._pictures_left = _PICTURES_MAX
         self._inflate_left = _INFLATED_MAX  # bytes the storages of the whole presentation may decompress to
         # index → name of the document's fonts, found on the way to the list of slides (`slide_list`), which they precede
         self._fonts: dict[int, str] = {}
@@ -405,20 +469,33 @@ class _Records:
         return found
 
     def slide_texts(self, container: tuple[int, int, int], outline: list[tuple[int, str]], *,
-                    tables: bool = True) -> tuple[list[tuple[int, "str | Table"]], int | None]:
+                    tables: bool = True) -> tuple[list[tuple[int, "str | Table | int"]], int | None]:
         """(text type, text) of the text boxes of a slide or notes container in their order, and the persist id of its
         notes. A text box that refers to the list of slides (OutlineTextRefAtom) takes that text. A group of shapes that
         is a table is one entry, (`_TABLE`, its `Table`), in place of the text boxes of its cells; without `tables` (a notes page,
-        whose text is written as lines) its cells are text boxes like any other."""
-        texts: list[tuple[int, str | Table]] = []
+        whose text is written as lines) its cells are text boxes like any other. A shape that shows a picture is
+        (`_PICTURE`, the place of the picture), before its own text; the picture an equation object shows is left out for its
+        LaTeX, as in PPTX."""
+        texts: list[tuple[int, str | Table | int]] = []
         notes_id = None
         used: set[int] = set()
         self.hidden = False
         read_to = 0  # the end of the table read last: the records inside it are its cells
-        for _, _, record_type, body, end in self._children(container[1], container[2]):
+        shape_end = picture_end = 0  # the end of the shape being read, and of the last one that shows a picture
+        shown = True
+        for _, instance, record_type, body, end in self._children(container[1], container[2]):
             if body < read_to:
                 continue
-            if record_type == _SHAPE_GROUP:
+            if record_type == _SHAPE:
+                shape_end, shown = end, True
+            elif record_type == _SHAPE_FLAGS and end - body >= 8:
+                shown = not struct.unpack_from("<I", self._document, body + 4)[0] & _NOT_ON_THE_SLIDE
+            elif record_type == _SHAPE_PROPERTIES[0]:
+                place = self._picture(instance, body, end) if shown and self.pictures else -1
+                if place >= 0:
+                    texts.append((_PICTURE, place))
+                    picture_end = shape_end
+            elif record_type == _SHAPE_GROUP:
                 table = self._table(body, end, outline, used) if tables else None
                 if table is not None:
                     texts.append((_TABLE, table))
@@ -432,6 +509,8 @@ class _Records:
                 latex = self.equations.get(struct.unpack_from("<I", self._document, body)[0])
                 # charged against the bound on text: a reference is 12 bytes and its equation up to 20,000 characters
                 if latex and self._emit(len(latex)):
+                    if body < picture_end and texts and texts[-1][0] == _PICTURE:
+                        texts.pop()
                     texts.append((_EQUATION, f"${latex}$"))
             elif record_type == _CLIENT_TEXTBOX:
                 texts.extend(self._text_box(body, end, outline, used))
@@ -469,6 +548,44 @@ class _Records:
         if fields and all(not _plain(text).replace("*", "").strip() for _, text in box):
             return []
         return box
+
+    def picture_places(self, root: tuple[int, int, int]) -> list[int]:
+        """Where in the stream "Pictures" each entry of the document's picture store is, in the order of the store (a shape
+        names an entry by its number); -1 for an entry without a picture there."""
+        places: list[int] = []
+        for _, _, record_type, body, end in self._children(root[1], root[2]):
+            if record_type == _DRAWING_GROUP:
+                for _, _, inner, start, stop in self._children(body, end):
+                    if inner == _STORE_ENTRY:
+                        place = struct.unpack_from("<I", self._document, start + 28)[0] if stop - start >= 36 else 0xFFFFFFFF
+                        places.append(-1 if place == 0xFFFFFFFF else place)
+                break
+        return places
+
+    def _picture(self, count: int, body: int, end: int) -> int:
+        """Where the picture is that a shape shows, or is filled with as in PPTX (a texture is none), by the `count`
+        properties of the shape from `body`; -1 for none."""
+        count = min(count, (end - body) // 6)
+        self._properties_left -= count
+        if self._properties_left < 0 or self._pictures_left <= 0:
+            return -1
+        own = fill = kind = 0
+        filled = True
+        for name, value in struct.iter_unpack("<HI", self._document[body:body + 6 * count]):
+            name &= 0x3FFF
+            if name == _PICTURE_PROPERTY:
+                own = value
+            elif name == _FILL_PICTURE:
+                fill = value
+            elif name == _FILL_KIND:
+                kind = value
+            elif name == _FILL_FLAGS and value & _FILL_STATED:
+                filled = bool(value & _FILLED)
+        number = own or (fill if kind == _FILL_IS_PICTURE and filled else 0)
+        if not 0 < number <= len(self.pictures):
+            return -1
+        self._pictures_left -= 1
+        return self.pictures[number - 1]
 
     def _shapes(self, start: int, end: int):
         """(type, body start, body end) of the records right under a container, within the budget of records."""
