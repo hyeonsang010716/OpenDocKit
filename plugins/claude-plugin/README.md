@@ -64,10 +64,10 @@ or sheets has nothing to ask for, and its note gives the `start` to read on from
 
 ## What it does on your machine
 
-- **Runs a local process.** `uvx --python ">=3.11.5" --exclude-newer 2026-12-19T02:24:00Z --no-build-package cryptography --from "opendockit[mcp]==0.4.4" opendockit-mcp`,
+- **Runs a local process.** `uvx --python ">=3.11.5" --exclude-newer 2026-12-20T03:14:00Z --no-build-package cryptography --from "opendockit[mcp]==0.4.5" opendockit-mcp`,
   over stdio, for as long as the session lasts. Each file is converted in a worker process that is ended after 2
   minutes or at 2 GB (on macOS the memory is looked at every 50 ms, so the limit is laxer).
-- **Downloads once.** The first start fetches `opendockit` 0.4.4 and its dependencies from PyPI into uv's cache, and
+- **Downloads once.** The first start fetches `opendockit` 0.4.5 and its dependencies from PyPI into uv's cache, and
   Python 3.11.5 or newer if the machine has none. After that it starts from the cache. It needs
   [uv](https://docs.astral.sh/uv/) on the `PATH`.
 - **Reads, never writes.** The tools only read the file they are given. No network access during conversion and no
@@ -82,7 +82,7 @@ or sheets has nothing to ask for, and its note gives the `start` to read on from
 
 ## Version pinning
 
-`.mcp.json` pins `opendockit[mcp]==0.4.4` and resolves its dependencies as of 2026-12-19, so the plugin installs the
+`.mcp.json` pins `opendockit[mcp]==0.4.5` and resolves its dependencies as of 2026-12-20, so the plugin installs the
 same code until this file changes. The plugin's version is the OpenDocKit release it starts.
 
 ## Limits
