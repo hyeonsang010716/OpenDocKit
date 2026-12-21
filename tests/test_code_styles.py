@@ -378,7 +378,7 @@ class TestFencesTypedInTheText:
 class TestCharacterLimit:
     @pytest.mark.parametrize("name", ["Source Code", "Preformatted Text"])
     def test_the_cut_text_is_the_front_of_the_full_text(self, name: str) -> None:
-        lines = [*("#",) * 12, "# one", "value = read(path)", "    print(value)", "Some words of output", "x = 1"]
+        lines = [*("#",) * 60, "# one", "value = read(path)", "    print(value)", "Some words of output", "x = 1"]
         data = _docx("Before the code.", (name, *lines), "After the code.", "More text at the end.")
         full = _text(data)
         assert _block(*lines) in full
