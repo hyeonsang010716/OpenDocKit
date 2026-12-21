@@ -867,11 +867,11 @@ class TestRepeatedLineKeptOnce:
         """Chosen first, 'Harbour 4711/22' had the word that the line under it stayed for."""
         def draw(pdf, index):
             pdf.drawString(72, 800, f"Harbour 4711/22 | Page {index + 1}")
-            pdf.drawString(72, 785, "Harbour of names")
+            pdf.drawString(72, 785, "Harbour of the list")
 
         lines = self._pages(draw).splitlines()
 
-        assert lines.count("Harbour of names") == 1 and lines.count("Harbour 4711/22") == 1
+        assert lines.count("Harbour of the list") == 1 and lines.count("Harbour 4711/22") == 1
 
     def test_a_long_text_without_marks_takes_linear_time(self):
         """Tried from each character of a word again, the parts of a number took time with the square of its length."""
