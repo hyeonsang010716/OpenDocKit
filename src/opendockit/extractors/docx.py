@@ -24,7 +24,7 @@ from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, UnsupportedFormatError
 from opendockit.extractors import load
 from opendockit.extractors._charts import embedded_table, related_loader, render_chart, render_chartex, render_smartart
-from opendockit.extractors._code_styles import CodeParagraphs, code_style
+from opendockit.extractors._code_styles import CodeParagraphs, code_style, has_code_styles
 from opendockit.extractors._converted import drops_clock_fields, is_clock_field
 from opendockit.extractors._docx_parts import (
     _indent_values,
@@ -253,6 +253,7 @@ class _DocxRenderer:
         # text with its marks, its text without them)
         self.last_paragraph: tuple[etree._Element, bool, str, str] | None = None
         self._in_text_box = 0  # text boxes being read: their headings are not the document's (`styled_heading`)
+        self.has_code_styles = has_code_styles(style.name for style in self._styles.values())
         self._code_styles: dict[str, bool | None] = {}  # style id → what `_code_styles.code_style` says of it
         self._bold_styles: dict[str, bool | None] = {}  # style id → bold as the style gives it (`_style_bold`)
         # Links and emphasis to keep. None when both options are off — the paragraph text is then read exactly as before
@@ -708,6 +709,10 @@ class _DocxRenderer:
 
     def holds_chain(self) -> bool:
         return self._joined is not None
+
+    def joins_next(self) -> bool:
+        """Whether the paragraph just read is written with the next: its mark was deleted, or it is a drop cap."""
+        return self._joined is not None or self._drop_cap is not None
 
     def held_box_chars(self) -> int:
         """Characters of the text boxes, charts and SmartArt held for the chain of paragraphs whose mark was deleted."""
@@ -1467,12 +1472,16 @@ def extract_docx(data: bytes, options: ConvertOptions) -> Extraction:
     # test_cut_text_is_the_front_of_the_full_text_at_every_limit).
     for element in _children(document.element.body, *_BLOCK_TAGS):
         held = renderer.held_chars()
+        joined = renderer.joins_next()
         rendered = renderer.render_top_block(element)
         last = renderer.last_paragraph
         # (none once a heading style is seen: they would not be written)
         if rendered and last is not None and last[0] is element and not renderer.styled_heading:
             titles.add(len(body), (len(body), element, last[2]), last[3], last[1])
-        written_chars = listings.paragraph(renderer.code_text(element) if element.tag == _w("p") else None, rendered, len(body))
+        code = None
+        if renderer.has_code_styles and element.tag == _w("p") and not joined and not renderer.joins_next():
+            code = renderer.code_text(element)
+        written_chars = listings.paragraph(code, rendered, len(body))
         body.extend(rendered)
         exceeded = extraction.count(written_chars + renderer.held_chars() - held, options)
         if renderer.holds_chain():
@@ -1488,12 +1497,12 @@ def extract_docx(data: bytes, options: ConvertOptions) -> Extraction:
     if not renderer.styled_heading:
         for title in titles.titles:
             body[title[0]] = "## " + renderer.heading_text(title, body[title[0]])
-    listings.write(body)
     blocks = []
     written = 0  # characters of the text written so far (`solid_length`, never more than the real count): headers, body, footers
     if options.include_headers_footers:
         text, written = _header_footer_text(document, renderer, "header", options, written)
         blocks.append(text)
+    listings.write(body, blocks)
     blocks.append(join_blocks(body))
     if options.include_headers_footers:
         blocks.append(_header_footer_text(document, renderer, "footer", options, written + extraction.chars)[0])

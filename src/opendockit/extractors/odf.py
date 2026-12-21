@@ -229,6 +229,7 @@ _PLAIN_LOOK: _Look = (False, False, "", False, None, None)
 # What a paragraph of code may hold beside its text (`_Renderer.code_text`)
 _WRITES_NOTHING = frozenset(f"{{{_TEXT}}}{tag}" for tag in ("soft-page-break", "bookmark", "bookmark-start", "bookmark-end"))
 _INDENT_MAX = 120   # the most spaces one element writes there: more than in a sentence (`_MAX_SPACES`), as they are the indentation
+_PIECES_MAX = 20_000
 _AUTOMATIC_STYLES = f"{{{_OFFICE}}}automatic-styles"
 # Hangul, kana, Han characters and full-width forms: the text ODF formats with the `…-asian` properties.
 _EAST_ASIAN = re.compile("[\u1100-\u11ff\u2e80-\u9fff\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]")
@@ -243,6 +244,7 @@ class _Styles:
         self._resolved: dict[str, _Look] = {}
         self._hidden: dict[str, bool] = {}   # text style → hides its text (`text:display="none"`), when the style says so
         self._paragraph_parents: dict[str, str | None] = {}
+        self._code: dict[str | None, tuple[str, bool] | None] = {}   # paragraph style → what `code` says of it, once looked up
         self._automatic: set[str] = set()   # the paragraph styles that hold the direct formatting of paragraphs
         self._lists: dict[str, dict[int, _ListLevel]] = {}
         self.hidden_tables: set[str] = set()
@@ -368,10 +370,11 @@ class _Styles:
     def code(self, name: str | None) -> tuple[str, bool] | None:
         """(paragraph style, whether its name says code) when a paragraph style is one for code (`_code_styles`), else None. The
         style is the named one: LibreOffice gives lines of one listing automatic styles of their own."""
-        if name in self._automatic:
-            name = self._paragraph_parents.get(name)
-        sure = code_style(name, self._paragraph_parents.get)
-        return None if name is None or sure is None else (name, sure)
+        if name not in self._code:
+            named = self._paragraph_parents.get(name) if name in self._automatic else name
+            sure = code_style(named, self._paragraph_parents.get)
+            self._code[name] = None if named is None or sure is None else (named, sure)
+        return self._code[name]
 
     def heading_level(self, name: str | None) -> int:
         """Heading level a paragraph style stands for when the paragraph is a `text:p`: 1 for the 'Title' style, n for the
@@ -1011,17 +1014,24 @@ class _Renderer:
         """(style, whether its name says code, text with its spaces) of a paragraph set in a style for code (`_code_styles`) that
         holds nothing but text, None for any other."""
         style = self.styles.code(node.get(_TEXT_STYLE_NAME)) if node.tag == _P else None
+        if style is None or self.styles.heading_level(node.get(_TEXT_STYLE_NAME)):
+            return None
         parts: list[str] = []
-        return (*style, "".join(parts).replace("\xa0", " ")) if style is not None and self._plain_text(node, parts, 0) else None
+        if not self._plain_text(node, parts, 0):
+            return None
+        # White space of the file is one space across the elements, and none at the ends; that of the elements is `\xa0` until here
+        return *style, re.sub(" {2,}", " ", "".join(parts)).strip(" ").replace("\xa0", " ")
 
     def _plain_text(self, node: etree._Element, parts: list[str], depth: int) -> bool:
         """Collect the text of a paragraph or a span as it is typed; False when it holds anything else than text, spaces, tabs and
-        line breaks (a picture, a note, a field), or a struck, raised or hidden span."""
+        line breaks (a picture, a note, a field), or a struck, raised or hidden span, or more elements than a line of code has."""
         parts.append(_XML_SPACE.sub(" ", node.text or ""))
         for child in node:
+            if len(parts) > _PIECES_MAX:
+                return False
             tag = child.tag
             if tag == _S:
-                parts.append(" " * min(max(decimal_int(child.get(f"{{{_TEXT}}}c"), 1), 1), _INDENT_MAX))
+                parts.append("\xa0" * min(max(decimal_int(child.get(f"{{{_TEXT}}}c"), 1), 1), _INDENT_MAX))
             elif tag == _TAB:
                 parts.append("\t")
             elif tag == _LINE_BREAK:
@@ -1896,7 +1906,7 @@ def _extract_text(renderer: _Renderer, body: etree._Element, styles_root: etree.
         written = listings.paragraph(renderer.code_text(node), rendered, len(blocks))
         blocks.extend(rendered)
         extraction.count(written, options)
-    listings.write(blocks)
+    listings.write(blocks, headers)
     extraction.count(sum(solid_length(text) for text in footers), options)
     text = join_blocks([*headers, *blocks, *footers, "\n".join(renderer.notes), "\n".join(renderer.comments)])
     extraction.sections.append(Section(SectionKind.DOCUMENT, 1, text))
