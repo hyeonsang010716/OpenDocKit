@@ -9,8 +9,8 @@ prints something on its row before it or just above it that says what it is. Any
 name of the field: one the page prints nothing for, one without an appearance, one whose fonts do not say what they draw, one
 that shows its value another way (`1234.5` as `1,234.50`), one scrolled or clipped, one written across or upside down, one of
 a cell for each character (comb), whose letters stand apart, and one that lies on printed text, on another field or across a
-rule of a table, where its letters would mix or part. So no value is lost and none is written twice (Pinned by:
-test_pdf_form_drawing.py).
+rule of a table, where its letters would mix or part. A value that a later step takes off the page returns to the list
+(`_pdf_forms._list_removed_values`), so none is lost (Pinned by: test_pdf_form_drawing.py).
 """
 
 import math
@@ -18,13 +18,15 @@ import unicodedata
 
 from pdfminer.layout import LTChar, LTContainer, LTCurve, LTImage
 from pdfminer.pdfinterp import PDFPageInterpreter
-from pdfminer.pdftypes import PDFStream, dict_value, resolve1
+from pdfminer.pdftypes import LITERALS_FLATE_DECODE, PDFStream, dict_value, resolve1
 from pdfminer.utils import Matrix, apply_matrix_pt, mult_matrix
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_forms import _drawn_value, _is_unseen, _name_of
+from opendockit.extractors._pdf_pdfminer import _inflated_size
 
 
-# Fields of one page that are drawn, the bytes of their appearances as stored, and the characters of one value: a page of a
+# Fields of one page that are drawn, the bytes of their appearances, and the characters of one value: a page of a
 # real form has up to a few hundred fields of a few hundred bytes each
 _MAX_DRAWN_FIELDS = 2_000
 _MAX_APPEARANCE_BYTES = 64 * 1024
@@ -32,6 +34,7 @@ _MAX_PAGE_APPEARANCE_BYTES = 2 * 1024 * 1024
 _MAX_VALUE_CHARS = 4_000
 _SLACK = 2.0  # pt a character may stand outside the box of its field
 _MIN_HEIGHT = 2.0  # pt, a letter that can be seen: smaller ones are read as hidden text
+_APART = 0.3  # heights of a letter between two letters that no longer read as one word
 _ROW = 3.0  # pt, height of a row of the index of what is printed at the left (`_Printed`)
 _LABEL_REACH = 1.5  # heights of a letter a label may stand above its value
 _CELL = 12.0  # pt, side of a cell of the index of the printed characters (`_Printed`)
@@ -58,6 +61,7 @@ def _process_page(self: PDFPageInterpreter, page: object) -> None:
 def _draw_fields(interpreter: PDFPageInterpreter, page: object, ctm: Matrix) -> frozenset[int]:
     """Add the characters of the page's fields to its layout; the places in `/Annots` of the fields added."""
     drawn: set[int] = set()
+    left_out = getattr(page, "fields_left_out", frozenset())   # `_pdf_tagged_tables._fields_in_tagged_tables`
     try:
         annotations = resolve1(page.annots) or []
         fields, room = 0, _MAX_PAGE_APPEARANCE_BYTES
@@ -67,23 +71,25 @@ def _draw_fields(interpreter: PDFPageInterpreter, page: object, ctm: Matrix) -> 
                 break
             try:
                 widget = resolve1(reference)
-                if not isinstance(widget, dict) or _name_of(widget.get("Subtype")) != "Widget" or _is_unseen(widget):
+                if seen in left_out or not isinstance(widget, dict) or _name_of(widget.get("Subtype")) != "Widget" or _is_unseen(widget):
                     continue
                 value = _drawn_value(widget)
                 appearance = _appearance(widget) if value and len(value) <= _MAX_VALUE_CHARS else None
                 if appearance is None:
                     continue
-                size = len(appearance.get_data())
+                size = _size(appearance)
                 fields, room = fields + 1, room - size
-                if size > _MAX_APPEARANCE_BYTES or room < 0:
+                if room < 0:
+                    break
+                if size > _MAX_APPEARANCE_BYTES:
                     continue
                 box = _numbers(widget.get("Rect"), 4)
                 characters = _characters(interpreter, appearance, box, ctm)
                 if (not characters or _solid("".join(c.get_text() for c in characters)) != _solid(value)
-                        or not _inside(characters, box, ctm, page)):
+                        or not _inside(characters, box, ctm, page) or _set_apart(characters, value)):
                     continue
                 printed = printed or _Printed(interpreter.device.cur_item)
-                if printed.under_a_picture:
+                if printed.under_a_picture or printed.written_down:
                     break
                 if printed.names(characters) and not printed.cuts(characters) and printed.take_from_under(characters):
                     drawn.add(seen)
@@ -100,6 +106,22 @@ def _draw_fields(interpreter: PDFPageInterpreter, page: object, ctm: Matrix) -> 
     return frozenset(drawn)
 
 
+def _size(appearance: PDFStream) -> int:
+    """The size of the stream, measured before it is decoded and only up to what is drawn: decoded first, 12 appearances of 50 MB
+    each took 700 MB and the document was refused for a field it is read well without. More than that for a stream packed in
+    another way than Flate, once."""
+    if appearance.data is not None:
+        return len(appearance.data)
+    data, filters = appearance.rawdata, appearance.get_filters()
+    if not filters or data is None:
+        return len(data or b"")
+    if len(filters) > 1 or filters[0][0] not in LITERALS_FLATE_DECODE:
+        return _MAX_APPEARANCE_BYTES + 1
+    if appearance.decipher:
+        data = appearance.decipher(appearance.objid, appearance.genno, data, appearance.attrs)
+    return _inflated_size(data, _MAX_APPEARANCE_BYTES + 1)
+
+
 class _Printed:
     """The characters printed on a page, found by where they stand, and the values that are put among them.
 
@@ -107,7 +129,7 @@ class _Printed:
     the word (`M arkt Triftern`), so those under a letter of the value are taken away. Printed text under a letter, or another
     value, would be read mixed with it: such a value stays in the list. So does every value on a page that pictures cover
     (`under_a_picture`): a scanned page is told by how little text it has, and its values would make it a page of text whose
-    picture is its background."""
+    picture is its background; and every value on a page of vertical writing (`written_down`), which is read turned."""
 
     _TO_WRITE_ON = frozenset("_.\u2026\u00b7")
 
@@ -120,12 +142,13 @@ class _Printed:
         self._mine: set[int] = set()
         self._rules: dict[int, list[tuple[float, float, float]]] = {}   # column → the upright edges drawn in it: x, low, high
         self._left: dict[int, float] = {}   # row → the left edge of the first letter printed on it
-        pictures = 0.0
+        pictures, letters, down = 0.0, 0, 0
         containers = [page]
         while containers:
             for item in containers.pop():
                 if isinstance(item, LTChar):
                     self._put(item)
+                    letters, down = letters + 1, down + (item.adv < 0)
                     if not self._is_blank(item) and math.isfinite(item.y0 + item.y1):
                         row = int((item.y0 + item.y1) / 2 // _ROW)
                         self._left[row] = min(item.x0, self._left.get(row, item.x0))
@@ -138,6 +161,7 @@ class _Printed:
                 elif isinstance(item, LTContainer):
                     containers.append(item)
         self.under_a_picture = pictures >= page.width * page.height / 2
+        self.written_down = down * 2 > letters
 
     def _put(self, character: LTChar) -> None:
         x, y = (character.x0 + character.x1) / 2, (character.y0 + character.y1) / 2
@@ -153,7 +177,11 @@ class _Printed:
         letters = [letter for letter in value if not letter.get_text().isspace()]
         left, right = min(letter.x0 for letter in letters), max(letter.x1 for letter in letters)
         low, high = min(letter.y0 for letter in letters), max(letter.y1 for letter in letters)
-        if any(self._left.get(row, left) < left for row in range(int(low // _ROW), int(high // _ROW) + 1)):
+        across = range(int(low // _ROW), int(high // _ROW) + 1)
+        self._work -= len(across)
+        if self._work <= 0:
+            return False
+        if any(self._left.get(row, left) < left for row in across):
             return True
         reach = high + _LABEL_REACH * max(letter.height for letter in letters)
         columns = range(int(left // _CELL), int(right // _CELL) + 1)
@@ -171,13 +199,14 @@ class _Printed:
     def cuts(self, value: list[LTChar]) -> bool:
         """Whether an upright rule of the page runs through the value: a table would part its letters among two cells."""
         left, right = min(letter.x0 for letter in value), max(letter.x1 for letter in value)
+        middles = {(letter.y0 + letter.y1) / 2 for letter in value}
         for column in range(int(left // _CELL), int(right // _CELL) + 1):
             rules = self._rules.get(column, ())
-            self._work -= len(rules) + 1
+            self._work -= len(rules) * len(middles) + 1
             if self._work <= 0:
                 return True
             for x, low, high in rules:
-                if left + 1 < x < right - 1 and any(low < (letter.y0 + letter.y1) / 2 < high for letter in value):
+                if left + 1 < x < right - 1 and any(low < middle < high for middle in middles):
                     return True
         return False
 
@@ -187,8 +216,9 @@ class _Printed:
         for letter in value:
             if letter.get_text().isspace():
                 continue
-            columns = range(int(letter.x0 // _CELL), int(letter.x1 // _CELL) + 1)
-            rows = range(int(letter.y0 // _CELL), int(letter.y1 // _CELL) + 1)
+            columns = range(int(letter.x0 // _CELL) - 1, int(letter.x1 // _CELL) + 2)   # (a larger letter lies in the next cell)
+            rows = range(int(letter.y0 // _CELL) - 1, int(letter.y1 // _CELL) + 2)
+            middle = (letter.x0 + letter.x1) / 2, (letter.y0 + letter.y1) / 2
             self._work -= len(columns) * len(rows)
             for cell in ((column, row) for column in columns for row in rows) if self._work > 0 else ():
                 under = self._cells.get(cell, ())
@@ -196,9 +226,11 @@ class _Printed:
                 if self._work <= 0:
                     break
                 for other in under:
+                    if other.x0 < middle[0] < other.x1 and other.y0 < middle[1] < other.y1 and not self._is_blank(other):
+                        return False
                     if (letter.x0 < (other.x0 + other.x1) / 2 < letter.x1 and letter.y0 < (other.y0 + other.y1) / 2 < letter.y1
                             and id(other) not in self._covered):
-                        if not self._is_blank(other):
+                        if not self._is_blank(other) or not self._goes_on(other):
                             return False
                         covered.add(id(other))
             if self._work <= 0:  # (the values left stay in the list)
@@ -209,6 +241,17 @@ class _Printed:
         for letter in value:
             self._put(letter)
         return True
+
+    def _goes_on(self, mark: LTChar) -> bool:
+        """Whether a blank is one to write on. A lone `.` or `\u00b7` is part of the text (`Applicant No.`): one of a line of them has
+        another beside it."""
+        if mark.get_text() not in (".", "\u00b7"):
+            return True
+        column, row = int(mark.x0 // _CELL), int((mark.y0 + mark.y1) / 2 // _CELL)
+        beside = [other for step in (-1, 0, 1) for other in self._cells.get((column + step, row), ())]
+        self._work -= len(beside)
+        return any(other is not mark and other.get_text() == mark.get_text() and abs(other.y0 - mark.y0) < 1
+                   and abs(other.x0 - mark.x0) < _CELL for other in beside)
 
     def settle(self) -> None:
         """Write the values into the layout of the page, without the characters they cover."""
@@ -260,11 +303,18 @@ def _characters(interpreter: PDFPageInterpreter, appearance: PDFStream, box: tup
     finally:
         device.cur_item = page
         del device._stack[depth:]
-    return _drawn(figure)
+    characters = [item for item in figure if isinstance(item, LTChar)]
+    for character in characters:
+        character.mcid = character.tag = None  # marks of the appearance: on the page the number is that of another text
+    return characters
 
 
-def _drawn(container: LTContainer) -> list[LTChar]:
-    return [item for item in container if isinstance(item, LTChar)]
+def _set_apart(characters: list[LTChar], value: str) -> bool:
+    """Whether the letters stand apart without a blank of the value between them (character spacing, a comb without its flag)."""
+    gaps = sum(1 for one, other in zip(characters, characters[1:], strict=False)
+               if not one.get_text().isspace() and not other.get_text().isspace()
+               and other.x0 - one.x1 > _APART * one.height and abs(other.y0 - one.y0) < one.height / 2)
+    return gaps > len(value.split()) - 1
 
 
 def _solid(text: str) -> str:

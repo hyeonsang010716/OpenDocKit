@@ -207,7 +207,12 @@ from opendockit.extractors._pdf_table_filters import (
     _without_unadvanced_spaces,
     _without_unbounded_shapes,
 )
-from opendockit.extractors._pdf_tagged_tables import _extract_tagged_tables, _page_tagged_tables, _tagged_tables
+from opendockit.extractors._pdf_tagged_tables import (
+    _extract_tagged_tables,
+    _fields_in_tagged_tables,
+    _page_tagged_tables,
+    _tagged_tables,
+)
 from opendockit.extractors._pdf_unmapped import _CID, _is_lost_table, _leave_out_lost_pieces, _unmapped_glyphs
 from opendockit.extractors._pdf_vertical import _turned_page
 from opendockit.markdown import solid_length
@@ -789,7 +794,9 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
     # where only headings remain afterwards the baseline went wrong.
     body_size = _body_font_size(pages)
     for page in pages:
+        before = page.lines if page.values_in_place and page.tagged else []
         _extract_tagged_tables(page)
+        _list_removed_values(page, before)
         _join_ruled_header_lines(page)
         _extract_gutter_tables(page)
         _extract_aligned_tables(page)
@@ -1615,6 +1622,17 @@ def _small_caps_size(chars: list[dict]) -> float:
 
 
 def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -> _Page:
+    read = _read_page_once(page, placement_fit)
+    in_tables = _fields_in_tagged_tables(read)
+    if in_tables:
+        page.page_obj.fields_left_out = in_tables
+        del page._layout
+        page.flush_cache()
+        read = _read_page_once(page, placement_fit)
+    return read
+
+
+def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> _Page:
     _normalize_page_boxes(page)
     _repair_cid_system_info(page)
     _repair_replacement_chars(page, _PAGE_GLYPHS.get())  # pdfium's character where pdfminer read U+FFFD

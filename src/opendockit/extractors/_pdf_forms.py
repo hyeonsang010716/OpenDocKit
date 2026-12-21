@@ -10,7 +10,7 @@ from pdfminer.pdftypes import (
 )
 from pdfminer.utils import apply_matrix_pt
 
-from opendockit.extractors._pdf_model import _info_text, _Line, _Page
+from opendockit.extractors._pdf_model import _info_text, _Line, _Page, _ValueInPlace
 
 
 _ATTACHMENT_TREE_NODES = 10_000  # number of nodes to look at in the attachment name tree
@@ -89,8 +89,8 @@ def _form_values(page: object, lines: list[_Line], positions: "_KidPositions | N
 
 
 def _values_in_place(page: object, in_place: frozenset[int], positions: "_KidPositions | None" = None) -> list[
-        tuple[tuple[float, float, float, float], str]]:
-    """The box on the page and the line `_form_values` would write of each field in `in_place` (`_Page.values_in_place`)."""
+        _ValueInPlace]:
+    """The fields in `in_place`, for `_Page.values_in_place`."""
     if not in_place:
         return []
     annotations = resolve1(page.page_obj.annots)
@@ -102,24 +102,28 @@ def _values_in_place(page: object, in_place: frozenset[int], positions: "_KidPos
         left, top, bottom = _page_box(page, (x0, y0, x1, y1)) or (0.0, 0.0, 0.0)
         text = _field_text(widget, {} if positions is None else positions)
         if text:
-            found.append(((left, top, left + across, bottom), text))
+            found.append(_ValueInPlace(place, (left, top, left + across, bottom), _letters(_drawn_value(widget)), text))
     return found
 
 
 def _list_removed_values(page: _Page, before: list) -> None:
-    """Back to the list with the values that stood in lines or tables `before` that the page no longer has: a header the
-    pages repeat goes with the value beside it, and `Case number:` lost the number of every page."""
-    left = [*page.lines, *page.tables]
-    kept = {id(item) for item in left}
-    gone = [item for item in before if id(item) not in kept]
-    if not gone:
-        return
-    said = "".join("".join((*page.head_lines, *page.foot_lines)).split())   # the one copy of a header that is kept
-    for box, text in page.values_in_place:
-        if any(_stands_in(item, box) for item in gone):
-            value = "".join(text.partition(": ")[2].split()) or "".join(text.split())
-            if value not in said and not any(value in "".join(item.text.split()) for item in left if _stands_in(item, box)):
-                page.form_values.append(text)
+    """Back to the list with the values that stood in lines or tables `before` that the page no longer has. A header the pages
+    repeat goes with the value beside it, and `Case number:` lost the number of every page; a tagged table takes the lines
+    inside it and holds only text that has a tag, which a value never has.
+
+    What went is asked, not whether the page still says the value somewhere: `1` was found in `Form 1234` (Pinned by:
+    test_pdf_form_drawing.py::TestValuesThatReturnToTheList)."""
+    kept = {id(item) for item in (*page.lines, *page.tables)}
+    said = {_letters(text) for text in (*page.head_lines, *page.foot_lines)}   # the one copy of a header that is kept
+    gone = [(item, text) for item in before if id(item) not in kept and (text := _letters(item.text)) not in said]
+    for field in page.values_in_place if gone else ():
+        if field.text not in page.form_values and any(
+                _stands_in(item, field.box) and (field.value in line or line in field.value) for item, line in gone):
+            page.form_values.append(field.text)
+
+
+def _letters(text: str) -> str:
+    return "".join(text.split())
 
 
 def _stands_in(item: object, box: tuple[float, float, float, float]) -> bool:

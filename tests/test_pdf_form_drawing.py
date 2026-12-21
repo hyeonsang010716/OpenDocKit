@@ -1,12 +1,18 @@
 """The values of a filled PDF form are read where the page shows them, and stay in the list at its end where that is not sure."""
 
+import re
+import zlib
+
 from PIL import Image
 import pytest
 from reportlab.lib.utils import ImageReader
 
-from opendockit import convert
+from opendockit import ConvertOptions, convert
 from opendockit.extractors import _pdf_form_drawing
-from tests.test_pdf import _convert_within, _korean_pdf, _raw_pdf
+from tests.builder import pdf_of_glyphs
+from tests.test_pdf import _korean_pdf, _raw_pdf
+from tests.test_pdf_tagged_tables import _AFTER, _INTRO, _table, _tagged_pdf
+from tests.test_pdf_vertical_writing import LONG
 
 
 _FONT = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
@@ -42,6 +48,22 @@ def _text(data: bytes) -> str:
 
 def _flat(data: bytes) -> str:
     return " ".join(_text(data).split())
+
+
+def _with_fields(data: bytes, *fields: tuple[int, int, bytes]) -> bytes:
+    """The document with text fields of `(x, y, value)` on its page."""
+    objects = {int(found[1]): found[2] for found in re.finditer(rb"(\d+) 0 obj\n(.*?)\nendobj", data, re.DOTALL)}
+    page = next(number for number, body in objects.items() if re.search(rb"/Type */Page\b", body))
+    font = max(objects) + 1
+    objects[font] = _FONT
+    for index, (x, y, value) in enumerate(fields):
+        number = font + 1 + 2 * index
+        objects[number] = (b"<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [%d %d %d %d] /T (field_%d) /V (%s) /AP << /N %d 0 R >> >>"
+                           % (x, y, x + 80, y + 20, index, value, number + 1))
+        objects[number + 1] = _shown(value, box=b"0 0 80 20").replace(b"9 0 R", b"%d 0 R" % font)
+    objects[page] = objects[page].rstrip()[:-2] + b" /Annots [%s] >>" % b" ".join(
+        b"%d 0 R" % (font + 1 + 2 * index) for index in range(len(fields)))
+    return _raw_pdf(objects)
 
 
 _LABEL = b"BT /F1 11 Tf 50 706 Td (Applicant:) Tj ET BT /F1 11 Tf 50 600 Td (A line of the body of the form.) Tj ET"
@@ -132,6 +154,32 @@ class TestValuesThatStayInTheList:
 
         assert "dd/mm/yyyy" in text and text.endswith("\n\nfield_1: Hong Gildong")
 
+    def test_a_value_half_over_larger_text(self):
+        """The middle of a large letter lay outside the small one, and the line of the value was lost with its letters mixed."""
+        text = _text(_form(b"BT /F1 14 Tf 50 697 Td (The form continues with a line) Tj ET",
+                           (_BOX, _NAMED, _shown(b"Hong Gildong", place=b"8 Tf 2 6 Td"))))
+
+        assert text == "The form continues with a line\n\nfield_1: Hong Gildong"
+
+    def test_letters_set_apart(self):
+        """`6 Tc` without the flag of a comb: `H o n g G i` and `l d o n g` as two paragraphs."""
+        text = _text(_form(_LABEL, (_BOX, _NAMED, _shown(b"Hong Gildong", place=b"11 Tf 6 Tc 2 6 Td"))))
+
+        assert text.endswith("\n\nfield_1: Hong Gildong")
+
+    def test_a_dot_of_the_text_is_no_blank_to_write_on(self):
+        """The first letter over the `.` of `No.` took it away: `Applicant NoHong Gildong`."""
+        text = _text(_form(b"BT /F1 11 Tf 50 706 Td (Applicant No.) Tj ET", (b"110 700 310 720", _NAMED, _shown(b"Hong Gildong"))))
+
+        assert text == "Applicant No.\n\nfield_1: Hong Gildong"
+
+    def test_a_page_of_vertical_writing(self):
+        """It is read turned: the value stood in the text and in the list."""
+        text = _text(_with_fields(pdf_of_glyphs([*LONG, (90, 800, 12, "\u898b\u51fa\u3057", False)], vertical=True),
+                                  (150, 795, b"2026")))
+
+        assert text.count("2026") == 1 and text.endswith("\n\nfield_0: 2026")
+
     def test_a_value_across_a_rule_of_a_table(self):
         """Its letters were parted among the two cells: `| Page 1 Qmkr | fh |`."""
         printed = _LABEL + b" 0.5 w 48 690 m 48 730 l S 130 690 m 130 730 l S 310 690 m 310 730 l S 48 690 m 310 690 l S 48 730 m 310 730 l S"
@@ -175,6 +223,44 @@ class TestValuesThatStayInTheList:
             assert section.text.count(value) == 1
 
 
+class TestValuesThatReturnToTheList:
+    @pytest.mark.parametrize("values", [["1", "2", "3", "4"], ["12", "7", "30", "41"]])
+    def test_a_short_value_found_in_the_header_that_is_kept(self, values):
+        """`1` was found in `Form 1234 Sheet`, taken for the value and not listed again."""
+        def draw(pdf, index):
+            pdf.drawString(70, 800, "Form 1234 Sheet")
+            pdf.acroForm.textfield(name=f"case{index}", value=values[index], x=250, y=794, width=100, height=18, fontName="Helvetica",
+                                   fontSize=10)
+            for line in range(12):
+                pdf.drawString(70, 740 - line * 20, f"Sentence {line} of part {index} says something else about it.")
+
+        for index, section in enumerate(convert(_korean_pdf(draw, 4), "a.pdf").sections):
+            assert section.text.endswith(f"\n\ncase{index}: {values[index]}")
+
+
+class TestTaggedTables:
+    """A table without rules read by its tags: a value has no tag, so it is in none of its cells."""
+
+    def test_values_in_empty_cells_are_listed(self):
+        text = _text(_with_fields(_tagged_pdf([(72, 100, _INTRO), (72, 140, "Item"), (250, 140, "Amount"), (400, 140, "Unit"),
+                                               (72, 160, "Paper"), (400, 160, "kg"), (72, 180, "Glass"), (400, 180, "kg"),
+                                               (72, 240, _AFTER)],
+                                              [("P", [0]), _table([[[1], [2], [3]], [[4], [], [5]], [[6], [], [7]]]), ("P", [8])]),
+                                  (250, 678, b"1234"), (250, 658, b"5678")))
+
+        assert "| Item | Amount | Unit |\n| --- | --- | --- |\n| Paper | | kg |\n| Glass | | kg |" in text
+        assert text.endswith("\n\nfield_0: 1234\nfield_1: 5678")
+
+    def test_values_in_the_last_column_do_not_undo_the_table(self):
+        text = _text(_with_fields(_tagged_pdf([(72, 100, _INTRO), (72, 140, "Item"), (250, 140, "Amount"), (72, 160, "Paper"),
+                                               (72, 180, "Glass"), (72, 240, _AFTER)],
+                                              [("P", [0]), _table([[[1], [2]], [[3], []], [[4], []]]), ("P", [5])]),
+                                  (250, 678, b"1234"), (250, 658, b"5678")))
+
+        assert "| Item | Amount |\n| --- | --- |\n| Paper | |\n| Glass | |" in text
+        assert text.endswith("\n\nfield_0: 1234\nfield_1: 5678")
+
+
 class TestWhatLiesUnderAValue:
     @pytest.mark.parametrize("printed", [b"BT /F1 11 Tf 111 706 Td (      ) Tj ET", b"BT /F1 11 Tf 104 705 Td (____________) Tj ET"],
                              ids=["blanks", "a line to write on"])
@@ -215,7 +301,7 @@ class TestBounds:
     def test_an_appearance_that_draws_itself(self):
         loop = _shown(b"Hong Gildong) Tj ET /X Do /X Do BT (", more=b"/XObject << /X 11 0 R >>")
 
-        assert "Hong Gildong" in _convert_within(_form(_LABEL, (_BOX, _NAMED, loop)), 10).text
+        assert "Hong Gildong" in _text(_form(_LABEL, (_BOX, _NAMED, loop)))
 
     def test_no_more_fields_than_the_bound_are_drawn(self, monkeypatch):
         monkeypatch.setattr(_pdf_form_drawing, "_MAX_DRAWN_FIELDS", 2)
@@ -231,3 +317,30 @@ class TestBounds:
         monkeypatch.setattr(_pdf_form_drawing, name, bound)
 
         assert _text(_form(_LABEL, (_BOX, _NAMED, _shown(b"Hong Gildong")))).endswith("\n\nfield_1: Hong Gildong")
+
+    def test_an_appearance_is_measured_before_it_is_decoded(self):
+        """12 appearances of 50 MB each took 700 MB, and the document was refused for them."""
+        packed = zlib.compress(b" " * (3 << 20), 9)
+        appearance = (b"<< /Type /XObject /Subtype /Form /BBox [0 0 200 20] /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream"
+                      % (len(packed), packed))
+        data = _form(_LABEL, *[(_BOX, b"/T (f%d) /V (x%d)" % (index, index), appearance) for index in range(4)])
+
+        assert "f3: x3" in convert(data, "a.pdf", ConvertOptions(max_uncompressed_bytes=4 << 20)).text
+
+    def test_a_letter_of_a_billion_points(self, monkeypatch):
+        """The rows beside it were looked through one by one: 40 seconds for a file of 1 KB."""
+        monkeypatch.setattr(_pdf_form_drawing, "_MAX_OVERLAP_WORK", 1000)
+        size = 10**5
+        appearance = _shown(b"Hi", box=b"0 0 %d %d" % (3 * size, 2 * size), place=b"%d Tf 0 %d Td" % (size, size // 3))
+
+        assert _text(_form(_LABEL, (b"1000 0 %d %d" % (3 * size + 1000, 2 * size), b"/T (f) /V (Hi)", appearance),
+                           page=b"/MediaBox [0 0 %d %d]" % (9 * size, 9 * size))).endswith("f: Hi")
+
+    def test_a_rule_costs_as_much_as_the_lines_it_is_held_against(self, monkeypatch):
+        monkeypatch.setattr(_pdf_form_drawing, "_MAX_OVERLAP_WORK", 400)
+        rules = b" ".join(b"200.5 %d m 200.5 %d l S" % (10 + index, 14 + index) for index in range(300))
+        lines = b"BT /F1 5 Tf 2 12 Td (Hong) Tj 0 -8 Td (Gildong) Tj ET"
+        appearance = (b"<< /Type /XObject /Subtype /Form /BBox [0 0 200 20] /Resources << /Font << /F1 9 0 R >> >> /Length %d >>\nstream\n"
+                      b"%s\nendstream" % (len(lines), lines))
+
+        assert _text(_form(_LABEL + b" " + rules, (b"196 700 396 720", _NAMED, appearance))).endswith("\n\nfield_1: Hong Gildong")

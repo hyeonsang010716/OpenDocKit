@@ -373,6 +373,23 @@ def _extract_tagged_tables(page: _Page) -> None:
         page.tables.sort(key=lambda table: table.top)
 
 
+def _fields_in_tagged_tables(page: _Page) -> frozenset[int]:
+    """The places of the form fields read in place on the rows of a tagged table that is read by its tags. A value has no tag,
+    so it is in no cell, and its line stands in none: the table lost the value, or was not taken (`Amount` and `1234` made a
+    line that runs out of the cells). The page is read again with these fields in the list, and the table is as it was
+    (Pinned by: test_pdf_form_drawing.py::TestTaggedTables)."""
+    places: set[int] = set()
+    for tagged in page.tagged if page.values_in_place and not page.simple else ():
+        boxes = [box for row in tagged.rows for _, box, _, _ in row if box is not None]
+        if not boxes or _trusted_cells(tagged) is None:
+            continue
+        x0, top = min(box[0] for box in boxes), min(box[1] for box in boxes)
+        x1, bottom = max(box[2] for box in boxes), max(box[3] for box in boxes)
+        if not any(table.top < bottom and table.bottom > top and table.x0 < x1 and table.x1 > x0 for table in page.tables):
+            places.update(field.place for field in page.values_in_place if field.box[1] < bottom and field.box[3] > top)
+    return frozenset(places)
+
+
 def _in_a_cell(x0: float, x1: float, middle: float, boxes: list[tuple[float, float, float, float]]) -> bool:
     """Whether a line of the page lies in the cells of the table: at its height some cell starts no later than it and
     some cell ends no earlier (one line may run through several cells of a row)."""
