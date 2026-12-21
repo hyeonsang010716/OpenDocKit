@@ -53,6 +53,7 @@ from opendockit.extractors._notation import (
     omitted_rows_warning,
 )
 from opendockit.extractors._package import ZIP_MEMBER_ERRORS, decimal_int, parse_part
+from opendockit.extractors._properties import moment
 from opendockit.extractors._xml import charge_markup, thread_parser
 from opendockit.markdown import TableGrid, join_blocks, render_table, solid_length
 from opendockit.models import ConvertOptions, Extraction, Section, SectionKind
@@ -1536,4 +1537,6 @@ def _load_metadata(package: etree._Element | None) -> dict[str, str]:
             metadata["title"] = text
         elif name == "meta" and node.get("name") == "creator" and text:
             metadata["author"] = text
+        elif name == "meta" and node.get("name") == "ModifiedDate" and (modified := moment(text)):
+            metadata["modified"] = modified
     return metadata

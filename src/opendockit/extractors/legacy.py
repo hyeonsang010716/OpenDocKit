@@ -62,6 +62,7 @@ from opendockit.extractors._officeart import InflateBudget, PictureStream
 from opendockit.extractors._ole import OleFile, OleStreams
 from opendockit.extractors._package import fits_uncompressed
 from opendockit.extractors._ppt_binary import LEVEL_MARK, PptFormatError, read_ppt
+from opendockit.extractors._properties import ole_summary
 from opendockit.extractors.docx import _HEADING_MAX_CHARS, extract_docx
 from opendockit.extractors.pptx import extract_pptx
 from opendockit.markdown import TableGrid, escape_block_marks, join_blocks, render_table
@@ -198,14 +199,14 @@ class ProgramNotStarted(Exception):
 
 def extract_doc(data: bytes, options: ConvertOptions) -> Extraction:
     if find_soffice() is None and not _is_encrypted_doc(data):
-        return extract_doc_natively(data, options)
+        return _with_summary(extract_doc_natively(data, options), data)
     return _extract_through_libreoffice(data, options, name="Word", extension="doc", target="docx",
                                         output_filter="MS Word 2007 XML", encrypted=_is_encrypted_doc, extract=extract_docx)
 
 
 def extract_ppt(data: bytes, options: ConvertOptions) -> Extraction:
     if find_soffice() is None and not _is_encrypted_ppt(data):
-        return extract_ppt_natively(data, options)
+        return _with_summary(extract_ppt_natively(data, options), data)
     return _extract_through_libreoffice(data, options, name="PowerPoint", extension="ppt", target="pptx",
                                         output_filter="Impress MS PowerPoint 2007 XML", encrypted=_is_encrypted_ppt,
                                         extract=extract_pptx)
@@ -246,6 +247,15 @@ def _extract_through_libreoffice(data: bytes, options: ConvertOptions, *, name: 
     with read_as_converted():
         extraction = extract(converted, options)
     extraction.warnings.append(CONVERTED_WARNING)
+    return _with_summary(extraction, data)
+
+
+def _with_summary(extraction: Extraction, data: bytes) -> Extraction:
+    """With what the document's own summary information says of it: the title and the author where the copy LibreOffice wrote
+    gives none (there is no copy without LibreOffice), and the last change always, because the copy has the moment of its
+    writing where the document states none (Pinned by: test_document_dates.py::TestBinaryOffice)."""
+    extraction.metadata.pop("modified", None)
+    extraction.metadata = {**ole_summary(data), **extraction.metadata}
     return extraction
 
 

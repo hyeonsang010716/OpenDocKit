@@ -49,6 +49,7 @@ from opendockit.extractors._package import (
     named_part,
     parse_tree,
     transitional_package,
+    workbook_properties,
 )
 from opendockit.extractors._sheet_format import (
     _ELAPSED_FORMAT,
@@ -277,6 +278,7 @@ def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:  # noqa: 
         with zipfile.ZipFile(BytesIO(data)) as archive:
             names = set(archive.namelist())
             people = _xlsx_people(archive, names)
+            stated = workbook_properties(archive)
             reading.picture_text = lambda picture: _cell_picture_text(picture, archive, names, pictures, extraction, options)
             # Chart sheets (Excel F11) are not in `workbook.worksheets`, so a workbook whose source sheet is hidden gave an empty
             # result. They are kept in sheet order (Pinned by: test_spreadsheet.py::TestChartSheets). `workbook[name]` scans the
@@ -340,6 +342,7 @@ def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:  # noqa: 
     extraction.metadata["sheet_count"] = str(len(extraction.sections))
     if workbook.properties.title:
         extraction.metadata["title"] = workbook.properties.title
+    extraction.metadata.update(stated)
     return extraction
 
 

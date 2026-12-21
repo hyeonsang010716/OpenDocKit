@@ -23,6 +23,7 @@ from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_script, r
 from opendockit.extractors._notation import chars_left
 from opendockit.extractors._officeart import METAFILES, picture_file
 from opendockit.extractors._ole import OleFile, OleStreams
+from opendockit.extractors._properties import ole_summary
 from opendockit.extractors._sheet_format import (
     _format_within_length,
     _is_date_number_format,
@@ -169,6 +170,7 @@ def _extract_xls(data: bytes, options: ConvertOptions) -> Extraction:
         extraction.warnings.append(f"{len(not_finite):,} number cell value(s) that are not finite numbers were left blank.")
 
     extraction.metadata["sheet_count"] = str(len(extraction.sections))
+    extraction.metadata.update(ole_summary(data))
     return extraction
 
 

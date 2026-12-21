@@ -291,7 +291,7 @@ know. Version 1:
 | `format` | the detected format (`docx`, `pdf`, `hwp`, …, `DocumentFormat`) |
 | `text` | the Markdown, as `ConversionResult.text` |
 | `sections` | each page, slide or sheet: `kind` (`page`, `slide`, `sheet`, or `document` for a format without them), `index` (from 1), `text`, `title` (or null) |
-| `metadata` | the document's properties (`title`, `author`, `page_count`, …), strings |
+| `metadata` | the document's properties (`title`, `author`, `modified`, `page_count`, …), strings |
 | `warnings` | the warnings, sentences for a person |
 | `warning_codes` | the code of each warning, in the same order ([Warning codes](#warning-codes)) |
 | `warning_pages` | the numbers of all the pages each warning is about, in the same order; an empty list for a warning that names none |

@@ -26,6 +26,7 @@ from opendockit.exceptions import CorruptedDocumentError, EncryptedDocumentError
 from opendockit.extractors._encoding import decode_text, decoding_warning
 from opendockit.extractors._html_base import ensure_html_fits
 from opendockit.extractors._package import parse_part
+from opendockit.extractors._properties import moment
 from opendockit.extractors._xml import charge_markup, markup_left, spend_markup, thread_parser
 from opendockit.extractors.html import extract_html
 from opendockit.markdown import solid_length
@@ -603,7 +604,8 @@ def _has_text(body: etree._Element) -> bool:
 
 
 def _metadata(package: etree._Element) -> dict[str, str]:
-    """`dc:title` (the first one: the main title), every `dc:creator` and `dc:language`, under the keys the other extractors use."""
+    """`dc:title` (the first one: the main title), every `dc:creator`, `dc:language` and the last change of the book
+    (`dcterms:modified`), under the keys the other extractors use."""
     metadata: dict[str, str] = {}
     creators: list[str] = []
     for parent in package:
@@ -611,6 +613,10 @@ def _metadata(package: etree._Element) -> dict[str, str]:
             continue
         for node in parent.iter(etree.Element):
             name = _local(node)
+            if name == "meta" and node.get("property") == "dcterms:modified" and not node.get("refines"):
+                if modified := moment(node.text):
+                    metadata["modified"] = modified
+                continue
             if name not in ("title", "creator", "language"):
                 continue
             text = " ".join("".join(node.itertext()).split())[:_MAX_METADATA_CHARS]

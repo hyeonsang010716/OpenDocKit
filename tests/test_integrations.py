@@ -459,6 +459,7 @@ class TestLlamaIndexReader:
             embedded, prompted = document.get_content(MetadataMode.EMBED), document.get_content(MetadataMode.LLM)
             assert "warnings:" not in embedded and "warnings:" not in prompted
             assert "source:" not in embedded and f"source: {tmp_path / 'book.xlsx'}" in prompted
+            assert "modified:" not in embedded and "modified:" in prompted   # which of two versions is newer is for the LLM
             assert "section_index: 1" in prompted or document.metadata.get("section_index") is None
         assert len(SentenceSplitter(chunk_size=1024).get_nodes_from_documents(documents)) == 1
         assert "file_name" in through_directory[0].excluded_embed_metadata_keys   # the directory reader adds its own

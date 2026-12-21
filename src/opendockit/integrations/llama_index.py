@@ -36,11 +36,12 @@ __all__ = ["OpenDocKitReader", "to_documents"]
 # per warning: a workbook with 80 hidden sheets had 5,269 characters of them in every node, and `SentenceSplitter` refused
 # the document ('Metadata length (1132) is longer than chunk size (1024)'); they are about the conversion, not the content,
 # and so is `exceeded`. The path is kept for the LLM, which cites it, and off the embedding: it is the same folder names in
-# every node and says nothing of what the node holds. The headings of a chunk are in its text already, and its place in the
-# document (`start`, `end`) is for a program. Format, title, page and section stay in both
+# every node and says nothing of what the node holds; nor does the date of the last change (`modified`). The headings of a
+# chunk are in its text already, and its place in the document (`start`, `end`) is for a program. Format, title, page and
+# section stay in both
 # (Pinned by: test_integrations.py::TestLlamaIndexReader::test_warnings_and_the_path_are_kept_out_of_the_text_that_is_embedded).
 _NOT_FOR_THE_LLM = ("warnings", "exceeded", "headings", "start", "end")
-_NOT_EMBEDDED = (*_NOT_FOR_THE_LLM, "source")
+_NOT_EMBEDDED = (*_NOT_FOR_THE_LLM, "source", "modified")
 
 
 def to_documents(result: ConversionResult, source: str | os.PathLike[str] | None = None, *, mode: Mode = "single",
