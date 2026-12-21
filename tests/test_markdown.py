@@ -1467,6 +1467,40 @@ class TestTildesThatWouldStrike:
         ("### ~Inarigi site~", "### \\~Inarigi site\\~"),
         ("already 40\\~60 and 10\\~20", "already 40\\~60 and 10\\~20"),
     ])
+    def test_tildes_that_would_strike_are_escaped(self, text, expected):
+        assert clean_text(text) == expected
+
+    def test_after_a_longer_fence(self):
+        """The ``` in the code of a longer fence does not close it, so the text after the block is no code."""
+        text = "````\n```\n1~2 3~4\n````\n\n40~60 and 10~20"
+
+        assert clean_text(text) == "````\n```\n1~2 3~4\n````\n\n40\\~60 and 10\\~20"
+
+    def test_a_cell_a_list_item_and_a_paragraph_are_each_on_their_own(self):
+        """A strike does not reach across the cells of a table row, the items of a list or two paragraphs."""
+        text = "| 10~20 | 30~40명, 50~60 |\n\n- 13~18세\n- 19~24세\n\n0~6세\n\n7~12세"
+
+        assert clean_text(text) == "| 10~20 | 30\\~40명, 50\\~60 |\n\n- 13~18세\n- 19~24세\n\n0~6세\n\n7~12세"
+
+    def test_code_links_equations_html_tables_and_fences_are_left_as_they_are(self):
+        text = ("see [x](http://a/~b/~c) and `a~b` `c~d` and $a~b~c$ and https://x.org/~a/~b\n\n"
+                "<table>\n<tr><td>10~20 30~40</td></tr>\n</table>\n\n```\nx~y~z\n```")
+
+        assert clean_text(text) == text
+
+    def test_an_equation_with_a_dollar_inside_is_left_as_it_is(self):
+        # `\$` is a dollar of the text inside the equation; `\~` would make its LaTeX spaces accents
+        text = r"cost $a\$b~c~d$ in all"
+
+        assert clean_text(text) == text
+
+    def test_an_escaped_dollar_opens_no_equation(self):
+        # no equation from `\$5` to `$6`: the two ranges between them strike
+        assert clean_text(r"from \$5 to 10~20 and 30~40 or $6") == r"from \$5 to 10\~20 and 30\~40 or $6"
+
+    def test_markdown_and_text_files_are_written_as_they_are(self):
+        assert clean_text("40~60 and 10~20", collapse_spaces=False) == "40~60 and 10~20"
+
     @pytest.mark.parametrize("text", [
         "> ```\n> range 1~2 and 3~4\n> ```",  # a fence in a quote
         "> <table><tr><td>1~2 3~4</td></tr></table>",  # an HTML table in a quote
@@ -1511,40 +1545,6 @@ class TestTildesThatWouldStrike:
             'descr="image.png"', 'descr="0.6억~1.5억 1.5억~3억"')})
 
         assert convert(data, "a.pptx").text == "## Slide 1: 구성도\n\n[Image: 0.6억\\~1.5억 1.5억\\~3억]"
-
-    def test_after_a_longer_fence(self):
-        """The ``` in the code of a longer fence does not close it, so the text after the block is no code."""
-        text = "````\n```\n1~2 3~4\n````\n\n40~60 and 10~20"
-
-        assert clean_text(text) == "````\n```\n1~2 3~4\n````\n\n40\\~60 and 10\\~20"
-
-    def test_tildes_that_would_strike_are_escaped(self, text, expected):
-        assert clean_text(text) == expected
-
-    def test_a_cell_a_list_item_and_a_paragraph_are_each_on_their_own(self):
-        """A strike does not reach across the cells of a table row, the items of a list or two paragraphs."""
-        text = "| 10~20 | 30~40명, 50~60 |\n\n- 13~18세\n- 19~24세\n\n0~6세\n\n7~12세"
-
-        assert clean_text(text) == "| 10~20 | 30\\~40명, 50\\~60 |\n\n- 13~18세\n- 19~24세\n\n0~6세\n\n7~12세"
-
-    def test_code_links_equations_html_tables_and_fences_are_left_as_they_are(self):
-        text = ("see [x](http://a/~b/~c) and `a~b` `c~d` and $a~b~c$ and https://x.org/~a/~b\n\n"
-                "<table>\n<tr><td>10~20 30~40</td></tr>\n</table>\n\n```\nx~y~z\n```")
-
-        assert clean_text(text) == text
-
-    def test_an_equation_with_a_dollar_inside_is_left_as_it_is(self):
-        # `\$` is a dollar of the text inside the equation; `\~` would make its LaTeX spaces accents
-        text = r"cost $a\$b~c~d$ in all"
-
-        assert clean_text(text) == text
-
-    def test_an_escaped_dollar_opens_no_equation(self):
-        # no equation from `\$5` to `$6`: the two ranges between them strike
-        assert clean_text(r"from \$5 to 10~20 and 30~40 or $6") == r"from \$5 to 10\~20 and 30\~40 or $6"
-
-    def test_markdown_and_text_files_are_written_as_they_are(self):
-        assert clean_text("40~60 and 10~20", collapse_spaces=False) == "40~60 and 10~20"
 
 
 class TestListsNestedUnderNumbers:
