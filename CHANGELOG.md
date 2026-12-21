@@ -33,6 +33,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   bytes is read in it, with a mark at each broken place. One broken byte garbled the whole text.
 - HTML and EPUB: a MathML formula whose `alttext` is a sentence (`Alternative text not available`) is read from its MathML. The
   sentence stood in place of the formula.
+- PDF: a ruled table that goes on over the page gets its header there also when only the header and one row stood at the foot of
+  the page before. The first row of the new page was written as the header.
 
 ## [0.4.5] - 2026-12-20
 
