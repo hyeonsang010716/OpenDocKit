@@ -47,6 +47,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the page before. The first row of the new page was written as the header.
 - Two prices in one sentence (`$5 for 3~4 days, $8 for 5~6 days`) no longer keep the ranges between them from being guarded
   against being struck through: the text between two dollar signs was taken for an equation (#417).
+- Text right before bold, italic or struck text or a link no longer changes the mark: a backslash (`C:\` before a bold word)
+  escaped it, a `!` before a link made a picture of it, and a literal `*` kept italic from being read (#418).
 
 ## [0.4.5] - 2026-12-20
 

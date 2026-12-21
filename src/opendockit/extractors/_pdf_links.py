@@ -16,7 +16,7 @@ from urllib.parse import unquote
 from pdfminer.pdftypes import resolve1
 from pdfminer.psparser import PSLiteral
 
-from opendockit.extractors._inline import LINK_OPEN, link_close, link_target, resolve_inline
+from opendockit.extractors._inline import LINK_OPEN, before_mark, link_close, link_target, resolve_inline
 from opendockit.extractors._pdf_chars import _text_from_chars
 from opendockit.extractors._pdf_model import _Line
 
@@ -311,12 +311,16 @@ def link_table_text(text: str, box: tuple[float, float, float, float],
     if not places:
         return text
     pieces, position = [], 0
+    in_html = text.startswith("<table")  # its text is not Markdown: an escape would be shown
     # of two links starting at one place the longer, as on a line (`_without_overlaps` keeps the first found)
     for start, linked, url in sorted(places, key=lambda place: (place[0], -len(place[1]))):
         if start < position:
             continue
-        pieces.append(text[position:start])
-        pieces.append(resolve_inline(f"{LINK_OPEN}{linked}{link_close(url)}", emphasis=False))
+        before = text[position:start]
+        written = resolve_inline(f"{LINK_OPEN}{linked}{link_close(url)}", emphasis=False)
+        if written != linked and written.startswith("[") and not in_html:
+            before = before_mark(before, "[")
+        pieces += [before, written]
         position = start + len(linked)
     pieces.append(text[position:])
     return "".join(pieces)

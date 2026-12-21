@@ -517,6 +517,10 @@ def _is_code_fence(line: str) -> bool:
 # of, and the key of the opening mark.
 _STRUCK_JOINT = re.compile(
     re.escape(STRIKE_KEY) + r"((?:\*|\]\([^()\s]*\))*)~~~~((?:\[|\*)*)" + re.escape(STRIKE_KEY))
+# A lone backslash of the text right before an opening strikethrough mark, which it would escape (`C:\~~old~~`, as
+# `_inline.before_mark` for the other formats) (Pinned by:
+# test_inline_formatting.py::TestTextRightBeforeAMark::test_struck_text_after_a_backslash).
+_BACKSLASH_BEFORE_STRIKE = re.compile(r"(?<!\\)(?:\\\\)*+\\(?=~~[\[*]*" + re.escape(STRIKE_KEY) + ")")
 
 
 def _settle_strikes(text: str) -> str:
@@ -536,7 +540,8 @@ def _settle_strikes(text: str) -> str:
     """
     if STRIKE_KEY not in text:
         return text
-    return _STRUCK_JOINT.sub(r"\1\2", text).replace(STRIKE_KEY, "")
+    text = _STRUCK_JOINT.sub(r"\1\2", text)
+    return _BACKSLASH_BEFORE_STRIKE.sub(r"\g<0>\\", text).replace(STRIKE_KEY, "")
 
 
 def _settle_fences(text: str) -> str:
