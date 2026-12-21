@@ -521,6 +521,9 @@ class _Page:
     # Values entered into form fields ('field name: value' lines, _form_values). They are in the widget annotations, not the page
     # content, so they are placed separately at the end of the page.
     form_values: list[str] = field(default_factory=list)
+    # The values of form fields read where they stand on the page instead (`_pdf_form_drawing`): the box of the field
+    # (x0, top, x1, bottom) and the line it would have in `form_values`
+    values_in_place: list[tuple[tuple[float, float, float, float], str]] = field(default_factory=list)
     # The web links found on the page's lines as it was read: (text, address, x0, x1 of the text, top, bottom of its line)
     # (`_pdf_links._attach_links`), for the lines and tables made from those lines later
     link_entries: list[tuple[str, str, float, float, float, float]] = field(default_factory=list)

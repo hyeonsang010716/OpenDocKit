@@ -65,7 +65,7 @@ Tables:
 
 Forms and symbols:
 
-- AcroForm field values are appended at the end of the page as `name: value`; choice fields show the visible text.
+- AcroForm text and choice values are read where the page shows them, in table cells and beside their labels. A value that the page prints no label for, or that the form does not draw as it is stored, is appended at the end of the page as `name: value`, as are check boxes and radio buttons; choice fields show the visible text.
 - Check boxes drawn with lines become ☑ / ☐, including the rounded boxes and radio buttons of printed web and Word forms.
 
 Pictures:

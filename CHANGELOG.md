@@ -15,6 +15,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - DOC and PPT without LibreOffice: the pictures are read, each on its slide or after its paragraph. They were left out.
   Headers and footers, charts and the pictures of Word 6.0 / 95 files still need LibreOffice, and a warning says so.
 
+### Changed
+
+- PDF: the values of a filled form are read where the page shows them, in the cells of its tables and beside their labels. They
+  stood at the end of the page as `name: value`, under tables with empty cells. A value the page prints no label for, or that
+  the form does not draw as it is stored, stays in that list, as do check boxes and radio buttons.
+
 ### Fixed
 
 - PPT without LibreOffice: a PowerPoint 95 presentation converted with `max_chars=None` is read. It was refused as corrupted.
