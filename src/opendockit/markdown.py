@@ -364,7 +364,10 @@ def _guard_range(lines: list[str], start: int, end: int) -> None:
             continue
         if stripped.startswith(("```", "~~~")) and not line.startswith("\\"):
             _guard_unit(lines, unit)
-            unit, fence = [], stripped[:3]
+            # The whole fence: a longer one is not closed by the ``` in its code. Taken by its first three marks, it was, and the text
+            # after the block was left as if it were code (Pinned by: test_markdown.py::TestTildesThatWouldStrike::
+            # test_after_a_longer_fence)
+            unit, fence = [], stripped[:len(stripped) - len(stripped.lstrip(stripped[0]))]
             continue
         if not stripped:
             _guard_unit(lines, unit)
