@@ -22,6 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - PDF: a listing of code set in a font of fixed pitch is a code block with its indentation and blank lines. The indentation was
   lost, `# comments` became headings, and comments under one another a table. Line numbers beside a listing are left out.
+- DOCX and ODT: paragraphs in a style for code (`Source Code`, or `HTML Preformatted`, `Preformatted Text` and the like when they
+  read as code) are one code block with their indentation. Each line was a paragraph without its spaces.
 - PDF: the values of a filled form are read where the page shows them, in the cells of its tables and beside their labels. They
   stood at the end of the page as `name: value`, under tables with empty cells. A value the page prints no label for, or that
   the form does not draw as it is stored, stays in that list, as do check boxes and radio buttons.
@@ -35,6 +37,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   bytes is read in it, with a mark at each broken place. One broken byte garbled the whole text.
 - HTML and EPUB: a MathML formula whose `alttext` is a sentence (`Alternative text not available`) is read from its MathML. The
   sentence stood in place of the formula.
+- After a code block with a fence of four marks or more, two ranges in one sentence (`40~60 … 10~20`) are guarded against being
+  struck through as elsewhere.
 - PDF: a ruled table that goes on over the page gets its header there also when only the header and one row stood at the foot of
   the page before. The first row of the new page was written as the header.
 
