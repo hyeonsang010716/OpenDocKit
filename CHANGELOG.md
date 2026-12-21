@@ -39,8 +39,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   sentence stood in place of the formula.
 - After a code block with a fence of four marks or more, two ranges in one sentence (`40~60 … 10~20`) are guarded against being
   struck through as elsewhere.
+- PDF: the number of a contract, a form or a revision in the header or footer of every page (`Form OSP-0499-10`, `Contract 4711/22 |
+  Page 3`) stays once when it stands nowhere else. It was lost when its parts stood in the text one by one.
+- PDF: a running line with the number of the page among its words (`Annual report - 4 / 46`, `… | Page 4`) is left out on more
+  documents. It stood in the text of every page, now and then as a heading.
 - PDF: a ruled table that goes on over the page gets its header there also when only the header and one row stood at the foot of
   the page before. The first row of the new page was written as the header.
+- Two prices in one sentence (`$5 for 3~4 days, $8 for 5~6 days`) no longer keep the ranges between them from being guarded
+  against being struck through: the text between two dollar signs was taken for an equation (#417).
 - Text right before bold, italic or struck text or a link no longer changes the mark: a backslash (`C:\` before a bold word)
   escaped it, a `!` before a link made a picture of it, and a literal `*` kept italic from being read (#418).
 

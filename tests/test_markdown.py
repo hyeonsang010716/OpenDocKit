@@ -1498,6 +1498,39 @@ class TestTildesThatWouldStrike:
         # no equation from `\$5` to `$6`: the two ranges between them strike
         assert clean_text(r"from \$5 to 10~20 and 30~40 or $6") == r"from \$5 to 10\~20 and 30\~40 or $6"
 
+    @pytest.mark.parametrize(("text", "expected"), [
+        ("Price $5 for 3~4 days, $8 for 5~6 days", "Price $5 for 3\\~4 days, $8 for 5\\~6 days"),
+        ("Budget: $10~20M in 2024 and $30~40M in 2025.", "Budget: $10\\~20M in 2024 and $30\\~40M in 2025."),
+        ("US$10~20, HK$30~40", "US$10\\~20, HK$30\\~40"),
+        ("$5~$10, $20~$30", "$5\\~$10, $20\\~$30"),
+        ("US$ 10~20, US$ 30~40", "US$ 10\\~20, US$ 30\\~40"),  # a space after the sign
+    ])
+    def test_tildes_between_two_prices_are_escaped(self, text, expected):
+        """Two dollar signs of one paragraph are not always an equation: between two prices the tildes strike."""
+        assert clean_text(text) == expected
+
+    @pytest.mark.parametrize("text", [
+        "$$a~b~c$$",  # `$$…$$`, as a page writes raw TeX
+        "$a~b~c$2",  # a digit right after an equation
+        "$2~x~y$",  # an equation that starts with a digit
+        r"$2\pi~r~h$3",  # the same before a digit: a price holds no LaTeX command
+        "$ a~b~c $",  # spaces just inside the dollars
+        "$$ 2~x~y $$",
+        "$5 and $x~y~z$",  # a price does not take the dollar that opens an equation
+    ])
+    def test_equations_beside_prices_are_left_as_they_are(self, text):
+        assert clean_text(text) == text
+
+    @pytest.mark.parametrize("text", [
+        r"$a~b~c\text{ if $x$}$",
+        r"$a~b\text{ if $x$ and }c~d$",
+        r"$2~a~b\text{ if $x$ and }c~d$",
+    ])
+    def test_an_equation_with_an_equation_in_its_text_is_left_as_it_is(self, text):
+        """`\\text{ if $x$}` is TeX (the alttext of an arXiv page): the inner dollar after a space did not close the first one, the
+        dollars were paired one off, and the tildes of the formula became accents."""
+        assert clean_text(text) == text
+
     def test_markdown_and_text_files_are_written_as_they_are(self):
         assert clean_text("40~60 and 10~20", collapse_spaces=False) == "40~60 and 10~20"
 
