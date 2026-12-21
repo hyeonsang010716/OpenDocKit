@@ -41,6 +41,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   struck through as elsewhere.
 - PDF: a ruled table that goes on over the page gets its header there also when only the header and one row stood at the foot of
   the page before. The first row of the new page was written as the header.
+- Two prices in one sentence (`$5 for 3~4 days, $8 for 5~6 days`) no longer keep the ranges between them from being guarded
+  against being struck through: the text between two dollar signs was taken for an equation (#417).
 
 ## [0.4.5] - 2026-12-20
 

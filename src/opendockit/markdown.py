@@ -315,8 +315,13 @@ _LONE_TILDE = re.compile(r"(?<![~\\])~(?!~)")
 # a dollar of the text in an equation (`\$`, as `_omml` and `_equation` write it) neither opens nor closes one, where it closed
 # `$a\$b~c~d$` after `a` and its LaTeX spaces were escaped into accents (`\~`). Pinned by:
 # test_markdown.py::TestTildesThatWouldStrike::test_an_equation_with_a_dollar_inside_is_left_as_it_is
+# Two prices are no equation (`$5 for 3~4 days, $8 for 5~6 days`): no space stands just inside the dollars of one, and one that
+# starts with a digit is not closed by a dollar before a digit (`$5~$10, $20~$30`). `$$…$$` is held on its own. Pinned by:
+# test_markdown.py::TestTildesThatWouldStrike::test_tildes_between_two_prices_are_escaped, test_equations_beside_prices_are_left_as_they_are
 _NO_STRIKE_INSIDE = re.compile(r"(?<!`)(`++)[^`]*+(?<!`)\1(?!`)|\]\([^()\n]*+\)|<[A-Za-z][A-Za-z0-9+.-]*+:[^<>\s]*+>|(?:https?|ftp)://\S+|www\.\S+"
-                               r"|(?<!\\)\$(?:\\.|[^$\n\\])++\$")
+                               r"|(?<!\\)\$\$(?:\\.|[^$\n\\])++\$\$"
+                               r"|(?<!\\)\$(?=[^\s$0-9])(?:\\.|[^$\n\\])++(?<!\s)\$"
+                               r"|(?<!\\)\$(?=[0-9])(?:\\.|[^$\n\\])++(?<!\s)\$(?![0-9])")
 # The first line of an HTML block a table is written as (`render_table` for merged cells): its text is not Markdown.
 _HTML_TABLE_LINE = re.compile(r"</?(?:table|thead|tbody|tfoot|tr|td|th)\b", re.IGNORECASE)
 _UNIT_START = re.compile(r"(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)")
