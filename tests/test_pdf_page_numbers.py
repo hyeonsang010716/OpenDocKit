@@ -279,19 +279,53 @@ class TestRunningLinesThatCount:
     @pytest.mark.parametrize(("text", "kept"), [
         (lambda n: f"Ledger Harbourside - {n} / 6", "Ledger Harbourside"), (lambda n: f"Contract 4711/22 | Page {n} of 6", "Contract 4711/22"),
         (lambda n: f"Page {n}, June 21, 2018", "June 21, 2018"), (lambda n: f"Az. 12 O 345/21 | Seite {n}", "Az. 12 O 345/21"),
-        (lambda n: f"Zollvereinbarung - {n} / 6", "Zollvereinbarung")])
+        (lambda n: f"Zollvereinbarung - {n} / 6", "Zollvereinbarung"), (lambda n: f"Report B | Page {n} of 6", "Report B"),
+        (lambda n: f"B | Page {n} of 6", "B"), (lambda n: f"Contract (draft) | Page {n} of 6", "Contract (draft)"),
+        (lambda n: f"[Draft] Contract, Seite {n}", "[Draft] Contract"), (lambda n: f"Page {n} | [Draft] Contract", "[Draft] Contract"),
+        (lambda n: f"-20 C storage | Page {n} of 6", "-20 C storage"), (lambda n: f"Page {n} | -20 C storage", "-20 C storage"),
+        (lambda n: f"The committee (p. {n})", "The committee")])
     def test_what_stands_nowhere_else_stays_once(self, text, kept):
-        """A reference number, a date and a title of one word say something too."""
+        """A reference number, a date and a title of one word say something too, whatever words the text has: 'Part 3', 'Report B'."""
         out = _with_line(6, _line_at(_FOOT, (72, text)))
 
-        assert out.count(kept) == 1 and text(3) not in out
+        assert out.split("\n").count(kept) == 1 and text(3) not in out
 
-    def test_a_number_inside_another_does_not_say_it(self):
+    def test_the_pieces_of_a_row_stay_together(self):
+        """The label beside its value: 'invoice' is a word of the text as well."""
         def draw(pdf, number):
-            _line_at(_FOOT, (72, lambda n: f"The committee 47/22 | Page {n} of 6"))(pdf, number)
-            _line_at(400, (72, lambda n: "The numbers 147/22 and 47 and 22"), size=10)(pdf, number)
+            _line_at(_FOOT, (72, lambda n: "Invoice"), (300, lambda n: f"2021-0045 | Page {n} of 6"))(pdf, number)
+            _line_at(400, (72, lambda n: "The invoice is due."), size=10)(pdf, number)
 
-        assert _with_line(6, draw).count("The committee 47/22") == 1
+        assert _with_line(6, draw).count("Invoice 2021-0045") == 1
+
+    def test_a_line_left_that_is_the_same_says_it(self):
+        def draw(pdf, number):
+            _line_at(_FOOT, (72, lambda n: f"Harbour  Ledger | Page {n} of 6"))(pdf, number)
+            if number == 1:
+                _line_at(740, (72, lambda n: "HARBOUR LEDGER"), size=18)(pdf, number)
+
+        out = _with_line(6, draw)
+
+        assert out.count("HARBOUR LEDGER") == 1 and "Harbour Ledger" not in out and "| Page" not in out
+
+    def test_the_same_words_beside_the_count_at_the_head_and_the_foot_stay_once(self):
+        def draw(pdf, number):
+            _line_at(_HEAD, (72, lambda n: f"Harbour Ledger | Page {n}"))(pdf, number)
+            _line_at(_FOOT, (72, lambda n: f"Harbour Ledger - {n} / 6"))(pdf, number)
+
+        assert _with_line(6, draw).count("Harbour Ledger") == 1
+
+    def test_the_months_of_a_year_stay(self):
+        out = _with_line(12, _line_at(_FOOT, (72, lambda n: f"Statement - {n}/12")))
+
+        assert all(f"Statement - {number}/12" in out for number in range(1, 13))
+
+    def test_a_total_alone_behind_a_cover_stays(self):
+        def draw(pdf, number):
+            if number > 1:
+                _line_at(_FOOT, (72, lambda n: f"Exercise - {n - 1} / 6"))(pdf, number)
+
+        assert _with_line(7, draw).count("Exercise - ") == 6
 
     def test_the_same_title_in_the_margin_is_not_lost_with_the_line(self):
         """The margins leave out the title at the very top because this line has its word."""
@@ -311,6 +345,22 @@ class TestRunningLinesThatCount:
         pdf.save()
 
         assert convert(buffer.getvalue(), "a.pdf").text.count("Harbour museum") == 6
+
+    def test_beside_a_table_it_goes(self):
+        """A page whose text is a ruled table is not left without text."""
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for number in range(1, 7):
+            pdf.grid([72, 200, 330], [600, 580, 560])
+            for row in range(2):
+                for column in range(2):
+                    _line_at(586 - row * 20, (80 + column * 130, lambda n, row=row, column=column: f"Cell {n}{row}{column}"))(pdf, number)
+            _line_at(_FOOT, (72, lambda n: f"Harbour museum | Page {n} of 6"))(pdf, number)
+            pdf.showPage()
+        pdf.save()
+        out = convert(buffer.getvalue(), "a.pdf").text
+
+        assert out.count("Harbour museum") == 1 and out.count("| Cell") == 24
 
     def test_a_number_that_does_not_count_stays(self):
         out = _with_line(6, _line_at(_FOOT, (72, lambda n: f"See the plan, page {[1, 1, 2, 2, 3, 3][n - 1]}")))
