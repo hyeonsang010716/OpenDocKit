@@ -24,6 +24,7 @@ from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, UnsupportedFormatError
 from opendockit.extractors import load
 from opendockit.extractors._charts import embedded_table, related_loader, render_chart, render_chartex, render_smartart
+from opendockit.extractors._code_styles import CodeParagraphs, code_style
 from opendockit.extractors._converted import drops_clock_fields, is_clock_field
 from opendockit.extractors._docx_parts import (
     _indent_values,
@@ -63,6 +64,7 @@ from opendockit.extractors._docx_runs import (
     _NoteLabels,
     _paragraph_text,
     _placeholder_texts,
+    _plain_run_text,
     _shows_placeholder,
     _w,
     _word_art_text,
@@ -251,6 +253,7 @@ class _DocxRenderer:
         # text with its marks, its text without them)
         self.last_paragraph: tuple[etree._Element, bool, str, str] | None = None
         self._in_text_box = 0  # text boxes being read: their headings are not the document's (`styled_heading`)
+        self._code_styles: dict[str, bool | None] = {}  # style id → what `_code_styles.code_style` says of it
         self._bold_styles: dict[str, bool | None] = {}  # style id → bold as the style gives it (`_style_bold`)
         # Links and emphasis to keep. None when both options are off — the paragraph text is then read exactly as before
         self.inline: _Inline | None = None
@@ -1069,6 +1072,23 @@ class _DocxRenderer:
             seen += 1
         return self._default_size
 
+    def code_text(self, paragraph: etree._Element) -> tuple[str, bool, str] | None:
+        """(style, whether its name says code, text with its spaces) of a paragraph set in a style for code (`_code_styles`) that
+        holds nothing but text, None for any other."""
+        reference = paragraph.find(f"{_w('pPr')}/{_w('pStyle')}")
+        style_id = reference.get(_w("val")) if reference is not None else None
+        if style_id is None or style_id not in self._styles:
+            return None
+        if style_id not in self._code_styles:
+            self._code_styles[style_id] = code_style(style_id, lambda name: self._styles[name].based_on if name in self._styles else None,
+                                                     lambda name: self._styles[name].name if name in self._styles else "")
+        sure = self._code_styles[style_id]
+        if sure is None or self._list_reference(paragraph, self._styles[style_id])[0] is not None \
+                or self._heading_level(paragraph, self._styles[style_id]) is not None:
+            return None
+        text = _plain_run_text(paragraph)
+        return None if text is None else (style_id, sure, text)
+
     def _style_bold(self, style: _Style | None) -> bool | None:
         """Bold as the style gives it, following basedOn; None when no style of the chain says."""
         if style is None:
@@ -1436,6 +1456,7 @@ def extract_docx(data: bytes, options: ConvertOptions) -> Extraction:
     # the body is not read.
     body: list[str] = []
     titles = TitlesByLook(renderer.wholly_bold)  # (`_look_headings`)
+    listings = CodeParagraphs()
     # Paragraphs whose mark was deleted are held until the paragraph they are joined to is read, and their text is counted as
     # it is read (`held_chars`): counted only once written, a chain of them past the limit was read to its end (Pinned by:
     # test_office_revisions_and_numbering.py::TestDocxDeletedParagraphMarkChain::test_chain_past_the_limit_stops_reading).
@@ -1451,21 +1472,23 @@ def extract_docx(data: bytes, options: ConvertOptions) -> Extraction:
         # (none once a heading style is seen: they would not be written)
         if rendered and last is not None and last[0] is element and not renderer.styled_heading:
             titles.add(len(body), (len(body), element, last[2]), last[3], last[1])
+        written_chars = listings.paragraph(renderer.code_text(element) if element.tag == _w("p") else None, rendered, len(body))
         body.extend(rendered)
-        exceeded = extraction.count(sum(solid_length(block) for block in rendered) + renderer.held_chars() - held, options)
+        exceeded = extraction.count(written_chars + renderer.held_chars() - held, options)
         if renderer.holds_chain():
             if renderer.chain_stops():
                 # The text boxes held are counted, as they are in the full text, whether the text held is past the limit or not
                 extraction.count(renderer.held_box_chars(), options)
                 body.extend(renderer.finish_joined())
                 break
-        elif exceeded:
+        elif exceeded and not listings.reads_on(extraction, options):
             break
 
     # A document with no heading style marks its titles by their look (Pinned by: test_docx_headings_by_look.py)
     if not renderer.styled_heading:
         for title in titles.titles:
             body[title[0]] = "## " + renderer.heading_text(title, body[title[0]])
+    listings.write(body)
     blocks = []
     written = 0  # characters of the text written so far (`solid_length`, never more than the real count): headers, body, footers
     if options.include_headers_footers:

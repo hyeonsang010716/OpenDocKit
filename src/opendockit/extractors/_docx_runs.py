@@ -509,6 +509,39 @@ class _ParagraphReader:
         return resolve_scripts(resolve_strikes(text))
 
 
+# What a paragraph of code may hold beside runs, which writes nothing
+_NO_TEXT = frozenset(_w(tag) for tag in ("pPr", "bookmarkStart", "bookmarkEnd", "proofErr", "permStart", "permEnd"))
+_RUN_WRITES_NOTHING = frozenset({_w("rPr"), _w("lastRenderedPageBreak")})
+_LINE_BREAKS = frozenset({None, "textWrapping"})
+
+
+def _plain_run_text(paragraph: etree._Element) -> str | None:
+    """The text of a paragraph that holds nothing but text, tabs and line breaks, as it is typed; None when it holds anything else
+    (a picture, a note, a field, a tracked change, a struck or raised or hidden run). For `_code_styles`: the reader of paragraphs
+    (`_ParagraphReader`) writes marks, and counts notes and numbers."""
+    parts: list[str] = []
+    for child in paragraph:
+        if child.tag in _NO_TEXT:
+            continue
+        for run in (child.iterchildren() if child.tag == _w("hyperlink") else (child,)):
+            if run.tag != _w("r"):
+                return None
+            properties = run.find(_w("rPr"))
+            if properties is not None and (any(_is_on(properties.find(_w(tag))) for tag in ("vanish", "strike", "dstrike", "caps"))
+                                           or properties.find(_w("vertAlign")) is not None):
+                return None
+            for piece in run:
+                if piece.tag == _w("t"):
+                    parts.append((piece.text or "").replace("\n", " "))
+                elif piece.tag == _w("tab"):
+                    parts.append("\t")
+                elif piece.tag == _w("cr") or (piece.tag == _w("br") and piece.get(_w("type")) in _LINE_BREAKS):
+                    parts.append("\n")
+                elif piece.tag not in _RUN_WRITES_NOTHING:
+                    return None
+    return "".join(parts).replace("\xa0", " ")
+
+
 def _run_emphasis(run: etree._Element, styles: dict[str, tuple[bool, bool]]) -> tuple[bool, bool]:
     """(bold, italic) of a run: w:b / w:i set directly on the run (`w:val="0"` / `false` switches it off), otherwise what its
     character style gives when that style is Strong or Emphasis.

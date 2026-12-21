@@ -28,6 +28,7 @@ from lxml import etree
 from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, EncryptedDocumentError
 from opendockit.extractors._charts import _value_rows, embedded_table
+from opendockit.extractors._code_styles import CodeParagraphs, code_style
 from opendockit.extractors._inline import (
     LINK_OPEN,
     SUBSCRIPT,
@@ -225,6 +226,10 @@ _DEFAULT_LEVEL = _ListLevel()
 _Look = tuple[bool | None, bool | None, str | None, bool | None, bool | None, bool | None]
 _NO_LOOK: _Look = (None, None, None, None, None, None)
 _PLAIN_LOOK: _Look = (False, False, "", False, None, None)
+# What a paragraph of code may hold beside its text (`_Renderer.code_text`)
+_WRITES_NOTHING = frozenset(f"{{{_TEXT}}}{tag}" for tag in ("soft-page-break", "bookmark", "bookmark-start", "bookmark-end"))
+_INDENT_MAX = 120   # the most spaces one element writes there: more than in a sentence (`_MAX_SPACES`), as they are the indentation
+_AUTOMATIC_STYLES = f"{{{_OFFICE}}}automatic-styles"
 # Hangul, kana, Han characters and full-width forms: the text ODF formats with the `…-asian` properties.
 _EAST_ASIAN = re.compile("[\u1100-\u11ff\u2e80-\u9fff\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]")
 
@@ -238,6 +243,7 @@ class _Styles:
         self._resolved: dict[str, _Look] = {}
         self._hidden: dict[str, bool] = {}   # text style → hides its text (`text:display="none"`), when the style says so
         self._paragraph_parents: dict[str, str | None] = {}
+        self._automatic: set[str] = set()   # the paragraph styles that hold the direct formatting of paragraphs
         self._lists: dict[str, dict[int, _ListLevel]] = {}
         self.hidden_tables: set[str] = set()
         self.hidden_pages: set[str] = set()
@@ -277,6 +283,8 @@ class _Styles:
                     self._resolved.clear()
                 elif family == "paragraph":
                     self._paragraph_parents[name] = node.get(_PARENT_STYLE)
+                    if container.tag == _AUTOMATIC_STYLES:
+                        self._automatic.add(name)
                 elif family == "table-cell":
                     self._cell_styles[name] = (node.get(_PARENT_STYLE), node.get(_DATA_STYLE))
                 elif family == "table":
@@ -356,6 +364,14 @@ class _Styles:
                 return self._hidden[current]
             current = self._text[current][0]
         return False
+
+    def code(self, name: str | None) -> tuple[str, bool] | None:
+        """(paragraph style, whether its name says code) when a paragraph style is one for code (`_code_styles`), else None. The
+        style is the named one: LibreOffice gives lines of one listing automatic styles of their own."""
+        if name in self._automatic:
+            name = self._paragraph_parents.get(name)
+        sure = code_style(name, self._paragraph_parents.get)
+        return None if name is None or sure is None else (name, sure)
 
     def heading_level(self, name: str | None) -> int:
         """Heading level a paragraph style stands for when the paragraph is a `text:p`: 1 for the 'Title' style, n for the
@@ -990,6 +1006,35 @@ class _Renderer:
             blocks.append(text)
         blocks.extend(piece.text for piece in pieces[lead:] if isinstance(piece, _Block) and piece.text)
         return blocks
+
+    def code_text(self, node: etree._Element) -> tuple[str, bool, str] | None:
+        """(style, whether its name says code, text with its spaces) of a paragraph set in a style for code (`_code_styles`) that
+        holds nothing but text, None for any other."""
+        style = self.styles.code(node.get(_TEXT_STYLE_NAME)) if node.tag == _P else None
+        parts: list[str] = []
+        return (*style, "".join(parts).replace("\xa0", " ")) if style is not None and self._plain_text(node, parts, 0) else None
+
+    def _plain_text(self, node: etree._Element, parts: list[str], depth: int) -> bool:
+        """Collect the text of a paragraph or a span as it is typed; False when it holds anything else than text, spaces, tabs and
+        line breaks (a picture, a note, a field), or a struck, raised or hidden span."""
+        parts.append(_XML_SPACE.sub(" ", node.text or ""))
+        for child in node:
+            tag = child.tag
+            if tag == _S:
+                parts.append(" " * min(max(decimal_int(child.get(f"{{{_TEXT}}}c"), 1), 1), _INDENT_MAX))
+            elif tag == _TAB:
+                parts.append("\t")
+            elif tag == _LINE_BREAK:
+                parts.append("\n")
+            elif tag in (_SPAN, _A) and depth < _MAX_DEPTH:
+                name = child.get(_TEXT_STYLE_NAME) if tag == _SPAN else None
+                look = self.styles.look(name)
+                if look[2] or look[3] or self.styles.hides(name) or self.styles.symbol_font(name) or not self._plain_text(child, parts, depth + 1):
+                    return False
+            elif tag not in _WRITES_NOTHING:
+                return False
+            parts.append(_XML_SPACE.sub(" ", child.tail or ""))
+        return True
 
     def _note(self, node: etree._Element, context: _Context, depth: int) -> str:
         """A footnote or endnote: `[^n]` in the text and `[^n]: text` at the end of the document. Numbered in the order of
@@ -1843,12 +1888,15 @@ def _extract_text(renderer: _Renderer, body: etree._Element, styles_root: etree.
     # Read per top-level block and count characters; once the limit is exceeded the rest of the document is not read. Tracked
     # deletions live in `text:tracked-changes` at the top of the body, which is not a block, so deleted text never comes out
     # (Pinned by: test_odf.py::TestTextDocument::test_tracked_deletion_is_left_out_and_insertion_kept).
+    listings = CodeParagraphs()
     for node in _top_level_blocks(body):
-        if extraction.exceeded:
+        if extraction.exceeded and not listings.reads_on(extraction, options):
             break
         rendered = renderer.block(node, _BODY)
+        written = listings.paragraph(renderer.code_text(node), rendered, len(blocks))
         blocks.extend(rendered)
-        extraction.count(sum(solid_length(block) for block in rendered), options)
+        extraction.count(written, options)
+    listings.write(blocks)
     extraction.count(sum(solid_length(text) for text in footers), options)
     text = join_blocks([*headers, *blocks, *footers, "\n".join(renderer.notes), "\n".join(renderer.comments)])
     extraction.sections.append(Section(SectionKind.DOCUMENT, 1, text))

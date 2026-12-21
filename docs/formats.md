@@ -78,10 +78,12 @@ Pictures:
 
 ## DOCX
 
-Section unit: the whole document. Macro-enabled documents (.docm) and templates (.dotx) are read too. Design notes: [decisions/office.md](decisions/office.md), [decisions/office-lists.md](decisions/office-lists.md), [decisions/office-charts.md](decisions/office-charts.md), [decisions/office-math.md](decisions/office-math.md).
+Section unit: the whole document. Macro-enabled documents (.docm) and templates (.dotx) are read too. Design notes: [decisions/office.md](decisions/office.md), [decisions/office-lists.md](decisions/office-lists.md), [decisions/office-code.md](decisions/office-code.md), [decisions/office-charts.md](decisions/office-charts.md), [decisions/office-math.md](decisions/office-math.md).
 
 - Heading styles; in a document that uses none, a short bold line over running text is a heading.
 - Bulleted and numbered lists: start number, number formats such as `제%1조`, and legal-style `1.1.` numbering.
+- Paragraphs in a style for code (`Source Code`, or `HTML Preformatted` and the like when they read as code) are a code block
+  with their indentation, also in ODT.
 - Tables with merged cells.
 - **Charts → data tables**, including the unit given in a text box inside the chart and the unit in the value number format.
 - **SmartArt → nested lists**.
