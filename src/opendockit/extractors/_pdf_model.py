@@ -465,6 +465,15 @@ class _Table:
     formula: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class _ValueInPlace:
+    """The value of a form field that is read where it stands on the page (`_pdf_form_drawing`)."""
+    place: int   # in the `/Annots` of the page
+    box: tuple[float, float, float, float]   # x0, top, x1, bottom
+    value: str   # without its spaces
+    text: str   # the line it would have in `_Page.form_values`
+
+
 @dataclass(slots=True)
 class _Page:
     number: int
@@ -521,6 +530,8 @@ class _Page:
     # Values entered into form fields ('field name: value' lines, _form_values). They are in the widget annotations, not the page
     # content, so they are placed separately at the end of the page.
     form_values: list[str] = field(default_factory=list)
+    # The values of form fields read where they stand on the page instead (`_pdf_form_drawing`)
+    values_in_place: list[_ValueInPlace] = field(default_factory=list)
     # The web links found on the page's lines as it was read: (text, address, x0, x1 of the text, top, bottom of its line)
     # (`_pdf_links._attach_links`), for the lines and tables made from those lines later
     link_entries: list[tuple[str, str, float, float, float, float]] = field(default_factory=list)

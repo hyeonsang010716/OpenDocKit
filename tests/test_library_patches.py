@@ -76,6 +76,7 @@ CHECKED = {
     "pdfminer.pdfinterp:PDFContentParser._parse_string": {"89430ffda9137c12"},
     "pdfminer.pdfinterp:PDFContentParser.get_inline_data": {"3d2d8e9415f2fd65"},
     "pdfminer.pdfinterp:PDFGraphicState.copy": {"a2619cee7f00cf89"},
+    "pdfminer.pdfinterp:PDFPageInterpreter.process_page": {"82f40b989a89e2a3"},
     "pdfminer.pdfinterp:PDFPageInterpreter.do_B": {"72193435abb583e8"},
     "pdfminer.pdfinterp:PDFPageInterpreter.do_B_a": {"e3b66fe1e1e3f9b1"},
     "pdfminer.pdfinterp:PDFPageInterpreter.do_Do": {"4a7c45a6ce79c9db"},
@@ -115,7 +116,9 @@ RELIED_ON = {
     "bs4.builder:TreeBuilder._replace_cdata_list_attribute_values": {"689adc2965877544"},  # _html_base.py, `counted`
     "docx.opc.rel:_Relationship.reltype": {"3993fa4be219cf7d", "7ed02e59f5040eb1"},  # docx.py, a part's missing type
     "openpyxl.worksheet._read_only:ReadOnlyWorksheet._get_row": {"6b7e82853f51a492"},  # spreadsheet.py, `bounded_row`
+    "pdfminer.converter:PDFLayoutAnalyzer.begin_figure": {"31ed1de67fdf36ee"},  # _pdf_form_drawing.py, `_characters`
     "pdfminer.layout:LTChar.get_text": {"c18686413a5d978d"},  # the text of a letter OpenDocKit corrects (`._text`)
+    "pdfminer.layout:LTContainer.add": {"a0cc6a0e4f253fd2"},  # _pdf_form_drawing.py, the blanks taken from under a value
     "pdfplumber.page:FilteredPage.objects": {"ec6ba87cc4467637"},  # _pdf_model.py, the objects of a cropped search
     "pdfplumber.pdf:PDF.pages": {"9b5a81af6517bf6d"},  # pdf.py, the pages read again after an xref repair
 }
@@ -128,6 +131,7 @@ _PRIVATE_ASSIGNMENTS = {
     "_get_size": "openpyxl.worksheet._read_only:ReadOnlyWorksheet._get_size",
     "_load_data": "pdfminer.cmapdb:CMapDB._load_data",
     "_objects": "pdfplumber.page:FilteredPage.objects",
+    "_objs": "pdfminer.layout:LTContainer.add",
     "_pages": "pdfplumber.pdf:PDF.pages",
     "_parse_hexstring": "pdfminer.pdfinterp:PDFContentParser._parse_hexstring",
     "_parse_main": "pdfminer.pdfinterp:PDFContentParser._parse_main",

@@ -173,7 +173,7 @@ OpenDocument spreadsheets (`.ods`) follow the same rules for sheets, several tab
 - A `<!-- Page N -->` marker for every page.
 - Reading order (including two-column layouts and two-column layouts with wide line or paragraph spacing), paragraphs, headings inferred from character size.
 - Ruled tables (including tables without left and right borders, two-row headers, dotted cell boundaries, merged cells, tables filling the page, text rotated 90 degrees inside a cell).
-- Values of fillable forms (AcroForm): at the end of that page as `name: value` (check boxes ☑/☐, radio buttons give the chosen value). Not next to the label.
+- Values of fillable forms (AcroForm): text and choices where the page shows them; the others at the end of that page as `name: value` (check boxes ☑/☐, radio buttons give the chosen value, and values without a printed label).
 - Repeated headers, footers and page numbers are removed; one that holds a word the rest of the text does not (the title of a long list, the name of a journal) is written once, with the first page that has it (a `(단위: 백만원)` unit line or note line attached to a table is kept even if identical on every page). Different odd/even running heads, as in a book, are removed too; headers that change per chapter are kept.
 - Borderless tables (when 3 or more short cells line up in columns over 3 or more lines; a row whose cell text wraps onto two lines is joined inside the cell so the table is kept).
 - A PDF in which every word is placed separately without spaces (exported from PowerPoint and the like) has its word spacing estimated and restored.

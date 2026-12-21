@@ -21,8 +21,9 @@ The engine is pdfplumber (pdfminer.six, MIT). Six things that decide the quality
 6. **Rotated text**: text drawn rotated by 90 degrees within a page is taken out of the body lines, turned to its reading direction
    and placed at the end of the page.
 
-The values entered into a fillable form (AcroForm) are not in the page content, so they are read separately and placed at the end of
-the page as 'field name: value' (`_form_values`).
+The values entered into a fillable form (AcroForm) are not in the page content. Those a text or choice field draws are put among
+the characters of the page (`_pdf_form_drawing`); the others are placed at the end of the page as 'field name: value'
+(`_form_values`).
 
 Images (`extract_images`): for an image page without characters (a scan) and a page whose characters were converted to outlines the
 whole page is rendered with pypdfium2 and registered; for other pages the picture areas are. Turning them into text (OCR,
@@ -111,7 +112,15 @@ from opendockit.extractors._pdf_figures import (
     _untrusted_text_layer_pages,
 )
 from opendockit.extractors._pdf_footnotes import _link_footnotes
-from opendockit.extractors._pdf_forms import _annotated_attachments, _form_values, _has_xfa, _named_attachments
+import opendockit.extractors._pdf_form_drawing  # noqa: F401
+from opendockit.extractors._pdf_forms import (
+    _annotated_attachments,
+    _form_values,
+    _has_xfa,
+    _list_removed_values,
+    _named_attachments,
+    _values_in_place,
+)
 from opendockit.extractors._pdf_glyph_repair import _Glyphs, _pdfium_glyphs, _repair_replacement_chars
 from opendockit.extractors._pdf_gutter_tables import _extract_gutter_tables
 from opendockit.extractors._pdf_links import _attach_links
@@ -198,7 +207,12 @@ from opendockit.extractors._pdf_table_filters import (
     _without_unadvanced_spaces,
     _without_unbounded_shapes,
 )
-from opendockit.extractors._pdf_tagged_tables import _extract_tagged_tables, _page_tagged_tables, _tagged_tables
+from opendockit.extractors._pdf_tagged_tables import (
+    _extract_tagged_tables,
+    _fields_in_tagged_tables,
+    _page_tagged_tables,
+    _tagged_tables,
+)
 from opendockit.extractors._pdf_unmapped import _CID, _is_lost_table, _leave_out_lost_pieces, _unmapped_glyphs
 from opendockit.extractors._pdf_vertical import _turned_page
 from opendockit.extractors._properties import moment
@@ -432,7 +446,7 @@ def _extract_pdf_pages(data: bytes, options: ConvertOptions, budget: _InflateBud
             # as a 'success'. Reported only when not a single entered value was read from the pages — an XFA form that has both
             # page content and AcroForm fields is read normally
             # (Pinned by: test_pdf.py::TestFormFields::test_xfa_form_without_readable_values_is_reported).
-            if _has_xfa(pdf) and not any(page.form_values for page in pages):
+            if _has_xfa(pdf) and not any(page.form_values or page.values_in_place for page in pages):
                 extraction.warnings.append("This is an XFA form document, so the content of the form may not have been read. "
                                            "Upload a file printed to PDF (saved under another name) instead.")
             _named_attachments(pdf.doc.catalog, reader.attachments)
@@ -620,7 +634,9 @@ class _PageReader:
                 if read.before_turning is not None:  # pdfium's lines are those of the page as it is drawn
                     simple.view, drawn = read.before_turning
                     simple.figures = [(*box, figure[4]) for box, figure in zip(drawn, read.figures, strict=True)]
-                simple.form_values = read.form_values
+                # (pdfium does not draw the fields either: none of the values is in its text)
+                simple.form_values = (_form_values(page, [], _FORM_POSITIONS.get()) if read.values_in_place
+                                      else read.form_values)
                 read = simple
                 self.failed.append(page.page_number)
         self.pages.append(read)
@@ -760,10 +776,13 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
     """The structure looked for over the pages read: margins that repeat, tables, reading order, notes, headings the
     outline names. The pages whose text layer is not trusted, and the size of the body text."""
     if options.remove_repeated_page_lines:
+        filled = [(page, [*page.lines, *page.tables]) for page in pages if page.values_in_place]
         _remove_repeated_margins(pages)
         _remove_repeated_margin_tables(pages)
         _remove_counted_page_numbers(pages)
         _tilted_once(pages)
+        for page, before in filled:
+            _list_removed_values(page, before)
     # Checked before borderless tables are taken out of the body lines. Afterwards the lines of a fragmented text layer move into
     # tables and the character area changes.
     # A page that has lost its text (`_Page.lost_text`) is handed over the same way and named by warnings of its own
@@ -776,7 +795,9 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
     # where only headings remain afterwards the baseline went wrong.
     body_size = _body_font_size(pages)
     for page in pages:
+        before = page.lines if page.values_in_place and page.tagged else []
         _extract_tagged_tables(page)
+        _list_removed_values(page, before)
         _join_ruled_header_lines(page)
         _extract_gutter_tables(page)
         _extract_aligned_tables(page)
@@ -1602,11 +1623,23 @@ def _small_caps_size(chars: list[dict]) -> float:
 
 
 def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -> _Page:
+    read = _read_page_once(page, placement_fit)
+    in_tables = _fields_in_tagged_tables(read)
+    if in_tables:
+        page.page_obj.fields_left_out = in_tables
+        del page._layout
+        page.flush_cache()
+        read = _read_page_once(page, placement_fit)
+    return read
+
+
+def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> _Page:
     _normalize_page_boxes(page)
     _repair_cid_system_info(page)
     _repair_replacement_chars(page, _PAGE_GLYPHS.get())  # pdfium's character where pdfminer read U+FFFD
     layout_page = page  # the layout of a derived page (FilteredPage) redoes layout analysis from scratch, so read from the original page
     unmeasured = _unmeasured(page.chars)
+    drawn_fields = getattr(page.page_obj, "fields_in_place", frozenset())  # set as the layout is made (`_pdf_form_drawing`)
     _PAGE_READING.set(_page_reading(page.chars, _LAPARAMS["word_margin"], _made_by_word(page)))
     _straighten_rules(page)
     page, dropped = _without_drawing_artifacts(page)
@@ -1788,7 +1821,9 @@ def _read_page(page: object, placement_fit: tuple[float, float] | None = None) -
                  text_view=text_view[0] if text_view else None,
                  cell_sizes=dict(Counter(round(char["size"] * 2) / 2 for char in cell_chars
                                          if char["text"].strip() and char.get("size"))),
-                 form_values=_form_values(layout_page, [] if turned else lines, _FORM_POSITIONS.get()),
+                 form_values=_form_values(layout_page, [] if turned else lines, _FORM_POSITIONS.get(),
+                                          frozenset() if turned else drawn_fields),
+                 values_in_place=[] if turned else _values_in_place(layout_page, drawn_fields, _FORM_POSITIONS.get()),
                  hidden_chars=hidden_chars if not lines and not tables and not sideways_text else 0,
                  clipped_chars=clipped_chars, unmapped=unmapped, lost_text=lost_text,
                  undecodable=blank and _has_undecodable_contents(layout_page), unmeasured=unmeasured,

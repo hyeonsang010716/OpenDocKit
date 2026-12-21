@@ -10,7 +10,7 @@ from pdfminer.pdftypes import (
 )
 from pdfminer.utils import apply_matrix_pt
 
-from opendockit.extractors._pdf_model import _info_text, _Line
+from opendockit.extractors._pdf_model import _info_text, _Line, _Page, _ValueInPlace
 
 
 _ATTACHMENT_TREE_NODES = 10_000  # number of nodes to look at in the attachment name tree
@@ -24,12 +24,14 @@ _LABEL_SEARCH_WORK = 2_000_000
 _FIELD_PASSWORD = 1 << 13
 _FIELD_RADIO = 1 << 15
 _FIELD_PUSH_BUTTON = 1 << 16
+_FIELD_COMB = 1 << 24
 _FIELD_PARENT_DEPTH = 8
 # Annotation flags (/F): Hidden (bit 2) and NoView (bit 6) — an annotation with either is not shown on screen.
 _ANNOTATION_UNSEEN = (1 << 1) | (1 << 5)
 
 
-def _form_values(page: object, lines: list[_Line], positions: "_KidPositions | None" = None) -> list[str]:
+def _form_values(page: object, lines: list[_Line], positions: "_KidPositions | None" = None,
+                 in_place: frozenset[int] = frozenset()) -> list[str]:
     """Return the values entered in the page's form fields (AcroForm widget annotations) as 'name: value' lines (top to bottom, left
     to right).
 
@@ -43,9 +45,9 @@ def _form_values(page: object, lines: list[_Line], positions: "_KidPositions | N
       same name) contributes only the export value of the widget that is on, like a radio group — as a ☐·☑ pair the information
       about which one was chosen was lost (Pinned by: test_pdf_form_fields.py::TestGroupedFormFields).
       Push buttons, signatures and password fields are not included.
-    - The values are placed at the end of the page instead of being inserted next to their labels (deliberate): fields sit inside
-      tables as well as beside body lines, and inserting them at a guessed position unsettles the table and reading-order decisions.
-      The field name serves as the label.
+    - The values are placed at the end of the page instead of being inserted next to their labels at a guessed position (deliberate):
+      that unsettles the table and reading-order decisions. The field name serves as the label. The fields `in_place` are left out:
+      what they draw is their value and is read where it stands (`_pdf_form_drawing`).
     - Text written with a viewer's 'add text' tool (Acrobat Fill & Sign, macOS Preview) is the `/Contents` of a FreeText annotation
       and was dropped for the same reason. It has no name, so the body line (`lines`) immediately to its left on the same row is
       attached as the label ('Name: Hong Gildong', `_free_text`).
@@ -60,7 +62,9 @@ def _form_values(page: object, lines: list[_Line], positions: "_KidPositions | N
         placed = []
         beside: _LinesBeside | None = None  # built on the first FreeText annotation
         positions = {} if positions is None else positions
-        for reference in resolve1(page.page_obj.annots) or []:
+        for place, reference in enumerate(resolve1(page.page_obj.annots) or []):
+            if place in in_place:
+                continue
             # One annotation that cannot be read (a `/Rect` holding something that is not a number) is skipped on its own — it
             # used to drop the values of every other field of the page. The numbers of `/Rect` may be indirect objects
             # (Pinned by: test_audit_pdf_head.py::TestOneUnreadableAnnotation).
@@ -82,6 +86,51 @@ def _form_values(page: object, lines: list[_Line], positions: "_KidPositions | N
         return [text for _, _, text in sorted(placed)]
     except Exception:  # noqa: BLE001 — the page body is still read even if the annotations cannot be parsed
         return []
+
+
+def _values_in_place(page: object, in_place: frozenset[int], positions: "_KidPositions | None" = None) -> list[
+        _ValueInPlace]:
+    """The fields in `in_place`, for `_Page.values_in_place`."""
+    if not in_place:
+        return []
+    annotations = resolve1(page.page_obj.annots)
+    found = []
+    for place in sorted(in_place):
+        widget = resolve1(annotations[place])
+        x0, y0, x1, y1 = (float(resolve1(value)) for value in resolve1(widget["Rect"]))
+        across = abs(x1 - x0) if page.page_obj.rotate in (0, 180) else abs(y1 - y0)
+        left, top, bottom = _page_box(page, (x0, y0, x1, y1)) or (0.0, 0.0, 0.0)
+        text = _field_text(widget, {} if positions is None else positions)
+        if text:
+            found.append(_ValueInPlace(place, (left, top, left + across, bottom), _letters(_drawn_value(widget)), text))
+    return found
+
+
+def _list_removed_values(page: _Page, before: list) -> None:
+    """Back to the list with the values that stood in lines or tables `before` that the page no longer has. A header the pages
+    repeat goes with the value beside it, and `Case number:` lost the number of every page; a tagged table takes the lines
+    inside it and holds only text that has a tag, which a value never has.
+
+    What went is asked, not whether the page still says the value somewhere: `1` was found in `Form 1234` (Pinned by:
+    test_pdf_form_drawing.py::TestValuesThatReturnToTheList)."""
+    kept = {id(item) for item in (*page.lines, *page.tables)}
+    said = {_letters(text) for text in (*page.head_lines, *page.foot_lines)}   # the one copy of a header that is kept
+    gone = [(item, text) for item in before if id(item) not in kept and (text := _letters(item.text)) not in said]
+    for field in page.values_in_place if gone else ():
+        if field.text not in page.form_values and any(
+                _stands_in(item, field.box) and (field.value in line or line in field.value) for item, line in gone):
+            page.form_values.append(field.text)
+
+
+def _letters(text: str) -> str:
+    return "".join(text.split())
+
+
+def _stands_in(item: object, box: tuple[float, float, float, float]) -> bool:
+    """Whether a line or a table of the page holds the box of a field, or the other way round, judged by their middles."""
+    x0, top, x1, bottom = box
+    return item.x0 < x1 and item.x1 > x0 and (top <= (item.top + item.bottom) / 2 <= bottom
+                                              or item.top <= (top + bottom) / 2 <= item.bottom)
 
 
 def _free_text(page: object, annotation: dict, rect: tuple[float, float, float, float], lines: "_LinesBeside") -> str | None:
@@ -196,6 +245,15 @@ def _field_text(widget: dict, positions: "_KidPositions") -> str | None:
     if not value:
         return None
     return f"{name}: {value}" if name else value
+
+
+def _drawn_value(widget: dict) -> str:
+    """The value of a text or choice field that its widget may draw as running text (`_pdf_form_drawing`), else ''."""
+    kind, flags = _name_of(_inherited(widget, "FT")), _inherited(widget, "Ff")
+    flags = flags if isinstance(flags, int) else 0
+    if kind == "Tx" and not flags & (_FIELD_PASSWORD | _FIELD_COMB):
+        return _field_string(_inherited(widget, "V"))
+    return _choice_text(widget) if kind == "Ch" else ""
 
 
 def _field_name(widget: dict) -> str:
