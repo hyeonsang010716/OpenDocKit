@@ -130,6 +130,7 @@ from opendockit.extractors._pdf_margins import (
     _edge_rows,
     _marked_lines,
     _remove_counted_page_numbers,
+    _remove_counted_running_lines,
     _remove_repeated_margin_tables,
     _remove_repeated_margins,
     _typical_line_gap,
@@ -781,6 +782,7 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
         _remove_repeated_margins(pages)
         _remove_repeated_margin_tables(pages)
         _remove_counted_page_numbers(pages)
+        _remove_counted_running_lines(pages)
         _tilted_once(pages)
         for page, before in filled:
             _list_removed_values(page, before)

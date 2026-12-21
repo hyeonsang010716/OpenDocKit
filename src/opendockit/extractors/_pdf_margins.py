@@ -507,13 +507,7 @@ def _remove_counted_page_numbers(pages: list[_Page]) -> None:
             if rows is None:
                 visual = _visual_rows(page.lines)
                 rows = {id(piece): row for row in visual for piece in row}
-                # The values of a table without rules and of rows of a label and its value count with the pages where each
-                # page holds the next ones ('해지 건수 5' on page 5): what `_remove_repeated_margins` keeps for being such
-                # a row is kept here (Pinned by: test_pdf.py::TestRepeatedMarginsAndBorderlessTables::
-                # test_label_value_rows_in_the_margin_area_keep_their_values)
-                kept = {id(original) for run in _aligned_table_runs(page) for cells in run for cell in cells
-                        for original in _original_lines_of(cell)}
-                kept.update(id(piece) for row in _label_value_rows(visual, page.width) for piece in row)
+                kept = _table_and_label_pieces(page, visual)
             row = rows.get(id(line), [line])
             digits = _DIGITS.search(text)
             if (digits is not None and id(line) not in kept and len(row) <= _COUNTED_ROW_PIECES
@@ -529,6 +523,99 @@ def _remove_counted_page_numbers(pages: list[_Page]) -> None:
         gone = {id(line) for _, line in level}
         for page in {id(page): page for page, _ in level}.values():
             page.lines = [line for line in page.lines if id(line) not in gone]
+
+
+# The number of a page as a running line names it: with a word for the page ('Page 3', 'Pg 3', '3쪽') or the number of all pages
+# behind it ('44 / 46', 'Página 11 de 11')
+_NAMED_NUMBER = (r"(?P<before>(?:page|pg|p|p[aá]g(?:ina)?|seite|strona|sida|blz|sayfa|стр(?:аница)?)[.:]?\s*)?(?P<number>\d{1,4})"
+                 r"(?:(?:\s*/\s*|\s+(?:of|de|von|sur|di|van|av|из)\s+)(?P<total>\d{1,4}))?(?P<behind>\s*(?:쪽|페이지|頁|页|ページ))?")
+# (a total that was removed for being the same on every page leaves its slash: 'First - CONSO2017 - 44 /')
+# ... which is the whole line, or stands at its beginning or end, set off from the other words by a sign or a wide space (two spaces
+# between the pieces of a row): in 'Clause text of page 5.' and 'Question 3 of 20' it belongs to the words
+_LINE_OF_THE_PAGE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    rf"[(\[]?{_NAMED_NUMBER}[)\]]?$", rf"[(\[]?{_NAMED_NUMBER}[)\]]?(?:\s*[|•·,]|\s+[-–—]\s|\s{{2}})(?=.*[^\W\d_]{{2}})",
+    rf"(?=.*[^\W\d_]{{2}}).*(?:[|•·,]\s*|\s[-–—]\s*|\s{{2}}|\s[(\[]){_NAMED_NUMBER}(?P<slash>\s*/)?[)\]]?$"))
+_RUNNING_LINE_MAX = 300   # characters of a line that is looked at
+
+
+def _remove_counted_running_lines(pages: list[_Page]) -> None:
+    """Remove a running line with the number of the page among its words ('First - CONSO2017 - 44 / 46', 'Copyright 2021 … Pg 6'),
+    which neither the margins (`_remove_repeated_margins`: words beside a number are compared with it) nor the shape of its
+    pieces (`_remove_counted_page_numbers`) showed.
+
+    That a number counts with the pages is no proof beside words: 'Task 1', 'Task 2' and 'Frage 1', 'Frage 2' are the titles of the
+    slides they stand on. So the line has to say what the number is (`_number_of_the_page`): a word for the page right beside
+    it, or, in the last row of the page, the number of all pages behind it, and either set off from the other words. The
+    rest of the row is the same on `_REPEAT_RATIO` of the pages or more (`_COUNTED_PAGES_MIN` at least), at one height of one
+    end of the page (`_COUNTED_BAND`, `_COUNTED_HEIGHT_TOLERANCE`), and is no row of a table without rules or of a label and
+    its value, unless it has both the word and the number of all pages. At the head of the page the line is below the size of
+    a heading. The first copy stays when it holds a word found nowhere else (`_keep_the_first_copy`).
+
+    Known accepted gaps: a line whose number nothing names ('RAG-38'), and one that ends each page where its text does, at another
+    height every time. Pinned by: test_pdf_page_numbers.py::TestRunningLinesThatCount."""
+    if len(pages) < _COUNTED_PAGES_MIN:
+        return
+    heading_size = _body_font_size(pages) * _HEADING_SIZE_RATIO
+    counted: dict[tuple[str, int, bool], list[tuple[int, list[_Line]]]] = {}
+    for index, page in enumerate(pages):
+        if page.simple or not page.height or not math.isfinite(page.height):
+            continue
+        rows, kept = _visual_rows(page.lines), None
+        for row in rows:
+            head = row[0].top / page.height <= _COUNTED_BAND
+            if not (head or row[0].bottom / page.height >= 1 - _COUNTED_BAND) or len(row) > _COUNTED_ROW_PIECES \
+                    or sum(len(line.text) for line in row) > _RUNNING_LINE_MAX:
+                continue
+            text = "  ".join(line.text.strip() for line in row)
+            named = _number_of_the_page(text, last=row is rows[-1] and not head)
+            if named is None or (head and heading_size and max(line.size for line in row) >= heading_size):
+                continue
+            start, end, certain = named
+            if not certain:   # ('2/5 ページ' beside a date is no value of it)
+                kept = _table_and_label_pieces(page, rows) if kept is None else kept
+                if any(id(line) in kept for line in row):
+                    continue
+            counted.setdefault((f"{text[:start]}\0{text[end:]}", int(text[start:end]) - page.number, head), []).append((index, row))
+    needed = max(_COUNTED_PAGES_MIN, len(pages) * _REPEAT_RATIO)
+    per_page: list[dict[str, list[_Line]]] = [{} for _ in pages]
+    for (key, _, _), found in counted.items():
+        heights = sorted(row[0].top / pages[index].height for index, row in found)
+        middle = heights[len(heights) // 2]
+        level = {index: row for index, row in found if abs(row[0].top / pages[index].height - middle) <= _COUNTED_HEIGHT_TOLERANCE}
+        if len(level) >= needed:
+            for index, row in level.items():
+                per_page[index].setdefault(key, row)
+    removed = [set(keys) for keys in per_page]
+    _keep_the_first_copy(pages, per_page, removed, frozenset())
+    for page, keys, gone in zip(pages, per_page, removed, strict=True):
+        if gone:
+            drop = _dropped(keys, gone)
+            page.lines = [line for line in page.lines if id(line) not in drop]
+
+
+def _number_of_the_page(text: str, *, last: bool) -> tuple[int, int, bool] | None:
+    """From where to where in a line the number stands that it names as the number of the page (`_NAMED_NUMBER`), and whether a
+    word and the number of all pages both say so. The number of all pages alone names it only in the `last` row of a page."""
+    for pattern in _LINE_OF_THE_PAGE:
+        found = pattern.match(text)
+        if not found:
+            continue
+        word, total = bool(found["before"] or found["behind"]), found["total"]
+        if total and int(found["number"]) > int(total):
+            return None
+        if word or (last and (total or found.groupdict().get("slash"))):
+            return *found.span("number"), word and bool(total)
+    return None
+
+
+def _table_and_label_pieces(page: _Page, rows: list[list[_Line]]) -> set[int]:
+    """The ids of the pieces that are cells of a table without rules or stand in a row of a label and its value. They count with the
+    pages where each page holds the next ones ('해지 건수 5' on page 5): what `_remove_repeated_margins` keeps for being such a row is
+    kept (Pinned by: test_pdf.py::TestRepeatedMarginsAndBorderlessTables::
+    test_label_value_rows_in_the_margin_area_keep_their_values)."""
+    kept = {id(original) for run in _aligned_table_runs(page) for cells in run for cell in cells for original in _original_lines_of(cell)}
+    kept.update(id(piece) for row in _label_value_rows(rows, page.width) for piece in row)
+    return kept
 
 
 # The rows a table in the margin may have to be the running head or foot of its page: a title beside a page number, at most

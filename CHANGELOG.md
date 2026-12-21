@@ -39,6 +39,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   sentence stood in place of the formula.
 - After a code block with a fence of four marks or more, two ranges in one sentence (`40~60 … 10~20`) are guarded against being
   struck through as elsewhere.
+- PDF: a running line with the number of the page among its words (`Annual report - 4 / 46`, `… | Page 4`) is left out on more
+  documents. It stood in the text of every page, now and then as a heading.
 - PDF: a ruled table that goes on over the page gets its header there also when only the header and one row stood at the foot of
   the page before. The first row of the new page was written as the header.
 
