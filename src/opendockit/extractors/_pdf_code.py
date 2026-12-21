@@ -100,6 +100,8 @@ _COMMENT_AT_END = re.compile(r"\s(?:#|//|/\*).*$")
 _WORDS_OF_CODE = (r"(?:if|elif|else|and|or|not|in|is|for|from|as|await|new|lambda|return|const|static|final|void|int|char|double|float|bool"
                   r"|boolean|string|unsigned|long|short|public|private|protected|class|struct|enum|abstract|async|function|extends|implements|throws)")
 _TWO_WORDS = re.compile(rf"(?<![\w.$-])(?!{_WORDS_OF_CODE}\s)[A-Za-z]{{2,}}\s+(?!{_WORDS_OF_CODE}\b)[A-Za-z]{{2,}}(?![\w(\[.=:-])")
+# Four words in a row: a line of text, which a block that holds no statement must not be made of
+_SENTENCE = re.compile(r"(?:[A-Za-z]{2,},?\s+){3}[A-Za-z]{2,}")
 _MARKS_OF_CODE = re.compile(r"[()\[\]{}=+*<>_\"'|&%]|\w\.\w|\d|\bin\b")
 # Signs that stand in code more than in text, anywhere in the line: they count only in a block that holds a statement
 _SIGNS = re.compile(r"[;{]$|::|\w->\w|=>|&&|\|\||[!=]=|\s=\s|\w\(\)|\w\.\w+\("
@@ -287,13 +289,20 @@ def _mark_code(pages: list[_Page], titles: dict[int, set[str]], body_size: float
     number = 0
     for page, blocks in found:
         for block, numbers, sure in blocks:
-            if sure or (round(block.pitch, 1) in code_pitches and not _mostly_cjk(texts := _rows_of(block))
-                        and (len(texts) > 1 or _is_statement(texts[0].strip()))):
+            if sure or (round(block.pitch, 1) in code_pitches and _may_belong_to_code(_rows_of(block))):
                 number += 1
                 page.listings[number] = ([*(line for row in block.rows for line in row), *numbers], _written(block, number))
         if page.listings:
             page.lines_as_read = page.lines
             page.lines = _with_listings(page)
+
+
+def _may_belong_to_code(texts: list[str]) -> bool:
+    """Whether a block in the pitch of the code that does not read as code itself may be a listing: no text of another script, not
+    mostly sentences, and more than one line or a statement (Pinned by: test_pdf_code.py::TestListing::test_a_quotation_beside_listings)."""
+    if _mostly_cjk(texts) or sum(1 for text in texts if _SENTENCE.search(text[:_STATEMENT_MAX])) * 2 >= len(texts):
+        return False
+    return len(texts) > 1 or _is_statement(texts[0].strip())
 
 
 def _shows_all(line: _Line) -> bool:

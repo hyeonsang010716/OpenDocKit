@@ -106,6 +106,12 @@ class TestListing:
         assert _block(*output) in _text(*_PROSE, *listings, output, *_PROSE)
         assert "```" not in _text(*_PROSE, output, *_PROSE)
 
+    def test_a_quotation_beside_listings(self) -> None:
+        quotation = ("the successful experience and avoid repeating the", "errors from failed experience")
+        listings = [part for _ in range(3) for part in (_READER, _PROSE[0])]
+        text = _text(*_PROSE, *listings, quotation, *_PROSE)
+        assert text.count(_block(*_READER)) == 3 and text.count("```") == 6
+
     def test_a_line_of_dots_is_no_leader(self) -> None:
         listing = ("print('..........')", "x = '..............'")
         assert _block(*listing) in _text(*_PROSE, listing, *_PROSE)
