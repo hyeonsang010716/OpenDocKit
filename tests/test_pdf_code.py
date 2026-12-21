@@ -21,6 +21,12 @@ _READER = ("def read(path):",
            "            yield line.strip()")
 
 
+_IN_LEFT = ("The first thing a reader of such a file has to do", "is to open it, which may fail when it was moved or", "when another program holds it. The function below",
+            "leaves that to the one who called it: an error in", "the middle of a run is seen at once there, and it is", "clear what was read until then and what was not.")
+_IN_RIGHT = ("What was read has to be kept somewhere, and a list", "does well for this as long as the files are small.", "A class of its own takes no more lines than that,",
+             "and leaves room for a check of what is put into it", "later on, without a change in any of the places that", "hand something over to it, however many they are.")
+
+
 def _pdf(*parts, size: float = 9.0, outline: tuple[str, ...] = (), then=None) -> bytes:
     """Pages of parts, one under the other: a tuple of lines is set in Courier with its spaces moved over and not drawn, as a
     typesetter does; a string is a line of text; None starts a page."""
@@ -123,6 +129,83 @@ class TestListing:
         assert _block("total = a + b  # 합계", "print(total)") in _text(*_PROSE, _READER, *_PROSE, then=korean)
 
 
+class TestColumns:
+    """Listings in the two columns of a page are two."""
+    _LEFT = ("def read(path):", "    with open(path) as f:", "        return f.read()")
+    _RIGHT = ("class Store:", "    def add(self, x):", "        self.x.append(x)")
+
+    @pytest.mark.parametrize("lower", [0.0, 60.0, 5.0])
+    @pytest.mark.parametrize("offset", [0.0, 0.9, 1.7, 2.4, 3.3])
+    def test_each_column_keeps_its_listing(self, lower: float, offset: float) -> None:
+        def draw(pdf) -> None:
+            for x, down, listing in ((60, 0.0, self._LEFT), (310 + offset, lower, self._RIGHT)):
+                y = 700.0 - down
+                pdf.setFont("Times-Roman", 10)
+                for index in range(6):
+                    pdf.drawString(x, y, (_IN_LEFT if x == 60 else _IN_RIGHT)[index])
+                    y -= 12
+                pdf.setFont("Courier", 8)
+                y -= 6
+                for line in listing:
+                    pdf.drawString(x + (len(line) - len(line.lstrip())) * 4.8, y, line.lstrip())
+                    y -= 10
+
+        text = _text(then=draw)
+        left, right = text.find(_block(*self._LEFT)), text.find(_block(*self._RIGHT))
+        assert 0 < text.find(_IN_LEFT[-1]) < left < text.find(_IN_RIGHT[0]) < right
+
+
+class TestEveryCharacter:
+    """What the text of a line holds is in the code block, or there is none."""
+
+    def test_a_hyphen_that_arrives_as_a_soft_one(self) -> None:
+        from tests.builder import pdf_of_glyphs
+
+        lines = ("x = a \xad b", "print(x \xad\xad y)", "git log \xad\xadoneline")
+        runs = [(66, 700 - 12 * index, 10, line, False) for index, line in enumerate(lines)]
+        text = convert(pdf_of_glyphs(runs), "a.pdf").text
+        assert "a - b" in text and "--oneline" in text
+
+    def test_the_text_as_typed_has_the_hyphen(self) -> None:
+        from opendockit.extractors._pdf_code import _as_typed
+
+        line = [{"fontname": "Any", "text": text, "x0": at * 6.0, "x1": at * 6.0 + 6, "size": 10.0} for at, text in enumerate("a \xad b")]
+        assert _as_typed(line, {"Any": 0.6})[2] == "a - b"
+
+    def test_figures_between_the_pieces_of_a_line(self) -> None:
+        def draw(pdf) -> None:
+            for index in range(3):
+                pdf.setFont("Courier", 9)
+                pdf.drawString(66, 600 - index * 11.25, f"x = f({index})")
+                pdf.drawString(180, 600 - index * 11.25, f"y = g({index})")
+                pdf.setFont("Times-Roman", 9)
+                pdf.drawString(166, 600 - index * 11.25, str(7 + index * index))
+
+        text = _text(*_PROSE, *_PROSE, then=draw)
+        assert all(re.search(rf"\b{figure}\b", text) for figure in ("7", "8", "11"))
+
+    def test_the_mark_of_a_note_behind_a_line(self) -> None:
+        def draw(pdf) -> None:
+            pdf.setFont("Courier", 10)
+            pdf.drawString(66, 600, "import os")
+            pdf.drawString(66, 588, "value = os.name")
+            pdf.setFont("Times-Roman", 6)
+            pdf.drawString(157, 596, "1")
+
+        text = _text(*_PROSE, *_PROSE, then=draw)
+        assert re.search(r"os\.name\s*(?:\^|\[\^)?1", text) or re.search(r"^1$", text, re.MULTILINE)
+
+    def test_bullets_drawn_as_shapes(self) -> None:
+        def draw(pdf) -> None:
+            for index, line in enumerate(("git add .", "git commit -m x", "git push origin")):
+                pdf.circle(60, 603 - index * 14, 1.6, stroke=0, fill=1)
+                pdf.setFont("Courier", 10)
+                pdf.drawString(70, 600 - index * 14, line)
+
+        with_bullets = _text(*_PROSE, *_PROSE, then=draw)
+        assert len(re.findall(r"^\W+ git \w+", with_bullets, re.MULTILINE)) == 3
+
+
 class TestLineNumbers:
     @staticmethod
     def _numbered(numbers: tuple[str, ...]):
@@ -139,6 +222,33 @@ class TestLineNumbers:
         text = _text(*_PROSE, *_PROSE, then=self._numbered(("1", "2", "3", "4", "5", "6")))
         assert text.endswith(_block(*_READER))
         assert not re.search(r"^\d$", text, re.MULTILINE)
+
+    @pytest.mark.parametrize("numbered_blank", [True, False])
+    def test_a_blank_line_in_a_numbered_listing(self, numbered_blank: bool) -> None:
+        listing = ("import os", "", "print(os.name)", "print(os.sep)", "")
+
+        def draw(pdf) -> None:
+            for index, line in enumerate(listing):
+                pdf.setFont("Times-Roman", 7)
+                if line or numbered_blank:
+                    pdf.drawRightString(56, 600 - index * 11.25, str(index + 1))
+                pdf.setFont("Courier", 9)
+                pdf.drawString(66, 600 - index * 11.25, line)
+
+        text = _text(*_PROSE, *_PROSE, then=draw)
+        assert text.endswith(_block(*listing[:-1]))
+        assert not re.search(r"^\d$", text, re.MULTILINE)
+
+    def test_numbers_that_do_not_stand_under_one_another(self) -> None:
+        def draw(pdf) -> None:
+            for index, line in enumerate(_READER):
+                pdf.setFont("Times-Roman", 7)
+                pdf.drawRightString(56 - (index % 3) * 5, 600 - index * 11.25, str(index + 1))
+                pdf.setFont("Courier", 9)
+                pdf.drawString(66 + (len(line) - len(line.lstrip())) * 5.4, 600 - index * 11.25, line.lstrip())
+
+        text = _text(*_PROSE, *_PROSE, then=draw)
+        assert "```" not in text and all(re.search(rf"\b{number}\b", text) for number in range(1, 7))
 
     def test_other_figures_beside_the_lines_are_kept(self) -> None:
         text = _text(*_PROSE, *_PROSE, then=self._numbered(("7", "2", "30", "4", "5", "1")))
@@ -183,6 +293,24 @@ class TestNoListing:
     def test_text_that_is_typed(self, lines, monkeypatch) -> None:
         self._untouched(_pdf(*_PROSE, lines, *_PROSE), monkeypatch)
 
+    @pytest.mark.parametrize("lines", [
+        *((line,) for line in (
+            "return the form to the office", "make sure the box is closed", "import duties are paid by the buyer", "import duties",
+            "public notice is hereby given,", "cat food", "echo sounder depth", "for all purposes:", "for example:", "case number:",
+            "Section(a)", "double room (two beds)", "$ in millions", "git is a system that keeps versions", "SELECT ONE OF THE FOLLOWING")),
+        ("From: Mary Jones", "To: John Smith", "Date: 3 May 2021", "Subject: the call", "", "return my call before the end of the week"),
+        ("To: Mary Jones", "c/o Smith & Sons;", "make cheques payable to Smith"),
+        ("- Name: John Smith", "- Address: 12 High Street", "- Phone: 555 0199"),
+        ("Name = John", "Date = 3 May", "Sum = 12"),
+        ("- the first item", "  - one that belongs to it", "- the second item"),
+        ("SELECT ONE OF THE FOLLOWING", "( ) the first of them", "( ) the second of them"),
+        ("Q: What did you see (that day)?", "A: Nothing; it was dark.", "Q: And then?", "A: For a while:", "   nothing."),
+        ("Smith, J. (2001). The art of it. London: Press.", "Jones, M. (1999). Of rows; and columns. Paris.", "Brown, A. (2010). Notes (new ed.)."),
+        ("if you can keep your head when all about you:", "  while others wait;", "return to the start of it"),
+    ])
+    def test_words_of_code_in_sentences(self, lines, monkeypatch) -> None:
+        self._untouched(_pdf(*_PROSE, lines, *_PROSE), monkeypatch)
+
     def test_a_document_that_is_typed_as_a_whole(self, monkeypatch) -> None:
         self._untouched(_pdf(_PROSE, _READER, _PROSE, _PROSE), monkeypatch)
 
@@ -214,6 +342,15 @@ class TestNoListing:
 
 
 class TestFixedPitch:
+    def test_a_glyph_without_unicode_is_no_call(self) -> None:
+        from opendockit.extractors._pdf_code import _as_typed
+
+        def chars(*texts: str) -> list[dict]:
+            return [{"fontname": "Any", "text": text, "x0": at * 6.0, "x1": at * 6.0 + 6, "size": 10.0} for at, text in enumerate(texts)]
+
+        assert _as_typed(chars("f", "(", ")"), {"Any": 0.6}) == (6.0, 0.0, "f()", "")
+        assert _as_typed(chars("(cid:0)"), {"Any": 0.6}) is None
+
     def test_the_widths_say_it_and_not_the_name(self) -> None:
         from opendockit.extractors._pdf_code import _fixed_fonts
 
@@ -291,3 +428,106 @@ class TestBrokenListings:
         text = _text(*_PROSE, _READER, *_PROSE, ("x = f(1)", "y = f(2)"), *_PROSE)
         assert _block(*_READER) in text
         assert text.count("```") == 2 and "x = f(1)\ny = f(2)" in text
+
+
+class TestLimits:
+    """The conditions of the decision row, one by one."""
+
+    @staticmethod
+    def _block_of(*lines: str):
+        from opendockit.extractors._pdf_code import _Block
+        from opendockit.extractors._pdf_model import _Line
+
+        return _Block(6.0, 0.0, [[_Line(top=12.0 * at, bottom=12.0 * at + 10, x0=0, x1=6.0 * len(line), text=line, size=10, typed=(6.0, 0.0, line, ""))]
+                                 for at, line in enumerate(lines)])
+
+    def test_a_command_in_bold_on_a_line_of_its_own(self) -> None:
+        def draw(font: str):
+            def with_font(pdf) -> None:
+                pdf.setFont(font, 9)
+                pdf.drawString(66, 600, "git push origin")
+            return with_font
+
+        assert "```" in _text(*_PROSE, *_PROSE, then=draw("Courier"))
+        assert "```" not in _text(*_PROSE, *_PROSE, then=draw("Courier-Bold"))
+
+    def test_one_statement_among_sentences(self) -> None:
+        from opendockit.extractors._pdf_code import _reads_as_code
+
+        sentences = ("The first of them went home", "and the second stayed there", "until the evening of the day")
+        assert _reads_as_code(self._block_of("x = f(1)", "y = f(2)", *sentences))
+        assert not _reads_as_code(self._block_of("x = f(1)", "y = f(2)", *sentences * 3))
+        assert not _reads_as_code(self._block_of("x = f(1)", *sentences))
+
+    def test_lines_of_another_script(self) -> None:
+        from opendockit.extractors._pdf_code import _reads_as_code
+
+        assert _reads_as_code(self._block_of("total = f(1)  # \ud569\uacc4", "print(total)"))
+        assert not _reads_as_code(self._block_of('a = "\uae08\uc561\uc740 \uc6d0\uc785\ub2c8\ub2e4"', 'b = "\ud569\uacc4\ub294 \uc6d0\uc785\ub2c8\ub2e4"'))
+        assert not _reads_as_code(self._block_of("\uae08\uc561 = f(1) \uc6d0\uc785\ub2c8\ub2e4", "\ud569\uacc4\ub294 = f(2) \uc6d0\uc785\ub2c8\ub2e4"))
+
+    def test_a_document_with_a_few_words_in_another_font(self) -> None:
+        assert "```" not in _text(_PROSE[0], _READER, _PROSE, _PROSE, _PROSE, _PROSE)
+
+    @pytest.mark.parametrize("name, value", [("leftwards", True), ("values_in_place", [object()]), ("simple", True)])
+    def test_pages_that_are_left_alone(self, name: str, value, monkeypatch) -> None:
+        import opendockit.extractors.pdf as pdf
+
+        found, mark = [], pdf._mark_code
+
+        def with_flag(pages, *rest) -> None:
+            before = [getattr(page, name) for page in pages]
+            for page in pages:
+                setattr(page, name, value)
+            mark(pages, *rest)
+            for page, old in zip(pages, before, strict=True):
+                setattr(page, name, old)
+            found.extend(page.listings for page in pages)
+
+        monkeypatch.setattr(pdf, "_mark_code", with_flag)
+        assert "```" not in _text(*_PROSE, _READER, *_PROSE)
+        assert found == [{}]
+
+    def test_a_raised_sign_and_characters_over_each_other(self) -> None:
+        from opendockit.extractors._pdf_code import _as_typed
+
+        def chars(*given: tuple[str, float, float]) -> list[dict]:
+            return [{"fontname": "Any", "text": text, "x0": x, "x1": x + size * 0.6, "size": size} for text, x, size in given]
+
+        assert _as_typed(chars(("x", 0, 10.0), ("2", 6, 10.0)), {"Any": 0.6}) is not None
+        assert _as_typed(chars(("x", 0, 10.0), ("2", 6, 6.0)), {"Any": 0.6}) is None
+        assert _as_typed(chars(("x", 0, 10.0), ("2", 1, 10.0)), {"Any": 0.6}) is None
+
+    def test_a_very_long_line(self) -> None:
+        from opendockit.extractors._pdf_code import _is_statement
+
+        assert _is_statement("rm " + "1" * 300 + "/a")
+        assert not _is_statement("rm " + "1" * 80_000 + "/a")
+
+    def test_text_of_another_script_in_the_pitch_of_the_code(self) -> None:
+        from opendockit.extractors._pdf_code import _mostly_cjk
+
+        assert _mostly_cjk(["\uae08\uc561\uc740 \uc6d0\uc785\ub2c8\ub2e4 (a)"]) and _mostly_cjk(["2021 - 300"])
+        assert not _mostly_cjk(["print(total)  # \ud569\uacc4"])
+
+    def test_figures_joined_to_the_lines_that_number_nothing(self) -> None:
+        def draw(pdf) -> None:
+            for index, line in enumerate(("x = f(1)", "y = f(2)", "z = f(3)")):
+                pdf.setFont("Times-Roman", 9)
+                pdf.drawRightString(62, 600 - index * 11.25, str(90 - index * 20))
+                pdf.setFont("Courier", 9)
+                pdf.drawString(66, 600 - index * 11.25, line)
+
+        text = _text(*_PROSE, *_PROSE, then=draw)
+        assert "```" not in text and all(figure in text for figure in ("90", "70", "50"))
+
+    def test_a_line_right_under_another_may_stand_off_the_grid(self) -> None:
+        def draw(step: float):
+            def listing(pdf) -> None:
+                pdf.setFont("Courier", 9)
+                pdf.drawString(66, 600, "def add(a, b):")
+                pdf.drawString(66 + 5.4 * 3.6, 600 - step, "return a + b")
+            return listing
+
+        assert _block("def add(a, b):", "    return a + b") in _text(*_PROSE, *_PROSE, then=draw(11.25))
+        assert _block("def add(a, b):", "    return a + b") not in _text(*_PROSE, *_PROSE, then=draw(30))

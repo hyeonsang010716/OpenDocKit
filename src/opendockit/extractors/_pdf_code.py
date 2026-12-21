@@ -16,6 +16,7 @@ import re
 import statistics
 
 from opendockit._compat import sum
+from opendockit.extractors._pdf_chars import _drawn_text
 from opendockit.extractors._pdf_model import _Line, _Page
 from opendockit.extractors._pdf_outline import _squeezed
 
@@ -48,47 +49,70 @@ _INDENT_MAX = 120
 # How far from the code the number of a line may end, in characters, and how far apart the numbers may start or end, in points
 _NUMBER_GAP_MAX = 6.0
 _NUMBERS_APART_MAX = 1.5
+# A second column of text: this share of the width of the page, and this many lines of it beside others
+_COLUMN_WIDTH_MIN = 0.2
+_COLUMN_LINES_MIN = 3
+_COLUMNS_MAX = 6
+# How far apart two pieces of a line of code may stand that is no comment, in characters
+_PIECE_GAP_MAX = 30
 # How often a page is looked at again because a listing on it broke, before it is read without any
 _LOOKS_MAX = 3
 
 _CJK = re.compile(r"[\u1100-\u11ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3\uff66-\uff9f]")
 # The prompt of a session: what the program answers under it is part of the listing
-_PROMPT = re.compile(r"(?:>>> ?\S|\$ [a-z./~][\w./~-]*|(?:[\w.-]+@[\w.-]+[^$#\n]{0,40}|\[[^\]\n]{1,60}\])[$#] [a-z./~]"
+_PROMPT = re.compile(r"(?:>>> ?\S|(?:[\w.-]+@[\w.-]+[^$#\n]{0,40}|\[[^\]\n]{1,60}\])[$#] [a-z./~]"
                      r"|[A-Z]:\\[^>\n]{0,80}> ?\S|PS [A-Z]:|In \[\d+\]: \S)")
-# What a line of code looks like and a line of text does not
+_SHELL_PROMPT = re.compile(r"[$%#] (?=[a-z./~])")
+# Programs run from a shell, and the first words after them that no sentence has there
+_PROGRAM = (r"(?:sudo\s+)?(?:git|pip3?|npm|npx|yarn|apt(?:-get)?|yum|dnf|brew|docker|kubectl|curl|wget|cd|mkdir|chmod|chown|cp|mv|rm|ls|cat|echo"
+            r"|export|python3?|java|javac|gcc|make|cmake|cargo|systemctl|ssh|scp|tar|rpm|conda|uv|source|grep|sed|awk|find|ps|kill)")
+_COMMAND = re.compile(
+    _PROGRAM + r"(?:\s+(?:add|branch|checkout|clean|clone|commit|compose|config|create|diff|exec|fetch|init|install|log|merge|pull|push|rebase"
+    r"|remote|reset|run|show|stash|status|sync|tag|uninstall|update|upgrade)\b(?!\s+[a-z]+\s+[a-z]+\s+[a-z]+)"
+    r"|\s(?:.*\s)?(?:--?\w|[./~$\"'*<>|&]|[\w-]+[./=:@_]\w).*)")
+# A line of code no line of text looks like
 _STATEMENT = re.compile(r"""
-    (?:def|class)\s\w+\s*[(:]                                             # Python
-    |(?:async\s+)?(?:if|elif|while|for|with|except|match|case)\b.*:$
+    def\s\w+\s*\(|class\s(?:[A-Z_]\w*\s*:$|\w+\()                         # Python
     |(?:else|try|finally):$
-    |@\w[\w.]*(?:\(.*\))?$
-    |(?:import\s+[\w.{*'"]|from\s+[\w.]+\s+import\s)[^.!?]*;?$
-    |(?:return|raise|yield|await|throw|goto|del|assert)\b[^.!?]*[;)\]}'"\w]$
-    |(?:let|const|var|function|func|fn|public|private|protected|static|struct|enum|interface|namespace|package|typedef|void|int|char
-        |double|float|bool|auto|unsigned|extern)\s+[\w*&<>\[\]:.]+.*[;{(=,)}]$
+    |import\s+[\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*;?$|import\s*[{*].*
+    |from\s+[\w.]+\s+import\s+(?:\w+(?:\s+as\s+\w+)?(?:\s*,\s*\w+(?:\s+as\s+\w+)?)*,?|\*|\(.*)$
     |(?:if|for|while|switch|catch|foreach|else\s+if|\}\s*else)\s*\(.*[;{)]$
     |\}?\s*(?:else|do|try|finally)\s*\{$
-    |\#\s*(?:include|define|ifdef|ifndef|endif|pragma)\b
-    |\#!\s*/
-    |</?[A-Za-z][\w:.-]*(?:\s+[\w:.@-]+\s*=\s*["'{][^<>]*)?\s*/?>             # markup
-    |<[!?][A-Za-z-]
+    |\#\s*include\s*[<"]|\#(?:define|ifdef|ifndef|endif|pragma)\b|\#!\s*/
+    |</[A-Za-z][\w:.-]*>|<[A-Za-z][\w:.-]*(?:\s+[\w:.@-]+\s*=\s*["'{][^<>]*)\s*/?>|<[A-Za-z][\w:.-]*\s*/>|<!--|<!DOCTYPE|<\?\w   # markup
     |\\(?:begin|end|usepackage|documentclass|includegraphics|newcommand|section|label|cite)\b\s*[\[{]
-    |(?:SELECT\s.+|INSERT\s+INTO\s.+|UPDATE\s.+\sSET\s.*|DELETE\s+FROM\s.+|(?:CREATE|ALTER|DROP)\s+(?:TABLE|INDEX|VIEW|DATABASE|FUNCTION)\s.*)$
-    |(?:sudo\s+)?(?:git|pip3?|npm|npx|yarn|apt(?:-get)?|yum|dnf|brew|docker|kubectl|curl|wget|cd|mkdir|chmod|chown|cp|mv|rm|ls|cat|echo
-        |export|python3?|java|javac|gcc|make|cmake|cargo|systemctl|ssh|scp|tar|rpm|conda|uv)\s+(?:-{1,2}\w|[./~$"'<\w][\w./~$:=@<>-]*)[^?!]*$
+    |SELECT\s+(?:.*[*(?].*|[\w.,"\s]+\sFROM\s+[\w."]+\s*(?:[;,)]|(?:WHERE|JOIN|LEFT|INNER|ORDER|GROUP|LIMIT|AS)\b.*|$)[^\n]*)
+    |INSERT\s+INTO\s+\S+\s*(?:\(|VALUES\b).*|UPDATE\s+\S+\s+SET\s+\S+\s*=.*|DELETE\s+FROM\s+\S+(?:;|\s+WHERE\b.*)
+    |(?:CREATE|ALTER|DROP)\s+(?:TABLE|INDEX|VIEW|DATABASE|FUNCTION)\s+\S+\s*(?:[;(].*|(?:IF|ADD|ON|AS)\b.*|$)
     |"[\w$.-]+"\s*:\s*[\[{"'\d\-tfn]                                         # JSON
-    |-\s+[\w.-]+:(?:\s|$)
-    |[}\])]+[;,)]*$                                                       # closing brackets alone
-    |[A-Za-z_$][\w.$\[\]'"]*\s*(?:=|\+=|-=|\*=|/=|:=|<-|==|=>)\s*[^\s=].*    # an assignment
-    |[A-Za-z_$][\w$]*(?:(?:\.|::|->)[A-Za-z_$][\w$]*)*\([^()]*(?:\([^()]*\)[^()]*)*\)\s*[;:{,]?$   # a call
     """, re.VERBOSE)
+# A line of code that begins as a sentence may: it is one when what follows is no run of words (`_prose`)
+_KEYWORD = re.compile(r"""
+    (?:async\s+)?(?:if|elif|while|for|with|except|match|case)\s(?P<head>.+):$
+    |(?:return|raise|yield|await|throw|goto|del|assert)\s(?P<value>[^!?]*[;)\]}'"\w])$
+    |(?:export\s+)?(?:let|const|var|function|func|fn|public|private|protected|static|struct|enum|interface|namespace|package|typedef|void|int|char
+        |double|float|bool|auto|unsigned|extern)\s+(?P<declared>[\w*&<>\[\]:.]+.*[;{(=,)}])$
+    |(?:[a-z_$][\w.$]*|[A-Za-z_$][\w$]*[.\[_][\w.$\[\]'"]*|[A-Z])\s*(?:=|\+=|-=|\*=|/=|:=|<-|==|=>)\s*(?P<set>[^\s=].*)   # an assignment
+    |[A-Za-z_$][\w$]*(?:(?:\.|::|->)[A-Za-z_$][\w$]*)*\((?P<call>[^()]*(?:\([^()]*\)[^()]*)*)\)\s*[;:{,]?$
+    """, re.VERBOSE)
+_IN_QUOTES = re.compile(r"\"[^\"]*\"|'[^']*'")
+_COMMENT_AT_END = re.compile(r"\s(?:#|//|/\*).*$")
+_WORDS_OF_CODE = (r"(?:if|elif|else|and|or|not|in|is|for|from|as|await|new|lambda|return|const|static|final|void|int|char|double|float|bool"
+                  r"|boolean|string|unsigned|long|short|public|private|protected|class|struct|enum|abstract|async|function|extends|implements|throws)")
+_TWO_WORDS = re.compile(rf"(?<![\w.$-])(?!{_WORDS_OF_CODE}\s)[A-Za-z]{{2,}}\s+(?!{_WORDS_OF_CODE}\b)[A-Za-z]{{2,}}(?![\w(\[.=:-])")
+_MARKS_OF_CODE = re.compile(r"[()\[\]{}=+*<>_\"'|&%]|\w\.\w|\d|\bin\b")
 # Signs that stand in code more than in text, anywhere in the line: they count only in a block that holds a statement
-_SIGNS = re.compile(r"[;{]$|::|\w->\w|=>|&&|\|\||[!=]=|\w\(\)|\w\.\w+\("
-                    r"|\s--?[a-z][\w-]*(?:\s|=|$)|^\s*(?:#|//|/\*|\*/|\.\.\. |\.\.\.$)|^\s*[\w.-]+:(?:\s\S|$)"
-                    r"|\[['\"\w]+\]|^\s*[\"'(\[{]")
-# A line of a file of settings (YAML); a block of nothing else, on more than one indentation, is one
-_SETTING = re.compile(r"(?:- )?[a-z_][\w.-]*:(?: \S.*)?$|- \S")
+_SIGNS = re.compile(r"[;{]$|::|\w->\w|=>|&&|\|\||[!=]=|\s=\s|\w\(\)|\w\.\w+\("
+                    r"|\s--?[a-z][\w-]*(?:\s|=|$)|^(?:#|//|/\*|\*/|\.\.\. |\.\.\.$|@\w|[}\])]+[;,)]*$|<\w"
+                    r"|(?:return|raise|yield|import|pass|break|continue)\b)"
+                    r"|\[['\"\w]+\]|^[\[{]")
+# A line of a file of settings (YAML), its key in `key`; a block of nothing else, on more than one indentation, is one
+_SETTING = re.compile(r"(?:- )?(?P<key>[a-z_][\w.-]*:)(?: \S.*)?$|- \S")
+# A longer line is no statement: the patterns look at every place of it more than once
+_STATEMENT_MAX = 400
 # What a comment or a text in quotes opens with
 _OPENS_TEXT = re.compile(r"#|//|/\*|--|<!--|['\"%;]")
+_OPENS_COMMENT = re.compile(r"#|//|/\*|--|<!--|;|%")
 _LINE_NUMBER = re.compile(r"\d{1,5}$")
 
 
@@ -109,15 +133,59 @@ class _Block:
 
 
 class _ByHeight:
-    """The lines of a page by their middle, so that a block looks at the lines beside it and not at the whole page."""
+    """The lines of a page by their middle, so that a block looks at the lines beside it and not at the whole page, and where its
+    second column of text begins."""
 
-    def __init__(self, lines: list[_Line]) -> None:
+    def __init__(self, lines: list[_Line], width: float) -> None:
         self._lines = sorted(lines, key=lambda line: line.top + line.bottom)
         self._middles = [(line.top + line.bottom) / 2 for line in self._lines]
+        self._columns = self._second_columns(width * _COLUMN_WIDTH_MIN)
 
-    def beside(self, block: _Block) -> list[_Line]:
-        top = min(line.top for line in block.rows[0])
-        return self._lines[bisect_left(self._middles, top):bisect_right(self._middles, block.bottom)]
+    def _second_columns(self, wide: float) -> list[float]:
+        """The left edges of the columns of text to the right of another, from left to right."""
+        text = [line for line in self._lines if line.x1 - line.x0 >= wide]
+        edges: dict[int, list[float]] = {}
+        for at, line in enumerate(text):
+            for other in text[at + 1:at + 1 + _COLUMNS_MAX]:
+                left, right = (line, other) if line.x0 < other.x0 else (other, line)
+                if left.x1 < right.x0 and right.typed is None and min(left.bottom, right.bottom) - max(left.top, right.top) > 0:
+                    edges.setdefault(round(right.x0 / 6), []).append(right.x0)
+        return sorted(min(found) for found in edges.values() if len(found) >= _COLUMN_LINES_MIN)
+
+    def column(self, line: _Line) -> int:
+        return bisect_right(self._columns, line.x0 + 3)
+
+    def beside(self, block: _Block, below: float = 0.0) -> list[_Line]:
+        """The lines at the height of a block, and `below` it, in its column."""
+        top, column = min(line.top for line in block.rows[0]), self.column(block.rows[0][0])
+        return [line for line in self._lines[bisect_left(self._middles, top):bisect_right(self._middles, block.bottom + below)]
+                if self.column(line) == column]
+
+
+def _prose(text: str) -> bool:
+    """Whether two words stand side by side as in a sentence, outside quotes and comments and other than words of a programming language."""
+    return bool(_TWO_WORDS.search(_IN_QUOTES.sub("0", _COMMENT_AT_END.sub("", text))))
+
+
+def _is_statement(line: str) -> bool:
+    """Whether a line is one only code holds. What a sentence may begin with as well (`return the form to the office`, `make sure`,
+    `for example:`, `Name = John`) is none (Pinned by: test_pdf_code.py::TestNoListing::test_words_of_code_in_sentences)."""
+    if len(line) > _STATEMENT_MAX:
+        return False
+    if _PROMPT.match(line) or _STATEMENT.match(line) or _COMMAND.match(line):
+        return True
+    if prompt := _SHELL_PROMPT.match(line):
+        rest = line[prompt.end():]
+        return bool(_COMMAND.match(rest) or re.match(_PROGRAM + "$", rest) or re.match(r"[./~]|[\w-]+\s+(?:.*\s)?--?\w", rest))
+    found = _KEYWORD.match(line)
+    if not found:
+        return False
+    kind, rest = next((kind, text) for kind, text in found.groupdict().items() if text is not None)
+    if _prose(rest):
+        return kind == "declared" and line.endswith("{")
+    if kind == "call":
+        return not re.match(r"[A-Z][a-z]+\(\w?\)", line)  # Section(a)
+    return kind in ("set", "declared") or bool(_MARKS_OF_CODE.search(rest))
 
 
 def _fixed_fonts(chars: list[dict]) -> dict[str, float]:
@@ -163,20 +231,21 @@ def _after_line_number(ink: list[dict], fixed: dict[str, float]) -> int:
     return count if other and text["fontname"] in fixed and text["x0"] - last["x1"] > text["size"] * 0.2 else 0
 
 
-def _as_typed(chars: list[dict], fixed: dict[str, float]) -> tuple[float, float, str] | None:
-    """The pitch of a line, where its first character stands and its text with every space it shows, or None for a line that is
+def _as_typed(chars: list[dict], fixed: dict[str, float]) -> tuple[float, float, str, str] | None:
+    """The pitch of a line, where its first character stands, its text with every space it shows and its number, or None for a line that is
     not set in a font of fixed pitch as a whole. A comment in Korean may come from another font: a font of fixed pitch often has
     no such letters. The number of the line, set in another font before it, is no part of the text (`_line_numbers`)."""
     if not fixed:
         return None
-    ink = sorted((char for char in chars if char["text"].strip()), key=lambda char: char["x0"])
+    ink = sorted((char if char["text"] != "\xad" else {**char, "text": _drawn_text(char["text"])} for char in chars if char["text"].strip()),
+                 key=lambda char: char["x0"])
     start = _after_line_number(ink, fixed)
-    ink = ink[start:]
+    number, ink = "".join(char["text"] for char in ink[:start]), ink[start:]
     # From the first character outside ASCII on, a comment may be set in another font as a whole
     other = next((index for index, char in enumerate(ink) if not char["text"].isascii()), len(ink))
     ascii_ink = ink[:other]
-    if not ascii_ink or not all(char["fontname"] in fixed and char.get("upright", True) for char in ascii_ink):
-        return None
+    if not ascii_ink or not all(char["fontname"] in fixed and char.get("upright", True) and len(char["text"]) == 1 for char in ascii_ink):
+        return None  # `(cid:0)`, a glyph without Unicode, reads as a call
     sizes = [char["size"] for char in ascii_ink]
     if max(sizes) > min(sizes) * 1.05:
         return None  # a raised or lowered sign, small capitals
@@ -189,7 +258,7 @@ def _as_typed(chars: list[dict], fixed: dict[str, float]) -> tuple[float, float,
         if gap < -0.5:
             return None  # drawn over each other
         parts.append(" " * min(round(gap), _INDENT_MAX) + char["text"])
-    return pitch, ink[0]["x0"], "".join(parts)
+    return pitch, ink[0]["x0"], "".join(parts), number
 
 
 def _mark_code(pages: list[_Page], titles: dict[int, set[str]], body_size: float) -> None:
@@ -206,10 +275,10 @@ def _mark_code(pages: list[_Page], titles: dict[int, set[str]], body_size: float
         if page.simple or page.values_in_place or page.leftwards:
             continue  # the values of a form are often typed
         lines = [line for line in page.lines if line.typed and not line.gone and not line.marked
-                 and (not body_size or line.size <= body_size * _SIZE_MAX_RATIO)
+                 and _shows_all(line) and (not body_size or line.size <= body_size * _SIZE_MAX_RATIO)
                  and _squeezed(line.text) not in titles.get(page.number, ())]
         if lines:
-            by_height = _ByHeight(page.lines)
+            by_height = _ByHeight(page.lines, page.width)
             found.append((page, [(block, numbers, _reads_as_code(block)) for block in _blocks(page, lines, by_height)
                                  if (numbers := _line_numbers(by_height, block)) is not None]))
     if not any(sure for _, blocks in found for _, _, sure in blocks):
@@ -218,12 +287,19 @@ def _mark_code(pages: list[_Page], titles: dict[int, set[str]], body_size: float
     number = 0
     for page, blocks in found:
         for block, numbers, sure in blocks:
-            if sure or (len(block.rows) > 1 and round(block.pitch, 1) in code_pitches and not _mostly_cjk(_rows_of(block))):
+            if sure or (round(block.pitch, 1) in code_pitches and not _mostly_cjk(texts := _rows_of(block))
+                        and (len(texts) > 1 or _is_statement(texts[0].strip()))):
                 number += 1
                 page.listings[number] = ([*(line for row in block.rows for line in row), *numbers], _written(block, number))
         if page.listings:
             page.lines_as_read = page.lines
             page.lines = _with_listings(page)
+
+
+def _shows_all(line: _Line) -> bool:
+    """Whether the text of a line as it is typed holds everything its text does: a bullet drawn as a shape, a check box and the mark of
+    a raised figure are written into the text alone, and a listing would lose them."""
+    return "".join(line.text.split()) == "".join((line.typed[3] + line.typed[2]).split())
 
 
 def _with_listings(page: _Page) -> list[_Line]:
@@ -239,14 +315,16 @@ def _with_listings(page: _Page) -> list[_Line]:
 
 
 def _drop_broken_listings(page: _Page, looks: int) -> bool:
-    """Whether some line of a listing became part of something else (a table, a line joined to the text beside it): such a
+    """Whether some line of a listing became part of something else (a table, a line joined to the text beside it) or got the
+    mark of a note: such a
     listing is none, and the page has to be looked at again without it.
 
     Deliberate: half a code block is worse than none, and the lines cannot be put back after the fact: the table that took
     one of them was built of the lines made for the listing. After `_LOOKS_MAX` looks none of the listings of the page is
     tried again: a page with a thousand of them would be read a thousand times (Pinned by: test_pdf_code.py::TestBrokenListings)."""
     present = {id(line) for line in page.lines}
-    broken = [number for number, (_, written) in page.listings.items() if any(id(line) not in present for line in written)]
+    broken = [number for number, (_, written) in page.listings.items()
+              if any(id(line) not in present or line.text != " ".join(line.code[1].split()) for line in written)]
     for number in broken if looks < _LOOKS_MAX else list(page.listings) if broken else ():
         del page.listings[number]
     return bool(broken)
@@ -272,23 +350,24 @@ def _blocks(page: _Page, lines: list[_Line], by_height: _ByHeight) -> list[_Bloc
     blocks: list[_Block] = []
     open_blocks: list[_Block] = []
     for line in sorted(lines, key=lambda line: (line.top + line.bottom, line.x0)):
-        pitch, left, _ = line.typed
+        pitch, left, *_ = line.typed
         middle, height = (line.top + line.bottom) / 2, line.height
         for block in reversed(open_blocks):
             row = block.rows[-1]
             steps = (left - block.left) / block.pitch
-            if abs(pitch - block.pitch) > block.pitch * _WIDTH_SPREAD:
+            if abs(pitch - block.pitch) > block.pitch * _WIDTH_SPREAD or by_height.column(line) != by_height.column(row[0]):
                 continue
             on_grid = abs(steps - round(steps)) <= _GRID_TOLERANCE
             if abs(middle - (row[-1].top + row[-1].bottom) / 2) <= height * 0.3:
                 if not on_grid:
                     continue
-                if line.x0 < max(piece.x1 for piece in row) - pitch / 2:
+                gap = (line.x0 - max(piece.x1 for piece in row)) / pitch
+                if gap < -0.5 or (gap > _PIECE_GAP_MAX and not _OPENS_COMMENT.match(line.typed[2])):
                     continue
                 row.append(line)
                 break
             if (middle - (row[-1].top + row[-1].bottom) / 2 <= height * (_LINE_STEP_MAX if on_grid else _NEXT_LINE_MAX)
-                    and not _between(others, tops, block.bottom, line.top, min(block.left, line.x0), max(block.right, line.x1))):
+                    and not _between(others, tops, block.bottom, line.top, min(block.left, left), max(block.right, line.x1))):
                 block.rows.append([line])
                 block.left = min(block.left, left)
                 break
@@ -313,7 +392,7 @@ def _take_comments(by_height: _ByHeight, block: _Block) -> None:
         row = block.rows[at]
         if (abs(middles[at] - middle) <= line.height * 0.3 and _OPENS_TEXT.search(row[-1].typed[2])
                 and -block.pitch <= line.x0 - row[-1].x1 <= block.pitch * 3):
-            line.typed = (block.pitch, line.x0, line.text)
+            line.typed = (block.pitch, line.x0, line.text, "")
             row.append(line)
 
 
@@ -338,34 +417,39 @@ def _line_numbers(by_height: _ByHeight, block: _Block) -> list[_Line] | None:
     column of a table, or the terms of a list."""
     own = {id(line) for row in block.rows for line in row}
     middles = [statistics.median((line.top + line.bottom) / 2 for line in row) for row in block.rows]
-    height = block.rows[0][0].height
+    step, height = _line_step(middles) or block.rows[0][0].height * 1.2, block.rows[0][0].height
+    if any(line.typed[3] for row in block.rows for line in row[1:]):
+        return None  # a figure between two pieces of a line is no number of it
     beside: set[int] = set()
-    numbered: list[tuple[int, int, _Line | None]] = []  # (line of the block, its number, the line that is the number alone)
-    for at, row in enumerate(block.rows):
-        first = row[0].text.split(maxsplit=1)
-        if first and _LINE_NUMBER.match(first[0]) and not row[0].typed[2].startswith(first[0]):
-            numbered.append((at, int(first[0]), None))
-    joined = len(numbered)
-    for line in by_height.beside(block):
+    numbered = [(middles[at], int(row[0].typed[3])) for at, row in enumerate(block.rows) if row[0].typed[3]]
+    joined, alone = len(numbered), []
+    for line in by_height.beside(block, below=step * 2.5):
         if id(line) in own:
             continue
         middle = (line.top + line.bottom) / 2
+        if 0 <= block.left - line.x1 <= block.pitch * _NUMBER_GAP_MAX and _LINE_NUMBER.match(line.text.strip()):
+            numbered.append((middle, int(line.text.strip())))  # that of a blank line stands beside no line of the block
+            alone.append(line)
+            continue
         at = bisect_left(middles, middle - height * 0.25)
         if at < len(middles) and middles[at] <= middle + height * 0.25:
-            if 0 <= block.left - line.x1 <= block.pitch * _NUMBER_GAP_MAX and _LINE_NUMBER.match(line.text.strip()):
-                numbered.append((at, int(line.text.strip()), line))
-            else:
-                beside.add(at)
-    numbered.sort(key=lambda entry: entry[0])
-    counted = len(numbered) > 1 and all(after[1] - before[1] == after[0] - before[0] > 0 for before, after in pairwise(numbered))
-    alone = [line for _, _, line in numbered if line is not None]
+            beside.add(at)
+    numbered.sort()
+    counted = len(numbered) > 1 and all(0 < after[1] - before[1] <= round((after[0] - before[0]) / step) for before, after in pairwise(numbered))
     if counted and alone:  # one under the other, as the numbers of lines are
         counted = min(max(ends) - min(ends) for ends in ([line.x0 for line in alone], [line.x1 for line in alone])) <= _NUMBERS_APART_MAX
     if not counted:
         if joined:
             return None  # figures before the lines that number nothing: they are not left out
-        beside.update(at for at, _, _ in numbered)
+        for line in alone:
+            beside.add(min(bisect_left(middles, (line.top + line.bottom) / 2 - height * 0.25), len(middles) - 1))
     return (alone if counted else []) if len(beside) * 2 <= len(middles) else None
+
+
+def _line_step(middles: list[float]) -> float:
+    """The step from one line of a listing to the next, 0 for a single line: the smallest that is no two lines set closer than the others."""
+    steps = [after - before for before, after in pairwise(middles) if after > before]
+    return min((step for step in steps if step >= statistics.median(steps) * 0.4), default=0.0)
 
 
 def _rows_of(block: _Block) -> list[str]:
@@ -374,7 +458,7 @@ def _rows_of(block: _Block) -> list[str]:
     for row in block.rows:
         text, end = "", block.left
         for piece in row:
-            _, left, typed = piece.typed
+            _, left, typed, _ = piece.typed
             text += " " * max(1 if text else 0, min(round((left - end) / block.pitch), _INDENT_MAX)) + typed
             end = piece.x1 if piece.x1 > left else left + len(typed) * block.pitch
         texts.append(text)
@@ -396,14 +480,17 @@ def _reads_as_code(block: _Block) -> bool:
     if _mostly_cjk(texts):
         return False
     lines = [text.strip() for text in texts]
-    if _PROMPT.match(lines[0]):
-        return True
-    if len(lines) > 2 and len({len(text) - len(line) for text, line in zip(texts, lines, strict=True)}) > 1 and all(map(_SETTING.match, lines)):
-        return True
-    statements = [bool(_STATEMENT.match(line) or _PROMPT.match(line)) for line in lines]
+    statements = [_is_statement(line) for line in lines]
     if len(lines) == 1:
-        return statements[0] and not block.rows[0][0].bold
-    signs = sum(1 for line, statement in zip(lines, statements, strict=True) if statement or _SIGNS.search(line))
+        return statements[0] and not block.rows[0][0].bold and any(
+            sign(lines[0]) for sign in (_MARKS_OF_CODE.search, _COMMAND.match, _SHELL_PROMPT.match, _PROMPT.match))
+    if statements[0] and (_PROMPT.match(lines[0]) or _SHELL_PROMPT.match(lines[0])):
+        return True
+    if len(lines) > 2 and len({len(text) - len(line) for text, line in zip(texts, lines, strict=True)}) > 1:
+        settings = [_SETTING.match(line) for line in lines]
+        if all(settings) and sum(1 for setting in settings if setting["key"]) * 2 >= len(lines):
+            return True
+    signs = sum(1 for line, statement in zip(lines, statements, strict=True) if statement or _SIGNS.search(line[:_STATEMENT_MAX]))
     return any(statements) and signs >= max(2, len(lines) * _CODE_LINES_MIN)
 
 
@@ -413,7 +500,7 @@ def _written(block: _Block, number: int) -> list[_Line]:
     texts = _rows_of(block)
     middles = [statistics.median((line.top + line.bottom) / 2 for line in row) for row in block.rows]
     steps = [after - before for before, after in pairwise(middles)]
-    usual = min((step for step in steps if step > 0), default=0.0)
+    usual = _line_step(middles)
     made = []
     for index, (row, text) in enumerate(zip(block.rows, texts, strict=True)):
         blank = round(steps[index - 1] / usual) - 1 if index and usual else 0

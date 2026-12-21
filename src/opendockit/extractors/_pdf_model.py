@@ -243,9 +243,9 @@ class _Line:
     # A marked line that repeats on another page: not written with its page (`_pdf_margins._remove_repeated_margins`). It stays
     # among the lines, so that the columns, the tables and the headings of the page are read as they were with it.
     gone: bool = False
-    # A line set in a font of fixed pitch: its pitch, where its first character stands and its text with every space it shows
-    # (`_pdf_code._as_typed`). None for any other line.
-    typed: tuple[float, float, str] | None = None
+    # A line set in a font of fixed pitch: its pitch, where its first character stands, its text with every space it shows and
+    # the number printed before it (`_pdf_code._as_typed`). None for any other line.
+    typed: tuple[float, float, str, str] | None = None
     # A line of a listing of code (`_pdf_code._mark_code`): the number of the listing in the document and the line as the
     # code block holds it, after the blank lines over it
     code: tuple[int, str] | None = None
