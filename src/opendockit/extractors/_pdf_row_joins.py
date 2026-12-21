@@ -37,6 +37,10 @@ _LIST_NUMBER = re.compile(r"^(?:\(?(?:\d{1,3}|[가나다라마바사아자차카
 _SECTION_NUMBER = re.compile(r"^(?:[1-9]\d{0,2}(?:\.\d{1,3}){0,4}|[A-Z](?:\.\d{1,3}){1,4}|(?=[IVX])X{0,3}(?:IX|IV|V?I{0,3}))$")
 # The title such a number heads: it starts with a capital letter or a letter that has no case, and is this long at most
 _SECTION_TITLE_MAX = 120
+# Behind a number of two parts or more the title may also start with a small letter, a figure or one of these (the name of a
+# command, a quotation, a bracket) when it holds a word (`_heads_a_title`)
+_SECTION_TITLE_OPENS = "\\\"'([\u201c\u2018\u00ab\u300c\u300e\u3008\u300a"
+_WORD = re.compile(r"[^\W\d_]{2}")
 # A number of two parts or more may be set smaller than its title by this share of the title's size ('4.2.1' at 9pt
 # before 'Location of crossing' at 11pt), never larger: a large figure before a label is the figure of a chart
 # (`_heads_a_title`)
@@ -305,8 +309,12 @@ def _leader_rows(rows: list[list[_Line]], used: set[int]) -> list[list[_Line]]:
             continue
 
         # In a table of contents with separately drawn leaders ('제1장 서론' + '……' + '3'), also join the item text
-        # continuing closely to the left
-        while start > 0 and 0 <= row[start].x0 - row[start - 1].x1 <= size * _LEADER_GAP_RATIO:
+        # continuing closely to the left. Not an entry read whole (the entry of the column before, on a contents page in
+        # two columns), nor a long line before an entry of a column of page numbers (`_join_leader_entries`): the line
+        # of a column of text beside the contents
+        while (start > 0 and 0 <= row[start].x0 - row[start - 1].x1 <= size * _LEADER_GAP_RATIO
+               and not _whole_entry(row[start - 1])
+               and not (row[start].among_entries and row[start - 1].x1 - row[start - 1].x0 > size * _LEADER_VALUE_MAX_RATIO)):
             start -= 1
 
         # A chapter/section number column set further apart ('제1장', '1.1') is also joined if short and the same size
@@ -318,6 +326,543 @@ def _leader_rows(rows: list[list[_Line]], used: set[int]) -> list[list[_Line]]:
         if start < len(row) - 1 and not any(id(piece) in used for piece in row[start:]):
             pairs.append(row[start:])
     return pairs
+
+
+# The entries of a table of contents with leaders, joined before the tables are looked for (`_join_leader_entries`): how far
+# one piece of a leader may stand behind the one before it, in character sizes; how many dots a leader has at least (as
+# `_LEADER_END`); how far the size of a dot may be from that of its entry (the dots are set in the font of the text: under an
+# entry in bold or in Hangul they measure a tenth or two more or less); and how far below the last entry, or above the first,
+# an entry without a leader may stand, in sizes (a chapter is set off by a blank line)
+_SPACED_LEADER_GAP = 1.5
+_SPACED_LEADER_DOTS = 5
+_SPACED_LEADER_SIZES = 1.4
+_ENTRY_ROW_STEP = 4.0
+# An entry without a leader: how much larger than the entries with leaders it may be set (a part, in a size above the
+# chapters); how far above the line with its leader the first line of a long entry stands, in sizes; and how far past the
+# highest page of the column the number of a row under the contents may be
+_CHAPTER_ROW_LARGER = 1.25
+_ENTRY_FIRST_LINE = 1.6
+_PAGES_AFTER_THE_LAST = (4, 50)   # four times the highest page and fifty: the references of a paper stand far behind
+# How much larger than the entries a line among them is set that is the title of the next list ('List of Tables' in the
+# size of a section, 1.44 times the text in LaTeX, or 13pt over 10pt), not the title of a part (1.2 times): larger than
+# a chapter may be. And how many lines a column of the page beside the entries has between their rows for each line
+# that stands behind one of their numbers (the columns beside the contents of a page in four columns: 2.9 to 36 on
+# two real documents; the cells of a table that run over two or three lines, or its rows without a leader: under two)
+_LIST_TITLE_LARGER = _CHAPTER_ROW_LARGER
+_LINES_OF_A_COLUMN_BESIDE = 2
+_MAY_HOLD_A_LEADER = re.compile(r"^\s*\.|\.\s?\.")
+# A piece of a leader: dots, and the number of the page a blank behind the last of them ('.75' is a fraction, not a page)
+_LEADER_PIECE = re.compile(r"^(\.(?:\s*\.)*)(?:\s+(\S+))?$")
+
+# An entry of a table of contents as `_join_leader_entries` holds it: (its pieces from left to right, the text of the line
+# they make, the number of its page). An entry read whole is one piece, the line itself
+_ContentsEntry = tuple[list[_Line], str, str]
+
+
+def _leader_piece(text: str) -> tuple[int, str] | None:
+    """(the number of its dots, the number of the page after them or '') of a piece that is nothing but dots of a leader, or
+    such dots and the number of the page they lead to ('. . . 57', '. vii'); None for any other piece."""
+    match = _LEADER_PIECE.match(text.strip())
+    if match is None or (match.group(2) and not _PAGE_LABEL.match(match.group(2))):
+        return None
+    return match.group(1).count("."), match.group(2) or ""
+
+
+def _without_leader_dots(text: str) -> tuple[str, int]:
+    """The text of an entry without the dots of the leader that were read with it, and how many they were ('Summary . .',
+    'Summary.....'). One full stop right behind the last word ends the entry itself and stays ('Physical parameters. . .')."""
+    body = text.rstrip(". \t")
+    tail = text[len(body):]
+    own = 1 if tail[:1] == "." and tail[1:2] != "." else 0
+    return body + tail[:own], tail[own:].count(".")
+
+
+def _join_leader_entries(page: _Page) -> None:
+    """Join the pieces of an entry of a table of contents with a leader into one line, 'Entry .......... 12', before the
+    tables are looked for: the entry, the dots of its leader where they were read as pieces of their own (written
+    without blanks, as pdfminer reads them where they stand close), and the number of its page set apart behind them.
+
+    LaTeX sets the dots of a leader half a size apart, each in a box of its own (`\\@dottedtocline`), which is the very
+    distance at which pdfminer starts a new line (`char_margin`): one entry is read whole, the next in forty pieces of
+    one dot. The dots of all leaders of a page stand on one grid, so the pieces of two entries line up as the columns of
+    a table do, and the entries became a table with a dot in each cell (`_extract_aligned_tables`), or, where the last
+    pieces before the number are single dots (no `_LEADER_END`), a paragraph of one dot each with the numbers of the
+    pages after them. Where every leader was read whole, the entries, the numbers of their pages and the words of the
+    chapters set without a leader were the three columns of a table. The rows of a leader are lines, as a price list's
+    (`_leader_rows`), so they are joined before a table can take them.
+
+    - A piece joins the one before it when it is nothing but dots, or dots and a page number a blank behind them
+      (`_leader_piece`: '.75' is a price), starts within `_SPACED_LEADER_GAP` sizes behind it and is about as large.
+      The first piece is the entry and holds a letter; the leader has `_SPACED_LEADER_DOTS` dots or more and leads to
+      the number of a page (`_PAGE_LABEL`), read with its last dots or set behind them as `_leader_rows` takes it
+      (`_entries_with_leaders`). The dots of a formula lead to a letter and the blank of a form to nothing.
+    - The numbers stand in a column of a table of contents (`_columns_of_pages`, `_contents_column`): three entries
+      or more whose numbers end at one edge, the entries read whole in one line among them, that count upwards down
+      the page as `_column_of_page_numbers` asks, with nothing beside them in their rows but the contents or the
+      other columns of a page in columns, and no rows among them whose dots lead elsewhere. The rows of a table with a
+      leader behind its labels, the missing values of a table (a dot in five cells before the last), the sums of a
+      balance, the answers of a key ('C', 'V', 'I') and a price list are no such column, and their rows are left as
+      they were: joined row by row, the rows that happened to end in a number were lines and the others lost their
+      values. A list of one or two entries is taken when the page holds no other dots and no row of labels and
+      values stands next to it (`_short_list`).
+    - A short piece close before the entry, and the number of its section in a column of its own, are joined as
+      `_leader_rows` joins them (`_start_of_the_entry`); a long one is a line of the column of text beside the contents.
+    - An entry set without a leader and its number (a chapter: '1 Introduction' and '5') is joined where it stands
+      among the entries of a column with a number no smaller than the one above nor larger than the one below, or
+      in the rows that follow the column up or down the page (`_ENTRY_ROW_STEP`, no line between) and count on from
+      it, when its number ends at the edge of the column (`_PAGE_LABEL_EDGE`; `_entries_without_leaders`), the
+      chapters of two columns that stand in one row each with its own (`_rows_of_the_columns`). Left as pieces,
+      such rows were the labels and values of a form, or headings with the numbers of their pages after them, once
+      the rows around them were lines.
+
+    A row with Hebrew or Arabic letters is left as it is: its entry stands to the right of its leader. A page none of
+    whose entries is in pieces is not touched. The lines made are plain ones, as those of `_join_row_fragments` are,
+    and the lines among the entries of a column are no headings (`_mark_the_column`)
+    (Pinned by: test_pdf_toc_and_checkboxes.py::TestEntriesWithLeadersBeforeTables)."""
+    if page.simple or not any(_MAY_HOLD_A_LEADER.search(line.text) for line in page.lines):
+        return
+    rows = _visual_rows(page.lines)
+    found = [entry for row in rows for entry in _entries_with_leaders(row)]
+    if not found:
+        return
+    taken = {id(piece) for pieces, _, _ in found for piece in pieces}
+    # the entries read whole, 'Entry . . . . 12' in one line: entries of the page as those in pieces are
+    whole = [([line], line.text, number) for line in page.lines if id(line) not in taken and (number := _page_of_a_whole_entry(line))]
+    columns = _columns_of_pages([*found, *whole], rows)
+    if not any(len(pieces) > 1 for column in columns for pieces, _, _ in column):
+        return
+    taken = {id(piece) for column in columns for pieces, _, _ in column for piece in pieces}
+    parts = _rows_of_the_columns(rows, columns)
+    lines = sorted((piece for row in rows for piece in row), key=lambda piece: piece.top)
+    for column in columns:
+        column += _entries_without_leaders(parts, column, taken, lines)
+    order = {id(line): index for index, line in enumerate(page.lines)}
+    replaced: dict[int, _Line | None] = {}
+    marked: list[list[list[_Line]]] = []
+    for column in columns:
+        marked.append([])
+        for pieces, text, number in column:
+            line = pieces[0]
+            if len(pieces) > 1:
+                line = _Line(top=min(piece.top for piece in pieces), bottom=max(piece.bottom for piece in pieces),
+                             x0=pieces[0].x0, x1=pieces[-1].x1, text=text, size=max(piece.size for piece in pieces))
+                replaced.update((id(piece), None) for piece in pieces)
+                replaced[id(min(pieces, key=lambda piece: order[id(piece)]))] = line
+            label = _Line(top=line.top, bottom=line.bottom, x0=line.x1 - 1.0, x1=line.x1, text=number, size=line.size)
+            marked[-1].append([line, label])
+    page.lines = [replaced.get(id(line), line) for line in page.lines if replaced.get(id(line), line) is not None]
+    rows = _visual_rows(page.lines)
+    for column in marked:
+        _mark_the_column(sorted(column, key=lambda row: row[0].top), page.lines, rows)
+
+
+def _mark_the_column(column: list[list[_Line]], lines: list[_Line], rows: list[list[_Line]]) -> None:
+    """Mark the entries of a column of `_join_leader_entries` ([line, the number of its page], from the top down) as
+    lines of a table of contents, and the lines among them as a column of page numbers is marked on a page whose
+    leaders were read whole (`_mark_the_entries`: the title of a part, the first line of a long entry), when:
+
+    - the entries are `_PAGE_LABEL_SHARE` of the rows they stand among, as `_column_of_page_numbers` asks, the rows
+      that end in the number of a page at their edge counted with them. Three lines with a leader among the text of
+      a page are lines, and the heads between them are headings;
+    - the line is not set larger than a chapter may be (`_LIST_TITLE_LARGER`): the title of the list of tables
+      that follows the contents on its page is a heading, and so is the head of a course on a menu."""
+    size = statistics.median(row[0].size for row in column)
+    entries = {id(row[0]) for row in column}
+    top, bottom = column[0][0].top, column[-1][0].top
+    left, right = min(row[0].x0 for row in column), max(row[1].x1 for row in column)
+    apart = max(_TABLE_ROW_TOLERANCE, size * _PAGE_LABEL_EDGE)
+    among = numbered = 0
+    for row in rows:
+        inside = [line for line in row if top - 1.0 <= line.top <= bottom + 1.0 and line.x0 < right and line.x1 > left]
+        among += bool(inside)
+        numbered += bool(inside) and (any(id(line) in entries for line in inside) or bool(
+            abs(inside[-1].x1 - right) <= apart and _PAGE_LABEL.match((inside[-1].text.split() or [""])[-1])))
+    if numbered < among * _PAGE_LABEL_SHARE:
+        for row in column:
+            row[0].among_entries = True
+        return
+    _mark_the_entries(column, lines)
+    for line in lines:
+        if line.among_entries and id(line) not in entries and line.size > size * _LIST_TITLE_LARGER:
+            line.among_entries = False
+
+
+def _whole_entry(line: _Line) -> bool:
+    """Whether a line is an entry with its leader and the number of its page."""
+    return bool(_page_of_a_whole_entry(line))
+
+
+def _page_of_a_whole_entry(line: _Line) -> str:
+    """The number of the page of an entry that was read whole with its leader, 'Entry . . . . . 12' in one line; '' for
+    any other line."""
+    head, _, last = line.text.rstrip().rpartition(" ")
+    if line.gone or line.code or not _PAGE_LABEL.match(last):
+        return ""
+    text, dots = _without_leader_dots(head)
+    return last if dots >= _SPACED_LEADER_DOTS and any(char.isalpha() for char in text) else ""
+
+
+def _entries_with_leaders(row: list[_Line]) -> list[_ContentsEntry]:
+    """The entries with a leader of a row that are in pieces (`_join_leader_entries`), from left to right."""
+    if len(row) < 2 or any(_RIGHT_TO_LEFT.search(piece.text) or piece.gone or piece.code for piece in row):
+        return []
+    found: list[_ContentsEntry] = []
+    index = floor = 0
+    while index < len(row):
+        text, dots = _without_leader_dots(row[index].text.strip())
+        if _leader_piece(row[index].text) or not any(char.isalpha() for char in text):
+            index += 1
+            continue
+        end, dots, number = _leader_behind(row, index, dots)
+        # a leader leads to the number of a page: the dots of a formula lead to a letter, those of a question to its
+        # answers and the blank of a form to nothing
+        if dots < _SPACED_LEADER_DOTS or not number:
+            index += 1
+            continue
+        start = _start_of_the_entry(row, index, floor)
+        before = [piece.text.strip() for piece in row[start:index] if piece.text.strip()]
+        found.append((row[start:end + 1], " ".join([*before, text, "." * dots, number]), number))
+        index = floor = end + 1
+    return found
+
+
+def _leader_behind(row: list[_Line], index: int, dots: int) -> tuple[int, int, str]:
+    """(the index of its last piece, the number of its dots, the number of the page it leads to or '') of the leader
+    behind the entry `row[index]`, `dots` of which were read with the entry."""
+    entry, end, number = row[index], index, ""
+    while end + 1 < len(row) and not number:
+        before, piece = row[end], row[end + 1]
+        leader = _leader_piece(piece.text)
+        if (leader is None or not -1.0 <= piece.x0 - before.x1 <= max(piece.size, 1.0) * _SPACED_LEADER_GAP
+                or not entry.size <= piece.size * _SPACED_LEADER_SIZES or not piece.size <= entry.size * _SPACED_LEADER_SIZES):
+            break
+        dots, number, end = dots + leader[0], leader[1], end + 1
+    if number or dots < _SPACED_LEADER_DOTS or end + 1 == len(row):
+        return end, dots, number
+    last, behind = row[end], row[end + 1]
+    if (_PAGE_LABEL.match(behind.text.strip()) and 0 <= behind.x0 - last.x1 <= max(last.size, 1.0) * _LEADER_GAP_RATIO
+            and min(entry.size, last.size) * _PAGE_LABEL_SMALLEST <= behind.size <= max(entry.size, last.size) + 0.5):
+        return end + 1, dots, behind.text.strip()
+    return end, dots, ""
+
+
+def _start_of_the_entry(row: list[_Line], index: int, floor: int) -> int:
+    """The index of the first piece of the entry whose text with its leader is `row[index]`, no piece before `floor`:
+    the short pieces close before it and the number of its section in a column of its own, as `_leader_rows` takes
+    them. A long piece close before it is a line of the column of text beside the contents, and an entry read whole
+    is the entry of the column before."""
+    start, size = index, max(row[index].size, 1.0)
+
+    def short(piece: _Line) -> bool:
+        return piece.x1 - piece.x0 <= size * _LEADER_VALUE_MAX_RATIO and not _whole_entry(piece)
+
+    while start > floor and 0 <= row[start].x0 - row[start - 1].x1 <= size * _LEADER_GAP_RATIO and short(row[start - 1]):
+        start -= 1
+    while (start > floor and 0 <= row[start].x0 - row[start - 1].x1 <= size * _LEADER_VALUE_MAX_RATIO and short(row[start - 1])
+           and abs(row[start - 1].size - size) <= 0.5 and not _LEADER_TAIL.search(row[start - 1].text)):
+        start -= 1
+    return start
+
+
+def _columns_of_pages(entries: list[_ContentsEntry], rows: list[list[_Line]]) -> list[list[_ContentsEntry]]:
+    """The entries with leaders of a page as the columns of a table of contents (`_join_leader_entries`), each from the
+    top down: the entries whose numbers end at one edge (`_PAGE_LABEL_EDGE`), when they are a column of page numbers
+    (`_contents_column`) or, with one or two entries, a short list beside no other dots (`_short_list`). The entries
+    of no such column are left out."""
+    columns: list[list[_ContentsEntry]] = []
+    for entry in sorted(entries, key=lambda entry: entry[0][-1].x1):
+        number = entry[0][-1]
+        if columns and number.x1 - columns[-1][0][0][-1].x1 <= max(_TABLE_ROW_TOLERANCE, number.size * _PAGE_LABEL_EDGE):
+            columns[-1].append(entry)
+        else:
+            columns.append([entry])
+    for column in columns:
+        column.sort(key=_top_of_an_entry)
+    where = {id(piece): row for row in rows for piece in row}
+    held = {id(piece) for column in columns for pieces, _, _ in column for piece in pieces}
+    long = [column for column in columns if len(column) >= _PAGE_LABEL_ROWS]
+    places = [_place_of_a_column(column) for column in long]
+    kept = [column for column, place in zip(long, places, strict=True)
+            if _contents_column(column, rows, where, held, [other for other in places if other is not place])]
+    # the dots of the page that are no part of a column, nor an entry read whole: beside them, one or two rows that end
+    # in a number are rows of the form or of the table those dots belong to
+    in_columns = {id(piece) for column in kept for pieces, _, _ in column for piece in pieces}
+    loose = {id(piece) for row in rows for piece in row if id(piece) not in in_columns
+             and _MAY_HOLD_A_LEADER.search(piece.text) and not (id(piece) in held and _whole_entry(piece))}
+    return kept + [column for column in columns if len(column) < _PAGE_LABEL_ROWS and _short_list(column, rows, where, held, places, loose)]
+
+
+def _place_of_a_column(column: list[_ContentsEntry]) -> tuple[float, float, float, float]:
+    """Where the entries of a column stand: from where they start to where their numbers end, and from the first to
+    the last."""
+    return (min(pieces[0].x0 for pieces, _, _ in column), max(pieces[-1].x1 for pieces, _, _ in column),
+            _top_of_an_entry(column[0]), _top_of_an_entry(column[-1]))
+
+
+def _contents_column(column: list[_ContentsEntry], rows: list[list[_Line]], where: dict[int, list[_Line]], held: set[int],
+                     others: list[tuple[float, float, float, float]]) -> bool:
+    """Whether three entries with leaders or more whose numbers end at one edge, from the top down, are a column of a
+    table of contents. Joined row by row, whatever a leader led to, the rows of tables, forms and price lists that
+    happened to end in a number were lines and the rest of their tables was scattered (three independent reviews with
+    built pages), so all of this holds:
+
+    - their numbers count upwards, one in `_PAGE_LABEL_ROWS_A_FALL` falling at most, as `_column_of_page_numbers`
+      asks (on a long page another list starts under the contents). The sums of a balance and the answers of a key
+      ('C', 'V', 'I') fall;
+    - nothing stands behind the number of an entry in its row that is no part of the contents (`_beside`): in a
+      table with a leader behind its labels the values do ('Oslo', '1 250', a note of ten words), in one row or in
+      all. Unless many more lines stand there between the rows of the entries (`_column_beside`): the column of text
+      or of code beside the contents of a page in columns;
+    - no more than half of the entries have a short piece before them that is no part of the entry: the column
+      before the labels of a table (the years before the names of a list of winners);
+    - no more rows among them than may fall hold dots that lead to no number of a page at their edge
+      (`_other_rows`): the rows of a price list whose price is no whole number ('. 3.50') would lose it once the
+      others were lines."""
+    pages = [_page_of(number) for _, _, number in column]
+    astray = len(column) // _PAGE_LABEL_ROWS_A_FALL
+    if sum(before > after for before, after in zip(pages, pages[1:], strict=False)) > astray:
+        return False
+    sides = [_beside(pieces, where, held, others) for pieces, _, _ in column]
+    behind = [piece for pieces, _ in sides for piece in pieces]
+    if sum(before for _, before in sides) * 2 > len(column) or (behind and not _column_beside(column, behind, rows, where)):
+        return False
+    edge = column[0][0][-1]
+    apart = max(_TABLE_ROW_TOLERANCE, edge.size * _PAGE_LABEL_EDGE)
+    return sum(1 for row in _other_rows(column, rows, held) if any(_MAY_HOLD_A_LEADER.search(piece.text) for piece in row)
+               and not (abs(row[-1].x1 - edge.x1) <= apart and _PAGE_LABEL.match((row[-1].text.split() or [""])[-1]))) <= astray
+
+
+def _column_beside(column: list[_ContentsEntry], behind: list[_Line], rows: list[list[_Line]], where: dict[int, list[_Line]]) -> bool:
+    """Whether what stands behind the numbers of a column of entries (`behind`) is a column of the page of its own,
+    the text or the code beside the contents: its lines stand at their own step, more than
+    `_LINES_OF_A_COLUMN_BESIDE` between the rows of the entries for each that happens to stand behind a number. The
+    values of a table stand in its rows, and those that run over a second line, or stand in rows of their own
+    between the rows with a leader, are no more than the rows are."""
+    left = min(piece.x0 for piece in behind) - 1.0
+    top, bottom = _top_of_an_entry(column[0]), _top_of_an_entry(column[-1])
+    of_entries = {id(where[id(pieces[-1])]) for pieces, _, _ in column if id(pieces[-1]) in where}
+    between = sum(1 for row in rows if id(row) not in of_entries for piece in row if piece.x0 >= left and top < piece.top < bottom)
+    return between > len(behind) * _LINES_OF_A_COLUMN_BESIDE
+
+
+def _short_list(column: list[_ContentsEntry], rows: list[list[_Line]], where: dict[int, list[_Line]], held: set[int],
+                others: list[tuple[float, float, float, float]], loose: set[int]) -> bool:
+    """Whether one or two entries with leaders whose numbers end at one edge are a list of their own (the list of tables
+    of a thesis with two tables, the last entry of the contents on a page of its own): the second counts on from the
+    first, nothing stands beside them (`_beside`), their dots stand close (`_leader_set_close`), no row stands
+    among them, no row next to them ends in a value where their numbers stand (`_values_next_to`: a running head in
+    two parts right over them is such a row too), and the page holds no dots but theirs and those of its columns of
+    contents (`loose`): beside the blanks of a form or the rows of a sheet of labels and values, two rows that end
+    in a number are rows of that form or sheet."""
+    pages = [_page_of(number) for _, _, number in column]
+    mine = {id(piece) for pieces, _, _ in column for piece in pieces}
+    return (pages == sorted(pages) and len(loose) == sum(piece in loose for piece in mine)
+            and all(_leader_set_close(pieces) for pieces, _, _ in column)
+            and not any(any(_beside(pieces, where, held, others)) for pieces, _, _ in column)
+            and not _other_rows(column, rows, held) and not _values_next_to(column, rows, held))
+
+
+def _values_next_to(column: list[_ContentsEntry], rows: list[list[_Line]], held: set[int]) -> bool:
+    """Whether a row of two pieces or more right above or below a list of one or two entries is a row of labels and
+    values as they would be: it starts where the entries start, or ends where their numbers stand, and ends in
+    something that is no number of a page nor the end of an entry (in `held`). The rows of a sheet of labels and
+    values, two of which have a leader ('Weight in kg . . . . 14' over 'Maker' and 'Nordwerk')."""
+    top, bottom = _top_of_an_entry(column[0]), _top_of_an_entry(column[-1])
+    first, number = column[0][0][0], column[0][0][-1]
+    step, apart = number.size * _ENTRY_ROW_STEP, max(_TABLE_ROW_TOLERANCE, number.size * _PAGE_LABEL_EDGE)
+    return any(len(row) > 1 and (top - step <= row[-1].top < top - 1.0 or bottom + 1.0 < row[-1].top <= bottom + step)
+               and (abs(row[0].x0 - first.x0) <= apart or (row[-1].x0 < number.x1 + apart and row[-1].x1 > number.x0 - apart))
+               and id(row[-1]) not in held and not _PAGE_LABEL.match(row[-1].text.strip()) for row in rows)
+
+
+def _beside(pieces: list[_Line], where: dict[int, list[_Line]], held: set[int],
+            others: list[tuple[float, float, float, float]]) -> tuple[list[_Line], bool]:
+    """What stands in the row of an entry and may make it a row of a table: (the pieces behind its number, whether a
+    short piece stands before the entry that was not joined to it, `_start_of_the_entry`). No part of the contents
+    is such a thing: a piece of an entry (in `held`), or a piece that stands where another column of entries does
+    (`others`: the first line of a long entry of the column beside, a chapter of it). Nor is a line of a listing
+    (`_Line.code`), or a long line before the entry, a line of the column of text to the left."""
+    first, number = pieces[0], pieces[-1]
+    size = max(number.size, 1.0)
+    behind, before = [], False
+    for piece in where.get(id(number), ()):
+        if id(piece) in held or piece.code or not piece.text.strip():
+            continue
+        if any(left - size * _LEADER_VALUE_MAX_RATIO <= piece.x0 and piece.x1 <= right + 1.0
+               and top - size * _ENTRY_ROW_STEP <= piece.top <= bottom + 1.0 for left, right, top, bottom in others):
+            continue
+        if piece.x0 >= number.x1 - 1.0:
+            behind.append(piece)
+        elif piece.x1 <= first.x0 + 1.0 and piece.x1 - piece.x0 <= size * _LEADER_VALUE_MAX_RATIO:
+            before = True
+    return behind, before
+
+
+def _other_rows(column: list[_ContentsEntry], rows: list[list[_Line]], held: set[int]) -> list[list[_Line]]:
+    """The rows from the first entry of a column to its last that hold no piece of its entries, each as its pieces
+    between where the entries start and where their numbers end. The entries of other columns are no part of them."""
+    left, right, top, bottom = _place_of_a_column(column)
+    mine = {id(piece) for pieces, _, _ in column for piece in pieces}
+    others = []
+    for row in rows:
+        inside = [piece for piece in row if top - 1.0 <= piece.top <= bottom + 1.0 and piece.x0 < right and piece.x1 > left]
+        if inside and not any(id(piece) in mine for piece in inside):
+            inside = [piece for piece in inside if id(piece) not in held]
+            if inside:
+                others.append(inside)
+    return others
+
+
+def _leader_set_close(pieces: list[_Line]) -> bool:
+    """Whether the dots of an entry in pieces stand as close as LaTeX sets those of a leader, no farther apart than their
+    size: the cells of a narrow table that hold a dot each stand farther."""
+    return all(after.x0 - before.x1 <= max(after.size, 1.0) for before, after in zip(pieces, pieces[1:], strict=False)
+               if _leader_piece(after.text))
+
+
+def _top_of_an_entry(entry: _ContentsEntry) -> float:
+    return min(piece.top for piece in entry[0])
+
+
+def _rows_of_the_columns(rows: list[list[_Line]], columns: list[list[_ContentsEntry]]) -> list[list[_Line]]:
+    """The rows of a page as its columns of entries hold them (`_entries_without_leaders`): each row without the
+    pieces of the entries, cut behind them and behind a number of a page that ends where the numbers of a column
+    do. On a page of two columns whose lines are level, the chapter of one column stands in the row of a chapter or
+    an entry of the other: read as one row, '1 Introduction', '1', '4 Results' and '91' were no chapter, and the
+    two were left without their pages among entries that had theirs. A row that ends in something else is not
+    cut: what stands behind the number of a page there is the value of a table."""
+    taken = {id(piece) for column in columns for pieces, _, _ in column for piece in pieces}
+    edges = [(min(pieces[-1].x1 for pieces, _, _ in column), max(pieces[-1].x1 for pieces, _, _ in column)) for column in columns]
+
+    def ends_a_part(piece: _Line) -> bool:
+        apart = max(_TABLE_ROW_TOLERANCE, piece.size * _PAGE_LABEL_EDGE)
+        return id(piece) in taken or bool(
+            _PAGE_LABEL.match(piece.text.strip()) and any(low - apart <= piece.x1 <= high + apart for low, high in edges))
+
+    parts: list[list[_Line]] = []
+    for row in rows:
+        if not ends_a_part(row[-1]) or not any(ends_a_part(piece) for piece in row[:-1]):
+            parts.append(row)
+            continue
+        part: list[_Line] = []
+        for piece in row:
+            if id(piece) not in taken:
+                part.append(piece)
+            if part and ends_a_part(piece):
+                parts.append(part)
+                part = []
+    return parts
+
+
+def _entries_without_leaders(rows: list[list[_Line]], column: list[_ContentsEntry], taken: set[int],
+                             lines: list[_Line]) -> list[_ContentsEntry]:
+    """The entries set without a leader that are joined with the number of their page (`_join_leader_entries`): among
+    the entries of a column of page numbers (`_columns_of_pages`), each with a number no smaller than that of the entry
+    above it and no larger than that of the entry below, and in the rows that follow the column without a break, up
+    and down the page (`_rows_that_follow`). No row set larger than `_CHAPTER_ROW_LARGER` times the entries, and
+    under the column only a row in the size of one of its entries or chapters: the head of what stands under the
+    contents has a number at the right edge too. `rows` are those of `_rows_of_the_columns`, `lines` the lines of the
+    page from the top down. Their pieces are added to `taken`."""
+    edges = [pieces[-1].x1 for pieces, _, _ in column]
+    size = statistics.median(pieces[-1].size for pieces, _, _ in column)
+    placed = [(_top_of_an_entry(entry), _page_of(entry[2])) for entry in column]
+    first, last = placed[0], placed[-1]
+    rows = sorted((row for row in rows if not any(id(piece) in taken for piece in row) and _entry_without_leader(row, edges)
+                   and row[-2].size <= size * _CHAPTER_ROW_LARGER), key=lambda row: row[0].top)
+    joined = []
+    for row in rows:
+        top, page = row[0].top, _page_of(row[-1].text.strip())
+        if not first[0] < top < last[0]:
+            continue
+        at = bisect_left(placed, (top,))
+        above, below = placed[at - 1], placed[at]
+        # the front matter is counted in roman numerals, and a thesis counts its back matter so too: only two numbers
+        # of one kind say which comes first. Where the entry below counts on from a lower number than the one above,
+        # another list starts between the two (the list of figures under the contents) and says nothing
+        if _falls(above[1], page) or (_falls(page, below[1]) and not _falls(above[1], below[1])):
+            continue
+        placed.insert(at, (top, page))
+        joined.append(row)
+    highest = max((page[1] for _, page in placed if page[0]), default=0)
+    joined += _rows_that_follow([row for row in reversed(rows) if row[0].top < first[0]], first, column[0][0][0], lines, 0, None)
+    # under the last entry only a row of the size of a chapter or an entry of this column: the references, an
+    # appendix. The head of what follows the contents has a number at the right edge too ('Results of the year', '24')
+    sizes = {round(line.size * 2) for line in [*(row[-2] for row in joined), *(pieces[0] for pieces, _, _ in column)]}
+    joined += _rows_that_follow([row for row in rows if row[0].top > last[0]], last, column[-1][0][0], lines, highest, sizes)
+    taken.update(id(piece) for row in joined for piece in row)
+    return [(row, " ".join(piece.text.strip() for piece in row), row[-1].text.strip()) for row in joined]
+
+
+def _rows_that_follow(rows: list[list[_Line]], end: tuple[float, tuple[int, int]], entry: _Line, lines: list[_Line],
+                      highest: int, sizes: set[int] | None) -> list[list[_Line]]:
+    """The first of `rows` (entries set without a leader, in the order they stand away from the column) that follow the
+    last entry of a column down the page, or its first entry up the page (`end`: its top and the number of its page;
+    `entry`: its first piece): each no farther from the one before than a chapter is set off (`_ENTRY_ROW_STEP`), with
+    no line between the two where the row stands (`_line_between`: the head of what stands under the contents),
+    and counting on from it, down the page no farther past the highest page of the column than
+    `_PAGES_AFTER_THE_LAST` (a year is no page of a document of 400 pages). With `sizes` (those of the entries the
+    column has already, with a leader or without, in half points), only a row in one of them.
+
+    The run ends at the first row that does not count on. Where one row was taken before it and that row is set as
+    it is, in its size and weight, the two are rows of one kind and neither is taken ('Volume 32' over 'Issue 3'). A
+    row of another kind is the running head over the chapters, and two rows or more that count on are chapters
+    whatever follows them (the title of a report with its year, set as its chapters are): the chapters are taken.
+    `lines` are those of the page from the top down."""
+    tops = [line.top for line in lines]
+    run: list[list[_Line]] = []
+    near, page = end
+    for row in rows:
+        top, number = row[0].top, _page_of(row[-1].text.strip())
+        if (abs(top - near) > row[-1].size * _ENTRY_ROW_STEP or _line_between(row, near, entry, lines, tops)
+                or (sizes is not None and not sizes & {round(row[-2].size * 2) + step for step in (-1, 0, 1)})):
+            break
+        beyond = highest and number[0] and number[1] > highest * _PAGES_AFTER_THE_LAST[0] + _PAGES_AFTER_THE_LAST[1]
+        if (_falls(page, number) if top > near else _falls(number, page)) or beyond:
+            return [] if len(run) == 1 and _set_alike(row[-2], entry) else run
+        run.append(row)
+        near, page, entry = top, number, row[-2]
+    return run
+
+
+def _set_alike(line: _Line, other: _Line) -> bool:
+    """Whether two lines are set in one size and weight, upright or slanted both."""
+    return abs(line.size - other.size) <= 0.5 and line.bold == other.bold and line.italic == other.italic
+
+
+def _line_between(row: list[_Line], near: float, entry: _Line, lines: list[_Line], tops: list[float]) -> bool:
+    """Whether a line of the page stands between a row and the entry it would follow (at `near`), where the row
+    stands. Over an entry, a line right above it (`_ENTRY_FIRST_LINE`) that is set as the entry is, in its size and
+    weight, is the first line of that entry, which runs over two lines, and no line between; the title of the
+    contents is set larger."""
+    top, half = row[0].top, row[-1].size / 2
+    low, high = min(near, top), max(near, top)
+    for line in lines[bisect_right(tops, low + half):bisect_left(tops, high - half)]:
+        if line.x0 >= row[-1].x1 or line.x1 <= row[0].x0:
+            continue
+        if not (top < near and line.top >= near - entry.size * _ENTRY_FIRST_LINE and _set_alike(line, entry)):
+            return True
+    return False
+
+
+def _falls(before: tuple[int, int], after: tuple[int, int]) -> bool:
+    """Whether the number of a page (`_page_of`) is lower than the one before it, both roman numerals or both digits."""
+    return before[0] == after[0] and before[1] > after[1]
+
+
+def _entry_without_leader(row: list[_Line], edges: list[float]) -> bool:
+    """Whether a row is an entry set without a leader and the number of its page, on a page whose numbers behind a
+    leader end at `edges`: a pair as `_page_number_columns` takes it, with or without the number of its section in a
+    column of its own before it (as `_leader_rows` takes that)."""
+    if not 2 <= len(row) <= 3 or any(_RIGHT_TO_LEFT.search(piece.text) or piece.gone or piece.code for piece in row):
+        return False
+    entry, number = row[-2], row[-1]
+    size = max(entry.size, 1.0)
+    apart = max(_TABLE_ROW_TOLERANCE, number.size * _PAGE_LABEL_EDGE)
+    return bool(_PAGE_LABEL.match(number.text.strip()) and not _PAGE_LABEL.match(entry.text.strip()) and number.x0 > entry.x1
+                and entry.size * _PAGE_LABEL_SMALLEST <= number.size <= entry.size + 0.5
+                and any(abs(number.x1 - edge) <= apart for edge in edges)
+                and (len(row) == 2 or (0 <= entry.x0 - row[0].x1 <= size * _LEADER_VALUE_MAX_RATIO
+                                       and row[0].x1 - row[0].x0 <= size * _LEADER_VALUE_MAX_RATIO and abs(row[0].size - size) <= 0.5)))
 
 
 # The number of a page as a table of contents gives it: digits, or a roman numeral in small or capital letters
@@ -524,12 +1069,22 @@ def _heads_a_title(marker: _Line, item: _Line) -> bool:
     title ('4.2.1' at 9pt before 'Location of crossing' at 11pt): held to one size, the number stayed a paragraph
     before each such heading. A number larger than the line beside it is the figure of a chart, and stays. A smaller
     number of one part does too: on 3,939 real PDFs it was the number of a page before the first heading under it
-    ('15' and 'Artikel 16') and the figure of a chart as often as the number of a section."""
+    ('15' and 'Artikel 16') and the figure of a chart as often as the number of a section.
+
+    The title of a section does not always start with a capital: the name of a function or a command ('2.1 sNCA()',
+    '4.1 \\rpRead'), a figure ('6.5 5 steps'), a quotation ('2.2 \u201cGenerics for the Masses\u201d'), a word in small
+    letters before Korean ones ('3.2 pandas 사용법'). Behind a number of two parts or more such a line is its title when
+    it holds a word (`_SECTION_TITLE_OPENS`, `_WORD`): two figures side by side ('381.8' and '256.4') are the values of a
+    chart, and behind a number of one part a line that starts small is the rest of a row of figures ('3' and 'per cent
+    of the total')."""
     title = item.text.lstrip()
-    smaller = item.size * _SECTION_NUMBER_SMALLER if "." in marker.text else 0.0
+    parts = "." in marker.text
+    smaller = item.size * _SECTION_NUMBER_SMALLER if parts else 0.0
     return bool(_SECTION_NUMBER.match(marker.text) and marker.bold and item.bold
                 and -0.5 <= item.size - marker.size <= max(0.5, smaller)
-                and title and len(title) <= _SECTION_TITLE_MAX and title[0].isalpha() and title[0] == title[0].upper())
+                and title and len(title) <= _SECTION_TITLE_MAX
+                and (title[0].isalpha() and title[0] == title[0].upper()
+                     or parts and (title[0].isalnum() or title[0] in _SECTION_TITLE_OPENS) and _WORD.search(title)))
 
 
 def _numbered_in_turn(marker: _Line, lines: list[_Line]) -> bool:

@@ -197,7 +197,7 @@ from opendockit.extractors._pdf_reading_order import (
     _read_sidebar_first,
 )
 from opendockit.extractors._pdf_record_tables import _extract_record_tables
-from opendockit.extractors._pdf_row_joins import _join_row_fragments, _put_raised_numbers_back
+from opendockit.extractors._pdf_row_joins import _join_leader_entries, _join_row_fragments, _put_raised_numbers_back
 from opendockit.extractors._pdf_ruled_tables import _real_tables, _ruled_table, _TableLookups, _with_headers_above, _with_open_below
 from opendockit.extractors._pdf_shaded_tables import _shade_bands, _thin_rules
 from opendockit.extractors._pdf_table_filters import (
@@ -822,6 +822,7 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
 
 def _find_tables_and_order(page: _Page) -> None:
     """The tables of a page that are drawn without a grid, and its lines in the order they are read."""
+    _join_leader_entries(page)
     _join_ruled_header_lines(page)
     _extract_gutter_tables(page)
     _extract_aligned_tables(page)

@@ -803,3 +803,526 @@ class TestLinesAmongEntriesAreNoHeadings:
         _mark_the_entries(column, lines)
 
         assert [found.among_entries for found in lines] == [True, False, False, True, False, False]
+
+
+class TestEntriesWithLeadersBeforeTables:
+    """LaTeX sets the dots of a leader half a size apart, each in a box of its own: pdfminer reads one entry whole and the next
+    in forty pieces of one dot. The dots of all leaders of a page stand on one grid, so the entries became a table with a
+    dot in each cell, or a paragraph of one dot each; and where every leader was read whole, the entries, their page
+    numbers and the words of the chapters set without a leader were the three columns of a table."""
+
+    _ENTRIES = [(0, "1 Introduction", "2"), (1, "1.1 Background of the work", "2"), (1, "1.2 Aims", "3"), (0, "2 Methods", "5"),
+                (1, "2.1 Data", "5"), (1, "2.2 The model and its parts", "11"), (0, "References", "61")]
+    _LINES = ["1 Introduction 2", "1.1 Background of the work \u2026 2", "1.2 Aims \u2026 3", "2 Methods 5", "2.1 Data \u2026 5",
+              "2.2 The model and its parts \u2026 11", "References 61"]
+    # how far apart the dots are drawn: read one by one, and read as one line with their entry
+    _APART, _CLOSE = 9.0, 7.5
+
+    @staticmethod
+    def _dots(pdf, start: float, end: float, y: float, pitch: float = 9.0) -> float:
+        """Draw the dots of a leader on the grid of `pitch` from `start` to `end`, each with a call of its own; where the
+        last one stands."""
+        place = int(start / pitch) + 1
+        while place * pitch < end:
+            pdf.drawString(place * pitch, y, ".")
+            place += 1
+        return (place - 1) * pitch
+
+    @classmethod
+    def _contents(cls, pitches: list[float], *, glued: bool = False, number_column: bool = False) -> list[str]:
+        """The lines of a contents page whose chapters are set in bold without a leader, followed by the page the first
+        chapter starts on. The leaders of the entries are drawn at `pitches` in turn; `glued` runs the dots up to the number of
+        the page, which is then read with the last of them, and `number_column` the number of a chapter in a column of its own."""
+        def draw(pdf, index):
+            if index == 1:
+                pdf.setFont("Helvetica-Bold", 14)
+                pdf.drawString(72, 760, "1 Introduction")
+                pdf.setFont("Helvetica", 10)
+                for row in range(30):
+                    pdf.drawString(72, 735 - row * 14, f"The body of the document says something on line {row + 1} of this page of it.")
+                return
+            pdf.setFont("Helvetica-Bold", 20)
+            pdf.drawString(72, 760, "Contents")
+            y, drawn = 720.0, 0
+            for level, title, number in cls._ENTRIES:
+                font = "Helvetica" if level else "Helvetica-Bold"
+                pdf.setFont(font, 10)
+                x = 72 + level * 15
+                if number_column and not level and title[0].isdigit():
+                    pdf.drawString(x, y, title.split(" ", 1)[0])
+                    pdf.drawString(x + 15, y, title.split(" ", 1)[1])
+                else:
+                    pdf.drawString(x, y, title)
+                if level:
+                    # the numbers end at one edge, as a table of contents sets them: `glued`, the dots run up to them
+                    end = 523 - pdf.stringWidth(number, font, 10) - 3 if glued else 496
+                    cls._dots(pdf, x + pdf.stringWidth(title, font, 10), end, y, pitches[drawn % len(pitches)])
+                    drawn += 1
+                pdf.drawRightString(523, y, number)
+                y -= 12
+
+        text = convert(_korean_pdf(draw, pages=2), "a.pdf", ConvertOptions(page_markers=False)).text
+        return [line for line in text.splitlines() if line.strip()]
+
+    @pytest.mark.parametrize(("pitches", "how"), [
+        ([_APART], {}),                              # every dot a piece of its own
+        ([_CLOSE], {}),                              # every leader read whole with its entry, the number apart
+        ([_APART, _CLOSE], {}),                      # one entry in pieces, the next whole
+        ([_APART], {"glued": True}),                 # the number read with the last dot: '. 11'
+        ([_APART], {"number_column": True}),         # '1' and 'Introduction' apart
+        ([_CLOSE], {"number_column": True}),
+    ])
+    def test_each_entry_is_one_line_with_its_page(self, pitches, how):
+        lines = self._contents(pitches, **how)
+
+        assert lines[:8] == ["# Contents", *self._LINES], lines[:12]
+        # no entry is a heading, and the chapter over the body still is
+        assert [line for line in lines if line.startswith("#")] == ["# Contents", "## 1 Introduction"]
+        assert not any(line.startswith("|") or line.strip(". ") == "" or line.strip().isdigit() for line in lines)
+
+    @staticmethod
+    def _joined(draw) -> int:
+        """How many pieces `_join_leader_entries` joined into others on the page that `draw` draws."""
+        from opendockit.extractors import pdf as pdf_module
+        from opendockit.extractors._pdf_row_joins import _join_leader_entries
+
+        joined = []
+
+        def spy(page):
+            before = len(page.lines)
+            _join_leader_entries(page)
+            joined.append(before - len(page.lines))
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(pdf_module, "_join_leader_entries", spy)
+            convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False))
+        assert joined
+        return sum(joined)
+
+    def test_entries_side_by_side_are_one_line_each(self):
+        left = [("1.1 First things", "5"), ("1.2 Second things", "7"), ("1.3 Third things", "9")]
+        right = [("4.1 A series", "15"), ("4.2 The rest", "16"), ("4.3 More of it", "18")]
+
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 10)
+            for row, entries in enumerate(zip(left, right, strict=True)):
+                for x, edge, (title, number) in zip((72, 295), (270, 510), entries, strict=True):
+                    pdf.drawString(x, 730 - row * 14, title)
+                    self._dots(pdf, x + pdf.stringWidth(title, "Helvetica", 10) + 2, edge - 20, 730 - row * 14)
+                    pdf.drawRightString(edge, 730 - row * 14, number)
+
+        lines = [line for line in convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text.splitlines() if line.strip()]
+
+        assert lines == [f"{title} \u2026 {number}" for title, number in [*left, *right]]
+
+    def test_the_missing_values_of_a_table_are_no_leader(self):
+        rows = [("North", [".", ".", ".", ".", ".", "12"]), ("South", ["7", ".", ".", ".", ".", "15"]),
+                ("East", [".", ".", ".", ".", ".", "9"]), ("West", ["3", "4", ".", ".", ".", "11"])]
+
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 10)
+            pdf.drawString(72, 760, "Missing values by year of the survey, as the office gave them in its report.")
+            for row, (name, values) in enumerate(rows):
+                pdf.drawString(72, 730 - row * 14, name)
+                for column, value in enumerate(values):
+                    pdf.drawRightString(190 + column * 24, 730 - row * 14, value)
+
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "| North | . | . | . | . | . | 12 |" in text and "| West | 3 | 4 | . | . | . | 11 |" in text
+
+    def test_dots_in_the_narrow_columns_of_a_table_are_no_leader(self):
+        """The columns of twelve months stand no farther apart than the pieces of a leader may: five missing values
+        before the last one read as a leader that leads to it."""
+        rows = [("Region", [*"JFMAMJJASOND"]), ("North", ["1", "2", "2", "3", "5", "8", "9", "9", "7", "4", "2", "1"]),
+                ("East", ["3", "4", "6", "8", "9", "11", ".", ".", ".", ".", ".", "5"]),
+                ("West", ["21", ".", ".", ".", ".", ".", ".", ".", ".", ".", ".", "24"]),
+                ("South", ["2", "2", "3", "3", "4", "6", "7", "7", "5", "3", "2", "2"])]
+
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 10)
+            pdf.drawString(72, 760, "Visitors by month in thousands, as the offices of the four regions counted them.")
+            for row, (name, values) in enumerate(rows):
+                pdf.drawString(72, 730 - row * 14, name)
+                for column, value in enumerate(values):
+                    pdf.drawRightString(149 + column * 17, 730 - row * 14, value)
+
+        assert self._joined(draw) == 0
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+        assert "| East | 3 | 4 | 6 | 8 | 9 | 11 | . | . | . | . | . | 5 |" in text and "\u2026" not in text
+
+    @pytest.mark.parametrize("values", [
+        [".75", "1.50", ".25", "2.00"],     # the point of a price is no dot of the leader, and '75' no page
+        ["120", "87", "14", "9"],           # the sums of a balance do not count upwards as pages do
+        ["C", "V", "I", "X"],               # nor do the answers of a key, roman numerals though they are
+    ])
+    def test_what_a_leader_leads_to_is_no_page_of_a_table_of_contents(self, values):
+        """The rows are left as they were: joined, the rows that happen to end in a number were lines, and the values
+        of the others stood apart from their labels."""
+        labels = ["Coffee with milk", "Tea", "Water", "Juice of the day"]
+
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 10)
+            for row, (label, value) in enumerate(zip(labels, values, strict=True)):
+                y = 730 - row * 14
+                pdf.drawString(72, y, label)
+                end = 400 - pdf.stringWidth(value, "Helvetica", 10)
+                self._dots(pdf, 72 + pdf.stringWidth(label, "Helvetica", 10) + 2, end - 3, y)
+                pdf.drawRightString(400, y, value)
+
+        assert self._joined(draw) == 0
+
+    def _leader_rows_page(self, rows, *, edge: float = 400.0, left: float = 72.0, behind=(), behind_size: float = 10.0,
+                          before=(), heads=(), head_size: float = 13.0, text_between: int = 0, step: float = 14.0):
+        """A page of rows 'label . . . . number' with the dots in pieces, the labels starting at `left` and the numbers
+        ending at `edge`; `behind`, a further cell of each row, and `before`, a cell at the left margin; `heads`, a
+        bold line before the row of that index; `text_between`, lines of text before each row but the first."""
+        def draw(pdf, index):
+            y = 730.0
+            for place, (label, number) in enumerate(rows):
+                if place in heads:
+                    pdf.setFont("Helvetica-Bold", head_size)
+                    pdf.drawString(72, y - 6, heads[place])
+                    y -= 26
+                pdf.setFont("Helvetica", 10)
+                for _ in range(text_between if place else 0):
+                    pdf.drawString(72, y, "This line of the page says something about the thing that follows it here.")
+                    y -= step
+                if before:
+                    pdf.drawString(72, y, before[place])
+                pdf.drawString(left, y, label)
+                end = edge - pdf.stringWidth(number, "Helvetica", 10)
+                self._dots(pdf, left + pdf.stringWidth(label, "Helvetica", 10) + 2, end - 12, y)
+                pdf.drawRightString(edge, y, number)
+                if behind:
+                    pdf.setFont("Helvetica", behind_size)
+                    pdf.drawString(edge + 30, y, behind[place])
+                y -= step
+        return draw
+
+    @pytest.mark.parametrize(("rows", "how"), [
+        # the towns of a table of winners, the first column of which rises
+        ([("Anna Berg", "1987"), ("Carl Dahl", "1991"), ("Eva Falk", "1996"), ("Ida Holm", "2003")],
+         {"behind": ["Oslo", "Bergen", "n/a", "1 250"]}),
+        # notes behind the years, each longer than a value is; towns in a smaller size; one row in four with a word
+        ([("Anna Berg", "1987"), ("Carl Dahl", "1991"), ("Eva Falk", "1996"), ("Ida Holm", "2003")],
+         {"edge": 300.0, "behind": ["for the book on the roads of the north"] * 4}),
+        ([("Anna Berg", "1987"), ("Carl Dahl", "1991"), ("Eva Falk", "1996"), ("Ida Holm", "2003")],
+         {"behind": ["Oslo", "Bergen", "Narvik", "Hamar"], "behind_size": 8.0}),
+        ([("Anna Berg", "1987"), ("Carl Dahl", "1991"), ("Eva Falk", "1996"), ("Ida Holm", "2003")], {"behind": ["", "", "shared", ""]}),
+        # the years in a column far before the names
+        ([("Anna Berg", "12"), ("Carl Dahl", "15"), ("Eva Falk", "21"), ("Ida Holm", "30")],
+         {"left": 232.0, "edge": 500.0, "before": ["1987", "1991", "1996", "2003"]}),
+        # the prices of a list in order, three of which are no whole numbers
+        ([("Tea", "2"), ("Juice", "3.50"), ("Coffee", "4"), ("Pie", "5.50"), ("Soup", "6"), ("Sandwich", "8.50"), ("Steak", "14")], {}),
+    ])
+    def test_rows_with_a_leader_that_are_no_column_of_a_table_of_contents_are_left(self, rows, how):
+        """The conditions of `_contents_column`: nothing beside the entries, no dots among the rows that lead to no
+        number of a page."""
+        assert self._joined(self._leader_rows_page(rows, **how)) == 0
+
+    @pytest.mark.parametrize("second_lines", [(0, 2), (0, 1, 2, 3)])
+    def test_the_values_of_a_table_that_run_over_two_lines_are_no_column_beside(self, second_lines):
+        """The towns of a table of winners, some or all with a second line under them: lines stand between the rows
+        with a leader, but no more than the rows are (`_column_beside`)."""
+        rows = [("Anna Berg", "1987"), ("Carl Dahl", "1991"), ("Eva Falk", "1996"), ("Ida Holm", "2003")]
+
+        def draw(pdf, index):
+            self._leader_rows_page(rows, behind=["Oslo", "Bergen", "Narvik", "Hamar"], step=28.0)(pdf, index)
+            pdf.setFont("Helvetica", 10)
+            for place in second_lines:
+                pdf.drawString(430, 730 - place * 28 - 12, "of the society")
+
+        assert self._joined(draw) == 0
+
+    def test_the_column_of_code_beside_the_contents_is_no_column_of_values(self):
+        """Lines stand behind the numbers at a step of their own, many between the rows of the entries for each that
+        is level with one: a column of the page of its own."""
+        rows = [("1.1 Data", "5"), ("1.2 Models", "7"), ("1.3 Trees", "9"), ("1.4 Graphs", "11"), ("1.5 Flows", "14")]
+
+        def draw(pdf, index):
+            self._leader_rows_page(rows, edge=280.0, step=42.0)(pdf, index)
+            pdf.setFont("Helvetica", 7)
+            for line in range(40):
+                pdf.drawString(320, 733 - line * 7, f"total = total + step * {line}")
+
+        lines = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text.splitlines()
+
+        assert self._joined(draw) > 0
+        assert all(f"{label} \u2026 {number}" in lines for label, number in rows)
+
+    def test_a_list_of_two_entries_beside_a_column_of_contents_is_joined_with_it(self):
+        """The dots of the column that is joined are no other dots of the page."""
+        column = [("1.1 Data", "5"), ("1.2 Models", "7"), ("1.3 Trees", "9"), ("1.4 Graphs", "11")]
+        short = [("4.3 More of it", "18"), ("4.4 Last", "21")]
+
+        def draw(pdf, index):
+            self._leader_rows_page(column, edge=280.0)(pdf, index)
+            self._leader_rows_page(short, left=320.0, edge=523.0)(pdf, index)
+
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert all(f"{label} \u2026 {number}" in text for label, number in [*column, *short])
+        assert "\n.\n" not in text
+
+    @pytest.mark.parametrize(("size", "heading"), [(16.0, True), (13.0, True), (12.0, False)])
+    def test_the_title_of_the_next_list_among_the_entries_is_a_heading(self, size, heading):
+        """'List of Tables' under the contents, the pages of its tables counting on: set much larger than the entries.
+        The title of a part, a size above them, is a line of the contents."""
+        rows = [("1.1 Data", "5"), ("1.2 Models", "7"), ("1.3 Trees", "9"), ("1.4 Graphs", "11"), ("A.1 Counts", "17"), ("A.2 Sums", "37")]
+
+        def draw(pdf, index):
+            pdf.setFont("Helvetica-Bold", 16)
+            pdf.drawString(72, 760, "Contents")
+            self._leader_rows_page(rows, edge=523.0, heads={4: "List of Tables"}, head_size=size)(pdf, index)
+
+        lines = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text.splitlines()
+
+        assert "# Contents" in lines and ("List of Tables" in lines) is not heading
+        assert any(line.startswith("#") and line.endswith(" List of Tables") for line in lines) is heading
+        assert all(f"{label} \u2026 {number}" in lines for label, number in rows)
+
+    def test_the_chapters_of_two_columns_on_level_lines_are_joined_with_their_pages(self):
+        """A contents in two columns on one grid of lines: the chapter of the left column and that of the right are
+        one row of the page, four pieces or six, and each is joined with the number of its own column."""
+        expected = []
+
+        def draw(pdf, index):
+            pdf.setFont("Helvetica-Bold", 16)
+            pdf.drawString(72, 780, "Contents")
+            for x, edge, first in ((72, 290, 1), (310, 523, 3)):
+                y, page = 740.0, 1 + 30 * (first - 1)
+                for chapter in (first, first + 1):
+                    pdf.setFont("Helvetica-Bold", 10)
+                    pdf.drawString(x, y, f"{chapter} Chapter {chapter}")
+                    pdf.drawRightString(edge, y, str(page))
+                    expected.append(f"{chapter} Chapter {chapter} {page}")
+                    pdf.setFont("Helvetica", 10)
+                    for section in (1, 2, 3):
+                        y, page = y - 14, page + 3
+                        title = f"{chapter}.{section} Part {section} of it"
+                        pdf.drawString(x + 12, y, title)
+                        self._dots(pdf, x + 14 + pdf.stringWidth(title, "Helvetica", 10), edge - pdf.stringWidth(str(page), "Helvetica", 10) - 12, y)
+                        pdf.drawRightString(edge, y, str(page))
+                        expected.append(f"{title} \u2026 {page}")
+                    y, page = y - 14, page + 4
+
+        lines = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text.splitlines()
+
+        assert len(expected) == 16 and all(line in lines for line in expected)
+        assert [line for line in lines if line.startswith("#")] == ["# Contents"]
+
+    def test_two_chapters_under_a_title_set_as_they_are_are_joined(self):
+        """'Annual report of the society' and '2024' over the chapters, in their size and weight: the year counts on
+        from no chapter, and the two rows under it that count on are chapters all the same."""
+        rows = [("1.1 First things", "5"), ("1.2 Second things", "7"), ("2.1 Third things", "9"), ("2.2 The rest", "11")]
+
+        def draw(pdf, index):
+            pdf.setFont("Helvetica-Bold", 12)
+            for y, title, number in ((790, "Annual report of the society", "2024"), (766, "1 Introduction", "1"), (748, "2 The method", "3")):
+                pdf.drawString(72, y, title)
+                pdf.drawRightString(523, y, number)
+            self._leader_rows_page(rows, edge=523.0)(pdf, index)
+
+        lines = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text.splitlines()
+
+        assert "1 Introduction 1" in lines and "2 The method 3" in lines
+        assert all(f"{label} \u2026 {number}" in lines for label, number in rows)
+        assert not any("2024" in line and "Introduction" in line for line in lines)
+
+    def test_the_heads_between_lines_with_a_leader_far_apart_are_headings(self):
+        """Three lines of marks among the text and the heads of a page: each is a line, and no list with the others."""
+        rows = [("Marks for question 1", "10"), ("Marks for question 2", "10"), ("Marks for question 3", "20")]
+        heads = {1: "Question 2: the second task", 2: "Question 3: the third task"}
+
+        text = convert(_korean_pdf(self._leader_rows_page(rows, text_between=5, heads=heads)), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        lines = text.splitlines()
+        assert all(f"# {head}" in lines for head in heads.values())
+        assert all(f"{label} \u2026 {number}" in lines for label, number in rows)
+
+    @pytest.mark.parametrize(("chapter", "under", "number", "joined"), [
+        (True, "References", "14", True),                          # set as the chapter over the entries is, and counting on
+        (True, "Minutes of the general meeting", "2024", False),   # the head of what follows the contents, with its year
+        (True, "Summary of the first part", "3", False),           # a number that falls from the entry above it
+        (False, "Results of the year", "24", False),               # no entry of the column has the size of this row, 12pt
+    ])
+    def test_a_row_under_the_entries_is_a_chapter_only_when_it_counts_on(self, chapter, under, number, joined):
+        entries = [("1.1 First things", "5"), ("1.2 Second things", "7"), ("1.3 Third things", "9"), ("1.4 Fourth", "11")]
+
+        def draw(pdf, index):
+            self._leader_rows_page(entries, edge=523.0)(pdf, index)
+            pdf.setFont("Helvetica-Bold", 10)
+            if chapter:
+                pdf.drawString(72, 750, "1 The first chapter")
+                pdf.drawRightString(523, 750, "5")
+            pdf.setFont("Helvetica-Bold", 10 if chapter else 12)
+            pdf.drawString(72, 664, under)
+            pdf.drawRightString(523, 664, number)
+
+        lines = [line for line in convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text.splitlines() if line.strip()]
+
+        assert [f"{title} \u2026 {page}" for title, page in entries] == [line for line in lines if "\u2026" in line]
+        assert ("1 The first chapter 5" in lines) is chapter
+        assert (f"{under} {number}" in lines) is joined
+
+    def test_a_list_of_two_entries_is_joined_when_no_other_dots_are_on_the_page(self):
+        """The list of tables of a thesis with two tables. Beside the blank of a form the two rows are rows of the form."""
+        def page(blank: bool):
+            def draw(pdf, index):
+                pdf.setFont("Helvetica-Bold", 16)
+                pdf.drawString(72, 760, "List of Tables")
+                pdf.setFont("Helvetica", 10)
+                for row, (title, number) in enumerate([("3.1 Parameters of the model", "9"), ("3.2 Results by year", "10")]):
+                    pdf.drawString(72, 730 - row * 14, title)
+                    self._dots(pdf, 72 + pdf.stringWidth(title, "Helvetica", 10) + 2, 500, 730 - row * 14)
+                    pdf.drawRightString(523, 730 - row * 14, number)
+                if blank:
+                    pdf.drawString(72, 690, "Signed by")
+                    self._dots(pdf, 130, 300, 690)
+            return draw
+
+        text = convert(_korean_pdf(page(blank=False)), "a.pdf", ConvertOptions(page_markers=False)).text
+        assert [line for line in text.splitlines() if line.strip()] == [
+            "# List of Tables", "3.1 Parameters of the model \u2026 9", "3.2 Results by year \u2026 10"]
+        assert self._joined(page(blank=False)) > 0 and self._joined(page(blank=True)) == 0
+
+    @pytest.mark.parametrize("numbers_at", [250.0, 400.0])
+    def test_two_rows_with_a_leader_of_a_sheet_of_labels_and_values_are_left(self, numbers_at):
+        """The rows next to them are labels and values: at the place of the numbers, or starting where the entries do."""
+        sheet = [("Model", "TX-200"), ("Weight in kg", "14"), ("Width in cm", "60"), ("Maker", "Nordwerk")]
+
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 10)
+            for row, (label, value) in enumerate(sheet):
+                pdf.drawString(72, 730 - row * 14, label)
+                if value.isdigit():
+                    self._dots(pdf, 72 + pdf.stringWidth(label, "Helvetica", 10) + 2, numbers_at - 10, 730 - row * 14)
+                pdf.drawString(numbers_at if value.isdigit() else 250, 730 - row * 14, value)
+
+        assert self._joined(draw) == 0
+
+    def test_a_column_of_text_beside_the_contents_is_not_written_into_the_entries(self):
+        """A column of text a narrow gutter to the left of the entries: its lines stand as close before them as the
+        number of a section does."""
+        entries = [("4.1 A series", "15"), ("4.2 The rest", "16"), ("4.3 More of it", "18"), ("4.4 Last", "21")]
+
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 10)
+            for row in range(6):
+                pdf.drawString(72, 730 - row * 14, f"Prose of the column on its line {row + 1} that ends")
+            for row, (title, number) in enumerate(entries):
+                pdf.drawString(290, 730 - row * 14, title)
+                self._dots(pdf, 290 + pdf.stringWidth(title, "Helvetica", 10) + 2, 500, 730 - row * 14)
+                pdf.drawRightString(523, 730 - row * 14, number)
+
+        lines = [line for line in convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text.splitlines() if line.strip()]
+
+        assert [line for line in lines if "\u2026" in line] == [f"{title} \u2026 {number}" for title, number in entries]
+        assert [line for line in lines if line.startswith("Prose")] == [f"Prose of the column on its line {row} that ends" for row in range(1, 7)]
+
+    def test_what_is_an_entry_and_what_is_not(self):
+        from opendockit.extractors._pdf_model import _Line
+        from opendockit.extractors._pdf_row_joins import _entries_with_leaders
+
+        def pieces(*texts: str, gap: float = 6.0, last_gap: float = 15.0, size: float = 10.0) -> list:
+            row, x = [], 60.0
+            for place, text in enumerate(texts):
+                x += last_gap if place and place == len(texts) - 1 else gap if place else 0.0
+                row.append(_Line(top=100.0, bottom=100.0 + size, x0=x, x1=x + len(text) * 3.0, text=text, size=size))
+                x = row[-1].x1
+            return row
+
+        def found(row: list) -> list[tuple[str, str]]:
+            return [(text, number) for _, text, number in _entries_with_leaders(row)]
+
+        assert found(pieces("2.1 Data .", ".", "..", ".", ".", "5")) == [("2.1 Data ...... 5", "5")]
+        assert found(pieces("2.1 Data . . . . . .", "5")) == [("2.1 Data ...... 5", "5")]                # read whole, the number apart
+        assert found(pieces("2.1", "Data .", ".", ".", ".", ".", "xii")) == [("2.1 Data ..... xii", "xii")]  # its number in a column
+        assert found(pieces("2.1 Data .", ".", ".", ".", ". 57")) == [("2.1 Data ..... 57", "57")]       # the page read with the last dot
+        assert found(pieces("Total fees.", ".", ".", ".", ".", ".", "12")) == [("Total fees. ..... 12", "12")]   # its own full stop stays
+        assert found(pieces("Heart murmur .", ".", ".", ".", ".", "Yes No")) == []                        # the answers of a question
+        assert found(pieces("a1", ".", ".", ".", ".", ".", "an")) == []                                   # a formula
+        assert found(pieces("Name .", ".", ".", ".", ".", ".")) == []                                     # the blank of a form
+        assert found(pieces("2.1 Data . . . . . .")) == []                                                # nothing in pieces
+        assert found(pieces("2.1 Data . . . . . . 5")) == []
+        assert found(pieces("a", ".", ".", ".", "b")) == []                                               # the dots of a formula
+        assert found(pieces("1", ".", "4")) == []
+        assert found(pieces("North", ".", ".", ".", ".", ".", "12", gap=20.0, last_gap=20.0)) == []      # values a column apart
+        assert found(pieces("Tea .", ".", ".", ".", ". .75")) == [] and found(pieces("Tea .", ".", ".", ".", ".", ".75")) == []   # a price
+        assert found(pieces("West", "3", "4", ".", ".", ".", ".", ".", "11")) == []                       # the cells of a table
+        assert found(pieces(".", ".", ".", ".", ".", ".", "5")) == []                                     # no entry before the dots
+        assert found(pieces("2.1 Data .", ".", ".", ".", ".", "5", last_gap=40.0)) == []                 # the number far off
+        assert found(pieces("\u05de\u05d1\u05d5\u05d0 .", ".", ".", ".", ".", "5")) == []                # Hebrew: the entry is on the right
+        side_by_side = pieces("1.1 First .", ".", ".", ".", ".", "5", "4.1 Other .", ".", ".", ".", ".", "15", last_gap=6.0)
+        assert found(side_by_side) == [("1.1 First ..... 5", "5"), ("4.1 Other ..... 15", "15")]         # two columns of entries
+
+    def test_a_chapter_far_from_the_entries_is_left(self):
+        from opendockit.extractors._pdf_model import _Line
+        from opendockit.extractors._pdf_row_joins import _entries_without_leaders
+
+        def line(top: float, text: str, x0: float, x1: float, bold: bool = False) -> _Line:
+            return _Line(top=top, bottom=top + 10.0, x0=x0, x1=x1, text=text, size=10.0, bold=bold)
+
+        def chapter(top: float, title: str, number: str, edge: float = 520.0, bold: bool = False) -> list:
+            return [line(top, title, 60.0, 60.0 + len(title) * 5, bold), line(top, number, edge - len(number) * 5, edge)]
+
+        entries = [([line(top, "1.1 An entry .....", 75.0, 500.0), line(top, "7", 515.0, 520.0)], "", "7") for top in (120.0, 132.0)]
+        over, among, under, next_one = chapter(100, "1 First", "7"), chapter(126, "Part", "7"), chapter(150, "2 Second", "9"), chapter(170, "Index", "11")
+        far, edge, prose = chapter(260, "Notes", "12"), chapter(150, "Other", "9", edge=480.0), chapter(150, "7", "9")
+
+        def joined(*rows: list) -> list[str]:
+            lines = sorted((piece for row in rows for piece in row), key=lambda piece: piece.top)
+            return [text for _, text, _ in _entries_without_leaders(list(rows), entries, set(), lines)]
+
+        assert joined(over, among, under, next_one) == ["Part 7", "1 First 7", "2 Second 9", "Index 11"]
+        assert joined(over, far) == ["1 First 7"] and joined(over, under, far) == ["1 First 7", "2 Second 9"]   # no farther than a chapter is set off
+        assert joined(edge) == [] and joined(prose) == []                           # another edge; two numbers
+        assert joined(over, [line(150, "2", 60.0, 65.0), line(150, "Second", 80.0, 110.0), line(150, "9", 515.0, 520.0)]) == ["1 First 7", "2 Second 9"]
+        # under the last entry, only a row of the size of a chapter or an entry of the column
+        large = [_Line(top=150.0, bottom=162.0, x0=60.0, x1=120.0, text="Results", size=12.0), line(150, "9", 515.0, 520.0)]
+        assert joined(under) == ["2 Second 9"] and joined(over, large) == ["1 First 7"]
+        # a number that does not count on from the entry above it, or up to the one below, is no page of the contents
+        assert joined(chapter(126, "Part", "8")) == [] and joined(chapter(126, "Part", "6")) == []
+        assert joined(over, chapter(150, "Sum", "3")) == ["1 First 7"] and joined(chapter(100, "Sum", "30")) == []
+        # one row that counts on before a row of its kind that does not is taken no more than that one; a row of
+        # another kind ends the run, and so does any row after two that count on
+        assert joined(over, under, chapter(162, "Issue", "3")) == ["1 First 7"]
+        assert joined(over, under, chapter(162, "Issue", "3", bold=True)) == ["1 First 7", "2 Second 9"]
+        assert joined(over, chapter(88, "Annual report", "9", bold=True)) == ["1 First 7"] and joined(over, chapter(88, "Annual report", "9")) == []
+        assert joined(over, under, next_one, chapter(182, "Issue", "3")) == ["1 First 7", "2 Second 9", "Index 11"]
+        assert joined(over, chapter(88, "Before it", "3"), chapter(76, "Annual report", "2024")) == ["1 First 7", "Before it 3"]
+        # a roman numeral says nothing beside digits: the front matter, and the back matter of a thesis
+        assert joined(chapter(100, "Preface", "v"), chapter(150, "References", "i")) == ["Preface v", "References i"]
+        # no line stands between the last entry and the row that follows it
+        head = [line(141, "Key figures of the year", 60.0, 200.0)]
+        assert joined(over, head, under) == ["1 First 7"] and joined(over, [line(141, "Margin", 540.0, 580.0)], under) == ["1 First 7", "2 Second 9"]
+        # over an entry, a line set as the entry is its first line; one in another weight is the title of the contents
+        first_line, title = [line(108, "A long title that runs on", 75.0, 400.0)], [line(108, "Contents", 60.0, 110.0, bold=True)]
+        assert joined(chapter(96, "1 First", "7"), first_line) == ["1 First 7"] and joined(chapter(96, "1 First", "7"), title) == []
+        whole = [([line(200.0, "3.1 Read whole . . . . . 14", 75.0, 520.0)], "", "14")]
+        third = chapter(188, "3 Third", "14")
+        assert [text for _, text, _ in _entries_without_leaders([third], whole, set(), third)] == ["3 Third 14"]
+
+    def test_a_row_is_cut_where_a_column_of_entries_ends(self):
+        from opendockit.extractors._pdf_model import _Line
+        from opendockit.extractors._pdf_row_joins import _rows_of_the_columns
+
+        def line(text: str, x0: float, x1: float) -> _Line:
+            return _Line(top=100.0, bottom=110.0, x0=x0, x1=x1, text=text, size=10.0)
+
+        entry, number = line("1.1 An entry .....", 80.0, 270.0), line("7", 285.0, 290.0)
+        columns = [[([entry, number], "", "7")], [([line("4.1 Another ..... 70", 320.0, 520.0)], "", "70")]]
+
+        def parts(*texts_and_places) -> list[list[str]]:
+            row = [piece if isinstance(piece, _Line) else line(*piece) for piece in texts_and_places]
+            return [[piece.text for piece in part] for part in _rows_of_the_columns([row], columns)]
+
+        # the chapters of two columns in one row; a chapter beside an entry of the other column, on either side
+        assert parts(("1 First", 70.0, 110.0), ("5", 285.0, 290.0), ("4 Fourth", 310.0, 350.0), ("61", 510.0, 520.0)) == [["1 First", "5"], ["4 Fourth", "61"]]
+        assert parts(entry, number, ("4 Fourth", 310.0, 350.0), ("61", 510.0, 520.0)) == [["4 Fourth", "61"]]
+        assert parts(("1 First", 70.0, 110.0), ("5", 285.0, 290.0), entry, number) == [["1 First", "5"]]
+        # a row that ends in something else is left whole: the value behind the number of a page
+        assert parts(("Label", 70.0, 110.0), ("5", 285.0, 290.0), ("Oslo", 310.0, 350.0)) == [["Label", "5", "Oslo"]]
+        assert parts(("Label", 70.0, 110.0), ("5", 185.0, 190.0), ("Other", 310.0, 350.0), ("61", 510.0, 520.0)) == [["Label", "5", "Other", "61"]]
+        assert parts(("1 First", 70.0, 110.0), ("5", 285.0, 290.0)) == [["1 First", "5"]]
