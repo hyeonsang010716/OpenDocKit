@@ -525,38 +525,45 @@ def _remove_counted_page_numbers(pages: list[_Page]) -> None:
             page.lines = [line for line in page.lines if id(line) not in gone]
 
 
-# The number of a page as a running line names it: with a word for the page ('Page 3', 'Pg 3', '3쪽') or the number of all pages
-# behind it ('44 / 46', 'Página 11 de 11')
-_NAMED_NUMBER = (r"(?P<before>(?:page|pg|p|p[aá]g(?:ina)?|seite|strona|sida|blz|sayfa|стр(?:аница)?)[.:]?\s*)?(?P<number>\d{1,4})"
-                 r"(?:(?:\s*/\s*|\s+(?:of|de|von|sur|di|van|av|из)\s+)(?P<total>\d{1,4}))?(?P<behind>\s*(?:쪽|페이지|頁|页|ページ))?")
-# (a total that was removed for being the same on every page leaves its slash: 'First - CONSO2017 - 44 /')
+# The number of a page as a running line names it: with a word for the page ('Page 3', 'Pg 3', 'p. 3', '3쪽') or the number of all
+# pages behind it ('44 / 46', 'Página 11 de 11'). 'P3' without its dot is a priority, a pump or a problem
+_NAMED_NUMBER = (r"(?P<count>(?P<before>(?:(?:page|pg|p[aá]g(?:ina)?|seite|strona|sida|blz|sayfa|стр(?:аница)?)[.:]?|p\.)\s*)?"
+                 r"(?P<number>\d{1,4})(?:(?:\s*/\s*|\s+(?:of|de|von|sur|di|van|av|из)\s+)(?P<total>\d{1,4}))?"
+                 r"(?P<behind>\s*(?:쪽|페이지|頁|页|ページ))?)")
 # ... which is the whole line, or stands at its beginning or end, set off from the other words by a sign or a wide space (two spaces
 # between the pieces of a row): in 'Clause text of page 5.' and 'Question 3 of 20' it belongs to the words
 _LINE_OF_THE_PAGE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     rf"[(\[]?{_NAMED_NUMBER}[)\]]?$", rf"[(\[]?{_NAMED_NUMBER}[)\]]?(?:\s*[|•·,]|\s+[-–—]\s|\s{{2}})(?=.*[^\W\d_]{{2}})",
-    rf"(?=.*[^\W\d_]{{2}}).*(?:[|•·,]\s*|\s[-–—]\s*|\s{{2}}|\s[(\[]){_NAMED_NUMBER}(?P<slash>\s*/)?[)\]]?$"))
+    rf"(?=.*[^\W\d_]{{2}}).*(?:[|•·,]\s*|\s[-–—]\s*|\s{{2}}|\s[(\[]){_NAMED_NUMBER}[)\]]?$"))
 _RUNNING_LINE_MAX = 300   # characters of a line that is looked at
+_AROUND_A_COUNT = " \t|•·,-–—()[]"   # what sets a count off from the words of its line
 
 
-def _remove_counted_running_lines(pages: list[_Page]) -> None:
-    """Remove a running line with the number of the page among its words ('First - CONSO2017 - 44 / 46', 'Copyright 2021 … Pg 6'),
-    which neither the margins (`_remove_repeated_margins`: words beside a number are compared with it) nor the shape of its
-    pieces (`_remove_counted_page_numbers`) showed.
+def _remove_counted_running_lines(pages: list[_Page], lowest: list[float]) -> None:
+    """Remove a running line with the number of the page among its words ('Wort Gottes - 15/15', 'Copyright 2021 … Pg 6'), which
+    neither the margins (`_remove_repeated_margins`: words beside a number are compared with it) nor the shape of its pieces
+    (`_remove_counted_page_numbers`) showed. `lowest` is where the text of each page ended before those two.
 
     That a number counts with the pages is no proof beside words: 'Task 1', 'Task 2' and 'Frage 1', 'Frage 2' are the titles of the
-    slides they stand on. So the line has to say what the number is (`_number_of_the_page`): a word for the page right beside
-    it, or, in the last row of the page, the number of all pages behind it, and either set off from the other words. The
-    rest of the row is the same on `_REPEAT_RATIO` of the pages or more (`_COUNTED_PAGES_MIN` at least), at one height of one
-    end of the page (`_COUNTED_BAND`, `_COUNTED_HEIGHT_TOLERANCE`), and is no row of a table without rules or of a label and
-    its value, unless it has both the word and the number of all pages. At the head of the page the line is below the size of
-    a heading. The first copy stays when it holds a word found nowhere else (`_keep_the_first_copy`).
+    slides they stand on, 'Monthly report - 3/2021' is a month and 'Invoice, 19/2021' an invoice. So the line has to say what the
+    number is, set off from the other words (`_number_of_the_page`): a word for the page and the number of all pages; or the word
+    alone, where the number is not past that of the page in the file ('teacher's guide, page 43' on page 1 is another book); or the
+    number of all pages alone, where it is the number the last page would have, in the last row of the page as it was read. The
+    rest of the row is the same on `_REPEAT_RATIO` of the pages or more (`_COUNTED_PAGES_MIN` at least), at one height of one end
+    of the page (`_COUNTED_BAND`, `_COUNTED_HEIGHT_TOLERANCE`). Without both the word and the total it is no row of a table
+    without rules or of a label and its value, and below the size of a heading unless it is the count and nothing else; at the
+    head of the page it always is below that size.
 
-    Known accepted gaps: a line whose number nothing names ('RAG-38'), and one that ends each page where its text does, at another
-    height every time. Pinned by: test_pdf_page_numbers.py::TestRunningLinesThatCount."""
+    What the line says besides the count stays once, when any of it stands nowhere else (`_keep_what_it_says`), and a line that is
+    all the text of its page stays. Known accepted gaps: 'Exercise - 3 / 8' at body size on the last line of each of
+    exactly eight pages goes, its words once; a line whose number nothing names ('RAG-38'), an extract whose pages are
+    numbered from a later one with the word alone, one that ends each page where its text does, at another height every time, and
+    lines on fewer than half of the pages, such as the lines of the odd pages where the even ones have others, stay. Pinned by:
+    test_pdf_page_numbers.py::TestRunningLinesThatCount."""
     if len(pages) < _COUNTED_PAGES_MIN:
         return
     heading_size = _body_font_size(pages) * _HEADING_SIZE_RATIO
-    counted: dict[tuple[str, int, bool], list[tuple[int, list[_Line]]]] = {}
+    counted: dict[tuple[str, int, bool], list[tuple[int, list[_Line], str]]] = {}
     for index, page in enumerate(pages):
         if page.simple or not page.height or not math.isfinite(page.height):
             continue
@@ -567,44 +574,79 @@ def _remove_counted_running_lines(pages: list[_Page]) -> None:
                     or sum(len(line.text) for line in row) > _RUNNING_LINE_MAX:
                 continue
             text = "  ".join(line.text.strip() for line in row)
-            named = _number_of_the_page(text, last=row is rows[-1] and not head)
-            if named is None or (head and heading_size and max(line.size for line in row) >= heading_size):
+            found = _number_of_the_page(text)
+            if found is None or (len(row) > 1 and not _stands_apart(row[0] if found.start("count") <= 1 else row[-1], row, page)):
                 continue
-            start, end, certain = named
-            if not certain:   # ('2/5 ページ' beside a date is no value of it)
-                kept = _table_and_label_pieces(page, rows) if kept is None else kept
-                if any(id(line) in kept for line in row):
+            offset, word = int(found["number"]) - page.number, bool(found["before"] or found["behind"])
+            rest = text[:found.start("count")] + text[found.end("count"):]
+            large = heading_size and max(line.size for line in row) >= heading_size
+            if not (word and found["total"]):
+                last = not head and max(line.bottom for line in row) >= lowest[index]
+                if offset > 0 if word else not last or int(found["total"]) != pages[-1].number + offset:
                     continue
-            counted.setdefault((f"{text[:start]}\0{text[end:]}", int(text[start:end]) - page.number, head), []).append((index, row))
+                kept = _table_and_label_pieces(page, rows) if kept is None else kept
+                if (large and rest.strip(_AROUND_A_COUNT)) or any(id(line) in kept for line in row):
+                    continue
+            if not (head and large):
+                start, end = found.span("number")
+                counted.setdefault((f"{text[:start]}\0{text[end:]}", offset, head), []).append((index, row, rest))
     needed = max(_COUNTED_PAGES_MIN, len(pages) * _REPEAT_RATIO)
-    per_page: list[dict[str, list[_Line]]] = [{} for _ in pages]
-    for (key, _, _), found in counted.items():
-        heights = sorted(row[0].top / pages[index].height for index, row in found)
+    said: dict[tuple[str, bool], tuple[int, str]] = {}   # what a line says besides its count, and the first page it goes from
+    for (_, _, head), found_rows in counted.items():
+        heights = sorted(row[0].top / pages[index].height for index, row, _ in found_rows)
         middle = heights[len(heights) // 2]
-        level = {index: row for index, row in found if abs(row[0].top / pages[index].height - middle) <= _COUNTED_HEIGHT_TOLERANCE}
-        if len(level) >= needed:
-            for index, row in level.items():
-                per_page[index].setdefault(key, row)
-    removed = [set(keys) for keys in per_page]
-    _keep_the_first_copy(pages, per_page, removed, frozenset())
-    for page, keys, gone in zip(pages, per_page, removed, strict=True):
-        if gone:
-            drop = _dropped(keys, gone)
-            page.lines = [line for line in page.lines if id(line) not in drop]
+        level = [(index, row, rest) for index, row, rest in found_rows
+                 if abs(row[0].top / pages[index].height - middle) <= _COUNTED_HEIGHT_TOLERANCE]
+        if len({index for index, _, _ in level}) < needed:
+            continue
+        for index, row, rest in level:
+            page, gone = pages[index], {id(line) for line in row}
+            left = [line for line in page.lines if id(line) not in gone]
+            if left or page.tables:
+                page.lines = left
+                said.setdefault((rest, head), (index, rest))
+    if said:
+        _keep_what_it_says(pages, said)
 
 
-def _number_of_the_page(text: str, *, last: bool) -> tuple[int, int, bool] | None:
-    """From where to where in a line the number stands that it names as the number of the page (`_NAMED_NUMBER`), and whether a
-    word and the number of all pages both say so. The number of all pages alone names it only in the `last` row of a page."""
+def _keep_what_it_says(pages: list[_Page], said: dict[tuple[str, bool], tuple[int, str]]) -> None:
+    """Notes on its page (`head_lines`, `foot_lines`) each piece of a removed line, its count taken out, that says something the
+    text left does not: a word (`_WORD`), or a number as it is written ('4711/22' is not said by a 22). More is kept than by
+    `_keep_the_first_copy`, which takes a number or one word beside a count for nothing: 'Contract 4711/22 | Page 3 of 8' and
+    'PAGE 3, June 21, 2018' were gone with their contract and their date (an independent review)."""
+    pieces = [(index, head, text) for (_, head), (index, rest) in said.items()
+              for part in rest.split("  ") if (text := part.strip(_AROUND_A_COUNT))]
+    wanted = {token for _, _, text in pieces for token in _tokens_said(text)}
+    for page in pages:
+        for text in (*_left(page, set()), *page.head_lines, *page.foot_lines) if wanted else ():
+            words = _words(text)
+            folded = text.casefold() if any(_DIGITS.search(token) for token in wanted) else ""
+            wanted = {token for token in wanted if token not in words and not (_DIGITS.search(token) and _stands_in(token, folded))}
+    for index, head, text in sorted(pieces):
+        new = wanted.intersection(_tokens_said(text))
+        if new:
+            wanted -= new
+            (pages[index].head_lines if head else pages[index].foot_lines).append(text)
+
+
+def _tokens_said(text: str) -> set[str]:
+    """The words of a text (`_words`), and its tokens that hold a digit whole, without the marks around them."""
+    tokens = {token.strip(".,;:()[]|").casefold() for token in text.split() if _DIGITS.search(token)}
+    return tokens | {word for word in _words(text) if not _DIGITS.search(word)}
+
+
+def _stands_in(token: str, text: str) -> bool:
+    """Does the token stand in the text with no letter or digit against it?"""
+    return re.search(rf"(?<![^\W_]){re.escape(token)}(?![^\W_])", text) is not None
+
+
+def _number_of_the_page(text: str) -> re.Match[str] | None:
+    """The match of the number that a line names as the number of a page (`_NAMED_NUMBER`): by a word for the page, by the number
+    of all pages behind it, no smaller than itself, or by both."""
     for pattern in _LINE_OF_THE_PAGE:
         found = pattern.match(text)
-        if not found:
-            continue
-        word, total = bool(found["before"] or found["behind"]), found["total"]
-        if total and int(found["number"]) > int(total):
-            return None
-        if word or (last and (total or found.groupdict().get("slash"))):
-            return *found.span("number"), word and bool(total)
+        if found and (found["before"] or found["behind"] or found["total"]):
+            return found if not found["total"] or int(found["number"]) <= int(found["total"]) else None
     return None
 
 

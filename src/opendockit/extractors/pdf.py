@@ -779,10 +779,11 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
     outline names. The pages whose text layer is not trusted, and the size of the body text."""
     if options.remove_repeated_page_lines:
         filled = [(page, [*page.lines, *page.tables]) for page in pages if page.values_in_place]
+        lowest = [max((block.bottom for block in (*page.lines, *page.tables)), default=0.0) for page in pages]
         _remove_repeated_margins(pages)
         _remove_repeated_margin_tables(pages)
         _remove_counted_page_numbers(pages)
-        _remove_counted_running_lines(pages)
+        _remove_counted_running_lines(pages, lowest)
         _tilted_once(pages)
         for page, before in filled:
             _list_removed_values(page, before)

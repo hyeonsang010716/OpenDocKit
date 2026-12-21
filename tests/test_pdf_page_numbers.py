@@ -5,7 +5,7 @@ from io import BytesIO
 import pytest
 from reportlab.pdfgen import canvas
 
-from opendockit import convert
+from opendockit import ConvertOptions, convert
 from opendockit.extractors._pdf_margins import _number_of_the_page
 
 
@@ -179,26 +179,22 @@ def _line_at(height, *pieces, size=8):
 
 
 class TestRunningLinesThatCount:
-    """A line with words and the number of the page in one piece: `_pdf_margins._remove_counted_running_lines`."""
+    """A line with words and the number of the page: `_pdf_margins._remove_counted_running_lines`."""
 
     @pytest.mark.parametrize("text", [
         lambda n: f"The committee - {n} / 6", lambda n: f"The committee | Page {n} of 6", lambda n: f"Seite {n} von 6 | The committee",
-        lambda n: f"The committee, page {n}", lambda n: f"The committee (p. {n})", lambda n: f"The committee - {n + 11} / 30"])
+        lambda n: f"The committee, page {n}", lambda n: f"The committee (p. {n})", lambda n: f"The committee | Page {n + 11} of 30"])
     def test_a_line_that_names_the_number_goes(self, text):
         out = _with_line(6, _line_at(_FOOT, (72, text)))
 
         assert not any(text(number) in out for number in range(1, 7))
         assert out.count("The committee met") == 36
 
-    def test_it_goes_at_the_size_of_a_heading_at_the_foot(self):
-        out = _with_line(6, _line_at(_FOOT, (72, lambda n: f"The committee - {n} of 6"), size=16))
+    @pytest.mark.parametrize("text", [lambda n: f"{n} of 6", lambda n: f"The committee | Page {n} of 6"], ids=["count", "word and total"])
+    def test_at_the_size_of_a_heading_it_goes_at_the_foot(self, text):
+        out = _with_line(6, _line_at(_FOOT, (72, text), size=16))
 
-        assert "of 6" not in out
-
-    def test_words_found_nowhere_else_stay_once(self):
-        out = _with_line(6, _line_at(_FOOT, (72, lambda n: f"Ledger Harbourside - {n} / 6")))
-
-        assert out.count("Harbourside") == 1 and out.count("Ledger") == 1
+        assert "of 6" not in out and "The committee met" in out
 
     @pytest.mark.parametrize("height", [_FOOT, _HEAD], ids=["foot", "head"])
     @pytest.mark.parametrize("text", [
@@ -211,54 +207,185 @@ class TestRunningLinesThatCount:
 
         assert all(text(number) in out for number in range(1, 7))
 
-    def test_a_total_alone_says_nothing_at_the_head(self):
-        text = lambda n: f"Reading exercise - {n} / 6"  # noqa: E731
-        out = _with_line(6, _line_at(_HEAD, (72, text), size=10))
+    @pytest.mark.parametrize("text", [
+        lambda n: f"Monthly report - {n}/2021", lambda n: f"Invoice, {n + 16}/2021", lambda n: f"Resolution - {n} of 2021",
+        lambda n: f"Daily log - {n}/12", lambda n: f"Interest coupon - {n} of 12", lambda n: f"Rating - {n} / 10",
+        lambda n: f"The committee - {n + 11} / 30", lambda n: f"Points - {n} /"])
+    def test_a_total_that_is_not_that_of_the_pages_stays(self, text):
+        """A month, an invoice of a year, a coupon, a score: one a page, they count with the pages."""
+        out = _with_line(6, _line_at(_FOOT, (72, text)))
 
         assert all(text(number) in out for number in range(1, 7))
 
-    def test_a_title_with_the_word_stays(self):
-        out = _with_line(6, _line_at(_HEAD, (72, lambda n: f"Design | Page {n}"), size=20))
+    def test_a_total_alone_says_nothing_over_another_line(self):
+        """The line below, the same on every page, is gone when this one is looked at: it was the last of its page all the same."""
+        def draw(pdf, number):
+            _line_at(_FOOT, (72, lambda n: f"Carried forward - {n} / 6"))(pdf, number)
+            _line_at(60, (72, lambda n: "Registered office: 1 Harbour Road"))(pdf, number)
 
-        assert all(f"Design | Page {number}" in out for number in range(1, 7))
+        out = _with_line(6, draw)
+
+        assert out.count("Registered office") == 1
+        assert all(f"Carried forward - {number} / 6" in out for number in range(1, 7))
+
+    def test_the_title_of_a_slide_of_a_picture_stays(self):
+        """The lowest text of its page, but at the head of it."""
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for number in range(1, 7):
+            _line_at(770, (72, lambda n: f"{BODY[n % 3][:20 + n]}"), size=10)(pdf, number)
+            _line_at(_HEAD, (72, lambda n: f"Reading exercise - {n} / 6"), size=10)(pdf, number)
+            pdf.showPage()
+        pdf.save()
+        out = convert(buffer.getvalue(), "a.pdf").text
+
+        assert all(f"Reading exercise - {number} / 6" in out for number in range(1, 7))
+
+    def test_a_total_alone_says_nothing_at_the_head(self):
+        out = _with_line(6, _line_at(_HEAD, (72, lambda n: f"Reading exercise - {n} / 6"), size=10))
+
+        assert all(f"Reading exercise - {number} / 6" in out for number in range(1, 7))
+
+    @pytest.mark.parametrize("text", [
+        lambda n: f"See the guide of the teacher, page {n + 40}", lambda n: f"Answers (page {n + 80})", lambda n: f"Substation North | P{n}",
+        lambda n: f"P{n}, 10 points", lambda n: f"Priority - P {n}"])
+    def test_a_page_of_another_book_and_a_code_stay(self, text):
+        for height in (_FOOT, _HEAD):
+            out = _with_line(6, _line_at(height, (72, text), size=10))
+
+            assert all(text(number) in out for number in range(1, 7))
+
+    def test_text_right_behind_the_number_stays(self):
+        """Under two lines of the page's own: no row at the edge, where a line that repeats goes by itself."""
+        def draw(pdf, number):
+            for height, word in ((790, "First"), (765, "Second")):
+                _line_at(height, (72, lambda n, word=word: f"{word} {BODY[n % 3][:20 + n]}"), size=10)(pdf, number)
+            _line_at(_HEAD, (72, lambda n: f"p. {n}"), (110, lambda n: "Read the text and answer."), size=10)(pdf, number)
+
+        assert _with_line(6, draw).count("Read the text and answer.") == 6
+
+    @pytest.mark.parametrize(("text", "size"), [(lambda n: f"Design | Page {n}", 20), (lambda n: f"Design | Page {n} of 6", 20)])
+    def test_a_title_at_the_head_stays(self, text, size):
+        out = _with_line(6, _line_at(_HEAD, (72, text), size=size))
+
+        assert all(text(number) in out for number in range(1, 7))
+
+    @pytest.mark.parametrize("text", [lambda n: f"Exercise - {n} / 6", lambda n: f"Exercise | Page {n}"], ids=["total", "word"])
+    def test_a_title_at_the_foot_stays(self, text):
+        out = _with_line(6, _line_at(_FOOT, (72, text), size=20))
+
+        assert all(text(number) in out for number in range(1, 7))
+
+    @pytest.mark.parametrize(("text", "kept"), [
+        (lambda n: f"Ledger Harbourside - {n} / 6", "Ledger Harbourside"), (lambda n: f"Contract 4711/22 | Page {n} of 6", "Contract 4711/22"),
+        (lambda n: f"Page {n}, June 21, 2018", "June 21, 2018"), (lambda n: f"Az. 12 O 345/21 | Seite {n}", "Az. 12 O 345/21"),
+        (lambda n: f"Zollvereinbarung - {n} / 6", "Zollvereinbarung")])
+    def test_what_stands_nowhere_else_stays_once(self, text, kept):
+        """A reference number, a date and a title of one word say something too."""
+        out = _with_line(6, _line_at(_FOOT, (72, text)))
+
+        assert out.count(kept) == 1 and text(3) not in out
+
+    def test_a_number_inside_another_does_not_say_it(self):
+        def draw(pdf, number):
+            _line_at(_FOOT, (72, lambda n: f"The committee 47/22 | Page {n} of 6"))(pdf, number)
+            _line_at(400, (72, lambda n: "The numbers 147/22 and 47 and 22"), size=10)(pdf, number)
+
+        assert _with_line(6, draw).count("The committee 47/22") == 1
+
+    def test_the_same_title_in_the_margin_is_not_lost_with_the_line(self):
+        """The margins leave out the title at the very top because this line has its word."""
+        def draw(pdf, number):
+            _line_at(810, (72, lambda n: "Zollvereinbarung"))(pdf, number)
+            _line_at(_HEAD, (72, lambda n: f"Zollvereinbarung | Page {n} of 6"))(pdf, number)
+
+        assert _with_line(6, draw).count("Zollvereinbarung") == 1
+
+    def test_a_line_that_is_all_the_text_of_its_page_stays(self):
+        """An album of pictures, each with one line."""
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for number in range(1, 7):
+            _line_at(_FOOT, (72, lambda n: f"Harbour museum | Page {n} of 6"))(pdf, number)
+            pdf.showPage()
+        pdf.save()
+
+        assert convert(buffer.getvalue(), "a.pdf").text.count("Harbour museum") == 6
 
     def test_a_number_that_does_not_count_stays(self):
-        out = _with_line(6, _line_at(_FOOT, (72, lambda n: f"See the plan, page {[4, 9, 2, 7, 5, 1][n - 1]}")))
+        out = _with_line(6, _line_at(_FOOT, (72, lambda n: f"See the plan, page {[1, 1, 2, 2, 3, 3][n - 1]}")))
 
         assert out.count("See the plan, page") == 6
 
-    def test_on_less_than_half_of_the_pages_it_stays(self):
+    @pytest.mark.parametrize(("pages", "on"), [(10, 4), (5, 3)], ids=["less than half", "three pages"])
+    def test_on_too_few_pages_it_stays(self, pages, on):
         def draw(pdf, number):
-            if number <= 4:
+            if number <= on:
                 _line_at(_FOOT, (72, lambda n: f"The committee | Page {n}"))(pdf, number)
 
-        assert _with_line(10, draw).count("The committee | Page") == 4
+        assert _with_line(pages, draw).count("The committee | Page") == on
 
     def test_at_another_height_on_each_page_it_stays(self):
         out = _with_line(6, lambda pdf, number: _line_at((86, 104, 122)[number % 3], (72, lambda n: f"The committee | Page {n}"))(pdf, number))
 
         assert out.count("The committee | Page") == 6
 
+    def test_away_from_the_ends_of_the_page_it_stays(self):
+        out = _with_line(6, _line_at(200, (72, lambda n: f"The committee | Page {n} of 6")))
+
+        assert out.count("The committee | Page") == 6
+
+    def test_at_the_head_and_at_the_foot_of_one_page_both_go(self):
+        def draw(pdf, number):
+            for height in (_HEAD, _FOOT):
+                _line_at(height, (72, lambda n: f"The committee | Page {n} of 6"))(pdf, number)
+
+        assert "| Page" not in _with_line(6, draw)
+
+    def test_the_row_of_a_label_and_its_value_stays(self):
+        """The page a plan stands on, in a list of labels and values over two lines of the page's own."""
+        def draw(pdf, number):
+            for row, (label, value) in enumerate((("Open cases", 14 + number * 3), ("New cases", 40 - number), ("Plan of the house", f"Annex - page {number}"))):
+                _line_at(_FOOT + 38 - row * 14, (72, lambda n, label=label: label), (180, lambda n, value=value: str(value)), size=10)(pdf, number)
+            for height, word in ((60, "First"), (40, "Second")):
+                _line_at(height, (72, lambda n, word=word: f"{word} {BODY[n % 3][:20 + n]}"), size=10)(pdf, number)
+
+        out = _with_line(6, draw)
+
+        assert out.count("Plan of the house") == 6 and all(f"Annex - page {number}" in out for number in range(1, 7))
+
+    def test_a_row_of_many_pieces_stays(self):
+        def draw(pdf, number):
+            _line_at(_FOOT, *((72 + place * 60, lambda n, word=word: word) for place, word in enumerate(("Oak", "Elm", "Ash", "Yew"))),
+                     (450, lambda n: f"Page {n} of 6"))(pdf, number)
+            for height, word in ((60, "First"), (40, "Second")):
+                _line_at(height, (72, lambda n, word=word: f"{word} {BODY[n % 3][:20 + n]}"), size=10)(pdf, number)
+
+        assert _with_line(6, draw).count("Yew") == 6
+
+    def test_with_the_option_off_it_stays(self):
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for number in range(1, 7):
+            _line_at(400, (72, lambda n: BODY[0]))(pdf, number)
+            _line_at(_FOOT, (72, lambda n: f"The committee | Page {n} of 6"))(pdf, number)
+            pdf.showPage()
+        pdf.save()
+
+        assert convert(buffer.getvalue(), "a.pdf", ConvertOptions(remove_repeated_page_lines=False)).text.count("| Page") == 6
+
 
 class TestTheNumberOfThePageInALine:
     @pytest.mark.parametrize(("text", "number"), [
-        ("First - CONSO2017 - 44 / 46", "44"), ("First - CONSO2017 - 44 /", "44"), ("14 of 14", "14"), ("- 15 von 20", None),
-        ("Question 3 of 20", None), ("Total - 3 of 2", None), ("Task 6", None), ("RAG-38", None), ("Due | 3 / 5 / 2020", None)])
-    def test_the_number_of_all_pages_names_it_in_the_last_row(self, text, number):
-        found = _number_of_the_page(text, last=True)
+        ("First - CONSO2017 - 44 / 46", "44"), ("14 of 14", "14"), ("2021年4月27日  2/5 ページ", "2"), ("Gestiona | Página 11 de 12", "11"),
+        ("Pletronics Inc.  Pg 6", "6"), ("PAGE 12, June 21, 2018", "12"), ("Report (p. 4)", "4"),
+        ("- 15 von 20", None), ("Question 3 of 20", None), ("Total - 3 of 2", None), ("Task 6", None), ("RAG-38", None), ("Points - 3 /", None),
+        ("Due | 3 / 5 / 2020", None), ("3쪽의 1번째 문장", None), ("Clause text of page 5.", None), ("p. 12-14", None), ("Station | P3", None),
+        ("Version 1.2 page 3", None)])
+    def test_it_is_named_and_set_off_from_the_words(self, text, number):
+        found = _number_of_the_page(text)
 
-        assert (text[found[0]:found[1]] if found else None) == number
-        assert _number_of_the_page(text, last=False) is None
-
-    @pytest.mark.parametrize(("text", "number", "certain"), [
-        ("2021年4月27日  2/5 ページ", "2", True), ("Gestiona | Página 11 de 12", "11", True), ("Pletronics Inc.  Pg 6", "6", False),
-        ("PAGE 12, June 21, 2018", "12", False), ("3쪽의 1번째 문장", None, False), ("Clause text of page 5.", None, False),
-        ("p. 12-14", None, False), ("Version 1.2 page 3", None, False)])
-    def test_a_word_for_the_page_names_it_anywhere(self, text, number, certain):
-        found = _number_of_the_page(text, last=False)
-
-        assert (text[found[0]:found[1]] if found else None) == number
-        assert found is None or found[2] is certain
+        assert (found["number"] if found else None) == number
 
 
 class TestPageCountsInOtherLanguages:
