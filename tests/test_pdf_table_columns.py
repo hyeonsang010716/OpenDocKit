@@ -405,6 +405,44 @@ class TestHeaderCarriedOverWithYearsAndForms:
         assert "| 항목 | 금액 |\n| --- |" in result.sections[1].text
 
 
+class TestHeaderAndOneRowAtThePageEnd:
+    """A ruled table of a header and one row at the foot of a page was too short to give its header to the rows that followed on
+    the next page, and the first of them became the header."""
+
+    HEADER = ["품목", "규격", "수량", "금액"]
+
+    @staticmethod
+    def _second_page(first_page, second_page):
+        from reportlab.lib import colors
+        from reportlab.platypus import Table, TableStyle
+
+        def draw(pdf, index):
+            table = Table([first_page, second_page][index], colWidths=[120, 120, 110, 110])
+            table.setStyle(TableStyle([("FONT", (0, 0), (-1, -1), _FONT, 10), ("GRID", (0, 0), (-1, -1), 0.5, colors.black)]))
+            _, height = table.wrapOn(pdf, 0, 0)
+            table.drawOn(pdf, 60, 60 if index == 0 else 790 - height)
+
+        return convert(_korean_pdf(draw, pages=2), "a.pdf").sections[1].text
+
+    def _rows(self, start, count):
+        return [[f"부품{row}", f"규격 {row}호", f"{row * 11:,}", f"{row * 1234:,}"] for row in range(start, start + count)]
+
+    def test_a_header_and_one_row_at_the_foot_of_a_page(self):
+        text = self._second_page([self.HEADER, *self._rows(1, 1)], self._rows(2, 5))
+
+        assert text.startswith("| 품목 | 규격 | 수량 | 금액 |\n| --- | --- | --- | --- |\n| 부품2 |")
+
+    def test_a_header_that_leaves_a_column_without_a_name_says_nothing(self):
+        assert "품목" not in self._second_page([["품목", "", "수량", "금액"], *self._rows(1, 1)], self._rows(2, 5))
+
+    @pytest.mark.parametrize("one_row, below", [
+        (["김민수", "부장", "서명", "보관"], ["이영희", "과장", "서명", "보관"]),   # no numbers: boxes to sign, a form
+        (["전년도", "합계", "2023", "계속"], ["금년도", "합계", "2024", "계속"]),   # years only
+    ])
+    def test_one_row_without_a_number_gives_no_header(self, one_row, below):
+        assert "품목" not in self._second_page([self.HEADER, one_row], [below, [f"{cell} 외" for cell in below]])
+
+
 class TestCentredHeadersOverLeftAlignedCells:
     """Narrow centred headers over wide columns with left-aligned cell text. The centre of the cell text lies left of where the header starts, so
     the text went one column too early and the row collapsed like '손익 매출액 | |', or the header row came loose from the table."""

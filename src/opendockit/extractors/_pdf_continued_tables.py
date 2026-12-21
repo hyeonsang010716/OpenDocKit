@@ -239,8 +239,8 @@ def _carry_table_headers(pages: list[_Page]) -> None:
     differs from the previous table's header. When the first row of this page's table has no numeric value cell and the
     second row does, it is taken as its own header and nothing is put on top (another table with the same column shape,
     pinned by: test_new_table_with_its_own_header_at_the_top_of_the_next_page_keeps_its_header). The previous table must
-    have three or more rows and its header must have two or more short cell texts, no numeric value cell, and must not
-    appear again in the data rows (`_looks_like_header`) — the frame box filling the page on every slide was caught as a
+    have three or more rows (two when `_one_row_goes_on`) and its header must have two or more short cell texts, no numeric
+    value cell, and must not appear again in the data rows (`_looks_like_header`) — the frame box filling the page on every slide was caught as a
     ruled table and the previous page's body text was put on top as a header
     (test_page_filling_frames_of_slides_do_not_get_the_previous_slide_as_a_header). From the third page on, the carried-over
     header is carried over again. Year and date cells in a header (`_YEAR_OR_DATE`) are not counted as numeric value cells
@@ -292,7 +292,9 @@ def _carry_table_headers(pages: list[_Page]) -> None:
         # its own
         rows = _with_the_parts_above(previous, last)
         header = rows[0]
-        if grid is None or len(rows) < _TABLE_MIN_ROWS or not _looks_like_header(header, [*rows[1:], grid[0]]):
+        if grid is None or not _looks_like_header(header, [*rows[1:], grid[0]]):
+            continue
+        if len(rows) < _TABLE_MIN_ROWS and not _one_row_goes_on(last, first):
             continue
         if _starts_with_own_header(last, first, grid):
             continue
@@ -359,6 +361,22 @@ def _starts_with_own_header(last: _Table, first: _Table, grid: list[list[str]] |
     split = len(last.open_below) == len(last.spans)
     return (len(rows) > 1 and not split and not _has_value_text(rows[0]) and _has_number_text(rows[1])
             and (grid is not None or rows[0] != last.rows[0]))
+
+
+def _names_every_column(header: list[str]) -> bool:
+    """Whether every cell of the row but the first has text. Boxes of a slide read as a table (`| | US | ER SN | | |`) and a
+    row of data taken as a header leave columns without a name."""
+    return all(cell.strip() for cell in header[1:])
+
+
+def _one_row_goes_on(last: _Table, first: _Table) -> bool:
+    """Whether a ruled table of a header and one row (`last`) goes on in `first`, of three columns or more: that row and
+    the first of the next page hold a number that is no year in the same column. One row alone says too little about what the
+    columns hold (Pinned by: test_pdf_table_columns.py::TestHeaderAndOneRowAtThePageEnd)."""
+    return (len(last.rows) == 2 and not last.lines and not first.lines and len(last.spans) >= 3
+            and _names_every_column(last.rows[0])
+            and any(_has_value_text([above]) and _has_value_text([below])
+                    for above, below in zip(last.rows[1], first.rows[0], strict=False)))
 
 
 def _carry_open_cells(last: _Table, first: _Table, own_header: bool = False) -> None:
