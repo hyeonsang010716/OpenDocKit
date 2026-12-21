@@ -25,6 +25,8 @@ Text flow:
 - Paragraphs, and headings inferred from font size and weight (a short bold line at about the body size, such as
   `5. The dynamics`, is a heading too). A paragraph ends where its last line stops short of the edge although the next
   word would have fit there.
+- A listing of code in a font of fixed pitch is a code block with its indentation, blank lines and comment columns; line
+  numbers beside it are left out. Its lines must read as code: a press release or a receipt in such a font stays text.
 - A heading with a decimal section number has the level its number says (`2.1` under `2`, down to `######`), where
   three or more numbered headings count upwards.
 - In a Korean document, the numbered title of a section ('1. 사업개요', '2) 신청 방법') and the head of a section
