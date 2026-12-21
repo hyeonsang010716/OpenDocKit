@@ -86,6 +86,12 @@ _NON_WORD = re.compile(r"[\W_]+")
 # A word of a repeated line (`_keep_the_first_copy`): two letters or digits or more of any script. A number is one, so that a
 # case number or the number of a form can be what a line alone says
 _WORD = re.compile(r"[^\W_]{2,}")
+# A number written in parts ('4711/22', '01/23/2017', 'OSP-0499-10', '3331-7800'): four digits or more, with a mark between two
+# letters or digits. It says something as a whole (`_identifiers`)
+# (each run is taken whole from its first character: a word of a million letters is looked at once)
+_IN_PARTS = re.compile(r"(?<![^\W_])[^\W_]++(?:[-/.:][^\W_]++)++")
+_IDENTIFIER_DIGITS = 4
+_IDENTIFIERS_MAX = 64   # of a document that are looked for in its text
 # Tokens of a piece set beside its copies (`_Piece.set_beside`): a longer piece says nothing
 _COUNTED_TOKENS = 64
 # A word of a repeated line is held by the text left also where it stands inside a longer word for a reason of the language,
@@ -740,8 +746,10 @@ def _keep_the_first_copy(pages: list[_Page], per_page: list[dict[str, list[_Line
     five pages: of 1,310 real documents of three pages or more, 281 lost words found nowhere else in their text.
 
     A piece stays, once, when what it says (`_Piece.says`: nothing for a page number, and no number that counts with
-    the pages) holds a word (`_WORD`) that stands nowhere in the text left on any page — its lines, tables, text read
-    sideways and form values — and in no piece kept before it. Nowhere means not inside a longer word for a reason of
+    the pages) holds a word (`_WORD`), or a number written in parts taken whole (`_identifiers`), that stands nowhere in
+    the text left on any page — its lines, tables, text read sideways and form values — and in no piece kept before it.
+    Taken word by word, the number of 'Form OSP-0499-10' was said by an 'OSP', a '0499' and a '10' of the text. For a word,
+    nowhere means not inside a longer word for a reason of
     the language either (`_STEM`, `_UNSPACED`): a script written without spaces has the head inside a clause
     ('年度报告' in '本年度报告显示'), and an inflected language has it with an ending. The running head of a
     book or a paper is its title, the title of the chapter or
@@ -768,15 +776,20 @@ def _keep_the_first_copy(pages: list[_Page], per_page: list[dict[str, list[_Line
     saying = [(piece.home, text) for piece in pieces.values() if piece.home is not None and (text := piece.says(numbered))]
     if not saying:
         return
-    wanted = {word for _, text in saying for word in _words(text)}
+    # What stands beside a count with one word of letters is kept for its number alone (`_Piece.says`)
+    by_number = {id(home[1]) for home, text in saying if home[1].text != text and len(_lettered(text)) < 2}
+    wanted = {word for home, text in saying if id(home[1]) not in by_number for word in _words(text)}
+    whole = set(sorted({number for _, text in saying for number in _identifiers(text)})[:_IDENTIFIERS_MAX])
     # A word is held by the text left as a word of its own, or inside a longer one for a reason of the language (`_STEM`,
     # `_UNSPACED`). One pass, a word of the text at a time: a line can be the whole text of a document
     stems = {word for word in wanted if not _UNSPACED.search(word) and (len(word) >= _STEM or _HANGUL.search(word))}
     unspaced = sorted(word for word in wanted if _UNSPACED.search(word))[:_UNSPACED_WORDS]
-    longest = max(map(len, wanted)) + _HANGUL_ENDING
+    longest = max(map(len, wanted), default=0) + _HANGUL_ENDING
     for page, keys, gone in zip(pages, per_page, removed, strict=True):
-        for text in _left(page, _dropped(keys, gone)) if wanted else ():
-            for match in _WORD.finditer(text):
+        for text in _left(page, _dropped(keys, gone)) if wanted or whole else ():
+            if whole:
+                whole -= _identifiers(text)
+            for match in _WORD.finditer(text) if wanted else ():
                 start, end = match.span()
                 for held in [other for other in unspaced if text.find(other, start, end) >= 0]:
                     wanted.discard(held)
@@ -789,13 +802,22 @@ def _keep_the_first_copy(pages: list[_Page], per_page: list[dict[str, list[_Line
                     stem = word[:-ending]
                     if stem in stems and (ending <= _ENDING or _HANGUL.search(stem)):
                         wanted.discard(stem)
-    for (index, line), text in sorted(saying, key=lambda said: (said[0][0], said[0][1].top, said[0][1].x0)) if wanted else ():
-        new = wanted.intersection(_words(text))
-        if new:
-            wanted -= new  # the same words at the head and at the foot of the page stay once
-            page = pages[index]
-            _, top, _, bottom = page.text_view or (0.0, 0.0, page.width, page.height)
-            (page.head_lines if (line.top + line.bottom) / 2 < (top + bottom) / 2 else page.foot_lines).append(text)
+    kept, others = [], []
+    for home, text in sorted(saying, key=lambda said: (said[0][0], said[0][1].top, said[0][1].x0)) if wanted or whole else ():
+        new = wanted.intersection(_words(text)) if id(home[1]) not in by_number else set()
+        (kept if new else others).append((home, text))
+        wanted -= new  # the same words at the head and at the foot of the page stay once
+        whole -= _identifiers(text) if new else set()
+    # Lines are only added for the numbers: chosen in one go with the words, a line kept for its number took the place of one
+    # that says more
+    for home, text in others:
+        if not whole.isdisjoint(numbers := _identifiers(text)):
+            whole -= numbers
+            kept.append((home, text))
+    for (index, line), text in sorted(kept, key=lambda said: (said[0][0], said[0][1].top, said[0][1].x0)):
+        page = pages[index]
+        _, top, _, bottom = page.text_view or (0.0, 0.0, page.width, page.height)
+        (page.head_lines if (line.top + line.bottom) / 2 < (top + bottom) / 2 else page.foot_lines).append(text)
 
 
 def _left(page: _Page, drop: set[int]) -> Iterator[str]:
@@ -814,6 +836,11 @@ def _lettered(text: str) -> set[str]:
     """The words of letters of a text besides the words a page is counted with: without one a piece says nothing (a
     date printed on every page, a telephone number)."""
     return {word.casefold() for word in _LETTERS.findall(text)} - _PAGE_COUNT_WORDS
+
+
+def _identifiers(text: str) -> set[str]:
+    """The numbers of a text that are written in parts (`_IN_PARTS`), whole and without case."""
+    return {number.casefold() for number in _IN_PARTS.findall(text) if sum(map(str.isdigit, number)) >= _IDENTIFIER_DIGITS}
 
 
 def _words(text: str) -> set[str]:
@@ -855,8 +882,9 @@ class _Piece:
         a piece whose copies differ from page to page what differs is the number of the page. It is taken with what
         belongs to it: on either side the page words and marks (`_is_count_mark`), after it the word that joins it to
         a total and the total ('von 10', '/ 10'). The piece says what stands before that or after it,
-        when that is two words or more: 'ACME Corp - Page 3 of 6' says 'ACME Corp', 'Seite 3 von 10' nothing. A piece
-        with text on both sides of its count, one that differs in two places with words between, one of more than
+        when that is two words or more, or one and a number written in parts (`_identifiers`): 'ACME Corp - Page 3 of 6' says
+        'ACME Corp', 'Contract 4711/22 | Page 3' its contract, 'Seite 3 von 10' nothing. A piece with text on both sides of its
+        count, one that differs in two places with words between, one of more than
         `_COUNTED_TOKENS` tokens and copies of different numbers of tokens say nothing."""
         first = self.first
         if not self.alike or _is_page_number(first, numbered) or _is_page_count(first.text):
@@ -882,7 +910,8 @@ class _Piece:
         if start > 0 and end < len(tokens):
             return ""
         rest = " ".join(tokens[:start] or tokens[end:])
-        return rest if len(_lettered(rest)) >= 2 else ""
+        lettered = len(_lettered(rest))
+        return rest if lettered >= 2 or (lettered and _identifiers(rest)) else ""
 
 
 def _is_count_mark(token: str) -> bool:

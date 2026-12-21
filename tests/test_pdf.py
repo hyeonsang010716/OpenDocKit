@@ -833,6 +833,52 @@ class TestRepeatedLineKeptOnce:
 
         assert self._pages(draw).count("Case No. 2021/1234") == 1
 
+    @pytest.mark.parametrize(("foot", "body", "kept"), [
+        ("Form OSP-0499-10", "The form OSP 1001 has 10 fields, 0499 of them old.", "Form OSP-0499-10"),
+        ("Stand: 10.06.2021", "Der Stand am 10. war 06, der von 2021 fehlt.", "Stand: 10.06.2021"),
+        ("Contract 4711/22 | Page {}", "The contract has 4711 lines and 22 sums.", "Contract 4711/22"),
+        ("Contract 4711/22 | Page {}", "The contract 4711/22-3 and 14711/22 are others: 4711, 22.", "Contract 4711/22"),
+    ], ids=["form", "date of a text", "beside its count", "inside a longer number"])
+    def test_a_number_written_in_parts_is_looked_for_whole(self, foot, body, kept):
+        """Its parts stand in the text one by one, and the number of the form nowhere."""
+        def draw(pdf, index):
+            pdf.drawString(72, 40, foot.format(index + 1))
+            if index == 0:
+                pdf.drawString(72, 760, body)
+
+        assert self._pages(draw).splitlines().count(kept) == 1
+
+    @pytest.mark.parametrize("foot", ["Contract 4711/22 | Page {}", "Contract 4711/22"])
+    def test_a_number_written_in_parts_that_the_text_has_goes(self, foot):
+        def draw(pdf, index):
+            pdf.drawString(72, 40, foot.format(index + 1))
+            if index == 0:
+                pdf.drawString(72, 760, "This is the contract (4711/22), signed in May.")
+
+        assert self._pages(draw).count("4711/22") == 1
+
+    @pytest.mark.parametrize("foot", ["01/23/2017", "(47) 3331-7800", "01/23/2017 | Page {}", "Page {} - 2/4", "Seite {} 1/10"])
+    def test_a_date_and_a_telephone_number_by_themselves_still_go(self, foot):
+        text = self._pages(lambda pdf, index: pdf.drawString(72, 40, foot.format(index + 1)))
+
+        assert not any(part in text for part in ("01/23/2017", "3331-7800", "2/4", "1/10"))
+
+    def test_a_line_kept_for_its_number_takes_no_other_line_away(self):
+        """Chosen first, 'Harbour 4711/22' had the word that the line under it stayed for."""
+        def draw(pdf, index):
+            pdf.drawString(72, 800, f"Harbour 4711/22 | Page {index + 1}")
+            pdf.drawString(72, 785, "Harbour of names")
+
+        lines = self._pages(draw).splitlines()
+
+        assert lines.count("Harbour of names") == 1 and lines.count("Harbour 4711/22") == 1
+
+    def test_a_long_text_without_marks_takes_linear_time(self):
+        """Tried from each character of a word again, the parts of a number took time with the square of its length."""
+        from opendockit.extractors._pdf_margins import _identifiers
+
+        assert _identifiers("a1" * 500_000) == set() and len(_identifiers("a1-" * 300_000 + "b")) == 1
+
     @pytest.mark.parametrize(("head", "body"), [("사업계획서", "사업계획서를 제출합니다"), ("사업계획서", "사업계획서에서는 밝힙니다"),
                                                 ("Hafenbericht", "Stand des Hafenberichts")])
     def test_word_standing_inside_a_longer_word_of_the_body_is_no_news(self, head, body):
@@ -991,7 +1037,7 @@ class TestRepeatedMarginsAndBorderlessTables:
         """'소계 12건', '소계 7건', '소계 19건' (subtotal of N items) in the bottom margin of each page were removed on every page by the
         digit-insensitive comparison. Digits are ignored only in tokens shaped like a page number ('3', '3/10', '3쪽', 'p.3',
         '2024-01-05') — a value with a unit attached ('12건') is compared literally. A running header that mixes a date and a page
-        number ('2024-01-05 보고서 3쪽') and page numbers are still removed."""
+        number ('2024-01-05 보고서 3쪽') goes but for one copy without its number, and page numbers are still removed."""
         counts = [12, 7, 19]
 
         def draw(pdf, index):
@@ -1004,7 +1050,7 @@ class TestRepeatedMarginsAndBorderlessTables:
         result = convert(_korean_pdf(draw, pages=3), "a.pdf")
 
         assert all(f"소계 {count}건" in result.text for count in counts)
-        assert "보고서" not in result.text
+        assert result.text.count("2024-01-05 보고서") == 1 and "보고서 2쪽" not in result.text
         assert "- 1 -" not in result.text and "- 2 -" not in result.text
 
     def test_page_count_beside_other_footer_text_is_removed(self):
@@ -1223,7 +1269,7 @@ class TestRepeatedMarginsAndBorderlessTables:
         """'전기이월 잔액: 1,000,000', '실지급액: 3,450,000', '증감률 6.8%' and '소계 1,234' in the top and bottom margins of each page
         leave only punctuation once the digits are removed, so they were taken for page-number tokens and removed on every page. A token
         with a thousands comma, a decimal point, % or a currency sign is a value. A running header that mixes a dotted date and a page
-        number ('2024.01.05 보고서 3쪽') and page numbers are still removed."""
+        number ('2024.01.05 보고서 3쪽') goes but for one copy without its number, and page numbers are still removed."""
         amounts = ["1,000,000", "3,450,000", "2,980,000", "4,010,000"]
 
         def draw(pdf, index):
@@ -1243,7 +1289,7 @@ class TestRepeatedMarginsAndBorderlessTables:
             assert f"소계 {index + 1},234" in section.text
             assert f"이번 쪽 증감률 {index + 5}.{index * 3}%" in section.text
             assert f"실지급액: {amounts[-1 - index]}" in section.text
-        assert "보고서" not in result.text
+        assert result.text.count("2024.01.05 보고서") == 1 and "보고서 2쪽" not in result.text
         assert "- 2 -" not in result.text
 
     def test_running_footer_with_page_number_beside_it_is_still_removed(self):
