@@ -30,6 +30,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: the entries of a table of contents set with dot leaders by LaTeX are one line each, with the number of their page
+  (`1.2 Aims … 3`). Where the dots were read one by one, the entries were a table with a dot in each cell or a paragraph for
+  each dot with the page numbers after them; where they were read whole, the entries and the chapters set without a leader
+  were a table of three columns. The chapters of such a page are no headings: each title of the document was met twice.
+- PDF: the number of a section stays with a title that starts with a small letter, a figure or a quotation mark
+  (`## 2.1 sNCA()`, `### 4.1.1 1D Error Estimates`). The number stood as a paragraph of its own before the heading.
 - PPT without LibreOffice: a PowerPoint 95 presentation converted with `max_chars=None` is read. It was refused as corrupted.
 - PPT read through LibreOffice: boxes that say only `<date/time>`, `<footer>` or `<header>`, which LibreOffice writes for empty
   areas of a page, are no longer part of the slides and the speaker notes.

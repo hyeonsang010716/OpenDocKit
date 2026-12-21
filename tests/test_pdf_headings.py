@@ -887,6 +887,23 @@ class TestSectionNumberSetApart:
         """'3  per cent of the total' in a bold row of figures."""
         assert "# 3 per cent" not in self._page("3", "per cent of the total", 20)
 
+    @pytest.mark.parametrize("number, title", [
+        ("3.2", "pandas and its tables"), ("2.1", "sNCA() and its arguments"), ("6.5", "5 steps to the result"),
+        ("2.2", "\u201cGenerics for the Masses\u201d"), ("4.1", "\\rpRead and its options"), ("A.2", "(Valid) sparse convolutions"),
+    ])
+    def test_behind_a_number_of_two_parts_a_title_may_start_small(self, number, title):
+        """The name of a function or a command, a figure, a quotation: '3.2' and 'pandas 사용법' of a thesis, '2.2' and a
+        title in quotation marks of a paper."""
+        text = self._page(number, title, 17)
+
+        assert f"# {number} {title}\n\nThe next step" in text
+        assert f"\n{number}\n" not in text
+
+    def test_two_figures_side_by_side_are_no_number_and_its_title(self):
+        """The values of a chart, the cells of a row of sums."""
+        assert "381.8 256.4" not in self._page("381.8", "256.4", 17)
+        assert "50.1 0.58 0.07" not in self._page("50.1", "0.58 0.07", 17)
+
     def test_a_long_bold_line_is_no_title_of_the_number(self):
         long = "This bold line runs on and on to say a great many things about the matter at hand and then some more of it, too, to the end"
 
