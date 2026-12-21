@@ -12,7 +12,7 @@ This page records why OpenDocKit is built the way it is — the PDF engine and i
 - **pdfium is not thread-safe**, so pdfium calls within a process are serialized with a lock. Converting PDFs concurrently in a thread pool is safe, but PDF rendering runs one at a time. Use a process pool if you need throughput.
 - **PDF pictures are not decoded from their original data; the page is rendered as displayed and the picture is cropped out** (matched to the original pixel size, up to 4× scale). The result is exactly what a person sees, regardless of JPX, JBIG2 or CCITT compression, CMYK, masks or clipping.
 
-More: [decisions/pdf.md](decisions/pdf.md), [decisions/pdf-images.md](decisions/pdf-images.md), [decisions/pdf-fonts.md](decisions/pdf-fonts.md), [decisions/pdf-limits.md](decisions/pdf-limits.md).
+More: [decisions/pdf.md](decisions/pdf.md), [decisions/pdf-images.md](decisions/pdf-images.md), [decisions/pdf-fonts.md](decisions/pdf-fonts.md), [decisions/pdf-limits.md](decisions/pdf-limits.md), [decisions/pdf-code.md](decisions/pdf-code.md).
 
 ### Licensing of dependencies
 

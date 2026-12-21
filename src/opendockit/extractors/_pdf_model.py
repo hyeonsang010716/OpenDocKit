@@ -243,6 +243,12 @@ class _Line:
     # A marked line that repeats on another page: not written with its page (`_pdf_margins._remove_repeated_margins`). It stays
     # among the lines, so that the columns, the tables and the headings of the page are read as they were with it.
     gone: bool = False
+    # A line set in a font of fixed pitch: its pitch, where its first character stands and its text with every space it shows
+    # (`_pdf_code._as_typed`). None for any other line.
+    typed: tuple[float, float, str] | None = None
+    # A line of a listing of code (`_pdf_code._mark_code`): the number of the listing in the document and the line as the
+    # code block holds it, after the blank lines over it
+    code: tuple[int, str] | None = None
 
     @property
     def height(self) -> float:
@@ -490,6 +496,10 @@ class _Page:
     # The lines (by `id`) of the would-be headings that stand in a row of labels (`_pdf_paragraphs._label_runs`), found by
     # `_heading_levels` for `_render_page`
     labels: frozenset[int] = frozenset()
+    # The listings of code on the page by their number: the lines each was read as and the lines made of them
+    # (`_pdf_code._mark_code`), and the lines of the page before any was put in
+    listings: dict[int, tuple[list[_Line], list[_Line]]] = field(default_factory=dict)
+    lines_as_read: list[_Line] = field(default_factory=list)
     # The level of each heading whose section number gives its depth ('2.1' one below '2'), by the `id` of its first
     # line (`_pdf_paragraphs._levels_by_section_numbers`), found by `_heading_levels` for `_render_page`
     numbered_levels: dict[int, int] = field(default_factory=dict)

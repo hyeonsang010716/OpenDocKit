@@ -39,7 +39,7 @@ from contextvars import ContextVar
 import ctypes
 from dataclasses import dataclass, field
 from io import BytesIO
-from itertools import islice
+from itertools import count, islice
 import logging
 import re
 import statistics
@@ -101,6 +101,7 @@ from opendockit.extractors._pdf_chars import (
     _small_digits,
     _text_from_chars,
 )
+from opendockit.extractors._pdf_code import _as_typed, _drop_broken_listings, _fixed_fonts, _mark_code, _with_listings
 from opendockit.extractors._pdf_continued_tables import _carry_table_headers, _join_ruled_header_lines
 from opendockit.extractors._pdf_figures import (
     _figure_boxes,
@@ -798,19 +799,12 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
         before = page.lines if page.values_in_place and page.tagged else []
         _extract_tagged_tables(page)
         _list_removed_values(page, before)
-        _join_ruled_header_lines(page)
-        _extract_gutter_tables(page)
-        _extract_aligned_tables(page)
-        _extract_banded_tables(page)
-        _extract_record_tables(page)
-        _extract_price_lists(page)
-        _read_tables_from_the_right(page)
-        _put_raised_numbers_back(page)
-        _join_row_fragments(page)
-        _read_columns_in_turn(page)
-        _read_alternating_sides_in_turn(page)
-        _read_lone_lines_in_place(page)
-        _read_sidebar_first(page)
+    _mark_code(pages, {number + 1: {title for _, title, _, _ in entries} for number, entries in outline.items()}, body_size)
+    for page in pages:
+        if page.listings:
+            _find_order_around_listings(page)
+        else:
+            _find_tables_and_order(page)
     _carry_table_headers(pages)
     _link_footnotes(pages)
     _keep_proven_line_ends(pages)
@@ -819,8 +813,44 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
         titles = outline.get(page.number - 1, [])
         if page.before_turning is not None:  # how far down the page as it was drawn says nothing about its lines
             titles = [(level, title, None, entry) for level, title, _, entry in titles]
-        _mark_outline_headings([line for line in page.lines if not line.gone], titles)
+        _mark_outline_headings([line for line in page.lines if not line.gone and not line.code], titles)
     return untrusted, body_size
+
+
+def _find_tables_and_order(page: _Page) -> None:
+    """The tables of a page that are drawn without a grid, and its lines in the order they are read."""
+    _join_ruled_header_lines(page)
+    _extract_gutter_tables(page)
+    _extract_aligned_tables(page)
+    _extract_banded_tables(page)
+    _extract_record_tables(page)
+    _extract_price_lists(page)
+    _read_tables_from_the_right(page)
+    _put_raised_numbers_back(page)
+    _join_row_fragments(page)
+    _read_columns_in_turn(page)
+    _read_alternating_sides_in_turn(page)
+    _read_lone_lines_in_place(page)
+    _read_sidebar_first(page)
+
+
+def _find_order_around_listings(page: _Page) -> None:
+    """`_find_tables_and_order` for a page with listings of code. A listing that does not come through it whole is taken out
+    and the page looked at again from its lines as they were read (`_pdf_code._drop_broken_listings`)."""
+    tables, prose_lines = list(page.tables), set(page.prose_lines)
+    listed_chars, two_pages = page.listed_chars, page.two_pages
+    # what the steps write on a line or a table is taken back with them
+    written_on = [(item, [(name, getattr(item, name)) for name in item.__slots__])
+                  for item in (*page.lines_as_read, *page.lines, *page.tables)]
+    for looks in count(1):
+        _find_tables_and_order(page)
+        if not _drop_broken_listings(page, looks):
+            return
+        for item, state in written_on:
+            for name, value in state:
+                setattr(item, name, value)
+        page.tables, page.prose_lines, page.listed_chars, page.two_pages = list(tables), set(prose_lines), listed_chars, two_pages
+        page.lines = _with_listings(page)
 
 
 def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extraction: Extraction, untrusted: list[_Page],
@@ -1730,6 +1760,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     spacings = _letter_spacings(groups)
     pitches = _fixed_pitches(groups)
 
+    fixed_fonts = _fixed_fonts(chars)
     lines, line_owners = [], []
     kept_lines: dict[str, list[dict]] = {}  # text → lines already kept (to find copies of a line drawn on top of the same text)
     # A raised number the line texts do not show as raised (see `_Page.unshown_marks`): in a body line, or a small digit in the
@@ -1783,7 +1814,8 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                            fine_parts=_gap_parts(inside, text, size, _UNSPACED_GAP_RATIO),
                            bold=_is_bold_line(inside), italic=_is_italic_line(inside), space_at_end=_space_at_end(inside),
                            marked=_is_marked_line(inside), letters=letters, math_letters=math_letters, digits=digits,
-                           first_word=None if leftwards else _first_word(inside, text)))
+                           first_word=None if leftwards else _first_word(inside, text),
+                           typed=None if leftwards else _as_typed(inside, fixed_fonts)))
         line_owners.append(owner)
     lines = _place_xobject_lines(lines, line_owners)
     _mark_checkboxes(page, lines, [bbox for bbox, _, _, _ in tables])

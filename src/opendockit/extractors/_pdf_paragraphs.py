@@ -6,7 +6,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Callable
 from contextvars import ContextVar
-from itertools import accumulate, pairwise
+from itertools import accumulate, groupby, pairwise
 import math
 import re
 from typing import NamedTuple
@@ -35,6 +35,7 @@ from opendockit.extractors._hangul import (
     typed_number,
 )
 from opendockit.extractors._inline import resolve_inline
+from opendockit.extractors._pdf_code import _code_text
 from opendockit.extractors._pdf_links import _mark_links, link_table_text, relink_lines
 from opendockit.extractors._pdf_model import (
     _BOLD_BODY_MAX_RATIO,
@@ -110,7 +111,16 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
     previous = None
     first_top = min([paragraph.top for paragraph in paragraphs] + [table.top for table in page.tables], default=0.0)
     bars = _attachment_bars(paragraphs, first_top, body_size)
+    listings: set[str] = set()
     for index, paragraph in enumerate(paragraphs):
+        if paragraph.lines[0].code:
+            previous = paragraph
+            items.append((paragraph.top, _code_text(paragraph.lines), False))
+            listings.add(items[-1][1])
+            spans.append((min(line.x0 for line in paragraph.lines), max(line.x1 for line in paragraph.lines)))
+            sizes.append((paragraph.lines[-1].bottom, len(paragraph.lines)))
+            boxes.append((paragraph.top, paragraph.lines[-1].bottom, *spans[-1]))
+            continue
         key = _heading_key(paragraph, heading_levels, body_size, side_by_side, previous, numbered)
         previous = paragraph
         if id(paragraph.lines[0]) in page.labels:
@@ -202,9 +212,12 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
         items.insert(position, (block_top, block_text, True))
         spans.insert(position, (x0, x1))
         sizes.insert(position, (block_bottom, 0))
-    return _shortened_leaders("\n\n".join(text for text in [*map(escape_block_marks, page.head_lines), *(text for _, text, _ in items),
-                                                            *map(escape_block_marks, page.foot_lines), *page.sideways, *page.tilted,
-                                                            "\n".join(page.form_values)] if text.strip()))
+    texts = [text for text in [*map(escape_block_marks, page.head_lines), *(text for _, text, _ in items),
+                               *map(escape_block_marks, page.foot_lines), *page.sideways, *page.tilted,
+                               "\n".join(page.form_values)] if text.strip()]
+    # the dots of a listing are its own, not leaders
+    return "\n\n".join(text for code, run in groupby(texts, key=listings.__contains__)
+                       for text in (run if code else [_shortened_leaders("\n\n".join(run))]))
 
 
 def _cut_at_titles(paragraph: _Paragraph, heads: dict[int, int]) -> list[_Paragraph]:
@@ -751,6 +764,8 @@ def _with_raised_heads(paragraphs: list[_Paragraph], marked: frozenset[int], bod
 
 def _continues(previous: _Line, line: _Line, line_gap: float) -> bool:
     """Whether `line` is in the same paragraph as `previous`. `line_gap` is the ratio of the usual line gap to the line height."""
+    if line.code or previous.code:
+        return bool(line.code and previous.code) and line.code[0] == previous.code[0]  # a listing (`_pdf_code`)
     if line.outline_level != previous.outline_level or line.outline_entry != previous.outline_entry:
         return False  # the title of an outline entry is a paragraph of its own (`_pdf_outline`)
     if line.outline_entry >= 0:
@@ -1205,6 +1220,8 @@ def _heading_shaped(paragraph: _Paragraph, body_size: float = 0.0) -> bool:
     lines: the title on the cover of a report, set large in a narrow measure ('Restrictions on Land Ownership / by
     Foreigners in Selected / Jurisdictions' at 26pt over a 10.5pt body), was body text and the date under it the only
     heading of the page (Pinned by: test_pdf_headings.py::TestTitlesOfThreeLines)."""
+    if paragraph.lines[0].code:
+        return False  # a listing (`_pdf_code`)
     text = " ".join(line.text for line in paragraph.lines)
     if _CHECKBOX_MARK.search(text) or _LEADER_RUN.search(text) or _QUOTED_LINE.fullmatch(text.strip()):
         return False
@@ -2244,7 +2261,7 @@ def _numbered_lines(page: _Page, paragraphs: list[_Paragraph], body_size: float,
     last: tuple[int, int] | None = None  # the paragraph and the line of the numbered line before, on this page
     for index, paragraph in enumerate(paragraphs):
         for place, line in enumerate(paragraph.lines):
-            if (typed := typed_number(line.text)) is None:
+            if line.code or (typed := typed_number(line.text)) is None:
                 continue
             short = _ends_short(paragraph, place)
             inside = len(paragraph.lines) > 1
