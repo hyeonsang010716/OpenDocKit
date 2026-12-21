@@ -838,6 +838,64 @@ class TestResolver:
         assert resolve_inline(marked) == "⟦IMG:abc:1⟧ [^1] 본문 **굵게**"
 
 
+class TestTextRightBeforeAMark:
+    """A backslash escaped the mark after it, a `!` made a picture of the link after it, and a literal `*` joined the mark of
+    italic. Only the text before a mark that is written is escaped."""
+
+    @staticmethod
+    def _paragraph(before: str, properties: str) -> str:
+        data = _docx(f"<w:p><w:r><w:t>{before}</w:t></w:r><w:r><w:rPr>{properties}</w:rPr><w:t>word</w:t></w:r>"
+                     '<w:r><w:t xml:space="preserve"> after</w:t></w:r></w:p>')
+        return convert(data, "a.docx").text
+
+    @pytest.mark.parametrize(("before", "properties", "expected"), [
+        ("C:\\", "<w:b/>", "C:\\\\**word** after"),
+        ("C:\\", "<w:i/>", "C:\\\\*word* after"),
+        ("C:\\", "<w:b/><w:i/>", "C:\\\\***word*** after"),
+        ("C:\\", "<w:b/><w:strike/>", "C:\\\\**~~word~~** after"),
+        ("C:\\\\", "<w:b/>", "C:\\\\**word** after"),  # two backslashes escape no mark
+        ("*", "<w:i/>", "\\**word* after"),
+        ("*", "<w:b/>", "***word** after"),  # reads as an asterisk and bold
+        ("New!", "<w:b/>", "New!**word** after"),
+    ])
+    def test_emphasis(self, before, properties, expected):
+        assert self._paragraph(before, properties) == expected
+
+    def test_struck_text_after_a_backslash(self):
+        assert self._paragraph("C:\\", "<w:strike/>") == "C:\\\\~~word~~ after"
+        assert convert(b"<p>C:\\<s>old</s> x</p>", "a.html").text == "C:\\\\~~old~~ x"
+        assert convert(b"<p>C:\\<b><s>old</s></b> x</p>", "a.html").text == "C:\\\\**~~old~~** x"
+        assert convert(b"<p>C:\\<s><b>old</b> y</s> x</p>", "a.html").text == "C:\\\\~~**old** y~~ x"
+
+    def test_italic_inside_bold(self):
+        text = convert(b"<p>x <b>C:\\<i>dir</i> or *<i>w</i> y</b> z</p>", "a.html").text
+
+        assert text == "x **C:\\\\*dir* or \\**w* y** z"
+
+    def test_link_after_a_backslash(self):
+        body = ('<w:p><w:r><w:t>D:\\docs\\</w:t></w:r><w:hyperlink r:id="{report}"><w:r><w:t>report</w:t></w:r></w:hyperlink></w:p>')
+
+        assert convert(_docx(body, links={"report": "https://a.example/r"}), "a.docx").text == "D:\\docs\\\\[report](https://a.example/r)"
+
+    @pytest.mark.parametrize(("before", "expected"), [
+        ("공지!", "공지\\![바로가기](https://a.example/)"),
+        ("공지\\!", "공지\\![바로가기](https://a.example/)"),  # escaped already
+        ("공지! ", "공지! [바로가기](https://a.example/)"),
+    ])
+    def test_link_after_an_exclamation_mark(self, before, expected):
+        assert resolve_inline([before, LINK_ON, "바로가기", link_off("https://a.example/")]) == expected
+
+    @pytest.mark.parametrize(("tokens", "expected"), [
+        (["see![1] ", BOLD_ON, "b", BOLD_OFF, " c"], "see![1] **b** c"),
+        (["new!", BOLD_ON, "[Image: logo]", BOLD_OFF, " c"], "new![Image: logo] c"),
+        (["new!", LINK_ON, "[Image: logo] go", link_off("https://a.example/")], "new![Image: logo] [go](https://a.example/)"),
+        (["at!", LINK_ON, "https://a.example/", link_off("https://a.example/")], "at!https://a.example/"),
+        (["a\\", LINK_ON, "https://a.example/", link_off("https://a.example/")], "a\\https://a.example/"),
+    ])
+    def test_text_that_is_no_mark_leaves_the_text_before_it(self, tokens, expected):
+        assert resolve_inline(tokens) == expected
+
+
 class TestCharacterLimit:
     """`exceeded` must equal "the full conversion is longer than `max_chars`". The marks and addresses are part of the text, so
     they count — but nothing may be counted while reading that is not in the final text."""

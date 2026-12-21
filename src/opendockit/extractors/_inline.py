@@ -173,13 +173,33 @@ def resolve_strikes(text: str) -> str:
         # the start of its line
         line_start = _is_blank(gap[newline + 1:]) if newline >= 0 else line_start and _is_blank(gap)
         lines = match.group(1).split("\n")
+        struck = "\n".join(_strike_line(line, index > 0 or line_start) for index, line in enumerate(lines))
+        if struck.startswith("~~"):
+            # The emphasis and link marks between the text and the strike are written later: the text before them counts
+            written = gap.rstrip(_SPAN_EDGES)
+            gap = before_mark(written, "~~") + gap[len(written):]
         pieces.append(gap)
-        pieces.append("\n".join(_strike_line(line, index > 0 or line_start) for index, line in enumerate(lines)))
+        pieces.append(struck)
         position = match.end()
         line_start = False
 
     pieces.append(text[position:])
     return "".join(pieces)
+
+
+def before_mark(text: str, mark: str) -> str:
+    """`text` as it is written right before `mark` (`~~`, `[`, `*`, `**`, `***`), its last character escaped where it would change
+    the mark: a lone backslash (`C:\\` before `**Users**` escaped the first asterisk), a `!` before a link (`New!` made a picture
+    of it) and a literal `*` before italic (it would lengthen the mark). Only for a mark this package writes: text of the
+    document that starts with a bracket (`[1]`, `[Image: …]`) follows as it is (Pinned by:
+    test_inline_formatting.py::TestTextRightBeforeAMark)."""
+    if (len(text) - len(text.rstrip("\\"))) % 2:
+        return text + "\\"
+    if (text.endswith("!") and mark == "[") or (text.endswith("*") and mark == "*"):
+        body = text[:-1]
+        if not (len(body) - len(body.rstrip("\\"))) % 2:
+            return f"{body}\\{text[-1]}"
+    return text
 
 
 def _is_blank(text: str) -> bool:
@@ -221,6 +241,7 @@ def _strike_line(inner: str, at_line_start: bool) -> str:
 
 _BOLD_OPEN, _BOLD_CLOSE, _ITALIC_OPEN, _ITALIC_CLOSE = "\x0e", "\x0f", "\x10", "\x11"
 LINK_OPEN, _LINK_TARGET, _LINK_CLOSE = "\x12", "\x13", "\x14"
+_SPAN_EDGES = _BOLD_OPEN + _BOLD_CLOSE + _ITALIC_OPEN + _ITALIC_CLOSE + LINK_OPEN
 _INLINE_TOKEN = re.compile(r"[\x0e-\x12]|\x13([^\x13\x14]*)\x14")
 _HAS_INLINE_MARK = re.compile(r"[\x0e-\x14]")
 # Runs with the same emphasis that touch (or have only whitespace between them) are one span. Bold is always the outer mark and
@@ -380,7 +401,8 @@ def resolve_inline(source: str | list[str | InlineMark], *, emphasis: bool = Tru
       text left is not written. A link whose text is its own address stays the bare address.
     - Bold or italic that covers a whole block (paragraph, table cell line) from its first to its last word is not written:
       it is how the block is styled, not an emphasis inside it.
-    - A `*` at the edge of an emphasized span and unbalanced or link-forming brackets inside link text are escaped with `\\`.
+    - A `*` at the edge of an emphasized span and unbalanced or link-forming brackets inside link text are escaped with `\\`,
+      and so is the end of the text right before a mark where it would change the mark (`before_mark`).
 
     Everything is done in one pass over the pieces (Pinned by: test_inline_formatting.py::TestLinearTime).
     """
@@ -778,7 +800,13 @@ def _write_atoms(atoms: list[_Atom]) -> str:
             end += 1
         group = atoms[index:end]
         text = _write_emphasis(group)
-        out.append(_write_link(text, url, group) if url else text)
+        if url:
+            linked = _write_link(text, url, group)
+            # not a placeholder left in front of the brackets, nor a link written as its bare address
+            if out and linked != text and linked.startswith("[") and not _INLINE_PLACEHOLDER.match(text):
+                out[-1] = before_mark(out[-1], "[")
+            text = linked
+        out.append(text)
         index = end
     return "".join(out)
 
@@ -849,14 +877,17 @@ def _write_emphasis(atoms: list[_Atom]) -> str:
             while end < len(atoms) and not atoms[end].bold and atoms[end].italic == atom.italic:
                 end += 1
             text = "".join(piece.text for piece in atoms[index:end])
-            out.append(_wrap(_guard(text), "*") if atom.italic else text)
+            if atom.italic:
+                _append_span(out, _guard(text), "*", after_text=index > 0 and not atoms[index - 1].bold)
+            else:
+                out.append(text)
             index = end
             continue
         while end < len(atoms) and atoms[end].bold:
             end += 1
         group = atoms[index:end]
         if all(piece.italic for piece in group):
-            out.append(_wrap(_guard("".join(piece.text for piece in group)), "***"))
+            _append_span(out, _guard("".join(piece.text for piece in group)), "***", after_text=index > 0 and not atoms[index - 1].italic)
             index = end
             continue
         inner: list[str] = []
@@ -867,13 +898,22 @@ def _write_emphasis(atoms: list[_Atom]) -> str:
                 stop += 1
             text = "".join(piece.text for piece in group[start:stop])
             if group[start].italic:
-                inner.append(_wrap(_guard(text), "*"))
+                _append_span(inner, _guard(text), "*", after_text=start > 0)
             else:
                 inner.append(_guard(text, leading=start == 0, trailing=stop == len(group)))
             start = stop
-        out.append(_wrap("".join(inner), "**"))
+        _append_span(out, "".join(inner), "**", after_text=index > 0 and not atoms[index - 1].italic)
         index = end
     return "".join(out)
+
+
+def _append_span(out: list[str], text: str, mark: str, *, after_text: bool) -> None:
+    """Append `text` with `mark` around it, and escape the end of the text before it (`before_mark`) when that is text of the
+    document (`after_text`), not the closing mark of another span, and the mark is written right after it."""
+    span = _wrap(text, mark)
+    if after_text and span != text and span.startswith(mark):
+        out[-1] = before_mark(out[-1], mark)
+    out.append(span)
 
 
 def _guard(text: str, *, leading: bool = True, trailing: bool = True) -> str:

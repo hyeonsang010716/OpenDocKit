@@ -240,6 +240,19 @@ class TestLinksInTables:
         assert text.index("(https://library.example/hours)") < text.index("(https://museum.example/hours)")
         assert text.count("[Opening hours]") == 2
 
+    def test_the_text_before_a_link_does_not_change_it(self):
+        """`New![Download](…)` is a picture and `D:\\[report](…)` no link: links of a table are resolved without the text before
+        them. The text of a table written as HTML is not Markdown and stays."""
+        from opendockit.extractors._pdf_links import link_table_text
+
+        box = (0.0, 0.0, 500.0, 500.0)
+        links = [("Download", "https://a.example/", 10, 20, 10, 20), ("report", "https://b.example/", 10, 20, 40, 50)]
+
+        assert link_table_text("| New!Download | D:\\report |", box, links) == (
+            "| New\\![Download](https://a.example/) | D:\\\\[report](https://b.example/) |")
+        assert link_table_text("<table><tr><td>New!Download</td></tr></table>", box, links[:1]) == (
+            "<table><tr><td>New![Download](https://a.example/)</td></tr></table>")
+
     def test_a_text_the_table_holds_more_often_than_its_links_stays_text(self):
         """Which of two cells holding one text the link was on is not known from the written table: it is left out."""
         text = convert(_table(self._ROWS, [(2, 1, "https://museum.example/hours")]), "a.pdf").sections[0].text
