@@ -14,7 +14,7 @@ import pytest
 
 from opendockit import convert_file, mcp_server
 from opendockit.exceptions import ConversionError, DocumentTooLargeError
-from tests import builder, file_at_length, held_open
+from tests import builder, file_at_length, held_open, kept_online
 
 
 if mcp_server.MCPServer is None:
@@ -722,6 +722,28 @@ class TestFileHeldOpenByAnotherProgram:
 
         with held_open(path), pytest.raises(ToolError, match="open in another program"):
             call("convert_document", {"path": str(path)})
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a file kept online is made here with the Cloud Files API of Windows")
+class TestFileKeptOnline:
+    def test_a_file_kept_online_that_cannot_be_downloaded_says_so(self, tmp_path):
+        """A file OneDrive keeps online, read while OneDrive is closed or offline; the answer said only that it could not
+        be read."""
+        with kept_online(tmp_path / "OneDrive", "분기 보고서.docx") as path:
+            with pytest.raises(ToolError, match="keeps the file online and could not download it"):
+                call("convert_document", {"path": str(path)})
+
+    def test_a_denied_read_of_a_file_kept_online_is_not_said_to_be_online(self, tmp_path):
+        with kept_online(tmp_path / "OneDrive", "읽기 금지.docx") as path:
+            user = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
+            subprocess.run(["icacls", str(path), "/deny", f"{user}:(RD)"], check=True, capture_output=True)
+            try:
+                with pytest.raises(ToolError) as caught:
+                    call("convert_document", {"path": str(path)})
+            finally:
+                subprocess.run(["icacls", str(path), "/remove:d", user], check=True, capture_output=True)
+
+        assert "online" not in str(caught.value)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="symbolic links and FIFOs are made without privilege only on POSIX")

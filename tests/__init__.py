@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import uuid
 
 import pytest
 
@@ -115,6 +116,68 @@ def held_open(path: Path, *, sharing_reads: bool = False) -> Iterator[None]:
         yield
     finally:
         kernel32.CloseHandle(handle)
+
+
+@contextmanager
+def kept_online(folder: Path, name: str, size: int = 50_000) -> Iterator[Path]:
+    """A file of `size` bytes whose data is not on this computer, as OneDrive keeps a file online, while its sync program is
+    not running (Windows): `folder` is registered as a sync root of its own (Cloud Files API), a placeholder with none of
+    its data is made in it, and no program is connected to download it. Its first read fails as a read of a OneDrive file
+    does while OneDrive is closed. Undone at the end; skipped where the system has no Cloud Files API."""
+
+    class Guid(ctypes.Structure):
+        _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
+                    ("Data4", ctypes.c_ubyte * 8)]
+
+    class Registration(ctypes.Structure):   # CF_SYNC_REGISTRATION
+        _fields_ = [("StructSize", wintypes.ULONG), ("ProviderName", wintypes.LPCWSTR), ("ProviderVersion", wintypes.LPCWSTR),
+                    ("SyncRootIdentity", ctypes.c_void_p), ("SyncRootIdentityLength", wintypes.DWORD),
+                    ("FileIdentity", ctypes.c_void_p), ("FileIdentityLength", wintypes.DWORD), ("ProviderId", Guid)]
+
+    class Policies(ctypes.Structure):   # CF_SYNC_POLICIES
+        _fields_ = [("StructSize", wintypes.ULONG), ("HydrationPrimary", wintypes.USHORT),
+                    ("HydrationModifier", wintypes.USHORT), ("PopulationPrimary", wintypes.USHORT),
+                    ("PopulationModifier", wintypes.USHORT), ("InSync", wintypes.ULONG), ("HardLink", wintypes.ULONG),
+                    ("PlaceholderManagement", wintypes.ULONG)]
+
+    class BasicInfo(ctypes.Structure):   # FILE_BASIC_INFO
+        _fields_ = [("CreationTime", ctypes.c_longlong), ("LastAccessTime", ctypes.c_longlong),
+                    ("LastWriteTime", ctypes.c_longlong), ("ChangeTime", ctypes.c_longlong), ("FileAttributes", wintypes.DWORD)]
+
+    class Metadata(ctypes.Structure):   # CF_FS_METADATA
+        _fields_ = [("BasicInfo", BasicInfo), ("FileSize", ctypes.c_longlong)]
+
+    class CreateInfo(ctypes.Structure):   # CF_PLACEHOLDER_CREATE_INFO
+        _fields_ = [("RelativeFileName", wintypes.LPCWSTR), ("FsMetadata", Metadata), ("FileIdentity", ctypes.c_void_p),
+                    ("FileIdentityLength", wintypes.DWORD), ("Flags", wintypes.DWORD), ("Result", ctypes.c_long),
+                    ("CreateUsn", ctypes.c_longlong)]
+
+    try:
+        cloud = ctypes.WinDLL("cldapi")
+    except OSError:
+        pytest.skip("this Windows has no Cloud Files API")
+    for function in (cloud.CfRegisterSyncRoot, cloud.CfUnregisterSyncRoot, cloud.CfCreatePlaceholders):
+        function.restype = ctypes.c_long
+    hydration_full, population_always_full, file_attribute_normal = 2, 3, 0x80
+    folder.mkdir(parents=True, exist_ok=True)
+    root, path = str(folder.resolve()), folder.resolve() / name
+    identity = ctypes.create_string_buffer(b"opendockit test")
+    registration = Registration(ctypes.sizeof(Registration), "opendockit tests", "1.0", ctypes.cast(identity, ctypes.c_void_p),
+                                len(identity.raw), None, 0, Guid.from_buffer_copy(uuid.uuid4().bytes_le))
+    policies = Policies(ctypes.sizeof(Policies), hydration_full, 0, population_always_full, 0, 0, 0, 0)
+    if cloud.CfRegisterSyncRoot(root, ctypes.byref(registration), ctypes.byref(policies), 0) != 0:
+        pytest.skip("this Windows does not register a sync root (the Cloud Files filter is not running)")
+    try:
+        info = CreateInfo(name, Metadata(BasicInfo(0, 0, 0, 0, file_attribute_normal), size),
+                          ctypes.cast(identity, ctypes.c_void_p), len(identity.raw), 0, 0, 0)
+        made = wintypes.DWORD()
+        assert cloud.CfCreatePlaceholders(root, ctypes.byref(info), 1, 0, ctypes.byref(made)) == 0 and info.Result == 0
+        try:
+            yield path
+        finally:
+            path.unlink(missing_ok=True)
+    finally:
+        cloud.CfUnregisterSyncRoot(root)
 
 
 def wait_until_gone(pid: int, seconds: float = 5.0) -> bool:

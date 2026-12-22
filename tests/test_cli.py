@@ -12,7 +12,7 @@ import pytest
 
 from opendockit.cli import _SWITCHES, main
 from opendockit.describe import PROVIDERS
-from tests import builder, file_at_length, held_open, needs_openai_extra
+from tests import builder, file_at_length, held_open, kept_online, needs_openai_extra
 
 
 def _start_with_a_pipe_already_closed(args, cwd, stream):
@@ -223,6 +223,49 @@ class TestFileErrors:
                     f"Could not read the file (it may be a directory, or permission may be missing): {path}\n{hint}")
         finally:
             subprocess.run(["icacls", str(denied), "/remove:d", user], check=True, capture_output=True)
+
+    @pytest.mark.skipif(os.name != "nt", reason="a file kept online is made here with the Cloud Files API of Windows")
+    def test_a_file_kept_online_that_cannot_be_downloaded_says_so(self, tmp_path, monkeypatch, capsys):
+        """A file OneDrive keeps online, read while OneDrive is closed or offline. The C runtime reports the download that
+        could not be made as EINVAL, and the message said the file might be a folder or lack a permission."""
+        from opendockit import _windows
+
+        with kept_online(tmp_path / "OneDrive", "분기 보고서.docx") as path:
+            monkeypatch.setattr("sys.argv", ["opendockit", str(path)])
+
+            code = main()
+
+            assert code == 1
+            assert capsys.readouterr().err == (
+                "Could not read the file (a sync program such as OneDrive keeps it online and could not download it; "
+                f"connect, or keep it on this device, and try again): {path}\n")
+            assert _windows.kept_in_the_cloud(str(path))   # asking downloaded nothing
+
+    @pytest.mark.skipif(os.name != "nt", reason="a file kept online is made here with the Cloud Files API of Windows")
+    def test_a_denied_read_of_a_file_kept_online_is_a_permission(self, tmp_path, monkeypatch, capsys):
+        with kept_online(tmp_path / "OneDrive", "읽기 금지.docx") as path:
+            user = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
+            subprocess.run(["icacls", str(path), "/deny", f"{user}:(RD)"], check=True, capture_output=True)
+            try:
+                monkeypatch.setattr("sys.argv", ["opendockit", str(path)])
+
+                code = main()
+
+                assert code == 1
+                assert capsys.readouterr().err == (
+                    f"Could not read the file (it may be a directory, or permission may be missing): {path}\n")
+            finally:
+                subprocess.run(["icacls", str(path), "/remove:d", user], check=True, capture_output=True)
+
+    @pytest.mark.skipif(os.name != "nt", reason="the attributes asked are Windows'")
+    def test_a_file_whose_data_is_here_is_not_said_to_be_kept_online(self, tmp_path):
+        from opendockit import _windows
+
+        here = tmp_path / "here.docx"
+        here.write_bytes(builder.docx_bytes())
+
+        assert not _windows.kept_in_the_cloud(str(here))
+        assert not _windows.kept_in_the_cloud(str(tmp_path / "missing.docx"))
 
     def test_reader_library_that_cannot_be_imported_prints_a_message(self, tmp_path, monkeypatch, capsys):
         """A reader library that cannot be imported on first use ended the command in a traceback."""

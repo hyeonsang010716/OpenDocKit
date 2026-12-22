@@ -68,7 +68,7 @@ class Folder:
     body: Callable[[ConversionResult], str]
     lists_warnings: bool
     say: Callable[[str], None]
-    unreadable: Callable[[Path], str]
+    unreadable: Callable[[Path, OSError], str]
     unwritable: Callable[[Path], str]
 
     def __post_init__(self) -> None:
@@ -120,8 +120,8 @@ class Folder:
             data, _ = read_file(source, self.options)
         except ConversionError as exc:
             return self._fail(run, name, f"[{exc.code}] {exc}")
-        except OSError:
-            return self._fail(run, name, self.unreadable(source))
+        except OSError as error:
+            return self._fail(run, name, self.unreadable(source, error))
         try:
             result = await converter.convert(data, name.name, self.options)
         except ConversionError as exc:

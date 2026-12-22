@@ -32,7 +32,8 @@ fail, which is why neither is treated as an error worth ending a conversion for.
 says that a limit was not applied.
 
 Three things about files belong here as well: the long form of a path (`long_path`, `openable`), telling a file another
-program holds open from one this user may not read (`held_by_another_program`), and a temporary folder only this user may
+program holds open, or one whose data a sync program keeps online, from one this user may not read
+(`held_by_another_program`, `kept_in_the_cloud`), and a temporary folder only this user may
 open on every Python (`private_temporary_folder`). And one about the processes this one starts: whether it has a console for
 them to share (`has_console`).
 """
@@ -109,6 +110,27 @@ def held_by_another_program(path: str, *, for_writing: bool = False) -> bool:
         library.CloseHandle(handle)
         return False
     except (OSError, AttributeError, ValueError):
+        return False
+
+
+# Set on a file whose data is not on this computer: one a sync program such as OneDrive keeps online, downloaded by the
+# first read of it. Not FILE_ATTRIBUTE_RECALL_ON_OPEN (0x40000): on Windows 11 it was found left on files of a folder a sync
+# program no longer syncs, and the one of them that was read had its data here and read as any file.
+_FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS = 0x00400000
+
+
+def kept_in_the_cloud(path: str) -> bool:
+    """Whether the data of the file at `path` is not on this computer, but with a sync program such as OneDrive, which
+    downloads it when the file is read.
+
+    Asked after a read failed: the C runtime reports the errors of a download that could not be made (the sync program
+    not running, no network) as EINVAL and keeps no Windows error, so the error cannot tell them apart from others.
+    Read from the file's attributes alone, so nothing is downloaded or opened for it. Nothing raises: an answer that
+    cannot be had is False.
+    """
+    try:
+        return bool(os.stat(openable(path)).st_file_attributes & _FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+    except (OSError, ValueError, AttributeError):
         return False
 
 
