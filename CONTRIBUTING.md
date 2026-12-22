@@ -38,11 +38,11 @@ files | xargs -0 rm -- && files | xargs -0 git checkout --
 ```
 
 Windows also runs programs in a legacy code page unless "Beta: Use Unicode UTF-8 for worldwide language support" is
-set: 949 on Korean Windows, by default. There **Python 3.12 does not start `.venv`** when the full path of the checkout
-is not ASCII, such as the Desktop that OneDrive keeps as `바탕 화면` (`Fatal Python error: init_import_site`). It reads
-the `.pth` file of the editable install, which holds the path of `src`, in the code page; Python 3.13 and later read it
-as UTF-8. `PYTHONUTF8=1` does not change this. A checkout under a path that is ASCII avoids it; otherwise develop on
-Python 3.13 or later (`uv sync --python 3.13`).
+set: 949 on Korean Windows, by default. There **Python 3.11 and 3.12 do not start `.venv`** when the full path of the
+checkout is not ASCII, such as the Desktop that OneDrive keeps as `바탕 화면` (`Fatal Python error: init_import_site`).
+They read the `.pth` file of the editable install, which holds the path of `src`, in the code page; Python 3.13 and
+later read it as UTF-8. `PYTHONUTF8=1` does not change this. A checkout under a path that is ASCII avoids it; otherwise
+develop on Python 3.13 or later (`uv sync --python 3.13`).
 
 `pytest -n auto` starts its workers under such a path in any code page. execnet sends them their code as UTF-8 and
 they read it in the code page, which ended every worker at once in 949; the suite has it sent as ASCII
