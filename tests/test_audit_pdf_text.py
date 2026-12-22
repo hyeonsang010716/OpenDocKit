@@ -332,6 +332,41 @@ class TestCharactersAtNonFinitePositions:
         return _one_page(_flate(b"BT /F1 10 Tf " + matrix.replace(b"%s", huge) + b" Tm " + b"(x) Tj " * copies
                                 + b"ET BT /F1 10 Tf 72 700 Td (Hello) Tj ET"), page_extra=b"/Rotate %d" % rotate)
 
+    def test_pieces_drawn_nowhere_are_no_pieces(self):
+        """pdfium from pypdfium2 5.16.0 on hands out the text pieces at NaN positions too (earlier ones left them out), and
+        the survey of the page rounded them: every test of this class failed with that version. They are not counted, as
+        when pdfium left them out. Built on a page object of our own so it holds with any version installed."""
+        from opendockit.extractors import pdf
+
+        nowhere = (float("nan"),) * 4
+
+        class TextPage:
+            rects = [(72.8, 699.9, 94.4, 707.2), nowhere, (float("inf"), 0.0, 1.0, 2.0), nowhere]
+
+            def count_rects(self):
+                return len(self.rects)
+
+            def get_rect(self, number):
+                return self.rects[number]
+
+            def count_chars(self):
+                return 8
+
+            def close(self):
+                pass
+
+        class Page:
+            def get_textpage(self):
+                return TextPage()
+
+            def get_objects(self, max_depth):
+                return iter(())
+
+            def close(self):
+                pass
+
+        assert pdf._survey_page([Page()], 0) == (1, 1, 0, None)
+
     def test_the_page_is_read_without_the_characters_drawn_nowhere(self):
         result = convert(self._page(3), "a.pdf")
 

@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from itertools import count, islice
 import logging
+import math
 import re
 import statistics
 import threading
@@ -1448,8 +1449,14 @@ def _survey_page(document: pdfium.PdfDocument, index: int) -> tuple[int, int, in
             try:
                 text_page = page.get_textpage()
                 try:
-                    pieces = text_page.count_rects()
-                    line_pieces = _text_line_pieces([text_page.get_rect(number) for number in range(pieces)])
+                    # pdfium from pypdfium2 5.16.0 on hands out the pieces of text drawn nowhere too (a text matrix that
+                    # overflows puts them at NaN): they are no pieces of the page, as when pdfium left them out. Rounding
+                    # one raised ValueError and the document was reported corrupted
+                    # (Pinned by: test_audit_pdf_text.py::TestCharactersAtNonFinitePositions::test_pieces_drawn_nowhere_are_no_pieces).
+                    rects = [rect for number in range(text_page.count_rects())
+                             if all(map(math.isfinite, rect := text_page.get_rect(number)))]
+                    pieces = len(rects)
+                    line_pieces = _text_line_pieces(rects)
                     chars = text_page.count_chars()
                 finally:
                     text_page.close()

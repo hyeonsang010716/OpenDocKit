@@ -36,6 +36,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   were a table of three columns. The chapters of such a page are no headings: each title of the document was met twice.
 - PDF: the number of a section stays with a title that starts with a small letter, a figure or a quotation mark
   (`## 2.1 sNCA()`, `### 4.1.1 1D Error Estimates`). The number stood as a paragraph of its own before the heading.
+- PDF: with pypdfium2 5.16.0, a page that draws text at a position past what a number holds is read as before. That version
+  hands out the pieces drawn nowhere, and the document was refused as corrupted.
 - PPT without LibreOffice: a PowerPoint 95 presentation converted with `max_chars=None` is read. It was refused as corrupted.
 - PPT read through LibreOffice: boxes that say only `<date/time>`, `<footer>` or `<header>`, which LibreOffice writes for empty
   areas of a page, are no longer part of the slides and the speaker notes.
