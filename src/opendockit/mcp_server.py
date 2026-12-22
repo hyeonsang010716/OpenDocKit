@@ -174,6 +174,12 @@ def create_server(roots: list[Path] | None = None, default_max_chars: int = DEFA
             if _windows is not None and await asyncio.to_thread(_windows.held_by_another_program, str(file)):
                 raise ToolError("The file is open in another program, which does not let it be read. "
                                 "Close it there and try again.") from error
+            # A file OneDrive keeps online, read while it cannot download it; a denied read of one is a permission
+            # (Pinned by: test_mcp_server.py::TestFileKeptOnline::test_a_file_kept_online_that_cannot_be_downloaded_says_so).
+            if (_windows is not None and not isinstance(error, PermissionError)
+                    and await asyncio.to_thread(_windows.kept_in_the_cloud, str(file))):
+                raise ToolError("A sync program such as OneDrive keeps the file online and could not download it. "
+                                "Connect, or keep it on this device, and try again.") from error
             raise ToolError("The file could not be read.") from error
         # A result a wall-clock limit cut short (the PDF time budget on a busy machine) is not kept: the next call may get the
         # full reading. A worker that ran out of time raises and is never kept either

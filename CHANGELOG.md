@@ -43,6 +43,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   (`## 2.1 sNCA()`, `### 4.1.1 1D Error Estimates`). The number stood as a paragraph of its own before the heading.
 - PDF: with pypdfium2 5.16.0, a page that draws text at a position past what a number holds is read as before. That version
   hands out the pieces drawn nowhere, and the document was refused as corrupted.
+- Windows: a file that a sync program such as OneDrive keeps online, read while it cannot download it (closed, or no
+  network), is said to be so by the command line, its folder mode and the MCP server. They said the file might be a folder
+  or lack a permission, or only that it could not be read. A denied read of such a file is still said to be a permission.
 - A list whose items are set two levels down or more with nothing above them to nest in (the first paragraphs of a slide, items
   under a paragraph that is no list item) is a list in a Markdown reader. Written with four spaces or more, it was drawn as a code
   block, or its words joined the line above. It is written two spaces in.

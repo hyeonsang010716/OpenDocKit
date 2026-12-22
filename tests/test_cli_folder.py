@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from opendockit import ConvertOptions, DocumentTooLargeError, _cli_folder, cli, convert
-from tests import builder
+from tests import builder, kept_online
 
 
 @pytest.fixture
@@ -231,6 +231,20 @@ class TestWhatIsConverted:
         assert code == 1 and "Converted: 4. Failed: 1." in lines
         assert lines[-1].startswith("[failed] nowhere.docx: Could not read the file")
         assert (tmp_path / "out" / "linked.txt.md").read_text(encoding="utf-8") == "other\n"
+
+    @pytest.mark.skipif(os.name != "nt", reason="a file kept online is made here with the Cloud Files API of Windows")
+    def test_a_file_kept_online_that_cannot_be_downloaded(self, tmp_path, monkeypatch, capsys):
+        """A folder OneDrive keeps, converted while OneDrive is closed: the documents that are here are converted, and one
+        it keeps online is said to be so."""
+        with kept_online(tmp_path / "OneDrive", "online.docx") as path:
+            (path.parent / "here.docx").write_bytes(builder.docx_bytes())
+
+            code, lines = _run(monkeypatch, capsys, path.parent, "-o", tmp_path / "out")
+
+        assert code == 1 and "Converted: 1. Failed: 1." in lines
+        assert lines[-1] == ("[failed] online.docx: Could not read the file (a sync program such as OneDrive keeps it online "
+                             "and could not download it; connect, or keep it on this device, and try again)")
+        assert _files(tmp_path / "out") == {"here.docx.md"}
 
     def test_the_folder_for_the_results_is_named_when_it_is_passed_over(self, folder, monkeypatch, capsys):
         """It may hold documents of its own."""

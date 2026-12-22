@@ -160,8 +160,8 @@ def main() -> int:
     except FileNotFoundError:
         _error(f"File not found: {path}")
         return 1
-    except OSError:
-        _error(f"{_unreadable(path)}: {path}")
+    except OSError as error:
+        _error(f"{_unreadable(path, error)}: {path}")
         if os.path.isdir(_openable(path)):
             _error("[hint] Add -o FOLDER to convert every document of a folder, each to a file there.")
         return 1
@@ -174,11 +174,17 @@ def main() -> int:
     return _write(lambda: _print_result(result, args))
 
 
-def _unreadable(path: Path) -> str:
+def _unreadable(path: Path, error: OSError) -> str:
     if _windows is not None and _windows.held_by_another_program(str(path)):
         # The likeliest reason on Windows, which the generic sentence left out: another program holds the file open
         # without sharing it (Pinned by: test_cli.py::TestFileErrors::test_a_file_another_program_holds_open_says_so).
         return "Could not read the file (another program has it open; close it there and try again)"
+    if _windows is not None and not isinstance(error, PermissionError) and _windows.kept_in_the_cloud(str(path)):
+        # A file OneDrive keeps online, read while it cannot download it, was said to be a folder or to lack a permission.
+        # A denied read of such a file keeps that sentence: it is a permission
+        # (Pinned by: test_cli.py::TestFileErrors::test_a_file_kept_online_that_cannot_be_downloaded_says_so).
+        return ("Could not read the file (a sync program such as OneDrive keeps it online and could not download it; "
+                "connect, or keep it on this device, and try again)")
     return "Could not read the file (it may be a directory, or permission may be missing)"
 
 
