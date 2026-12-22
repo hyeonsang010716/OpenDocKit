@@ -8,7 +8,7 @@ from bs4.element import PageElement, PreformattedString
 
 from opendockit.extractors._html_base import _BLOCK_TAGS, _HEADINGS
 from opendockit.extractors._html_dom import _decompose_all, _text
-from opendockit.extractors._mathml import MATH_IGNORED, base_child, literal, mathml_structure, text_leaf
+from opendockit.extractors._mathml import MATH_IGNORED, base_child, binomials, has_bar, literal, mathml_structure, text_leaf
 
 
 # MathML (`_put_math`): annotation encodings of the LaTeX the document wrote, the opening of Wikipedia's wrapper, script
@@ -341,7 +341,8 @@ def _mathml_latex(node: object, depth: int) -> str:
         return " "
     fence = (node.get("open", "("), str(node.get("separators", ",")).strip()[:1], node.get("close", ")")) if name == "mfenced" else None
     elements = [base_child(child, _tag_name, _child_tags) for child in children]
-    structure = mathml_structure(name, parts, fence, elements)  # scripts, fractions, radicals, fences, matrices (`_mathml`)
+    structure = mathml_structure(name, parts, fence, elements,  # scripts, fractions, radicals, fences, matrices (`_mathml`)
+                                 bar=has_bar(node.get("linethickness")))
     if structure is not None:
         return structure
     if not children:
@@ -351,7 +352,7 @@ def _mathml_latex(node: object, depth: int) -> str:
     # Unknown elements have their child elements and the text between them joined in order. Joining only the elements lost the
     # `-` of `<math>- <span>…</span></math>`
     # (Pinned by: test_core_round45.py::TestLimitOnBrokenHtml::test_text_beside_elements_inside_math_is_kept).
-    tag_parts = iter(parts)
+    tag_parts = iter(binomials(parts))
     return "".join(next(tag_parts) if isinstance(child, Tag) else _mathml_latex(child, depth + 1) for child in node.children)
 
 

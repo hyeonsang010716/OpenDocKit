@@ -6,6 +6,7 @@ so an equation reads the same from HTML and from ODF.
 """
 
 from collections.abc import Callable
+import re
 from typing import TypeVar
 
 from opendockit.extractors._omml import _literal
@@ -144,11 +145,56 @@ def _multiscripts(parts: list[str], children: list[Child]) -> str:
     return ("{}" + "{}".join(before) if before else "") + base + "{}".join(after)
 
 
+# A `linethickness` of zero, with a unit or without one (`0`, `0px`, `0.0em`).
+_NO_THICKNESS = re.compile(r"\+?(?:0+(?:\.0*)?|\.0+)(?: ?[A-Za-z]+|%)?")
+
+
+def has_bar(thickness: str | None) -> bool:
+    """Whether an `mfrac` with the `linethickness` `thickness` draws its bar. Without one it is stacked text, such as a binomial
+    coefficient."""
+    return thickness is None or _NO_THICKNESS.fullmatch(thickness.strip()) is None
+
+
+def _stacked(latex: str) -> tuple[str, str] | None:
+    """The top and the bottom of a fraction without a bar (`{top \\atop bottom}`), None for any other LaTeX. The command cannot
+    come from the text of the document, whose backslashes are escaped (`literal`)."""
+    if not latex.startswith("{") or " \\atop " not in latex:
+        return None
+    depth, index, middle = 0, 0, -1
+    while index < len(latex):
+        character = latex[index]
+        if character == "\\":
+            if depth == 1 and middle < 0 and latex.startswith("\\atop ", index):
+                middle = index
+            index += 2  # an escaped brace is no group
+            continue
+        depth += (character == "{") - (character == "}")
+        index += 1
+        if depth == 0:
+            break
+    if middle < 0 or index != len(latex):
+        return None
+    return latex[1:middle - 1], latex[middle + len("\\atop "):-1]
+
+
+def binomials(parts: list[str]) -> list[str]:
+    """The LaTeX of elements that stand side by side (`parts`), with each fraction without a bar between `(` and `)` as
+    `\\binom`, which draws the parentheses itself, as in Office equations (`_omml._delimited`). The list keeps its length: the
+    parentheses become empty."""
+    written = list(parts)
+    for index in range(1, len(parts) - 1):
+        if parts[index - 1] == "(" and parts[index + 1] == ")" and (stacked := _stacked(parts[index])) is not None:
+            written[index - 1:index + 2] = "", f"\\binom{{{stacked[0]}}}{{{stacked[1]}}}", ""
+    return written
+
+
 def mathml_structure(name: str, parts: list[str], fence: tuple[str, str, str] | None = None,
-                     children: list[Child] | None = None) -> str | None:
+                     children: list[Child] | None = None, *, bar: bool = True) -> str | None:
     """The LaTeX of the element `name` from the LaTeX of its child elements (`parts`): scripts, fractions, radicals, fences
     and matrices. None for an element without a rule here (the caller joins its children). `fence` is the (open, separator,
-    close) of an `mfenced`; `children` are the child elements the parts come from (`base_child`)."""
+    close) of an `mfenced`; `children` are the child elements the parts come from (`base_child`); `bar` is whether an `mfrac`
+    draws its bar (`has_bar`): one without a bar came out as `\\frac`, so a binomial coefficient read as a division (Pinned by:
+    test_core_html.py::TestMathMl::test_fraction_without_a_bar_is_no_division)."""
     if name == "mmultiscripts" and parts and children is not None and len(children) == len(parts):
         return _multiscripts(parts, children)
     if name in MATH_SCRIPTS and len(parts) >= 2:
@@ -163,12 +209,16 @@ def mathml_structure(name: str, parts: list[str], fence: tuple[str, str, str] | 
             return f"{base}_{{{scripts[0]}}}^{{{scripts[1]}}}"
         return f"{base}{MATH_SCRIPTS[name]}{{{scripts[0]}}}"
     if name == "mfrac" and len(parts) >= 2:
+        if not bar:
+            return f"{{{parts[0]} \\atop {parts[1]}}}"
         return f"\\frac{{{parts[0]}}}{{{parts[1]}}}"
     if name == "msqrt":
-        return f"\\sqrt{{{''.join(parts)}}}"
+        return f"\\sqrt{{{''.join(binomials(parts))}}}"
     if name == "mroot" and len(parts) >= 2:
         return f"\\sqrt[{parts[1]}]{{{parts[0]}}}"
     if name == "mfenced":
+        if len(parts) == 1 and (fence is None or fence[::2] == ("(", ")")):
+            return "".join(binomials(["(", *parts, ")"]))
         opening, separator, closing = (literal(mark) for mark in fence or ("(", ",", ")"))
         return f"{opening}{separator.join(parts)}{closing}"
     if name == "mtable":

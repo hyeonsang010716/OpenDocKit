@@ -44,7 +44,7 @@ from opendockit.extractors._inline import (
     resolve_strikes,
 )
 from opendockit.extractors._lists import cell_level_mark, format_number, is_placeholder_only, paragraph_head
-from opendockit.extractors._mathml import MATH_IGNORED, base_child, literal, mathml_structure, text_leaf
+from opendockit.extractors._mathml import MATH_IGNORED, base_child, binomials, has_bar, literal, mathml_structure, text_leaf
 from opendockit.extractors._notation import TableBudget, chars_left, comment_line, format_dutmal, note_table, omitted_rows_warning
 from opendockit.extractors._package import decimal_int
 from opendockit.extractors._properties import moment
@@ -693,8 +693,9 @@ def _mathml_latex(node: etree._Element, depth: int) -> str:
         return " "
     fence = (node.get("open", "("), (node.get("separators") or ",").strip()[:1], node.get("close", ")")) if name == "mfenced" else None
     elements = [base_child(child, _math_name, _math_elements) for child in children]
-    structure = mathml_structure(name, parts, fence, elements)  # scripts, fractions, radicals, fences, matrices (`_mathml`)
-    return "".join(parts) if structure is None else structure
+    structure = mathml_structure(name, parts, fence, elements,  # scripts, fractions, radicals, fences, matrices (`_mathml`)
+                                 bar=has_bar(node.get("linethickness")))
+    return "".join(binomials(parts)) if structure is None else structure
 
 
 def _number_text(value: float) -> str:
