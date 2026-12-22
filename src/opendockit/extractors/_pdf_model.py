@@ -230,6 +230,8 @@ class _Line:
     letters: int = 0
     math_letters: int = 0
     digits: int = 0
+    # The signs a font of the large signs of formulas draws on the line (`_BIG_SIGN_FONT`); 0 for a line built from others
+    big_signs: int = 0
     # The first word of the line and how wide its characters stand on the page (`_first_word`); None where the line reads
     # from the right, was built from other lines, or does not begin with the characters its text begins with. Says whether
     # the word would have fit on the line above (`_pdf_paragraphs._ends_its_paragraph`).
@@ -391,24 +393,45 @@ _MATH_LETTER_FONT = re.compile(r"CMMI|CMBSY|CMSY|LMMath(?:Italic|Symbols)|Libert
                                r"|MSBM|EUFM|EUSM|RSFS")
 
 
+# Fonts of TeX that draw the large signs of a formula: the sum and the integral, the root, the braces over a row, and the
+# brackets as high as what they hold, those of a matrix in pieces
+_BIG_SIGN_FONT = re.compile(r"(?:TeX-)?[Cc][Mm][Ee][Xx]|LMMathExtension|r?txex|NewTXEX|ntxex|MathDesign-\S*Extension")
+# The wide accents of those fonts (`\widehat`, `\widetilde`; codes 98 to 103), as a document without a map of its characters
+# gives them, as the letters of these codes and as accents: a mark on a letter, which names a row of a table of estimates.
+# LuaLaTeX writes a variation selector after the accent, for its width
+_WIDE_ACCENTS = frozenset((*(f"(cid:{code})" for code in range(98, 104)), *"bcdefg", "\u0302", "\u0303", "\u02c6", "\u02dc"))
+_VARIATION_SELECTORS = re.compile("[\ufe00-\ufe0f]")
+
+
 @lru_cache(maxsize=1024)
 def _draws_formula_letters(fontname: str) -> bool:
     """Whether the name of a font, after its subset prefix, starts with the name of a font of formulas (`_MATH_LETTER_FONT`)."""
     return bool(_MATH_LETTER_FONT.match(_SUBSET_PREFIX.sub("", fontname)))
 
 
-def _letters_of(chars: list[dict]) -> tuple[int, int, int]:
+@lru_cache(maxsize=1024)
+def _draws_big_signs(fontname: str) -> bool:
+    """Whether the name of a font, after its subset prefix, starts with the name of a font of large signs (`_BIG_SIGN_FONT`)."""
+    return bool(_BIG_SIGN_FONT.match(_SUBSET_PREFIX.sub("", fontname)))
+
+
+def _letters_of(chars: list[dict]) -> tuple[int, int, int, int]:
     """The letters of a line's characters, how many of them a font of formulas draws (`_draws_formula_letters`) or are
-    mathematical letters (U+1D400 to U+1D7FF, the italic and bold letters of the OpenType math fonts), and its digits."""
-    letters = math = digits = 0
+    mathematical letters (U+1D400 to U+1D7FF, the italic and bold letters of the OpenType math fonts), its digits, and the
+    large signs of a formula (`_draws_big_signs`), whatever character the document says they are, but for the accents of
+    those fonts (`_WIDE_ACCENTS`), which count as nothing."""
+    letters = math = digits = big = 0
     for char in chars:
         text = char.get("text", "")
+        if _draws_big_signs(str(char.get("fontname", ""))):
+            big += _VARIATION_SELECTORS.sub("", text) not in _WIDE_ACCENTS
+            continue
         if text.isalpha():
             letters += 1
             math += "\U0001d400" <= text <= "\U0001d7ff" or _draws_formula_letters(str(char.get("fontname", "")))
         elif text.isdigit():
             digits += 1
-    return letters, math, digits
+    return letters, math, digits, big
 
 
 def _original_lines_of(line: _Line) -> tuple[_Line, ...]:

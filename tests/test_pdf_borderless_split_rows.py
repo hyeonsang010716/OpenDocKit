@@ -7,6 +7,8 @@ import re
 import pytest
 
 from opendockit import ConvertOptions, convert
+from opendockit.extractors._pdf_aligned_tables import _holds_a_word
+from opendockit.extractors._pdf_model import _letters_of
 from tests.test_pdf import _FONT, _korean_pdf
 
 
@@ -895,3 +897,87 @@ class TestFormulasSetInMathFonts:
 
         assert "| West | 18 | 8.4 | ok |" in text
         assert "dp rc Gm xa\ndr = r + pq" in text and text.count("Name") == 1
+
+
+class TestFormulasWithLargeSigns:
+    """A table outside of rules that holds two signs of a font of large signs (the brackets of a matrix, a sum, a root) is
+    a displayed formula, whatever its letters and digits are."""
+
+    _MATRIX = [("dp", "rc", "Gm", "xa"), ("X", "12", "27", "35"), ("Z", "48", "50", "62")]
+
+    @staticmethod
+    def _written(rows, fonts, **drawn):
+        return convert(_fonts_pdf(_grid_runs(rows, fonts), **drawn), "a.pdf", ConvertOptions(page_markers=False)).text
+
+    @pytest.mark.parametrize("font", ["CMEX10", "ABCDEF+CMEX7", "Cmex10", "TeX-cmex9", "LMMathExtension10-Regular", "txexs",
+                                      "rtxexa", "NewTXEX", "ntxexx", "MathDesign-CH-Regular-Extension-10"])
+    def test_a_matrix_of_numbers_with_every_cell_filled_is_written_as_its_rows(self, font):
+        text = self._written(self._MATRIX, [("CMR10",) * 4, (font, *("CMR10",) * 3), (font, *("CMR10",) * 3)])
+
+        assert "|" not in text and "dp rc Gm xa\nX 12 27 35\nZ 48 50 62" in text
+
+    @pytest.mark.parametrize("font", ["CMR10", "CMSY10", "IBM-Plex-Sans", "TeXGyreTermesX", "XCMEX10"])
+    def test_the_same_signs_of_another_font_leave_a_table(self, font):
+        text = self._written(self._MATRIX, [("CMR10",) * 4, (font, *("CMR10",) * 3), (font, *("CMR10",) * 3)])
+
+        assert "| X | 12 | 27 | 35 |" in text
+
+    def test_one_large_sign_leaves_a_table(self):
+        text = self._written(self._MATRIX, [("CMR10",) * 4, ("CMEX10", *("CMR10",) * 3), ("CMR10",) * 4])
+
+        assert "| X | 12 | 27 | 35 |" in text
+
+    def test_rows_between_the_rules_of_a_table_stay_a_table(self):
+        fonts = [("CMR10",) * 4, ("CMEX10", *("CMR10",) * 3), ("CMEX10", *("CMR10",) * 3)]
+
+        assert "| X | 12 | 27 | 35 |" in self._written(self._MATRIX, fonts, rules=((140, 380, 718), (140, 380, 660)))
+
+    @pytest.mark.parametrize(("labels", "table"), [
+        (("mass", "charge", "momentum"), True),  # three cells with a word
+        (("mass", "charge", "pt"), False),  # two
+        (("mass", "lim", "exp"), False),  # the names of functions are no words
+    ])
+    def test_a_table_whose_cells_hold_words_stays_a_table(self, labels, table):
+        """The cuts of an analysis, with a sum in two of its cells."""
+        rows = [("dp", "rc", "Gm", "xa"), (labels[0], "X", "27", "35"), (labels[1], "Z", "50", "62"), (labels[2], "17", "81", "44")]
+        fonts = [("CMR10",) * 4, ("CMR10", "CMEX10", "CMR10", "CMR10"), ("CMR10", "CMEX10", "CMR10", "CMR10"), ("CMR10",) * 4]
+
+        assert (f"| {labels[0]} | X | 27 | 35 |" in self._written(rows, fonts)) is table
+
+    @pytest.mark.parametrize(("sign", "table"), [("b", True), ("e", True), ("g", True), ("a", False), ("h", False), ("X", False)])
+    def test_a_wide_accent_is_no_large_sign(self, sign, table):
+        """Codes 98 to 103 of CMEX are the hats and tildes over an estimate, which names a row of a table."""
+        rows = [("dp", "rc", "Gm", "xa"), (sign, "12", "27", "35"), (sign, "48", "50", "62")]
+        fonts = [("CMR10",) * 4, ("CMEX10", *("CMR10",) * 3), ("CMEX10", *("CMR10",) * 3)]
+
+        assert (f"| {sign} | 12 | 27 | 35 |" in self._written(rows, fonts)) is table
+
+    @pytest.mark.parametrize(("sign", "big"), [
+        ("(cid:12)", 1), ("X", 1), (" ", 1), ("{", 1), ("(cid:97)", 1), ("(cid:104)", 1),
+        ("(cid:98)", 0), ("(cid:103)", 0), ("b", 0), ("g", 0), ("\u0302", 0), ("\u0303", 0), ("\u02c6", 0), ("\u02dc", 0),
+        ("\u02c6\ufe01", 0), ("\u02dc\ufe03", 0), ("\u2211\ufe01", 1),
+    ])
+    def test_the_accents_are_known_by_their_codes_and_by_their_characters(self, sign, big):
+        """A sign without a map is given by its code; code 32 is a large bracket, not a blank."""
+        assert _letters_of([{"text": sign, "fontname": "ABCDEF+CMEX10"}, {"text": "x", "fontname": "CMMI10"}]) == (1, 1, 0, big)
+
+    @pytest.mark.parametrize(("cell", "word"), [
+        ("Muon charge", True), ("q(cid:12)", False), ("dx<br>dy", False), ("max x", False), ("MAX", False), ("max of", False),
+        ("\ud3c9\uade0", True), ("\ud3c9", False), ("\u5e73\u5747", True), ("\u3042\u3044", True), ("x_1y_2", False), ("", False),
+        ("\u0938\u0902\u0916\u094d\u092f\u093e", True), ("e\u0301te\u0301", True),
+    ])
+    def test_what_a_word_is(self, cell, word):
+        """Three letters, or two of a script that writes its words in fewer; not a sign without a character, nor a function."""
+        assert _holds_a_word(cell) is word
+
+    @pytest.mark.parametrize(("font", "table"), [("CMEX10", False), ("Times-Roman", True)])
+    def test_a_large_sign_is_no_letter_of_the_formula(self, font, table):
+        """A document may say that a sum is an 'X': of the 23 letters beside it 14 are in the math italic, 61 %, and with
+        the 'X' among the letters they would be 58 %, too few."""
+        rows = [("ab", "cd", "ef", "gh", "ij"), ("kl", "mn", "op", "qr", ""), ("st", "uv", "w", "X", "")]
+        in_math = {"ab", "cd", "ef", "gh", "ij", "kl", "mn"}
+        fonts = [tuple(font if cell == "X" else "CMMI10" if cell in in_math else "Times-Roman" for cell in row) for row in rows]
+        text = convert(_fonts_pdf(_grid_runs(rows, fonts, width=60)), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert ("| kl | mn | op | qr | |" in text) is table
+        assert ("kl mn op qr" in text and "|" not in text) is not table

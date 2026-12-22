@@ -9,6 +9,7 @@ from itertools import pairwise
 import math
 import re
 import statistics
+import unicodedata
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_continued_tables import _YEAR_OR_DATE, _is_value_piece
@@ -713,13 +714,35 @@ def _is_formula(run: list[list[_Line]]) -> bool:
 # A borderless table set in the fonts of formulas (`_set_in_math_fonts`): at least this many letters, at least this share of
 # them drawn by a font of formulas, and no more digits than letters
 _MATH_LETTERS_MIN, _MATH_LETTER_SHARE = 4, 0.6
+# ... or at least this many large signs of formulas, whatever its letters and digits are, and at most this many cells that
+# hold a word (`_holds_a_word`)
+_BIG_SIGNS_MIN, _WORD_CELLS_MAX = 2, 2
+# A word, and a sign without a character ('(cid:12)'), which is none; three letters of an alphabet or two of a script that
+# writes its words in fewer
+_WORD = re.compile(r"[^\W\d_]{3,}|[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7a3]{2,}")
+_UNNAMED_SIGN = re.compile(r"\(cid:\d+\)")
+# The names of functions and the words between the lines of a formula, which are no words of a table
+_WORDS_OF_FORMULAS = frozenset((
+    "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "log", "exp", "lim", "max", "min", "sup", "inf", "arg",
+    "argmax", "argmin", "det", "dim", "ker", "diag", "rank", "mod", "sgn", "otherwise", "where", "with", "and", "for", "such",
+    "that", "then"))
+
+
+def _holds_a_word(cell: str) -> bool:
+    """Whether a cell holds a word (`_WORD`) that is not one of a formula (`_WORDS_OF_FORMULAS`). The marks on letters are
+    left out first: a vowel sign of Hindi or an accent written as a character of its own would cut the word in two."""
+    text = _UNNAMED_SIGN.sub(" ", cell)
+    text = "".join(char for char in text if not unicodedata.category(char).startswith("M"))
+    return any(word.lower() not in _WORDS_OF_FORMULAS for word in _WORD.findall(text))
 
 
 def _set_in_math_fonts(run: list[list[_Line]], grid: list[list[str]], rules: list[tuple[float, float, float]]) -> bool:
-    """Whether a borderless table is a displayed formula by its fonts: of the letters of the lines it was read from (each
-    counted once, `_original_lines_of`; a line built from others counts none of its own), at least `_MATH_LETTERS_MIN`,
-    at least `_MATH_LETTER_SHARE` drawn by a font of formulas (`_pdf_model._letters_of`), no more digits than letters,
-    a cell of its `grid` left empty, and not drawn between two `rules` of the page (`_between_rules`). Such a table is
+    """Whether a borderless table is a displayed formula by its fonts, and is not drawn between two `rules` of the page
+    (`_between_rules`). Either it holds `_BIG_SIGNS_MIN` large signs of formulas (`_pdf_model._draws_big_signs`) and
+    `_WORD_CELLS_MAX` cells with a word at most (`_holds_a_word`); or, of
+    the letters of the lines it was read from (each counted once, `_original_lines_of`; a line built from others counts
+    none of its own), at least `_MATH_LETTERS_MIN`, at least `_MATH_LETTER_SHARE` are drawn by a font of formulas
+    (`_pdf_model._letters_of`), with no more digits than letters and a cell of its `grid` left empty. Such a table is
     written as a formula (`_Table.formula`); it keeps its place and its lines, so nothing else on the page is read
     otherwise.
 
@@ -736,13 +759,23 @@ def _set_in_math_fonts(run: list[list[_Line]], grid: list[list[str]], rules: lis
     is set in the math fonts all through and leaves cells empty too, but it is drawn between the rules of a table, as
     none of the formulas of the papers is. Letting the lines of such a formula go back to the body, as `_is_formula`
     does, was tried and not taken: its pieces came out as a paragraph each, and on a page of two columns a heading beside
-    it was joined to them and lost (Pinned by: test_pdf_borderless_split_rows.py::TestFormulasSetInMathFonts)."""
+    it was joined to them and lost (Pinned by: test_pdf_borderless_split_rows.py::TestFormulasSetInMathFonts).
+
+    Deliberate: the large signs need no share of letters. A matrix of numbers has no letters, 'lim', 'exp' and 'det' are
+    letters of the text font, and a small formula fills every cell, so the shares above miss them; but TeX draws a bracket
+    higher than its line, a sum or a root in a font of its own. A table may hold them too, with one rule or none: the cuts
+    of an analysis ('| Muon charge sum | ∑ q = 0 |') or a list of operators ('| ∑ | sum |'). Its cells name things, and
+    those of a formula do not, so the words tell the two apart; the accent of an estimate ('\\widehat') is no large sign (Pinned
+    by: test_pdf_borderless_split_rows.py::TestFormulasWithLargeSigns)."""
     lines = {id(original): original for row in run for line in row for original in _original_lines_of(line)}
     letters = sum(line.letters for line in lines.values())
     math = sum(line.math_letters for line in lines.values())
     digits = sum(line.digits for line in lines.values())
-    return (letters >= _MATH_LETTERS_MIN and math >= letters * _MATH_LETTER_SHARE and digits <= letters
-            and not all(cell for row in grid for cell in row) and not _between_rules(list(lines.values()), rules))
+    big_signs = sum(line.big_signs for line in lines.values())
+    in_math = (letters >= _MATH_LETTERS_MIN and math >= letters * _MATH_LETTER_SHARE and digits <= letters
+               and not all(cell for row in grid for cell in row))
+    in_big_signs = big_signs >= _BIG_SIGNS_MIN and sum(_holds_a_word(cell) for row in grid for cell in row) <= _WORD_CELLS_MAX
+    return (in_math or in_big_signs) and not _between_rules(list(lines.values()), rules)
 
 
 # How far over its first line and under its last a rule of a table is looked for, in sizes of its text: a header row may
