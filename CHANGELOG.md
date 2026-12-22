@@ -30,6 +30,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: a word divided with a hyphen at the end of a line is written whole also when the document writes it only once, where its
+  halves are no words of the document and its other words hold the letters across the break. Of the divided words of
+  scientific papers that were left as `implemen-` / `tation`, seven in ten are now joined.
 - PDF: the entries of a table of contents set with dot leaders by LaTeX are one line each, with the number of their page
   (`1.2 Aims … 3`). Where the dots were read one by one, the entries were a table with a dot in each cell or a paragraph for
   each dot with the page numbers after them; where they were read whole, the entries and the chapters set without a leader

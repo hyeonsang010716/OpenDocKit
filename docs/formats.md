@@ -32,7 +32,7 @@ Text flow:
 - In a Korean document, the numbered title of a section ('1. 사업개요', '2) 신청 방법') and the head of a section
   ('□ 추진 배경') are headings, as in HWP and HWPX.
 - A Korean word that a PDF made by Hangul broke across two lines is written as one word again.
-- A word divided with a hyphen at the end of a line is written whole where the document writes it a second time.
+- A word divided with a hyphen at the end of a line is written whole where the document writes it a second time, or where its other words show that the two halves are one word.
 - Repeated page headers and page numbers are removed. A header or footer that holds a word found nowhere else in the document (the title of a long list, the name of a journal) is written once, with the first page that has it.
 - A header or footer the PDF itself marks as an artifact and repeats on two pages or more is written once, where it first stands, wherever on the page; page numbers marked so are removed.
 - Printer's marks outside the trim area (outside the CropBox) are removed, except on rotated pages.
