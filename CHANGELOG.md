@@ -38,6 +38,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   (`## 2.1 sNCA()`, `### 4.1.1 1D Error Estimates`). The number stood as a paragraph of its own before the heading.
 - PDF: with pypdfium2 5.16.0, a page that draws text at a position past what a number holds is read as before. That version
   hands out the pieces drawn nowhere, and the document was refused as corrupted.
+- A list whose items are set two levels down or more with nothing above them to nest in (the first paragraphs of a slide, items
+  under a paragraph that is no list item) is a list in a Markdown reader. Written with four spaces or more, it was drawn as a code
+  block, or its words joined the line above. It is written two spaces in.
 - PPT without LibreOffice: a PowerPoint 95 presentation converted with `max_chars=None` is read. It was refused as corrupted.
 - PPT read through LibreOffice: boxes that say only `<date/time>`, `<footer>` or `<header>`, which LibreOffice writes for empty
   areas of a page, are no longer part of the slides and the speaker notes.
