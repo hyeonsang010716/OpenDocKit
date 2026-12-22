@@ -1060,48 +1060,98 @@ _DIVIDED_HEAD = re.compile(rf"(?:[^\W\d_]+[{_HYPHENS}])*([^\W\d_]{{2,}})[{_HYPHE
 _DIVIDED_TAIL = re.compile(r"[^\W\d_]{2,}")
 _HYPHENED_WORD = re.compile(rf"[^\W\d_]+(?:[{_HYPHENS}][^\W\d_]+)*([{_HYPHENS}]$)?")
 _HYPHEN = re.compile(rf"[{_HYPHENS}]")
+# What follows a hyphen left hanging: 'short-' / 'and long-term', 'Kinder-' / 'und Jugendhilfe'. Not 'to' and 'en', which
+# are the ends of words as well ('excep-' / 'to')
+_AFTER_A_HANGING_HYPHEN = frozenset(("and", "or", "und", "oder", "sowie", "och", "og", "eller"))
+# The last word of a line and the first of the next where they are pieces of a web address, a file name, a mail address
+# or an option of a command, whose hyphens are their own
+_ADDRESS_ABOVE = re.compile(r"(?:^|\s)(?:-\S*|\S*(?:[/\\@_=]|[^\W\d_]\.[^\W\d_])\S*)$")
+_ADDRESS_BELOW = re.compile(r"\S*(?:[/\\@_=]|[^\W\d_]\.[^\W\d_])")
 
 
 class _Words:
     """The words of a document as it is written, read when the first line that ends in a hyphen asks: every run of letters
     (`solid`), and every two runs with a hyphen between them (`pairs`), without case. The run a line ends in before its
-    hyphen is left out: it is the half of a word."""
+    hyphen is left out: it is the half of a word. For a word the document writes nowhere else (`divides`) the run the
+    next line starts with is left out too (`known`): it is the other half."""
 
-    __slots__ = ("_pages", "pairs", "solid")
+    __slots__ = ("_fours", "_pages", "hyphened", "known", "pairs", "solid")
 
     def __init__(self, pages: list[_Page]) -> None:
         self._pages: list[_Page] | None = pages
         self.solid: set[str] = set()
         self.pairs: set[tuple[str, str]] = set()
+        self.known: set[str] = set()
+        self.hyphened: set[str] = set()
+        self._fours: set[str] | None = None
 
     def read(self) -> "_Words":
         if self._pages is None:
             return self
         pages, self._pages = self._pages, None
         for page in pages:
+            divided = False  # whether the line before ends in a half word
             for text in [*(line.text for line in page.lines), *(table.text for table in page.tables)]:
+                after, divided = divided, False
                 for match in _HYPHENED_WORD.finditer(text):
                     runs = _HYPHEN.split(match.group().casefold())
                     if match.group(1):
                         runs = runs[:-2]  # the hyphen the line ends in leaves an empty run after the half word
+                        divided = True
                     self.solid.update(runs)
                     self.pairs.update(zip(runs, runs[1:], strict=False))
+                    self.known.update(runs[1:] if after and match.start() == 0 else runs)
+        self.hyphened.update(run for pair in self.pairs for run in pair)
         return self
+
+    def divides(self, first: str, second: str) -> bool:
+        """Whether 'implemen' and 'tation' are the halves of one word, where the document writes it nowhere else, by
+        what the document does write. Two things have to agree. The halves are no words of their own: the second is
+        none and the first is none or two letters at most ('re-' / 'sults'), or one of them is none and neither stands
+        beside a hyphen anywhere ('cross' of 'cross-entropy' does). And the letters across the break ('enta', 'ment',
+        'ntat') stand inside other words of the document: one of the three in the first case, two in the second. Both
+        are read from the document, so a short one, which holds few words, proves little and joins little.
+        Pinned by: test_pdf_hyphenated_words.py::TestWordsWrittenOnce"""
+        no_first, no_second = first not in self.known, second not in self.known
+        if first == second or not (no_first or no_second):
+            return False
+        if self._fours is None:
+            self._fours = {word[start:start + 4] for word in self.known for start in range(len(word) - 3)}
+        across = (first[-2:] + second[:2], first[-3:] + second[:1], first[-1:] + second[:3])
+        seen = sum(letters in self._fours for letters in across)
+        if no_second and (no_first or len(first) <= 2) and seen:
+            return True
+        return seen >= 2 and first not in self.hyphened and second not in self.hyphened
 
 
 # The words of the document being written (`_hyphenated_word`); None outside the writing of one
 _WORDS: ContextVar["_Words | None"] = ContextVar("_WORDS", default=None)
 
 
+def _keeps_its_hyphen(above: str, below: str, head: re.Match[str], second: str, words: _Words) -> bool:
+    """Whether the hyphen between two lines is more likely the text's own than that of a divided word, so that nothing is
+    guessed of it (`_Words.divides`): a hyphen left hanging before 'and' or 'und'; one inside an address, a file name or
+    an option, which is dead without it; one after an acronym ('AI-' / 'generated'); and the last one of a compound of
+    three or more ('up-to-' / 'date'), unless what stands before it is a piece of four letters or more that is no word.
+    Pinned by: test_pdf_hyphenated_words.py::TestHyphensThatAreTheTextsOwn"""
+    first = head.group(1)
+    if second in _AFTER_A_HANGING_HYPHEN or (first.isupper() and len(first) > 1):
+        return True
+    if head.start(1) > head.start() and (len(first) <= 3 or first.casefold() in words.known):
+        return True
+    return _ADDRESS_ABOVE.search(above) is not None or _ADDRESS_BELOW.match(below) is not None
+
+
 def _hyphenated_word(above: str, below: str) -> str | None:
-    """The two lines of a paragraph as one line when `above` ends in a hyphen inside a word that the document itself
-    writes elsewhere; None when it does not, or says nothing of it.
+    """The two lines of a paragraph as one line when `above` ends in a hyphen inside a word, by what the document itself
+    writes elsewhere; None when it says nothing of it.
 
     A program that sets justified text divides a word at the end of a line ('implemen-' / 'tation'), and the page does
     not tell that hyphen from the one of a compound broken at its own ('long-' / 'term'). The document does, where it
     writes the word a second time: the two halves as one run of letters ('implementation') say the hyphen is the line's,
     and it goes with the line break; the two halves with a hyphen between them ('long-term') say it is the word's, and
-    only the line break goes. A word the document writes both ways, or nowhere else, stays as the page has it: taken
+    only the line break goes. A word the document writes both ways stays as the page has it, and so does one it writes
+    nowhere else, unless its halves and the letters across the break say that it is one word (`_Words.divides`): taken
     out by guess, the hyphen of 'long-term' was lost as often as that of 'inter-nal' was rightly removed
     (Pinned by: test_pdf_hyphenated_words.py).
 
@@ -1117,7 +1167,9 @@ def _hyphenated_word(above: str, below: str) -> str | None:
     first, second = head.group(1).casefold(), tail.group().casefold()
     one_word, two_words = first + second in words.solid, (first, second) in words.pairs
     if one_word == two_words:
-        return None
+        if one_word or _keeps_its_hyphen(above, below, head, second, words) or not words.divides(first, second):
+            return None
+        one_word = True
     return (above[:-1] if one_word else above) + below
 
 
