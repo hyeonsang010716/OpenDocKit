@@ -30,6 +30,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: a matrix, or a displayed formula with a sum, a root or tall brackets, that TeX set is written as its lines and no longer
+  as a table of its pieces.
 - PDF: a word divided with a hyphen at the end of a line is written whole also when the document writes it only once, where its
   halves are no words of the document and its other words hold the letters across the break. Of the divided words of
   scientific papers that were left as `implemen-` / `tation`, seven in ten are now joined.

@@ -1819,12 +1819,13 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
         sizes = [char["size"] for char in inside if char["text"].strip()]
         size = _small_caps_size(inside) or (statistics.median(sizes) if sizes else 0.0)
         text = _drawn_text(text)
-        letters, math_letters, digits = _letters_of(inside)
+        letters, math_letters, digits, big_signs = _letters_of(inside)
         lines.append(_Line(top=top, bottom=bottom, x0=line["x0"], x1=line["x1"], text=text,
                            size=size, parts=_gap_parts(inside, text, size),
                            fine_parts=_gap_parts(inside, text, size, _UNSPACED_GAP_RATIO),
                            bold=_is_bold_line(inside), italic=_is_italic_line(inside), space_at_end=_space_at_end(inside),
                            marked=_is_marked_line(inside), letters=letters, math_letters=math_letters, digits=digits,
+                           big_signs=big_signs,
                            first_word=None if leftwards else _first_word(inside, text),
                            typed=None if leftwards else _as_typed(inside, fixed_fonts)))
         line_owners.append(owner)
