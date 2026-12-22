@@ -9,6 +9,7 @@ import zipfile
 import pytest
 
 from opendockit import ConvertOptions, DocumentFormat, SectionKind, convert
+from opendockit.extractors.pptx import extract_pptx
 from tests import builder
 
 
@@ -226,8 +227,10 @@ class TestPptx:
 
         result = convert(data, "a.pptx")
 
-        assert f"{'  ' * 8}- 본문" in result.text
-        assert len(result.text) < 200
+        # With no item above it the paragraph is written two spaces in, whatever its level
+        # (test_markdown.py::TestDeepItemWithNoItemAbove): the clamp shows in what the reader hands on
+        assert result.text == "## Slide 1\n\n  - 본문"
+        assert extract_pptx(data, ConvertOptions()).sections[0].text == f"{'  ' * 8}- 본문"
 
     def test_notes_can_be_excluded(self):
         result = convert(builder.pptx_bytes(), options=ConvertOptions(include_speaker_notes=False))
@@ -2089,7 +2092,7 @@ class TestDocxListDepthCheckBoxesAndLongHeadings:
         result = convert(_docx_with_body(body, numbering=numbering), "a.docx")
 
         assert result.text == ("1. 지표 개요\n   - 1.1 지표명\n     - 온실가스 배출 저감\n   - 1.2 사회문제\n     - 기후위기 심화\n"
-                               "       - 평균 기온 상승\n       - 해수면 상승\n\n이어지는 설명\n\n    - 기술 개발 지연\n2. SV성과 정의")
+                               "       - 평균 기온 상승\n       - 해수면 상승\n\n이어지는 설명\n\n  - 기술 개발 지연\n2. SV성과 정의")
 
     def test_indentation_counts_the_paragraph_and_style_indents_and_body_text_ends_the_nesting(self):
         """The paragraph's w:ind comes before that of the numbering level (leftChars="0" turns off the style's character-unit indent).
@@ -2755,8 +2758,33 @@ def _pptx_with_paragraphs(paragraphs: list[tuple[str, int, str]], *, placeholder
     return buffer.getvalue()
 
 
+_ROUND_BULLET = '<a:buChar char="&#8226;"/>'
+
+
 def _slide_body(data: bytes) -> str:
     return convert(data, "a.pptx").text.split("\n\n", 1)[1]
+
+
+class TestPptxParagraphsSetLevelsDown:
+    """A text box whose paragraphs all sit one or two levels down (a designer's way to smaller letters) was written
+    `    - text`: a Markdown reader drew the slide's list as a code block, or as words of the line above it."""
+
+    def test_first_paragraphs_two_levels_down_are_list_items(self):
+        data = _pptx_with_paragraphs([("Established June 2001", 2, _ROUND_BULLET), ("Agency leader", 2, _ROUND_BULLET), ("Its office", 3, _ROUND_BULLET),
+                                      ("Model", 1, _ROUND_BULLET)])
+
+        assert _slide_body(data) == "  - Established June 2001\n  - Agency leader\n    - Its office\n  - Model"
+
+    def test_items_two_levels_under_a_plain_paragraph_do_not_join_it(self):
+        data = _pptx_with_paragraphs([("Viable communities through:", 0, "<a:buNone/>"), ("Decent housing", 2, _ROUND_BULLET),
+                                      ("Suitable living environment", 2, _ROUND_BULLET)])
+
+        assert _slide_body(data) == "Viable communities through:\n  - Decent housing\n  - Suitable living environment"
+
+    def test_one_level_down_is_written_as_before(self):
+        data = _pptx_with_paragraphs([("Sub item", 1, _ROUND_BULLET), ("Deeper", 2, _ROUND_BULLET)])
+
+        assert _slide_body(data) == "  - Sub item\n    - Deeper"
 
 
 class TestPptxAutoNumbering:
@@ -3064,12 +3092,13 @@ class TestOneOddValueDoesNotRejectTheDocument:
 
         assert _slide_body(data) == "1. 항목"
 
-    @pytest.mark.parametrize(("level", "expected"), [("x", "항목"), ("-1", "항목"), ("99999", "                - 항목")])
+    @pytest.mark.parametrize(("level", "expected"), [("x", "항목"), ("-1", "항목"), ("99999", "  - 항목")])
     def test_pptx_odd_paragraph_level_is_clamped(self, level, expected):
         data = builder.zip_with(_pptx_with_text_boxes("항목"), edit={
             "ppt/slides/slide1.xml": lambda xml: xml.replace("<a:p><a:r>", f'<a:p><a:pPr lvl="{level}"/><a:r>', 1)})
 
         assert _slide_body(data) == expected
+        assert len(extract_pptx(data, ConvertOptions()).sections[0].text) <= len("  " * 8 + "- 항목")
 
     def test_pptx_slide_whose_layout_relationship_is_broken_is_read(self):
         """With a broken layout relationship, asking for a placeholder's (inherited) position raised KeyError. The position is taken

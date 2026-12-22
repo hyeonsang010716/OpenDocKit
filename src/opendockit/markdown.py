@@ -270,7 +270,7 @@ def clean_text(text: str, *, collapse_spaces: bool = True, line_separators: bool
         kind = kinds[index] if kinds is not None else 0
         if kind == _FENCE:
             if nesting is not None:
-                nesting.open.clear()  # a fence at the start of a line ends a list
+                nesting.end()  # a fence at the start of a line ends a list
             lines.append(line.rstrip())
             continue
         # Blank lines inside paired fences are not reduced — consecutive blank lines in a code block (two lines between functions)
@@ -283,7 +283,7 @@ def clean_text(text: str, *, collapse_spaces: bool = True, line_separators: bool
             content = line.strip()
             if quoted and content.startswith(">"):
                 if nesting is not None:
-                    nesting.open.clear()  # so does a quote
+                    nesting.end()  # so does a quote
                 line = _clean_quoted_line(line, kind == _UNPAIRED, tildes)
             else:
                 if kind == _UNPAIRED:
@@ -437,29 +437,55 @@ _ITEM_FIRST = frozenset("-*+0123456789")
 _INDENTED_ITEM = re.compile(r"^ +(?:[-*]|[0-9]+\.)(?:[ \t]|$)", re.MULTILINE)
 
 
+# The indentation from which a line that continues nothing is code (CommonMark 4.4), and the one an item with no item above
+# it is given instead: the step the extractors indent a level by
+_CODE_INDENT = 4
+_ORPHAN_INDENT = 2
+
+
 class _ListNesting:
     """The indentation a list line is written with: a nested item is moved to the content column of the item it is nested in
     (three spaces under `1. `, four under `10. `, two under `- `). The extractors indent each level by two spaces, which nests
     under a bullet; under a number GitHub and CommonMark read it as a new list after the numbered one, so a bullet or a number
-    of a lower level under `1.` was shown at the top level (Pinned by: test_markdown.py::TestListsNestedUnderNumbers). An
-    indented item with no list item before it keeps its indentation; a line that is not an item after a blank line ends the
-    list."""
+    of a lower level under `1.` was shown at the top level (Pinned by: test_markdown.py::TestListsNestedUnderNumbers). A
+    line that is not an item after a blank line ends the list.
+
+    An indented item with no list item to nest in keeps its indentation up to three spaces: it is the item of a paragraph
+    that Markdown does not take for one (`제1장`, `I.`, `□`), and drawn as a list item all the same. From four spaces on it
+    is written with two: a Markdown reader draws `    - text` as a code block after a blank line, and as words of the
+    paragraph right under a line of text — the first paragraph of a slide set two levels down, an item two levels under a
+    paragraph that is no item (Pinned by: test_markdown.py::TestDeepItemWithNoItemAbove)."""
 
     def __init__(self) -> None:
         self.open: list[tuple[int, int]] = []  # (indentation as written by the extractor, content column) of each item level
+        self.moved = False  # whether an item of this list with no item above it was moved to `_ORPHAN_INDENT`
+
+    def end(self) -> None:
+        """What is not a list item ended the list."""
+        self.open.clear()
+        self.moved = False
 
     def indent(self, written: int, content: str, previous: str) -> int:
         """The indentation of the line `content`, written with `written` spaces after the cleaned line `previous`."""
         marker = _LIST_ITEM_START.match(content)
         if marker is None:
             if not previous and content:
-                self.open.clear()
+                self.end()
             return written
         if not self.open and _continues_a_paragraph(marker.group(0), previous):
             return written  # `2024. 12. 15.` under a line of text: no list starts there
         while self.open and self.open[-1][0] >= written:
             self.open.pop()
-        place = self.open[-1][1] if self.open and written else written
+        if self.open and written:
+            place = self.open[-1][1]
+        elif (written < _CODE_INDENT and not self.moved) or marker.group(0).strip() == content:
+            # A bare marker is indented only as the empty item of a chain (`_empty_item_holding_a_list`), where it stands at
+            # the content column of the empty item above it: moved, it left the chain when the text was cleaned again
+            place = written
+        else:
+            # An item written less deep than the moved one is not put deeper than it: read again, it would nest in it
+            place = min(written, _ORPHAN_INDENT)
+            self.moved = True
         self.open.append((written, place + len(marker.group(0).rstrip()) + 1))
         return place
 

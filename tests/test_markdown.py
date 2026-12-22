@@ -1620,3 +1620,66 @@ class TestListsNestedUnderNumbers:
 
         assert clean_text(text) == text
         assert clean_text("1. a\n  - b", collapse_spaces=False) == "1. a\n  - b"
+
+
+class TestDeepItemWithNoItemAbove:
+    """An item indented four spaces or more with no item to nest in was written as it came. After a blank line a Markdown
+    reader draws it as a code block; right under a line of text its words join that paragraph and the list is gone. It is
+    the first paragraph of a slide set two levels down, or an item two levels under a paragraph that Markdown takes for no
+    item (23 of 2,382 office documents held such a code block, 13 of 411 .doc and 6 of 327 .ppt). It is written two
+    spaces in; up to three spaces an item is drawn as one and stays as it was written."""
+
+    @pytest.mark.parametrize(("text", "expected"), [
+        ("## Slide 3\n\n    - a\n    - b", "## Slide 3\n\n  - a\n  - b"),
+        ("through:\n    - a\n    - b", "through:\n  - a\n  - b"),
+        ("para\n\n      1. a\n      2. b\n        - c", "para\n\n  1. a\n  2. b\n     - c"),
+        ("                - a", "  - a"),
+        ("- 상위\n  - 가\n    - 다\n\n가운데 글\n\n    - 라\n      - 마", "- 상위\n  - 가\n    - 다\n\n가운데 글\n\n  - 라\n    - 마"),
+        ("    10. a\n      - b\n    11. c", "  10. a\n      - b\n  11. c"),
+    ])
+    def test_it_is_written_two_spaces_in_with_its_own_items_under_it(self, text, expected):
+        assert clean_text(text) == expected
+        assert clean_text(expected) == expected
+
+    @pytest.mark.parametrize(("text", "expected"), [
+        ("    - a\n  - b", "  - a\n  - b"),      # one level up in the source: beside it, never under it
+        ("    - a\n\n   - b", "  - a\n\n  - b"),  # at three spaces it read as nested in the moved item the next time
+        ("      - a\n    - b\n- c", "  - a\n  - b\n- c"),
+        ("    - a\n - b", "  - a\n - b"),
+    ])
+    def test_an_item_less_deep_than_the_moved_one_is_not_put_under_it(self, text, expected):
+        assert clean_text(text) == expected
+        assert clean_text(expected) == expected
+
+    @pytest.mark.parametrize("text", [
+        "제1장 총칙\n\n  - 제1조 목적\n    - 가",    # the items of a paragraph that Markdown takes for no item
+        "□ 추진 배경\n\n   - ㅇ 설문조사",
+        "1. a\n\ntext ends the list\n  - b",
+        "발표\n    2024. 12. 15. 보도자료",          # a number under a line of text is text (`_continues_a_paragraph`)
+    ])
+    def test_up_to_three_spaces_nothing_moves(self, text):
+        assert clean_text(text) == text
+
+    @pytest.mark.parametrize("between", ["\n\ntext\n\n", "\n```\nx\n```\n", "\n> q\n"])
+    def test_what_ends_the_list_ends_the_move_with_it(self, between):
+        assert clean_text(f"    - a{between}   - b\n\n  - c") == f"  - a{between}   - b\n\n  - c"
+
+    def test_items_with_no_item_above_and_none_moved_stay_where_they_are(self):
+        assert clean_text("para\n\n   - a\n  - b\n - c") == "para\n\n   - a\n  - b\n - c"
+
+    def test_empty_item_of_a_chain_is_not_moved_out_of_it(self):
+        """A bare marker is kept indented only at the content column of the empty item above it
+        (`_empty_item_holding_a_list`). Under a number that opens no list (`10.` right under text) it had no item above
+        it, was moved, and left the chain when the text was cleaned again."""
+        text = "t\n        10.\n    10.\n        1. a"
+
+        cleaned = clean_text(text)
+
+        assert cleaned == "t\n10.\n    10.\n        1. a"
+        assert clean_text(cleaned) == cleaned
+
+    def test_quotes_fences_and_markdown_files_are_left_as_they_are(self):
+        text = "> x\n>\n>     - a\n\n```\n    - b\n```"
+
+        assert clean_text(text) == text
+        assert clean_text("para\n\n    - a", collapse_spaces=False) == "para\n\n    - a"
