@@ -59,7 +59,8 @@ A fourth number, **Words**, is OpenDocKit's own and stays out of `overall`: how 
 words, whatever their order (`2 * shared / (words of one + words of the other)`). The marks of emphasis are no part of
 a word: `**장관**은` is the word `장관은`, since one reader marks bold and another does not. NID compares characters and hardly
 sees a space, so a word a line break cut in two costs it one character in thousands; here it costs two wrong words and
-a missing one. On the benchmark it is 0.954 for OpenDocKit, 0.937 for OpenDataLoader, 0.932 for Docling and 0.915 for
+a missing one. A tag of HTML is no word either, and is known by its name and attributes: until 2026-12-23 whatever stood between a
+'<' and the next '>' was taken for one, so a text with 'p<0.05' on one page and 'q>0.1' on another lost the pages between. On the benchmark it is 0.954 for OpenDocKit, 0.937 for OpenDataLoader, 0.932 for Docling and 0.915 for
 PyMuPDF4LLM, scored from the Markdown that benchmark publishes for each. Conversion uses the default
 options without page markers and picture placeholders (`evals/run.py::OPTIONS`), which are OpenDocKit's own marks and
 not text of the document.
@@ -335,7 +336,9 @@ tagged documents in the truths): its gate stands as it is.
 written in a document the truth has none in are wrong ones, and make it worse), and tables by
 TEDS over the clear tables (0 for one not written) and the precision of the tables written (a table matching no table
 of either judgement is false). `--against` scores the tree before a change beside it and counts the documents that got
-better or worse; it names them for the dev half only. The sets and their PDFs are kept with the other corpora (the
+better or worse; it names them for the dev half only. Until 2026-12-23 it did not read the words of a heading
+between '<' and '>' ('<붙임1>', '< 요 약 >') and did not count such a heading at all; with them the Korean mean F1 is 0.810 (dev)
+and 0.741 (holdout) where it was 0.812 and 0.738, so a number written before that day is compared with one scored again. The sets and their PDFs are kept with the other corpora (the
 manifest holds each file's SHA-256); the judging cost about $180 and is not run again for a change.
 
 ## Korean releases to look at

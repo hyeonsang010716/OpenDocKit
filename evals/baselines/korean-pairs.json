@@ -163,7 +163,7 @@
    "teds_s": 0.8817,
    "mhs": 0.9072,
    "mhs_s": 1.0,
-   "words": 0.9852,
+   "words": 0.9853,
    "paras": 0.5714,
    "paras_held": 7,
    "paras_asked": 7
@@ -189,7 +189,7 @@
    "teds_s": 1.0,
    "mhs": 0.9758,
    "mhs_s": 1.0,
-   "words": 0.9992,
+   "words": 0.9993,
    "paras": 1.0,
    "paras_held": 13,
    "paras_asked": 13
@@ -319,7 +319,7 @@
    "teds_s": 0.9692,
    "mhs": 0.7242,
    "mhs_s": 0.8182,
-   "words": 0.9877,
+   "words": 0.988,
    "paras": 0.9474,
    "paras_held": 19,
    "paras_asked": 19
@@ -631,7 +631,7 @@
    "teds_s": 0.7241,
    "mhs": 0.703,
    "mhs_s": 0.8,
-   "words": 0.9814,
+   "words": 0.9815,
    "paras": 0.9091,
    "paras_held": 11,
    "paras_asked": 12
@@ -696,7 +696,7 @@
    "teds_s": 1.0,
    "mhs": 0.9951,
    "mhs_s": 1.0,
-   "words": 0.989,
+   "words": 0.9891,
    "paras": 1.0,
    "paras_held": 14,
    "paras_asked": 14
@@ -709,7 +709,7 @@
    "teds_s": 1.0,
    "mhs": 0.9951,
    "mhs_s": 1.0,
-   "words": 0.989,
+   "words": 0.9891,
    "paras": 1.0,
    "paras_held": 14,
    "paras_asked": 14
@@ -722,7 +722,7 @@
    "teds_s": 1.0,
    "mhs": 0.9951,
    "mhs_s": 1.0,
-   "words": 0.989,
+   "words": 0.9891,
    "paras": 1.0,
    "paras_held": 14,
    "paras_asked": 14
@@ -735,7 +735,7 @@
    "teds_s": 1.0,
    "mhs": 0.9951,
    "mhs_s": 1.0,
-   "words": 0.989,
+   "words": 0.9891,
    "paras": 1.0,
    "paras_held": 14,
    "paras_asked": 14
@@ -774,7 +774,7 @@
    "teds_s": 1.0,
    "mhs": 0.7651,
    "mhs_s": 0.7778,
-   "words": 0.9821,
+   "words": 0.9823,
    "paras": 0.75,
    "paras_held": 16,
    "paras_asked": 16

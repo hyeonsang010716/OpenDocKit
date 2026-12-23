@@ -44,6 +44,16 @@ def test_a_piece_of_a_found_heading_is_not_a_second_mistake() -> None:
     assert scored["wrong"] == []
 
 
+def test_a_heading_in_angle_brackets_is_read() -> None:
+    scored = score_headings(_truth(("<붙임 1> 사업 개요", "heading")), "## <붙임 1> 사업 개요\n\n## <사진 설명>\n\n## <br>\n")
+    assert (scored["right"], scored["wrong"]) == (1, ["<사진 설명>"])
+
+
+def test_a_table_after_a_less_than_sign_is_a_written_table() -> None:
+    assert score_tables([_TABLE], "if a<b, then\n\n| Name | Age |\n| --- | --- |\n| Kim | 30 |\n") == score_tables(
+        [_TABLE], "if so, then\n\n| Name | Age |\n| --- | --- |\n| Kim | 30 |\n")
+
+
 def test_headings_inside_a_code_fence_are_not_headings() -> None:
     scored = score_headings(_truth(("Results", "heading")), "```\n# Results\n```\n")
     assert scored["missed"] == ["Results"]

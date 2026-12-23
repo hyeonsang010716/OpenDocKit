@@ -33,7 +33,7 @@
    "documents": 200
   },
   "paras": {
-   "mean": 0.9298,
+   "mean": 0.9299,
    "documents": 198
   }
  },
@@ -87,8 +87,8 @@
    "mhs_s": 1.0,
    "words": 1.0,
    "paras": 1.0,
-   "paras_held": 3,
-   "paras_asked": 3
+   "paras_held": 4,
+   "paras_asked": 4
   },
   "01030000000005": {
    "overall": 0.9611,

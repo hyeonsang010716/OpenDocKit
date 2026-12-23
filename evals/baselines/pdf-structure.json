@@ -29,11 +29,11 @@
    "documents": 107
   },
   "words": {
-   "mean": 0.9506,
+   "mean": 0.9507,
    "documents": 200
   },
   "paras": {
-   "mean": 0.8745,
+   "mean": 0.8735,
    "documents": 194
   }
  },
@@ -46,7 +46,7 @@
    "teds_s": null,
    "mhs": 0.9794,
    "mhs_s": 1.0,
-   "words": 0.9832,
+   "words": 0.9834,
    "paras": 0.25,
    "paras_held": 4,
    "paras_asked": 5
@@ -72,7 +72,7 @@
    "teds_s": null,
    "mhs": 0.9597,
    "mhs_s": 1.0,
-   "words": 0.9455,
+   "words": 0.9458,
    "paras": 1.0,
    "paras_held": 3,
    "paras_asked": 4
@@ -85,10 +85,10 @@
    "teds_s": null,
    "mhs": 0.9933,
    "mhs_s": 1.0,
-   "words": 0.9602,
-   "paras": 1.0,
-   "paras_held": 3,
-   "paras_asked": 3
+   "words": 0.9606,
+   "paras": 0.75,
+   "paras_held": 4,
+   "paras_asked": 4
   },
   "01030000000005": {
    "overall": 0.9048,
@@ -1463,7 +1463,7 @@
    "teds_s": 0.0,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.6172,
+   "words": 0.6337,
    "paras": 1.0,
    "paras_held": 6,
    "paras_asked": 7
@@ -1918,7 +1918,7 @@
    "teds_s": null,
    "mhs": 0.922,
    "mhs_s": 1.0,
-   "words": 0.9013,
+   "words": 0.9038,
    "paras": 1.0,
    "paras_held": 6,
    "paras_asked": 10

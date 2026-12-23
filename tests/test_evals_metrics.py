@@ -2,6 +2,7 @@
 
 import json
 import random
+import re
 
 import pytest
 
@@ -114,6 +115,17 @@ class TestScore:
         # nine elements under the root that holds the tables: the table, three rows, six cells — one cell wholly wrong
         assert scores.teds == pytest.approx(1 - 1 / 10)
 
+    def test_a_less_than_sign_before_a_table_does_not_take_the_table_along(self):
+        """An HTML parser reads 'a<b, then … <table>' as one tag."""
+        reference = self.REFERENCE.replace("First paragraph.", "First paragraph, if a<b and so on.")
+        scores = score(reference, reference)
+        assert (scores.teds, scores.teds_s) == (1.0, 1.0)
+        assert score(reference, reference.replace("| beta | 2 |", "| beta | 9 |")).teds == pytest.approx(1 - 1 / 10)
+
+    def test_a_table_that_is_not_closed_is_read_to_the_end(self):
+        table = "<table><tr><td>alpha</td><td>1</td></tr></table>"
+        assert score(table, "if a<b, then\n\n" + table.removesuffix("</table>")).teds == 1.0
+
     def test_two_tables_are_compared_together(self):
         second = "\n| X |\n|---|\n| y |\n"
         scores = score(self.REFERENCE + second, self.REFERENCE)
@@ -149,6 +161,19 @@ class TestWords:
     def test_emphasis_inside_a_word_does_not_cut_it(self):
         """The HWPX of a release marks '장관' bold and the PDF marks nothing: the same words."""
         assert score("**장관**은 `안전`을 ~~최우선~~으로 *강조*했다", "장관은 안전을 최우선으로 강조했다").words == 1.0
+
+    @pytest.mark.parametrize("text", [
+        "significant (p<0.05) in one group\n\nand not in the other (q>0.1)", "for m1<m2 the first and for m2>m3 the second",
+        "a vertex <i such that the set is complete> 0", "see <https://example.org/report> for more", "write <user name> here", "if a<b and c>d then"])
+    def test_a_less_than_sign_in_prose_opens_no_tag(self, text):
+        """Whatever stood between a '<' and the next '>' was taken for a tag: a paper lost pages of its words on one side."""
+        words = re.findall(r"\w+", text)
+        assert score(" ".join(words), text).words == 1.0
+        assert score(text, text.replace(words[-2], "")).words < 1.0
+
+    @pytest.mark.parametrize("tag", ["<br>", "<br/>", "<BR />", "</sup>", '<td colspan="2">', "<td rowspan=2 class='a b'>", "<h2>", "<!-- page 2 -->"])
+    def test_a_tag_of_html_and_a_comment_are_no_words(self, tag):
+        assert score("one two", f"one{tag}two").words == 1.0
 
     def test_a_reference_without_words_is_not_measured(self):
         assert score("---", "text").words is None

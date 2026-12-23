@@ -25,12 +25,12 @@ import unicodedata
 
 from bs4 import BeautifulSoup
 
-from evals.metrics import tables, tables_as_html
+from evals.metrics import TAG, table_markup, tables, tables_as_html
 from opendockit.cli import _write_output_as_utf8_lines
 
 
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t#]*$")
-MARKS = re.compile(r"(\*\*|__|\*|_|`|~~|\\)|!?\[([^\]]*)\]\([^)]*\)|<[^>]+>")
+MARKS = re.compile(r"(\*\*|__|\*|_|`|~~|\\)|!?\[([^\]]*)\]\([^)]*\)")
 FITS = 0.8  # how alike a written heading and a heading of the truth must be to be one
 MATCH = 0.3  # the share of words a written table must share with a table of the truth to be that table
 
@@ -66,7 +66,7 @@ def written(markdown: str) -> list[tuple[int, str]]:
             continue
         found = None if fenced else HEADING.match(line.strip())
         if found:
-            text = MARKS.sub(lambda m: m.group(2) or "", found.group(2))
+            text = MARKS.sub(lambda m: m.group(2) or "", TAG.sub("", found.group(2)))
             if squeeze(text):
                 out.append((len(found.group(1)), text))
     return out
@@ -119,7 +119,7 @@ def f1(right: int, wrong: int, missed: int) -> float:
 
 
 def _tables_of(markdown: str) -> list[str]:
-    return [str(table) for table in BeautifulSoup(tables_as_html(markdown), "html.parser").find_all("table")]
+    return [str(table) for table in BeautifulSoup(table_markup(tables_as_html(markdown)), "html.parser").find_all("table")]
 
 
 def _words_of_html(text: str) -> set[str]:
