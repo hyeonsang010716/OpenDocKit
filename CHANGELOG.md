@@ -70,6 +70,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   escaped it, a `!` before a link made a picture of it, and a literal `*` kept italic from being read (#418).
 - HTML, EPUB and ODF: a MathML fraction without a bar (`linethickness="0"`) is no longer written as a division: the binomial
   coefficient "n choose k" read `(\frac{n}{k})` and is `\binom{n}{k}`, as in Office equations.
+- ODF: the formulas and charts of a document saved by Word, Excel or PowerPoint are read. They were lost without a warning:
+  Office ends the name of an object's folder with a slash. The numbers of such a chart are read from their stored values.
 
 ## [0.4.5] - 2026-12-20
 

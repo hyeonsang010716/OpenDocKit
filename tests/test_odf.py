@@ -1277,6 +1277,40 @@ class TestObjects:
 
         assert result.sections[0].text == "[Chart]\n\n| Category | S1 | S2 |\n| --- | --- | --- |\n| Q1 | 1.5 | |\n| NaN | | 3 |"
 
+    def test_chart_values_without_text_are_the_stored_values(self):
+        """Microsoft Office writes the numbers of a chart as values without a paragraph: the table had its labels and no
+        number. The digits are those the PPTX of the same deck gives (4.4, stored as 4.4000000000000004)."""
+        def number(value: str) -> str:
+            return f'<table:table-cell office:value-type="float" office:value="{value}"/>'
+
+        chart = (f'<office:document-content {_NAMESPACES}><office:body><office:chart><chart:chart>'
+                 '<table:table table:name="local-table">'
+                 f'<table:table-header-rows>{_row("<table:table-cell/>", _cell("S1"), _cell("S2"))}</table:table-header-rows>'
+                 f'{_row(_cell("Q1"), number("4.4000000000000004"), number("2"))}{_row(_cell("Q2"), number("NaN"), number("0"))}'
+                 '</table:table></chart:chart></office:chart></office:body></office:document-content>').encode()
+        result = _convert("presentation", _slide('<draw:frame><draw:object xlink:href="Object 1/"/></draw:frame>'),
+                          parts={"Object 1/content.xml": chart})
+
+        assert result.sections[0].text == "[Chart]\n\n| Category | S1 | S2 |\n| --- | --- | --- |\n| Q1 | 4.4 | 2 |\n| Q2 | | 0 |"
+
+    @pytest.mark.parametrize("href", ["Object 1/", "./Object 1/", "Object%201/"])
+    def test_object_folder_named_with_a_slash_as_office_writes_it(self, href):
+        """Word, Excel and PowerPoint write `xlink:href="Object 1/"`, LibreOffice `./Object 1`: with the slash the sub-document
+        was not found, and every formula and chart of the document was lost without a warning."""
+        formula = f'<math:math {_NAMESPACES}><math:msup><math:mi>r</math:mi><math:mn>2</math:mn></math:msup></math:math>'.encode()
+        body = self.BODY.replace("./Object 1", href)
+        for parts in ({"Object 1/content.xml": formula}, {"Object 1/": b"", "Object 1/content.xml": formula}):   # an entry for the folder
+            assert _odt(body, parts=parts) == "성장률은 $r^2$ 이다."
+
+    def test_an_object_named_with_and_without_a_slash_is_one_object(self):
+        """The values of a chart are written at its first frame only, however the frames spell its folder."""
+        chart = (f'<office:document-content {_NAMESPACES}><office:body><office:chart><chart:chart><chart:title><text:p>매출</text:p>'
+                 f'</chart:title><table:table>{_row(_cell(""), _cell("S1"))}{_row(_cell("Q1"), _cell("7"))}</table:table></chart:chart>'
+                 '</office:chart></office:body></office:document-content>').encode()
+        frames = "".join(f'<draw:frame><draw:object xlink:href="{href}"/></draw:frame>' for href in ("./Object 1", "Object 1/", "Object 1//"))
+        text = _odt(f"<text:p>{frames}</text:p>", parts={"Object 1/content.xml": chart})
+        assert text.count("[Chart] 매출") == 3 and text.count("| Q1 | 7 |") == 1
+
     FORMULA = ('<math:math {namespaces}><math:semantics>{mathml}'
                '<math:annotation math:encoding="StarMath 5.0">g = {{a - b}} over b</math:annotation></math:semantics></math:math>')
     BODY = '<text:p>성장률은 <draw:frame><draw:object xlink:href="./Object 1"/></draw:frame> 이다.</text:p>'
