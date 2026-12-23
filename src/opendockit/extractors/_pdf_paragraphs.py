@@ -36,6 +36,7 @@ from opendockit.extractors._hangul import (
 )
 from opendockit.extractors._inline import resolve_inline
 from opendockit.extractors._pdf_code import _code_text
+from opendockit.extractors._pdf_drawings import _stand_in
 from opendockit.extractors._pdf_links import _mark_links, link_table_text, relink_lines
 from opendockit.extractors._pdf_model import (
     _BOLD_BODY_MAX_RATIO,
@@ -49,6 +50,7 @@ from opendockit.extractors._pdf_model import (
     _SYMBOL_BULLETS,
     _TABLE_ROW_TOLERANCE,
     _TITLE_SIZE_RATIO,
+    _BoxIndex,
     _has_letter,
     _Line,
     _Page,
@@ -2094,6 +2096,15 @@ def _label_runs(page: _Page, paragraphs: list[_Paragraph], keys: list[_HeadingKe
     return frozenset(found)
 
 
+def _labels_in_drawings(page: _Page, paragraphs: list[_Paragraph]) -> frozenset[int]:
+    """The paragraphs that stand in the cells of a chart or a diagram that was found as a table (`_Page.drawings`): its labels,
+    whatever size they are set in, are no headings (Pinned by: test_pdf_drawings.py::TestLabels)."""
+    if not page.drawings:
+        return frozenset()
+    cells = _BoxIndex(page.drawings)
+    return frozenset(index for index, paragraph in enumerate(paragraphs) if _stand_in(cells, paragraph.lines))
+
+
 # What stands on a page about its headings, each list by the tops: the paragraphs of the text (top, left, right, lines),
 # the would-be headings (top, left, right, index) and the tables and pictures (top, left, right); and what `_stands_over`
 # has answered for a paragraph (by its index), so that a heading asked about by each of its neighbours is looked at once
@@ -2235,7 +2246,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
             else:
                 found.append(None)
             previous = paragraph
-        labels = _label_runs(page, paragraphs, found)
+        labels = _label_runs(page, paragraphs, found) | _labels_in_drawings(page, paragraphs)
         page.labels = frozenset(id(line) for index in labels for line in paragraphs[index].lines)
         page.section_heads = {}
         numbered_lines += _numbered_lines(page, paragraphs, body_size, over_the_break,

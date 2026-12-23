@@ -516,8 +516,8 @@ class _Page:
     view: tuple[float, float, float, float]
     # (x0, top, x1, bottom, original width in pixels / displayed width in pt)
     figures: list[tuple[float, float, float, float, float]] = field(default_factory=list)
-    # The lines (by `id`) of the would-be headings that stand in a row of labels (`_pdf_paragraphs._label_runs`), found by
-    # `_heading_levels` for `_render_page`
+    # The lines (by `id`) of the would-be headings that stand in a row of labels (`_pdf_paragraphs._label_runs`) or in a
+    # chart (`drawings`), found by `_heading_levels` for `_render_page`
     labels: frozenset[int] = frozenset()
     # The listings of code on the page by their number: the lines each was read as and the lines made of them
     # (`_pdf_code._mark_code`), and the lines of the page before any was put in
@@ -618,6 +618,10 @@ class _Page:
     # Vertical lines of the page (x, top, bottom; `_pdf_banded_tables._upright_rules`). A region between horizontal rules
     # that one of them stands in or beside is a box or a grid, not a table drawn with horizontal rules only.
     uprights: list[tuple[float, float, float]] = field(default_factory=list)
+    # The curves and bent lines drawn on the page (`_pdf_drawings._open_strokes`). Labels they run between are those of a chart.
+    strokes: list = field(default_factory=list)
+    # The cells (x0, top, x1, bottom) of the charts and diagrams that were found as tables (`_pdf_drawings._is_drawing`)
+    drawings: list[tuple[float, float, float, float]] = field(default_factory=list)
     # A '^' character is drawn on the page. The raised numbers of the line text are written with '^' (`_scripted_text`), so on
     # such a page a typed '^1' cannot be told from a raised 1 and footnotes are not linked (`_pdf_footnotes._link_footnotes`).
     literal_carets: bool = False

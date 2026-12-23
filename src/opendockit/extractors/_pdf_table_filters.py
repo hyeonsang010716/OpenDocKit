@@ -791,9 +791,9 @@ def _dropping_page_indexes(read: Callable[[object], list]) -> Callable[[object],
     their characters (`page.close()`), so without this every page read would stay in memory until the end of the document
     (Pinned by: test_audit_pdf_mid.py::TestManyTablesOnOnePage::test_lists_built_for_the_tables_are_dropped_with_them).
     """
-    def reading(page: object) -> list:
+    def reading(page: object, *more: object) -> list:
         try:
-            return read(page)
+            return read(page, *more)
         finally:
             page.__dict__.pop("_page_indexes", None)
 

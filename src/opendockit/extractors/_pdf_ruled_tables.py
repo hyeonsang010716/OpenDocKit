@@ -4,6 +4,7 @@ rules, tables open at the sides, text wrapped inside a cell, and the highlights 
 
 from bisect import bisect_left, bisect_right, insort
 from collections import Counter
+from collections.abc import Sequence
 from itertools import pairwise
 import math
 import statistics
@@ -14,6 +15,7 @@ from opendockit._compat import sum
 from opendockit.extractors._pdf_cell_text import _cell_rows, _text_outside
 from opendockit.extractors._pdf_chars import _drawn_text
 from opendockit.extractors._pdf_clip_tables import _clip_tables
+from opendockit.extractors._pdf_drawings import _is_drawing, _is_written_grid, _Stroke
 from opendockit.extractors._pdf_model import (
     _CAPTION_LABEL,
     _CHECKBOX_SIDE,
@@ -414,13 +416,16 @@ def _read_as_a_table(page: object, table: object, page_area: float) -> tuple[lis
 
 
 @_dropping_page_indexes
-def _real_tables(page: object) -> list[tuple[tuple[float, float, float, float], list[list[str]], list[tuple],
-                                             tuple[list[str], list[str]] | None]]:
+def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
+                 drawings: list[tuple[float, float, float, float]] | None = None) -> list[
+        tuple[tuple[float, float, float, float], list[list[str]], list[tuple], tuple[list[str], list[str]] | None]]:
     """Filter layout boxes out of the ruled tables: page frames (a box that covers the page but has hardly any cells), outer boxes
     that enclose another table, and boxes whose content is a single column.
 
-    The characters of a filtered-out box are read as body flow. Returns (bbox, cell matrix, list of cell boxes, the two
-    rows of a two-level header merged into the top row of the matrix as they were found, or None).
+    A grid that is the field of a chart or a diagram (`_pdf_drawings._is_drawing`, asked with the `strokes` of the page) is no
+    table either; its cells are put in `drawings`. The characters of a filtered-out box are read as body flow. Returns (bbox, cell
+    matrix, list of cell boxes, the two rows of a two-level header merged into the top row of the matrix as they were found, or
+    None).
     """
     if _too_many_rules(page):
         budget = _INFLATE_BUDGET.get()
@@ -465,7 +470,13 @@ def _real_tables(page: object) -> list[tuple[tuple[float, float, float, float], 
     candidates = []
     for table in found:
         read = _read_as_a_table(page, table, page_area)
-        if read is not None:
+        if (read is not None and not _is_written_grid(read[0]) and not any(table is other for other in stated)
+                and _is_drawing(list(table.cells), strokes)):
+            # The grid lines of a chart make cells of the field its curves run through, and the boxes of a diagram those its
+            # connectors do: the labels are read as text (Pinned by: test_pdf_drawings.py)
+            if drawings is not None:
+                drawings.extend(table.cells)
+        elif read is not None:
             cells, merged = read
             header_rows = len(cells) - len(merged) + 1  # 2 if a two-level header was merged
             _mark_filled_cells(table, cells, header_rows)
