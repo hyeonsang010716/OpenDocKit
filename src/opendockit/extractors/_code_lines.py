@@ -65,6 +65,8 @@ _SIGNS = re.compile(r"[;{]$|::|\w->\w|=>|&&|\|\||[!=]=|\s=\s|\w\(\)|\w\.\w+\("
 _SETTING = re.compile(r"(?:- )?(?P<key>[a-z_][\w.-]*:)(?: \S.*)?$|- \S")
 # A longer line is no statement: the patterns look at every place of it more than once
 _STATEMENT_MAX = 400
+# The text a line of code holds for its reader: what stands in quotes and behind the sign of a comment (`_mostly_cjk`)
+_STRING_OR_COMMENT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:^|\s)(?:#|//).*", re.DOTALL)
 
 
 def _prose(text: str) -> bool:
@@ -94,9 +96,25 @@ def _is_statement(line: str) -> bool:
 
 
 def _mostly_cjk(texts: list[str]) -> bool:
-    """Whether the lines hold no letters, or many Hangul, kana and Han ones: a font of these scripts is of fixed pitch by nature."""
+    """Whether the lines hold no letters, or many Hangul, kana and Han ones: a font of these scripts is of fixed pitch by nature.
+    Where one of the lines is a statement, the letters are those outside the strings and comments of every line; and lines
+    without a letter are the sums of a session when the first of them begins at its prompt and holds a figure.
+
+    Deliberate: code written for readers of Korean prints Korean and is explained in Korean. Eleven statements in eleven
+    lines, each a `print` with a sentence in its quotes, were mostly Hangul and so text without indentation, or a table of
+    three columns; and `>>> 12 + 5` with `17` under it holds no letter: the seven blocks with a statement among the 658
+    without a letter in 4,893 real PDFs all begin at a prompt. Without a statement nothing changes: a menu that a program printed
+    in Korean is no more code than before, nor is a line of arrows (Pinned by: test_pdf_code.py::TestLimits::test_lines_of_another_script,
+    test_pdf_code.py::TestLimits::test_text_of_another_script_in_the_pitch_of_the_code)."""
     letters = [char for text in texts for char in text if char.isalpha()]
-    return not letters or sum(1 for char in letters if _CJK.match(char)) > len(letters) * _CJK_LETTERS_MAX
+    if not letters:
+        return not (texts and _PROMPT.match(texts[0].strip()) and any(char.isdigit() for char in texts[0]))
+    if sum(1 for char in letters if _CJK.match(char)) <= len(letters) * _CJK_LETTERS_MAX:
+        return False
+    if not any(_is_statement(text.strip()) for text in texts):
+        return True
+    letters = [char for text in texts for char in _STRING_OR_COMMENT.sub("", text) if char.isalpha()]
+    return sum(1 for char in letters if _CJK.match(char)) > len(letters) * _CJK_LETTERS_MAX
 
 
 def _read_as_code(texts: list[str], *, bold: bool = False) -> bool:

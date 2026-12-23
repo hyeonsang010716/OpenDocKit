@@ -21,6 +21,9 @@ _READER = ("def read(path):",
            "            yield line.strip()")
 
 
+_SENTENCE = "Please write the title of the paper as follows:"
+_NOTE = "what the reader does here with the line it has read"
+_TITLE = "\\title{<your title>}"
 _IN_LEFT = ("The first thing a reader of such a file has to do", "is to open it, which may fail when it was moved or", "when another program holds it. The function below",
             "leaves that to the one who called it: an error in", "the middle of a run is seen at once there, and it is", "clear what was read until then and what was not.")
 _IN_RIGHT = ("What was read has to be kept somewhere, and a list", "does well for this as long as the files are small.", "A class of its own takes no more lines than that,",
@@ -66,8 +69,43 @@ def _text(*parts, **more) -> str:
     return convert(_pdf(*parts, **more), "a.pdf", ConvertOptions(page_markers=False)).text
 
 
+_HANGUL = "HYGothic-Medium"
+
+
+def _mixed(pdf, x: float, y: float, *runs: tuple[str, str], size: float = 9.0, hangul: float = 9.0) -> None:
+    """A line drawn run by run, each `(font, text)` right after the one before it. The spaces of a run in Courier are moved
+    over; a run in another font is drawn as it is, so it holds none."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+    if _HANGUL not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(UnicodeCIDFont(_HANGUL))
+    for font, text in runs:
+        if font != "Courier":
+            own = hangul if font == _HANGUL else size
+            pdf.setFont(font, own)
+            pdf.drawString(x, y, text)
+            x += pdf.stringWidth(text, font, own)
+            continue
+        pdf.setFont(font, size)
+        for match in re.finditer(r"\S+", text):
+            pdf.drawString(x + match.start() * size * 0.6, y, match.group())
+        x += len(text) * size * 0.6
+
+
+def _listing_at(pdf, y: float, lines: tuple[str, ...], size: float = 9.0, left: float = 66) -> float:
+    """The lines of a listing drawn from `y` down; the height the next line would stand at."""
+    for line in lines:
+        _mixed(pdf, left, y, ("Courier", line), size=size)
+        y -= size * 1.25
+    return y
+
+
 def _block(*lines: str) -> str:
     return "\n".join(("```", *lines, "```"))
+
+
+_THREE_LISTINGS = [part for _ in range(3) for part in (_READER, _PROSE[0])]
 
 
 class TestListing:
@@ -106,6 +144,393 @@ class TestListing:
         assert _block(*output) in _text(*_PROSE, *listings, output, *_PROSE)
         assert "```" not in _text(*_PROSE, output, *_PROSE)
 
+    def test_more_output_than_code(self) -> None:
+        """What the programs printed holds more lines than the programs: it does not weigh against the pitch of the code."""
+        output = ("Color.RED", "Color.BLUE", "  and the rest", "Color.GREEN", "  and no more")
+        listings = [part for _ in range(3) for part in (_READER, _PROSE[0])]
+        outputs = [part for _ in range(4) for part in (output, _PROSE[1])]
+        text = _text(*_PROSE, *listings, *outputs, *_PROSE)
+        assert text.count(_block(*output)) == 4 and text.count(_block(*_READER)) == 3
+
+    def test_more_text_than_code_in_the_pitch(self) -> None:
+        """Three short listings in a document that sets its quotations in the same font: what holds no statement is no listing."""
+        quotation = ("the successful experience and avoid repeating the", "errors from failed experience", "that we have seen in the years before")
+        output = ("Color.RED", "Color.BLUE", "  and the rest")
+        listings = [part for _ in range(3) for part in (_READER[:2], _PROSE[0])]
+        quotations = [part for _ in range(3) for part in (quotation, _PROSE[1])]
+        text = _text(*_PROSE, *listings, *quotations, output, *_PROSE)
+        assert text.count("```") == 6 and _block(*output) not in text
+        assert _block(*output) in _text(*_PROSE, *listings, *quotations[:2], output, *_PROSE)
+        assert _block(*output) in _text(*_PROSE, *listings, *quotations[:4], output, *_PROSE), "as many lines of text as of code"
+        two = [part for _ in range(4) for part in (quotation[:2], _PROSE[1])]
+        assert _block(*output) not in _text(*_PROSE, *listings, *two, output, *_PROSE), "text of two lines weighs: eight lines of it and six of code"
+
+    def test_single_lines_of_text_in_the_pitch_do_not_weigh(self) -> None:
+        """A line of its own in the font of the code is a path, a command or a line a paragraph quotes: seven of them and six lines of code."""
+        output = ("Color.RED", "Color.BLUE", "  and the rest")
+        listings = [part for _ in range(3) for part in (_READER[:2], _PROSE[0])]
+        quoted = [part for _ in range(7) for part in (("the successful experience and avoid repeating the",), _PROSE[1])]
+        text = _text(*_PROSE, *listings, *quoted, output, *_PROSE)
+        assert _block(*output) in text and text.count("```") == 8
+
+    @pytest.mark.parametrize("name", ["\\title", "--title", "%title"])
+    @pytest.mark.parametrize(("sentence", "at"), [(_SENTENCE, 60), (_SENTENCE, 75), ("and", 60), ("", 60)],
+                             ids=["a sentence", "a sentence that begins a paragraph, set in", "one word", "nothing"])
+    def test_a_name_in_the_margin_beside_the_text(self, sentence: str, at: float, name: str) -> None:
+        """The name of a command in the margin, in the font of the code, beside the sentence that says what follows: with
+        the line under that sentence it is no listing, which would be written before the sentence. A word is no sentence."""
+        def named(pdf) -> None:
+            pdf.setFont("Courier", 9)
+            pdf.drawString(60 - 10 * 5.4, 400, name)
+            pdf.drawString(60, 380, _TITLE)  # where the text of the page begins
+            pdf.setFont("Times-Roman", 11)
+            pdf.drawString(at, 400, sentence)
+
+        text = _text(*_PROSE, *_THREE_LISTINGS, then=named).replace("\\%", "%").replace("\\-", "-")
+        assert text.count(_block(*_READER)) == 3
+        if sentence == _SENTENCE:
+            assert text.count("```") == 6 and text.endswith(f"{name}\n\n{sentence}\n\n{_TITLE}")
+        else:
+            assert _block(name, " " * 10 + _TITLE) in text
+
+    @pytest.mark.parametrize("left", [60, 59.5, 60.5], ids=["where the text begins", "half a point left of it", "half a point right of it"])
+    def test_a_listing_goes_on_under_a_name_in_the_margin(self, left: float) -> None:
+        """The name stands under a listing and beside the sentence after it: the listing ends there, the line under the
+        sentence is no line of it, and nothing is moved."""
+        def named(pdf) -> None:
+            under = _listing_at(pdf, 420, _READER, left=left) - 10
+            pdf.setFont("Courier", 9)
+            pdf.drawString(left - 10 * 5.4, under, "\\email")
+            pdf.drawString(left, under - 20, "\\email{<your address>}")
+            pdf.setFont("Times-Roman", 9)
+            pdf.drawString(60, under, "Inside it you can write the address of each of the authors with")
+            pdf.drawString(30, 100, "12")  # a mark in the margin reaches into no text
+
+        text = _text(*_PROSE, *_THREE_LISTINGS, then=named)
+        assert text.count(_block(*_READER)) == 4 and text.count("```") == 8
+        assert text.endswith("```\n\n\\email\n\nInside it you can write the address of each of the authors with\n\n\\email{<your address>}\n\n12")
+
+    def test_a_name_under_a_listing_beside_a_paragraph(self) -> None:
+        """The paragraph beside the name goes on under it, so that no line of code follows the name: the name is still no line
+        of the listing over it, whose lines it set in by as far as the margin is wide."""
+        def named(pdf) -> None:
+            under = _listing_at(pdf, 420, _READER, left=60) - 10
+            pdf.setFont("Courier", 9)
+            pdf.drawString(60 - 10 * 5.4, under, "\\email")
+            pdf.setFont("Times-Roman", 9)
+            pdf.drawString(60, under, "Inside it you can write the address of each of the authors, and")
+            pdf.drawString(60, under - 11, "the address of the institute they work at after that.")
+
+        text = _text(*_PROSE, *_THREE_LISTINGS, then=named)
+        assert text.count(_block(*_READER)) == 4 and text.count("```") == 8
+
+    @pytest.mark.parametrize(("over", "under", "cut"), [
+        ("result = compute(first, second, third)", "x = 1", True), ("x = 1", "result = compute(first, second, third)", True), ("x = 1", "x = 1", False),
+    ], ids=["over the sentence beside the name", "under it", "neither"])
+    def test_the_text_beside_a_name_stands_over_or_under_a_line_of_the_block(self, over: str, under: str, cut: bool) -> None:
+        """The line of the block right over the name, or the one right under it, reaches as far as the sentence beside the name."""
+        def named(pdf) -> None:
+            pdf.setFont("Courier", 9)
+            pdf.drawString(60, 420, over)
+            pdf.drawString(60 - 10 * 5.4, 400, "\\title")
+            pdf.drawString(60, 380, under)
+            pdf.setFont("Times-Roman", 9)
+            pdf.drawString(150, 400, _SENTENCE)
+
+        text = _text(*_PROSE, *_THREE_LISTINGS, then=named)
+        assert (_block(" " * 10 + over, "\\title", " " * 10 + under) in text) != cut
+        assert not cut or text.endswith(f"{_block(over)}\n\n\\title\n\n{_SENTENCE}\n\n{_block(under)}")
+
+    def test_the_code_under_a_name_keeps_its_own_left_edge(self) -> None:
+        """The first line under the name is set in, the second is not: the block they make begins where the second does."""
+        def named(pdf) -> None:
+            pdf.setFont("Courier", 9)
+            pdf.drawString(60 - 10 * 5.4, 400, "\\title")
+            pdf.drawString(60 + 4 * 5.4, 380, _TITLE)
+            pdf.drawString(60, 368.75, "\\maketitle")
+            pdf.setFont("Times-Roman", 9)
+            pdf.drawString(60, 400, _SENTENCE)
+
+        assert _text(*_PROSE, *_THREE_LISTINGS, then=named).endswith(f"\\title\n\n{_SENTENCE}\n\n" + _block("    " + _TITLE, "\\maketitle"))
+
+    @pytest.mark.parametrize(("lefts", "wide", "found"), [
+        ((60, 60, 60), True, True), ((60, 60), True, False), ((60, 60, 60, 60, 60), False, False),
+        ((59.6, 60, 60.4), True, True), ((59.2, 60, 60.8), True, False), ((60, 60, 60, 75, 75, 75), True, True),
+        ((60, 60, 60, -30, -30, -30), True, True), ((60, 60, 60, 40), True, False), ((60, 60, 60, 59), True, False),
+        ((60, 60, 60, 59.4), True, True),
+    ], ids=["three wider lines", "two", "short lines", "to a point", "further apart", "the leftmost of two such places",
+            "left of it, lines of fixed pitch", "a line of text reaches over it from the left",
+            "from a point left of it", "from less than a point"])
+    def test_where_the_text_of_a_page_begins(self, lefts: tuple[float, ...], wide: bool, found: bool) -> None:
+        """Where three of the wider lines that are not of fixed pitch begin, to a point, and no line of text reaches over from
+        the left. A page without such a place has no margin, and the name and the line under it are one block, as they were."""
+        def draw(pdf) -> None:
+            for at, left in enumerate(lefts):
+                pdf.setFont(*(("Times-Roman", 9) if left > 0 else ("Courier", 9)))
+                pdf.drawString(abs(left), 790 - 14 * at, _PROSE[0] if wide else "to the one that called it.")
+            for at in range(3):
+                _listing_at(pdf, 690 - 90 * at, _READER)
+                pdf.setFont("Times-Roman", 9)
+                pdf.drawString(100, 612 - 90 * at, "and then")
+            pdf.setFont("Courier", 9)
+            pdf.drawString(60 - 10 * 5.4, 400, "\\title")
+            pdf.drawString(60, 380, _TITLE)
+            pdf.setFont("Times-Roman", 9)
+            pdf.drawString(75, 400, _SENTENCE)
+
+        text = _text(then=draw)
+        assert text.count(_block(*_READER)) == 3
+        assert (_block("\\title", " " * 10 + _TITLE) in text) != found
+        assert not found or f"\\title\n\n{_SENTENCE}\n\n{_TITLE}" in text
+
+    @pytest.mark.parametrize(("beside", "set_in"), [
+        ((("Times-Roman", 9, 50, 400, "12"),), 0),
+        ((("Times-Roman", 9, 45, 400, "see the title of the paper"),), 0),
+        ((("Times-Roman", 9, 300, 400, "see the next part"),), 0),
+        ((("Times-Roman", 9, 60, 400, _SENTENCE),), 34),
+        ((("Times-Roman", 9, 60, 400, _SENTENCE), ("Times-Roman", 9, 50, 100, "1234")), 0),
+        ((("Courier", 6, 60, 400, "(see the next part)"),), 0),
+        ((("Times-Roman", 11, 60, 400, _SENTENCE), ("Courier", 6, 400, 400, "(see the next part)")), 0),
+        ((("Times-Roman", 9, 60, 409, "The line over the name is not beside it."),), 0),
+    ], ids=["a mark in the margin", "a line that begins in the margin", "far to the right", "a sentence that ends before the code begins",
+            "a sentence, on a page with a mark that reaches from the margin into the text", "a mark in a smaller font of fixed pitch", "a sentence, and a mark of fixed pitch", "a line higher"])
+    def test_what_is_no_text_beside_a_name_in_the_margin(self, beside: tuple[tuple, ...], set_in: int) -> None:
+        """No line of the text stands between the name and the line under it: they are one block, as they were."""
+        def named(pdf) -> None:
+            pdf.setFont("Courier", 9)
+            pdf.drawString(60 - 10 * 5.4, 400, "\\title")
+            pdf.drawString(60 + set_in * 5.4, 380, _TITLE)
+            pdf.drawString(60, 360, "\\maketitle" if set_in else "")
+            for font, size, at, height, words in beside:
+                pdf.setFont(font, size)
+                pdf.drawString(at, height, words)
+
+        under = [" " * 10 + "\\maketitle"] if set_in else []
+        assert _block("\\title", " " * (10 + set_in) + _TITLE, *under) in _text(*_PROSE, *_THREE_LISTINGS, then=named)
+
+    @pytest.mark.parametrize(("name_at", "code_at"), [(3, 57), (33, 60), (60 - 6 * 5.4, 60), (12, 66), (8.5, 62.5)],
+                             ids=["code that begins three points left of the text", "a name that reaches into the text",
+                                  "a name that ends where the text begins", "code that is set in", "code that is set in by less than a character"])
+    def test_what_is_no_name_in_the_margin(self, name_at: float, code_at: float) -> None:
+        """A line that reaches from the margin into the text is no name and stands beside none, a name ends before the text,
+        and the code under it begins where the text does: the lines are one block, as they were."""
+        def named(pdf) -> None:
+            pdf.setFont("Courier", 9)
+            pdf.drawString(name_at, 400, "\\title")
+            pdf.drawString(code_at, 380, _TITLE)
+            pdf.setFont("Times-Roman", 9)
+            pdf.drawString(100, 400, _SENTENCE)
+
+        text = _text(*_PROSE, *_THREE_LISTINGS, then=named)
+        assert _block("\\title", " " * round((code_at - name_at) / 5.4) + _TITLE) in text
+
+    def test_lines_left_of_the_text_one_under_the_other_are_no_names(self) -> None:
+        """A listing in a column of its own, left of the text, and a line of fixed pitch of the other column right under it:
+        the last line of the listing ends before the text with a line of the text beside it, but the line over it is no
+        line of the text. A name stands alone between such lines."""
+        lines = ("total = 0", "for n in range(10):", "    total += n", "print(total)", "rest = total % 7", "print(rest)")
+
+        def draw(pdf) -> None:
+            pdf.setFont("Helvetica-Bold", 12)
+            pdf.drawString(60, 780, "Summing up")
+            _listing_at(pdf, 754, lines, left=310 - 46 * 5.4)
+            pdf.setFont("Courier", 9)
+            pdf.drawString(310, 754 - 6 * 11.25, "print(total, file=log)")
+            pdf.setFont("Times-Roman", 9)
+            for at, row in enumerate((0, 1, 5, 9, 10, 11)):
+                pdf.drawString(310, 754 - 11.25 * row, _IN_RIGHT[at])
+
+        assert _block(*lines, " " * 46 + "print(total, file=log)") in _text(then=draw)
+
+    @pytest.mark.parametrize("font", [_HANGUL, "Times-Roman"])
+    @pytest.mark.parametrize("left", [66, 60])
+    def test_three_comments_beside_short_lines_that_begin_at_one_place(self, left: float, font: str) -> None:
+        """Three comments, each a fifth of the page wide, begin where the lines under them do: no text of the page begins
+        there, and the lines they stand beside are lines of the listing."""
+        opens = "{ //" if font == _HANGUL else "{"
+        lines = ("while (more(reader))", opens, "        step(reader);", "}", "if (count > limit)", opens, "        stop(reader);", "}",
+                 "else", opens, "        print(reader);", "}", "return count;")
+        words = (("\ud30c\uc77c\uc758 \ub05d\uc5d0 \uc774\ub97c \ub54c\uae4c\uc9c0 \ud55c \uc904\uc529 \uc77d\ub294\ub2e4",) * 3 if font == _HANGUL
+                 else ("// until the end of the file, a line at a time",) * 3)
+
+        def draw(pdf) -> None:
+            _listing_at(pdf, 420, lines, left=left)
+            for at, row in enumerate((1, 5, 9)):
+                _mixed(pdf, left + 8 * 5.4, 420 - row * 11.25, (font, words[at]))
+
+        text = _text(*_PROSE, _READER, *_PROSE, then=draw)
+        assert text.count("```") == 4 and re.search(r"```\nwhile \(more\(reader\)\)\n\{.*\n        step\(reader\);\n\}\nif \(count > limit\)\n\{.*\n"
+                                                    r"        stop\(reader\);\n\}\nelse\n\{.*\n        print\(reader\);\n\}\nreturn count;\n```", text)
+
+
+    @pytest.mark.parametrize(("lines", "row", "column"), [
+        (("config = {", "  name: 'reader',", "  lines: [", "    1, 2, 3", "  ]", "}", "start(config);"), 5, 2),
+        (("while (true)", "{", "    line = read(file);", "    if (line == NULL) break;", "}", "return count(lines);"), 1, 12),
+        (("{", "    line = read(file);", "    if (line == NULL) break;", "}", "return count(lines);"), 0, 6),
+    ], ids=["a line that ends before the text, under the listing", "over a line that begins in it", "the first line of the listing"])
+    def test_a_note_beside_a_short_line_where_the_text_is_set_in(self, lines: tuple[str, ...], row: int, column: int) -> None:
+        """Three paragraphs begin set in and go on with a short line: the text of the page is found further right than it
+        begins, and `}` of a listing that begins with the text ends before it. The listing it closes or opens does not."""
+        def draw(pdf) -> None:
+            y = 780.0
+            for at in range(3):
+                pdf.setFont("Times-Roman", 11)
+                pdf.drawString(75, y, "The program reads the lines of a file one after the other and hands them")
+                pdf.drawString(60, y - 14, "to the one that called it.")
+                y -= 28
+                if at == 1:
+                    top = y - 6
+                    y = _listing_at(pdf, top, lines, left=60) - 6
+                    pdf.setFont("Times-Roman", 9)
+                    pdf.drawString(60 + column * 5.4, top - row * 11.25, "what the reader does here")
+
+        text = _text(then=draw)
+        assert _block(*lines) in text and text.count("```") == 2
+
+    @pytest.mark.parametrize(("lines", "notes", "margin", "cut"), [
+        (("{", "   line = read(file);", "   if (line == NULL) break;", "}"), {0: _NOTE, 3: "the end"}, False, True),
+        (("{", "   line = read(file);", "   if (line == NULL) break;", "}"), {0: "the start", 3: "the end"}, False, False),
+        (("{", "   line = read(file);", "   if (line == NULL) break;", "}"), {0: _NOTE}, False, False),
+        (("{", "   line = read(file);", "   if (line == NULL) break;", "}"), {3: _NOTE}, False, False),
+        (("{", "    line = read(file);", "    if (line == NULL) break;", "}"), {0: _NOTE, 3: "the end"}, False, False),
+        (("{", "   line = read(file);", "   if (line == NULL) break;", "return count(lines);"), {0: _NOTE}, False, False),
+        (("{", *("   line = read(file);",) * 3, "}", "{", *("   line = read(file);",) * 3, "}"), dict.fromkeys((0, 4, 5, 9), _NOTE), False, False),
+        (("{", "   line = read(file);", "   if (line == NULL) break;", "}"), {0: _NOTE, 3: "the end"}, True, False),
+    ], ids=["a sentence and a word", "words", "the last bracket has none", "the first has none", "the lines between begin right of the text",
+            "a line of the listing reaches into the text", "two of them one under the other", "a line of the text begins in the margin"])
+    def test_a_short_line_left_of_the_text_with_a_note_beside_it(self, lines: tuple[str, ...], notes: dict[int, str], margin: bool,
+                                                                 cut: bool) -> None:
+        """Known gap: every line of text of the page begins at one place and the listing begins left of it. Its brackets end
+        before the text and are taken out of it, both before the lines between them, when each has a note beside it, one
+        of the notes is as wide as a sentence, the lines between begin where the text does, to a point, and no line of
+        the listing reaches into the text. A page whose paragraphs go on left of where they begin has no such place."""
+        def draw(pdf) -> None:
+            y = 780.0
+            for at in range(3):
+                pdf.setFont("Times-Roman", 11)
+                pdf.drawString(75, y, "The program reads the lines of a file one after the other and hands them")
+                pdf.drawString(58.8, y - 14, "to the one that called it." if margin else "")
+                y -= 28
+                if at == 1:
+                    top = y - 6
+                    y = _listing_at(pdf, top, lines, left=58.8) - 6
+                    pdf.setFont("Times-Roman", 9)
+                    for row, note in notes.items():
+                        pdf.drawString(58.8 + 6 * 5.4, top - row * 11.25, note)
+
+        text = _text(then=draw)
+        assert (_block(*lines) in text) != cut
+        assert not cut or f"{_NOTE}\n\n" + _block(*(line.strip() for line in lines[1:-1])) in text
+
+    @pytest.mark.parametrize(("ends", "cut"), [(0.5, False), (1.5, True)], ids=["half a point before the text", "a point and a half"])
+    def test_two_names_and_where_the_second_ends(self, ends: float, cut: bool) -> None:
+        """Two names, each over its line, the second with a word beside it. Where that one ends closer than a point to the text
+        it is no name, and neither is the first."""
+        def named(pdf) -> None:
+            pdf.setFont("Courier", 9)
+            pdf.drawString(6, 420, "\\email")
+            pdf.drawString(60, 408.75, "\\email{<your address>}")
+            pdf.drawString(60 - ends - 4 * 5.4, 397.5, "\\url")
+            pdf.drawString(60, 386.25, "\\url{<your page>}")
+            pdf.setFont("Times-Roman", 9)
+            pdf.drawString(75, 420, _SENTENCE)
+            pdf.drawString(75, 397.5, "and")
+
+        text = _text(*_PROSE, *_THREE_LISTINGS, then=named)
+        assert ("\\email\n\nPlease" in text) == ("\\url\n\nand\n\n" in text) == cut
+
+    def test_a_note_beside_a_line_where_the_text_stands_in_another_column(self) -> None:
+        """The column of the listing holds a title and no line of text, and the text of the page begins in the column to its
+        right: every line of the listing ends before it, and the note beside one of them is no sentence of that text."""
+        lines = ("total = 0", "for n in range(10):", "    total += n", "print(total)", "result = compute(total, n) + offset_of(total)", "print(result)")
+
+        def draw(pdf) -> None:
+            pdf.setFont("Helvetica-Bold", 12)
+            pdf.drawString(60, 780, "Summing up")
+            _listing_at(pdf, 754, lines, left=60)
+            pdf.setFont("Helvetica", 8)
+            pdf.drawString(60 + 16 * 5.4, 754 - 3 * 11.25, "prints 45")
+            pdf.setFont("Times-Roman", 9)
+            for at, line in enumerate(_IN_RIGHT + _IN_LEFT):
+                pdf.drawString(310, 780 - 11 * at, line)
+
+        text = _text(then=draw)
+        assert _block(*lines) in text and text.count("```") == 2
+
+    def test_a_piece_half_a_line_lower_is_no_piece_of_the_line(self) -> None:
+        """Where the lines are put in order and where they join a row, one line is the same thing."""
+        lines = ("def add(total):", "    x = 1", "    total = total + x * 2", "    return total")
+
+        def draw(pdf) -> None:
+            _listing_at(pdf, 420, lines)
+            pdf.setFont("Courier", 9)
+            pdf.drawString(66 + 30 * 5.4, 420 - 11.25 - 4, "# one")
+
+        text = _text(*_PROSE, _READER, *_PROSE, then=draw)
+        assert "    x = 1\n" + " " * 30 + "# one\n" in text
+
+    @pytest.mark.parametrize("left", [66, 60], ids=["a listing that is set in", "one that begins where the text does"])
+    def test_a_note_beside_a_line_with_a_name_in_the_margin(self, left: float) -> None:
+        """Known gap: the name is a piece of the line it stands beside. The row ends where its last piece does, in the text, and
+        the note beside it cuts nothing."""
+        def noted(pdf) -> None:
+            _listing_at(pdf, 420, ("while (true)", "{", "    line = read(file);", "    if (line == NULL) break;", "}"), left=left)
+            pdf.setFont("Courier", 9)
+            pdf.drawString(left - 10 * 5.4, 420 - 11.25, "\\loop")
+            pdf.setFont("Times-Roman", 9)
+            pdf.drawString(left + 3 * 5.4, 420 - 11.25, "the loop begins")
+
+        text = _text(*_PROSE, _READER, *_PROSE, then=noted)
+        assert text.count("```") == 4 and re.search(r"```\n +while \(true\)\n[^`]*\{\n +line = read\(file\);\n +if \(line == NULL\) break;\n +\}\n```", text)
+
+    @pytest.mark.parametrize(("row", "font", "beside"), [
+        ("{", "Times-Roman", "// until the file ends"),
+        ("{ //", _HANGUL, "\ud30c\uc77c\uc758 \ub05d\uae4c\uc9c0"),
+    ], ids=["a comment of its own", "the words of a comment"])
+    def test_a_comment_beside_a_short_line_of_a_listing(self, row: str, font: str, beside: str) -> None:
+        """The line under it begins where the short line has ended, under its comment: it is the next line of the listing."""
+        def commented(pdf) -> None:
+            _listing_at(pdf, 420, ("while (true)", row, "        line = read(file);", "        if (line == NULL) break;", "}"))
+            _mixed(pdf, 66 + (len(row) + 3) * 5.4, 420 - 11.25, (font, beside))
+
+        text = _text(*_PROSE, _READER, *_PROSE, then=commented)
+        assert re.search(r"```\nwhile \(true\)\n\{.*\n        line = read\(file\);\n        if \(line == NULL\) break;\n\}\n```", text)
+
+    @pytest.mark.parametrize(("lines", "at"), [
+        (("def add(total):", "    x = 1", "    total = total + x * 2 + offset", "    return total"), 66 + 11 * 5.4),
+        (("while (true)", "{", "    line = read(file);", "    if (line == NULL) break;", "}"), 400),
+        (("while (true)", "{", "    line = read(file);", "    if (line == NULL) break;", "}"), -(66 + 6 * 5.4)),
+    ], ids=["the next line begins under the line", "far to the right", "a mark in a smaller font of fixed pitch"])
+    def test_text_beside_a_line_that_the_next_line_is_not_under(self, lines: tuple[str, ...], at: float) -> None:
+        def explained(pdf) -> None:
+            _listing_at(pdf, 420, lines)
+            pdf.setFont(*(("Times-Roman", 9) if at > 0 else ("Courier", 6)))
+            pdf.drawString(abs(at), 420 - 11.25, "what it starts with" if at > 0 else "(see 1)")
+
+        assert _block(*lines) in _text(*_PROSE, _READER, *_PROSE, then=explained)
+
+    @pytest.mark.parametrize(("lines", "row", "column", "left"), [
+        (("while (true)", "{", "    line = read(file);", "    if (line == NULL) break;", "}", "return count(lines);"), 4, 6, 66),
+        (("while (true)", "{", "    line = read(file);", "    if (line == NULL) break;", "}", "return count(lines);"), 1, 3, 66),
+        (("def load(path):", "    try:", "        f = open(path)", "    except OSError:", "        return None", "    return f.read()"), 1, 10, 66),
+        (("if (count > limit)", "    stop(reader);", "else", "    line = read(file, count);", "return line;"), 2, 8, 66.3),
+        (("if (count > limit)", "    stop(reader);", "else", "    line = read(file, count);", "return line;"), 2, 8, 30),
+        (("if (count > limit) {", "        stop(reader);", "}", "return count;"), 2, 30 / 5.4, 30),
+        (("if (x)", "{", "    y = read(file);", "    z = read(file);"), 1, 4, 60 - 4 * 5.4),
+    ], ids=["a closing brace", "an opening brace", "try", "else, where the next line begins at its end", "code that begins in the margin",
+            "a note where the text begins, beside code that begins left of it", "a line that reaches two characters into the text"])
+    def test_a_note_beside_a_short_line_of_a_listing(self, lines: tuple[str, ...], row: int, column: float, left: float) -> None:
+        """The note stands over the line that follows the short one, or under the one before it, and the listing stays whole:
+        the short line stands in no margin."""
+        def noted(pdf) -> None:
+            for at, line in enumerate(lines):
+                _mixed(pdf, left, 420 - at * 11.25, ("Courier", line))
+            pdf.setFont("Times-Roman", 9)
+            pdf.drawString(left + column * 5.4, 420 - row * 11.25, "what the reader does here")
+
+        text = _text(*_PROSE, _READER, *_PROSE, then=noted)
+        assert _block(*lines) in text and text.count("```") == 4, "the short line stands in no margin, or the line after it not in the text"
+
     def test_a_quotation_beside_listings(self) -> None:
         quotation = ("the successful experience and avoid repeating the", "errors from failed experience")
         listings = [part for _ in range(3) for part in (_READER, _PROSE[0])]
@@ -133,6 +558,158 @@ class TestListing:
             pdf.drawString(66 + 17 * 5.4, 400, "합계")
 
         assert _block("total = a + b  # 합계", "print(total)") in _text(*_PROSE, _READER, *_PROSE, then=korean)
+
+
+    def test_a_comment_that_comes_before_the_code_of_its_line(self) -> None:
+        """The comments stand in a column of their own, and their Hangul is a little taller than the code: by its middle, each
+        comes before the code of its own line."""
+        def draw(pdf) -> None:
+            for index, (code, comment) in enumerate((("def area(w, h):", "\ub113\uc774"), ("    return w * h", "\uacf1\ud55c\ub2e4"),
+                                                     ("print(area(2, 3))", "\ucd9c\ub825"))):
+                y = 600 - index * 11.25
+                _mixed(pdf, 66, y, ("Courier", code))
+                _mixed(pdf, 66 + 22 * 5.4, y, ("Courier", "# "), (_HANGUL, comment), hangul=10.5)
+
+        assert _block("def area(w, h):       # \ub113\uc774", "    return w * h      # \uacf1\ud55c\ub2e4",
+                      "print(area(2, 3))     # \ucd9c\ub825") in _text(*_PROSE, *_PROSE, then=draw)
+
+    def test_the_lines_of_a_page_row_by_row(self) -> None:
+        from opendockit.extractors._pdf_code import _row_by_row
+        from opendockit.extractors._pdf_model import _Line
+
+        def piece(top: float, at: int, text: str, height: float = 10.0) -> _Line:
+            return _Line(top=top, bottom=top + height, x0=6.0 * at, x1=6.0 * (at + len(text)), text=text, size=10, typed=(6.0, 6.0 * at, text, ""))
+
+        lines = [piece(98.5, 40, "# one", 12.0), piece(100, 0, "x = 1"), piece(99.6, 20, "+ y", 10.5), piece(112, 0, "z = 2"), piece(110.5, 40, "# two", 12.0),
+                 piece(103.5, 60, "lower")]
+        assert [line.text for line in _row_by_row(lines)] == ["x = 1", "+ y", "# one", "lower", "z = 2", "# two"]
+
+        def order(*pieces: _Line) -> str:
+            return " ".join(line.text for line in _row_by_row(list(pieces)))
+
+        assert order(piece(100, 9, "b"), piece(102.9, 0, "a")) == "a b" and order(piece(100, 9, "b"), piece(103.1, 0, "a")) == "b a", "0.3 of a height"
+        assert order(piece(96, 9, "b", 8.0), piece(97, 0, "a", 12.0)) == "b a", "of the lower of the two heights: 3 points are more than 0.3 of 8"
+        assert order(piece(96, 9, "b", 8.0), piece(96, 0, "a", 12.0)) == "a b"
+        assert order(piece(94, 9, "b", 12.0), piece(99, 0, "a", 8.0)) == "b a", "whichever of the two comes first"
+        assert order(piece(98, 5, "a", 4.0), piece(90.5, 9, "b", 20.0), piece(92, 0, "c", 20.0)) == "a b c", "the lowest of the row, not the last"
+        assert order(piece(100, 5, "a"), piece(102.5, 9, "b"), piece(105, 0, "c")) == "a b c", "from the first piece of the row, not from the last"
+        assert order(piece(90, 5, "a", 20.0), piece(98.5, 9, "b", 4.0), piece(92, 0, "c", 20.0)) == "a b c", "of the lowest height of the row"
+
+    def test_code_that_prints_another_script(self) -> None:
+        """The words between the quotes are most of the letters of these lines, and they are code."""
+        def draw(pdf) -> None:
+            _mixed(pdf, 66, 600, ("Courier", "total = 3000 + 2000"))
+            _mixed(pdf, 66, 588.75, ("Courier", 'print("'), (_HANGUL, "\uae08\uc561\uc740\uc0bc\ucc9c\uc6d0\uc785\ub2c8\ub2e4"), ("Courier", '")'))
+            _mixed(pdf, 66, 577.5, ("Courier", 'print("'), (_HANGUL, "\ud569\uacc4\ub294\uc624\ucc9c\uc6d0\uc785\ub2c8\ub2e4"), ("Courier", '", total)'))
+
+        assert _block("total = 3000 + 2000", 'print("\uae08\uc561\uc740\uc0bc\ucc9c\uc6d0\uc785\ub2c8\ub2e4")',
+                      'print("\ud569\uacc4\ub294\uc624\ucc9c\uc6d0\uc785\ub2c8\ub2e4", total)') in _text(*_PROSE, *_PROSE, then=draw)
+
+    def test_the_sums_of_a_session_hold_no_letter(self) -> None:
+        listing = (">>> 12 + 5", "17", ">>> 12 - 5", "7")
+        text = _text(*_PROSE, _READER, *_PROSE, listing, *_PROSE)
+        assert _block(*listing) in text and text.count("```") == 4
+        assert _text(*_PROSE, _READER, *_PROSE, tuple(line.removeprefix(">>> ") for line in listing), *_PROSE).count("```") == 2
+
+
+class TestTextBesideCode:
+    """A line of text that starts with a word in the font of the code is no line of the listing it stands under or over
+    (`_text_goes_on`)."""
+
+    _PARTICLE = "\ub97c\ubd80\ub974\uba74\ud30c\uc77c\uc758\uc904\uc744\ucc28\ub840\ub85c\ub3cc\ub824\uc900\ub2e4"
+
+    @staticmethod
+    def _chars(*given: tuple[str, str, float]) -> list[dict]:
+        """Characters of size 10, each `(text, font, gap before it in characters)`, in a font 0.6 of the size wide."""
+        chars, x = [], 0.0
+        for text, font, gap in given:
+            x += gap * 6.0
+            for char in text:
+                chars.append({"fontname": font, "text": char, "x0": x, "x1": x + (6.0 if char.isascii() else 10.0), "size": 10.0})
+                x = chars[-1]["x1"]
+        return chars
+
+    @pytest.mark.parametrize("ends", [((_HANGUL, _PARTICLE), ("Times-Roman", ".")), ((_HANGUL, _PARTICLE[:6]), ("Times-Roman", "3"), (_HANGUL, _PARTICLE[6:])),
+                                      ((_HANGUL, _PARTICLE[:6]), ("Times-Roman", "API"), (_HANGUL, _PARTICLE[6:]))], ids=["full stop", "figure", "letters"])
+    @pytest.mark.parametrize("under", [True, False], ids=["under", "over"])
+    def test_a_sentence_that_starts_with_a_name_of_the_code(self, ends, under: bool) -> None:
+        def draw(pdf) -> None:
+            if under:
+                _mixed(pdf, 66, _listing_at(pdf, 600, _READER), ("Courier", "read(path)"), *ends)
+            else:
+                _mixed(pdf, 66, 600, ("Courier", "read(path)"), *ends)
+                _listing_at(pdf, 600 - 11.25, _READER)
+
+        text = _text(*_PROSE, *_PROSE, then=draw)
+        assert _block(*_READER) in text and text.count("```") == 2
+        assert sum(1 for line in text.splitlines() if line.startswith("read(path)") and line.endswith(("\ub2e4", "\ub2e4."))) == 1
+
+    def test_a_sentence_with_a_space_after_its_first_word_and_a_full_stop(self) -> None:
+        def draw(pdf) -> None:
+            _mixed(pdf, 66, _listing_at(pdf, 600, _READER), ("Courier", "yield "), (_HANGUL, self._PARTICLE[1:]), ("Times-Roman", "."))
+
+        text = _text(*_PROSE, *_PROSE, then=draw)
+        assert _block(*_READER) in text and text.count("```") == 2
+
+    @pytest.mark.parametrize("lines", [
+        ("def read(path):", '    """', ("    path", "\uc5d0\uc788\ub294\ud30c\uc77c\uc744\uc77d\ub294\ub2e4"), '    """', "    return open(path)"),
+        ("/*", (" * n", "\ubc88\uc9f8\uc904\uc744\ub3cc\ub824\uc900\ub2e4"), " */", "line = read(file, n);"),
+        ("$ cd work", ("$ mkdir test_", "\ud3f4\ub354"), "$ ls"),
+    ], ids=["a docstring", "a comment over lines", "a name that ends in Hangul"])
+    def test_a_line_of_code_that_ends_in_another_script(self, lines) -> None:
+        """A particle right after a name does not say text: the body of a docstring reads the same."""
+        def draw(pdf) -> None:
+            for at, line in enumerate(lines):
+                _mixed(pdf, 66, 600 - at * 11.25, *([("Courier", line)] if isinstance(line, str) else [("Courier", line[0]), (_HANGUL, line[1])]))
+
+        text = _text(*_PROSE, _READER, *_PROSE, then=draw)
+        assert _block(*(line if isinstance(line, str) else "".join(line) for line in lines)) in text and text.count("```") == 4
+
+    def test_what_a_program_printed_in_another_script_stays(self) -> None:
+        """Every sign of the line is typed: it is no sentence, though a particle follows its first word."""
+        def draw(pdf) -> None:
+            _mixed(pdf, 66, _listing_at(pdf, 600, _READER), ("Courier", "76"), (_HANGUL, "\uc740"), ("Courier", "("), (_HANGUL, "\ub294"),
+                   ("Courier", ")6"), (_HANGUL, "\uc758\ubc30\uc218"), ("Courier", "."))
+
+        assert _block(*_READER, "76\uc740(\ub294)6\uc758\ubc30\uc218.") in _text(*_PROSE, *_PROSE, then=draw)
+
+    def test_the_conditions_one_by_one(self) -> None:
+        from opendockit.extractors._pdf_code import _as_typed
+
+        def typed(*given: tuple[str, str, float]) -> bool:
+            return _as_typed(self._chars(*given), {"Fixed": 0.6}) is not None
+
+        text = "\uc744\uc4f4\ub2e4"
+        assert not typed(("f(n)", "Fixed", 0), (text, "Text", 0), (".", "Text", 0))
+        assert not typed(("return", "Fixed", 0), (text, "Text", 1), (".", "Text", 0)), "a space after the first word, a full stop of the text"
+        assert not typed(("f(n)", "Fixed", 0), (text, "Text", 0), ("3", "Text", 0)) and not typed(("f(n)", "Fixed", 0), (text, "Text", 0), ("API", "Text", 0))
+        assert not typed(("f(n)", "Fixed", 0), (text, "Text", 0), ("(", "Fixed", 0), (text, "Text", 0), (".", "Text", 0)), "one sign of the text after one of the code"
+        assert not typed(("f(n)", "Fixed", 0), (text, "Text", 0), (".", "Text", 0), (text, "Text", 0), (")", "Fixed", 0)), "one sign of the text before one of the code"
+        assert not typed(("f(n)", "Fixed", 0), (text, "Text", 0), ("`", "Text", 0)), "no quote mark"
+        assert not typed(("f(n)", "Fixed", 0), (text, "Text", 0), ('"', "Text", 0), (text, "Text", 0), (".", "Text", 0)), "what follows a quote mark is asked"
+        assert _as_typed(self._chars(("f(n)", "Fixed", 0), (text, "Text", 0), (".", "Wide", 0)), {"Fixed": 0.6, "Wide": 0.7}) is None, "a wider font of fixed pitch"
+        assert not typed(("f(n)", "Fixed", 0), (text, "Text", 0), (".", "Text", 0), (" # a", "Fixed", 0)), "before the sign of a comment"
+        assert typed(("user@host:", "Fixed", 0), ("\u223c", "Signs", 0), ("$", "Text", 0), (" ls", "Fixed", 0)), "no letter of these scripts"
+        assert typed(("f(n)", "Fixed", 0), (text, "Text", 0), (".", "Fixed", 0)), "the full stop is typed: what a program printed"
+        assert typed(("x = 1  # f(n)", "Fixed", 0), (text, "Text", 0), (". (a)", "Text", 0)), "a comment may be set in another font as a whole"
+        assert typed(('print("', "Fixed", 0), (text, "Text", 0), ('", n)  # ', "Fixed", 0), (text, "Text", 0), (" (n).", "Text", 0)), "and after a string"
+        assert typed(("f(n)", "Fixed", 0), (text, "Text", 0), ("//", "Text", 0), (" (n).", "Text", 0)), "its sign too"
+        assert typed(("(2)", "Fixed", 0), (text, "Text", 0), ("'", "Text", 0), ("$'", "Fixed", 0)), "a quote mark comes with the Hangul"
+        assert typed(("(2)", "Fixed", 0), (text, "Text", 0), ('"', "Text", 0), ('$"', "Fixed", 0))
+        assert typed(('print("', "Fixed", 0), (text, "Text", 0), ("3000.", "Text", 0), ('")', "Fixed", 0)), "inside a string that is open"
+        assert typed(("print('", "Fixed", 0), (text, "Text", 0), ("3000.", "Text", 0), ("')", "Fixed", 0))
+        assert not typed(('f("n")', "Fixed", 0), (text, "Text", 0), (".", "Text", 0)), "a string that is closed"
+        assert typed(("r", "Fixed", 0), ("\u00e9", "Text", 0), ("pertoire = 1", "Fixed", 0)) and typed(("r", "Fixed", 0), ("\u00e9", "Text", 0))
+        def with_latin_of_one_width(*given: tuple[str, str, float]) -> bool:
+            return _as_typed(self._chars(*given), {"Fixed": 0.6, "Slanted": 0.6, "Text": 0.5}) is not None
+
+        assert not with_latin_of_one_width(("f(n)", "Fixed", 0), (text, "Text", 0), (".", "Text", 0)), "a font of Hangul with Latin of one width"
+        assert with_latin_of_one_width(("f(n)", "Fixed", 0), (text, "Text", 0), (".", "Slanted", 0)), "another face of the code"
+        ligature = [*self._chars(("f(n)", "Fixed", 0), (text, "Text", 0)), {"fontname": "Text", "text": "\u3231\u3231", "x0": 60.0, "x1": 70.0, "size": 10.0},
+                    *({"fontname": "Text", "text": char, "x0": 70.0 + 6 * at, "x1": 76.0 + 6 * at, "size": 10.0} for at, char in enumerate("#.a"))]
+        assert _as_typed(ligature, {"Fixed": 0.6}) is not None, "the sign of the comment is found where it stands, behind a character of two"
+        for start, gap in (("f(n)", 0), ("return", 1), ("    path", 0), ("total_", 0), ("3", 0), ('print("', 0), ("x = ", 0), ("SELECT * FROM `", 0)):
+            assert typed((start, "Fixed", 0), (text, "Text", gap)), "known gap: no sign after the Hangul says whose line it is"
 
 
 class TestColumns:
@@ -469,7 +1046,10 @@ class TestLimits:
         from opendockit.extractors._pdf_code import _reads_as_code
 
         assert _reads_as_code(self._block_of("total = f(1)  # \ud569\uacc4", "print(total)"))
-        assert not _reads_as_code(self._block_of('a = "\uae08\uc561\uc740 \uc6d0\uc785\ub2c8\ub2e4"', 'b = "\ud569\uacc4\ub294 \uc6d0\uc785\ub2c8\ub2e4"'))
+        assert _reads_as_code(self._block_of('a = "\uae08\uc561\uc740 \uc6d0\uc785\ub2c8\ub2e4"', 'b = "\ud569\uacc4\ub294 \uc6d0\uc785\ub2c8\ub2e4"'))
+        assert _reads_as_code(self._block_of("x = 1", "# \uae08\uc561\uc740 \uc6d0\uc785\ub2c8\ub2e4 \ud569\uacc4\ub294 \uc6d0\uc785\ub2c8\ub2e4", "y = x + 1"))
+        assert not _reads_as_code(self._block_of('"\uae08\uc561\uc740 \uc6d0\uc785\ub2c8\ub2e4"', '"\ud569\uacc4\ub294 \uc6d0\uc785\ub2c8\ub2e4"')), "no statement"
+        assert not _reads_as_code(self._block_of("1. \ud68c\uc6d0 \uc815\ubcf4 \uc870\ud68c", "2. \uc0c1\ud488 \ub4f1\ub85d", "x = 1"))
         assert not _reads_as_code(self._block_of("\uae08\uc561 = f(1) \uc6d0\uc785\ub2c8\ub2e4", "\ud569\uacc4\ub294 = f(2) \uc6d0\uc785\ub2c8\ub2e4"))
 
     def test_a_document_with_a_few_words_in_another_font(self) -> None:
@@ -514,7 +1094,18 @@ class TestLimits:
         from opendockit.extractors._pdf_code import _mostly_cjk
 
         assert _mostly_cjk(["\uae08\uc561\uc740 \uc6d0\uc785\ub2c8\ub2e4 (a)"]) and _mostly_cjk(["2021 - 300"])
+        assert not _mostly_cjk([">>> 12 + 5", "17"]) and _mostly_cjk(["12 + 5", "17"]) and _mostly_cjk(["$ .50", "$ .75"])
         assert not _mostly_cjk(["print(total)  # \ud569\uacc4"])
+        assert _mostly_cjk([]) and _mostly_cjk(["12 + 5", "17", ">>> 3 * 4", "12"]) and _mostly_cjk(["12 >>> 5", "17"])
+        assert _mostly_cjk([">" * 20]) and _mostly_cjk([">>>>>>>>>>", "=========="]) and _mostly_cjk([">>> ...", "..."]), "a line of arrows is no prompt"
+        assert _mostly_cjk([">" * 10, "17"]), "nor is it one over a figure"
+        assert not _mostly_cjk(["    >>> 12 + 5", "    17"]), "a session that is set in"
+        assert not _mostly_cjk(['    a = "\uae08\uc561\uc740 \uc6d0\uc785\ub2c8\ub2e4"', '    b = "\ud569\uacc4\ub294 \uc6d0\uc785\ub2c8\ub2e4"']), "set in"
+        said, sums = "\uae08\uc561\uc740 \uc6d0\uc785\ub2c8\ub2e4", "\ud569\uacc4\ub294 \uc6d0\uc785\ub2c8\ub2e4"
+        assert not _mostly_cjk([f'a = "{said}"', f'b = "{sums}"']) and not _mostly_cjk([f"a = '{said}'", f"b = '{sums}'"])
+        assert not _mostly_cjk([f"x = 1;  // {said} {sums}"]) and not _mostly_cjk(["x = 1", f"# {said} {sums}"])
+        assert _mostly_cjk([f'"{said}"', f'"{sums}"']), "no statement: what a program printed in quotes is text as before"
+        assert _mostly_cjk(["x = 1", f"C#{said} {sums}"]), "no comment without a space before its sign"
 
     def test_figures_joined_to_the_lines_that_number_nothing(self) -> None:
         def draw(pdf) -> None:

@@ -71,6 +71,15 @@ class TestDocx:
     def test_a_style_for_typed_text_that_holds_code(self, name: str) -> None:
         assert _block(*_READER) in _text(_docx("Before.", (name, *_READER), "After."))
 
+    @pytest.mark.parametrize("lines", [
+        ('print("\uae08\uc561\uc740 \uc0bc\ucc9c \uc6d0\uc785\ub2c8\ub2e4")', 'print("\ud569\uacc4\ub294 \uc624\ucc9c \uc6d0\uc785\ub2c8\ub2e4")'),
+        ("total = a + b  # \uae08\uc561\uc744 \ubaa8\ub450 \ub354\ud55c \uac12\uc785\ub2c8\ub2e4", "print(total)"),
+        (">>> 12 + 5", "17", ">>> 12 - 5", "7"),
+    ], ids=["strings", "a comment", "sums"])
+    def test_code_that_holds_another_script_or_no_letter(self, lines) -> None:
+        """The words a line of code prints or is explained with are no words of text (docs/decisions/pdf-code.md, `_mostly_cjk`)."""
+        assert _block(*lines) in _text(_docx("Before.", ("HTML Preformatted", *lines), "After."))
+
     def test_the_lines_of_one_paragraph(self) -> None:
         """Pandoc writes a code block as one paragraph with line breaks."""
         def build(document) -> None:
@@ -201,7 +210,10 @@ class TestNothingElseChanges:
 
     @pytest.mark.parametrize("name", ["HTML Preformatted", "Preformatted Text", "Code"])
     @pytest.mark.parametrize("lines", [_NEWS, ("[Position Held]",), ("input Time Censored Treatment Number;",), ("XXXXXXXX",),
-                                       ("Dear Sir,", "    return the form to the office", "Yours")])
+                                       ("Dear Sir,", "    return the form to the office", "Yours"),
+                                       ("1. \ud68c\uc6d0 \uc815\ubcf4 \uc870\ud68c", "2. \uc0c1\ud488 \ub4f1\ub85d", "x = 1"),
+                                       ('"\uae08\uc561\uc740 \uc6d0\uc785\ub2c8\ub2e4"', '"\ud569\uacc4\ub294 \uc6d0\uc785\ub2c8\ub2e4"'), ("12 + 5", "17", "12 - 5", "7"),
+                                       (">" * 20,)])
     def test_typed_text_that_is_no_code(self, name: str, lines, monkeypatch) -> None:
         data = _docx("Before.", (name, *lines), "After.")
         assert _text(data) == _without(monkeypatch, data) and "```" not in _text(data)
