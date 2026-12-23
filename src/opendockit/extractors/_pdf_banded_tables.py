@@ -6,6 +6,7 @@ import re
 from statistics import median
 
 from opendockit._compat import sum
+from opendockit.extractors._pdf_continued_tables import _same_columns
 from opendockit.extractors._pdf_drawings import _is_drawing, _row_boxes
 from opendockit.extractors._pdf_model import _Line, _original_lines_of, _Page, _Table, _visual_rows
 from opendockit.markdown import render_table
@@ -35,6 +36,8 @@ _FILLED_MIN = 0.5
 _RULES_MAX = 400
 # The shortest vertical line (pt) that counts as the side of a box or a column line.
 _UPRIGHT_MIN = 5.0
+# The widest space between two parts of one table, in line heights (`_are_one_table`)
+_PART_GAP_MAX = 1.0
 _PAGE_NUMBER = re.compile(r"^\d{1,4}$")
 
 
@@ -72,6 +75,95 @@ def _extract_banded_tables(page: _Page) -> None:
         used.update(id(original) for line in lines for original in _original_lines_of(line))
     if used:
         page.lines = [line for line in page.lines if id(line) not in used]
+
+
+def _join_parts_between_rules(page: _Page) -> None:
+    """Make one table of the borderless tables that lie one under another between the rules of one table.
+
+    Groups of rows are set apart by a rule or by some space, and the search for aligned rows ended there: a table of
+    four groups came out as four, three of them without a header. The rows a writer shades at the end of such a table
+    are found as a ruled table of their own, and join the rows above them too. See `_are_one_table` for when.
+    Pinned by: test_pdf_banded_tables.py::TestTableInParts
+    """
+    if page.simple or not 2 <= len(page.rules) <= _RULES_MAX or len(page.tables) < 2:
+        return
+    groups = _rule_groups(page.rules)
+    whole: list[_Table] = []
+    joined: dict[int, _Table] = {}
+    for table in sorted(page.tables, key=lambda table: table.top):
+        upper = next((other for other in reversed(whole) if _are_one_table(page, other, table, groups)), None)
+        if upper is None:
+            whole.append(table)
+        else:
+            _append_rows(upper, table)
+            joined[id(upper)] = upper
+    for table in joined.values():  # written once, however many parts it had
+        table.text = render_table(table.rows)
+    if joined:
+        kept = {id(table) for table in whole}
+        page.tables = [table for table in page.tables if id(table) in kept]
+
+
+def _are_one_table(page: _Page, upper: _Table, lower: _Table, groups: list[tuple[float, float, list[float]]]) -> bool:
+    """Whether two tables are parts of one: right under each other (`_PART_GAP_MAX`) with no text between and the same
+    columns, between two rules of one width, and no more than one rule of any width between them. Two tables of their own
+    have the last rule of one and the first rule of the other between them, a title, or a header each (`_begins_again`).
+
+    Not two ruled tables, whose cells are drawn: boxes of one form set one under another (the courses of a list, the
+    months of a calendar, the blocks of a price list) share their columns and are tables of their own. Nor where a vertical
+    line stands, nor where a text stands beside the parts between the same rules: the day of each group of a schedule
+    keeps its place between them, and would lose it."""
+    gap = lower.top - upper.bottom
+    if not -_SAME_RULE_GAP <= gap <= max(upper.bottom - upper.top, lower.bottom - lower.top):
+        return False
+    if (len(upper.spans) != len(lower.spans) or not (upper.lines or lower.lines)
+            or any(table.formula or table.merges or table.cell_lines for table in (upper, lower))):
+        return False  # `cell_lines`: a picture stands in a cell, and is placed by the boxes of the cells
+    if gap > _PART_GAP_MAX * median(line.height for row in (*upper.lines[-1:], *lower.lines[:1]) for line in row):
+        return False
+    if not _same_columns(upper.spans, lower.spans) or _begins_again(upper.rows, lower.rows):
+        return False
+    left, right = min(upper.x0, lower.x0), max(upper.x1, lower.x1)
+    between = {round(top) for top, start, end in page.rules
+               if upper.bottom - _SAME_RULE_GAP < top < lower.top + _SAME_RULE_GAP
+               and min(end, right) - max(start, left) >= (right - left) / 2}  # not the line under a value
+    if len(between) > 1:
+        return False
+    for start, end, tops in groups:
+        above = [top for top in tops if top <= upper.top + _SAME_RULE_GAP]
+        below = [top for top in tops if top >= lower.bottom - _SAME_RULE_GAP]
+        if start > left + _OVERHANG or end < right - _OVERHANG or not above or not below:
+            continue
+        if (below[0] - above[-1] <= page.height * _REGION_MAX_HEIGHT_RATIO
+                and not any(upper.top < (line.top + line.bottom) / 2 < lower.bottom and line.x0 < end and line.x1 > start for line in page.lines)
+                and not _has_uprights(page, start, end, [above[-1], below[0]])):
+            return True
+    return False
+
+
+def _begins_again(upper: list[list[str]], lower: list[list[str]]) -> bool:
+    """Whether the rows of a lower part begin with a header of their own: the names over the values are those of the upper
+    part again ('Assets | 2024 | 2023' and 'Liabilities | 2024 | 2023'), or names without a digit over a row of numbers,
+    as in the upper part ('Panel A | OLS | IV' and 'Panel B | Low | High')."""
+    names = lower[0][1:]
+    if any(names) and names == upper[0][1:]:
+        return True
+    return all(_names_over_numbers(rows) for rows in (upper, lower))
+
+
+def _names_over_numbers(rows: list[list[str]]) -> bool:
+    return (len(rows) > 1 and all(cell and not any(map(str.isdigit, cell)) for cell in rows[0][1:])
+            and all(any(map(str.isdigit, cell or "")) for cell in rows[1][1:]))
+
+
+def _append_rows(upper: _Table, lower: _Table) -> None:
+    upper.rows = [*upper.rows, *lower.rows]
+    # the pieces of the rows are kept only when every row has them, the boxes of cells never
+    upper.lines = [*upper.lines, *lower.lines] if upper.lines and lower.lines else []
+    upper.cells, upper.bands, upper.cell_lines, upper.open_below = (), (), {}, ()
+    upper.spans = tuple((min(first[0], second[0]), max(first[1], second[1]))
+                        for first, second in zip(upper.spans, lower.spans, strict=True))
+    upper.bottom, upper.x0, upper.x1 = max(upper.bottom, lower.bottom), min(upper.x0, lower.x0), max(upper.x1, lower.x1)
 
 
 def _upright_rules(page: object) -> list[tuple[float, float, float]]:
