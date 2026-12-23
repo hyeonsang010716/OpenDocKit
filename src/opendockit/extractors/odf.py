@@ -518,6 +518,10 @@ class _Package:
         name = href.removeprefix("./")
         if "://" in name or name.startswith(("/", "#")) or ".." in name.split("/"):
             return None
+        # Word, Excel and PowerPoint name the folder of an object with a slash at its end (`Object 1/`), LibreOffice without one:
+        # every formula and chart of a document they saved was lost without a warning (Pinned by: test_odf.py::TestObjects::
+        # test_object_folder_named_with_a_slash_as_office_writes_it).
+        name = name.rstrip("/")
         if name in self._infos or f"{name}/content.xml" in self._infos:
             return name
         return unquote(name)
@@ -1530,8 +1534,11 @@ class _Renderer:
         table = chart.find(_TABLE_ELEMENT)
         # A point without a value is written as the number `NaN` (LibreOffice): an empty cell, as in the chart of the PPTX of
         # the same deck, and not the word (Pinned by: test_odf.py::TestObjects::test_a_point_without_a_value_is_an_empty_cell).
+        # Microsoft Office writes the values without their text, so such a cell is its stored value, as in a sheet: the table
+        # had its labels and no number (Pinned by: test_odf.py::TestObjects::test_chart_values_without_text_are_the_stored_values).
         found = (["" if cell.get(_OFFICE_VALUE) == "NaN" and cell.get(_VALUE_TYPE) == "float"
-                  else " ".join(_flat_text(child) for child in cell if child.tag == _P) for cell in row if cell.tag == _CELL]
+                  else " ".join(_flat_text(child) for child in cell if child.tag == _P) or _stored_value(cell)
+                  for cell in row if cell.tag == _CELL]
                  for row in _rows(table)) if values and table is not None else iter(())
         found = (row for row in found if any(row))
         header = next(found, None)
