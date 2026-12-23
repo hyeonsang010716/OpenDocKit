@@ -236,6 +236,9 @@ class _Line:
     # from the right, was built from other lines, or does not begin with the characters its text begins with. Says whether
     # the word would have fit on the line above (`_pdf_paragraphs._ends_its_paragraph`).
     first_word: tuple[str, float] | None = None
+    # The words of the line and where they stand ((x0, x1, text), left → right), kept for a line under a level rule, which may
+    # be the header of a table (`_pdf_header_bands`); empty for any other line and where they are not certain (`_word_places`)
+    words: tuple[tuple[float, float, str], ...] = ()
     # A line of a table of contents: an entry with its page number or a line among the entries
     # (`_pdf_row_joins._mark_the_entries`). No heading.
     among_entries: bool = False
