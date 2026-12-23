@@ -68,6 +68,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   against being struck through: the text between two dollar signs was taken for an equation (#417).
 - Text right before bold, italic or struck text or a link no longer changes the mark: a backslash (`C:\` before a bold word)
   escaped it, a `!` before a link made a picture of it, and a literal `*` kept italic from being read (#418).
+- HTML, EPUB and ODF: a MathML fraction without a bar (`linethickness="0"`) is no longer written as a division: the binomial
+  coefficient "n choose k" read `(\frac{n}{k})` and is `\binom{n}{k}`, as in Office equations.
 
 ## [0.4.5] - 2026-12-20
 

@@ -1306,6 +1306,13 @@ class TestObjects:
         text = _odt(self.BODY, parts={"Object 1/content.xml": self.FORMULA.format(namespaces=_NAMESPACES, mathml=mathml).encode()})
         assert text == r"성장률은 $R_{i}^{j}{}_{k}{a+b}^2$ 이다."
 
+    def test_fraction_without_a_bar_is_no_division(self):
+        """The same as an HTML equation: a binomial coefficient is `\\binom`, not `(\\frac{n}{k})`."""
+        mathml = ('<math:mrow><math:mo>(</math:mo><math:mfrac linethickness="0"><math:mi>n</math:mi><math:mi>k</math:mi></math:mfrac>'
+                  "<math:mo>)</math:mo></math:mrow>")
+        text = _odt(self.BODY, parts={"Object 1/content.xml": self.FORMULA.format(namespaces=_NAMESPACES, mathml=mathml).encode()})
+        assert text == r"성장률은 $\binom{n}{k}$ 이다."
+
     def test_literal_text_of_a_formula_is_escaped(self):
         """The same escapes as an HTML or Office equation: a `$` in the text ended the math span."""
         mathml = "<math:mrow><math:mtext>$</math:mtext><math:mn>5</math:mn><math:mo>{</math:mo><math:mi>n</math:mi></math:mrow>"

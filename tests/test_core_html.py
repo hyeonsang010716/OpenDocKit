@@ -279,6 +279,26 @@ class TestMathMl:
 
         assert convert(html.encode(), "a.html").text == "Let $x^2+1$."
 
+    @pytest.mark.parametrize("mathml, expected", [
+        ('<mo>(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo>', r"\binom{n}{k}"),
+        ('<mrow><mo>(</mo><mfrac linethickness="0.0pt"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></mrow><mo>+</mo><mn>1</mn>', r"\binom{n}{k}+1"),
+        ('<mfenced><mstyle><mfrac linethickness="0px"><mi>n</mi><mi>k</mi></mfrac></mstyle></mfenced>', r"\binom{n}{k}"),
+        ('<msup><mrow><mo>(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></mrow><mn>2</mn></msup>',
+         r"{\binom{n}{k}}^2"),
+        ('<msqrt><mo>(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></msqrt>', r"\sqrt{\binom{n}{k}}"),
+        ('<mo>(</mo><mfrac linethickness="0"><mfrac linethickness="0"><mi>a</mi><mi>b</mi></mfrac><mo>}</mo></mfrac><mo>)</mo>',
+         r"\binom{{a \atop b}}{\}}"),
+        ('<mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac>', r"{n \atop k}"),                    # no parentheses
+        ('<mo>[</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>]</mo>', r"[{n \atop k}]"),
+        ('<mo>(</mo><mfrac><mi>n</mi><mi>k</mi></mfrac><mo>)</mo>', r"(\frac{n}{k})"),                # these draw a bar
+        ('<mfrac linethickness="thick"><mi>n</mi><mi>k</mi></mfrac>', r"\frac{n}{k}"),
+        ('<mfrac linethickness="0.5px"><mi>n</mi><mi>k</mi></mfrac>', r"\frac{n}{k}"),
+    ])
+    def test_fraction_without_a_bar_is_no_division(self, mathml, expected):
+        """`linethickness="0"` came out as `\\frac`, so the binomial coefficient "n choose k" read as `(\\frac{n}{k})`. The same
+        notation as Office equations (test_office_equations.py::TestOmmlFractionsWithoutABar)."""
+        assert convert(f"<p>Let <math>{mathml}</math>.</p>".encode(), "a.html").text == f"Let ${expected}$."
+
     @pytest.mark.parametrize("html, expected", [
         ('<math alttext="x squared plus one"></math>', "$x squared plus one$"),                    # nothing else says it
         ('<math alttext="sum of xx and yy"><mo>&#x2062;</mo></math>', "$sum of xx and yy$"),
