@@ -299,6 +299,18 @@ class TestMathMl:
         notation as Office equations (test_office_equations.py::TestOmmlFractionsWithoutABar)."""
         assert convert(f"<p>Let <math>{mathml}</math>.</p>".encode(), "a.html").text == f"Let ${expected}$."
 
+    @pytest.mark.parametrize("before, after, expected", [
+        ("<mo>(</mo>x", "y<mo>)</mo>", r"(x{n \atop k}y)"),
+        ("<mo>(</mo>", "+1<mo>)</mo>", r"({n \atop k}+1)"),
+        ("<mo>(</mo>\n <!-- n over k --> ", "\n <mo>)</mo>", r"\binom{n}{k}"),       # white space and a comment are no text
+        ("(", ")", r"\binom{n}{k}"),                                               # parentheses without an element
+    ])
+    def test_text_between_the_parentheses_and_a_fraction_keeps_them(self, before, after, expected):
+        """Text without an element of its own is not valid MathML but is read. Only the elements were looked at, so the
+        parentheses around `x`, the fraction and `y` were taken for those of a binomial coefficient and dropped."""
+        mathml = f'{before}<mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac>{after}'
+        assert convert(f"<p>Let <math>{mathml}</math>.</p>".encode(), "a.html").text == f"Let ${expected}$."
+
     @pytest.mark.parametrize("html, expected", [
         ('<math alttext="x squared plus one"></math>', "$x squared plus one$"),                    # nothing else says it
         ('<math alttext="sum of xx and yy"><mo>&#x2062;</mo></math>', "$sum of xx and yy$"),
