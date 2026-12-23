@@ -127,3 +127,207 @@ class TestRuleBandTables:
         text = convert(buffer.getvalue(), "a.pdf", _PLAIN).text
 
         assert "| --- |" not in text and "# Smart farming goes abroad" in text
+
+
+class TestTableInParts:
+    """Groups of rows set apart by a rule or some space inside one table came out as tables of their own."""
+
+    HEADER = [["Model", "Clean", "Noisy", "Mean"]]
+    FIRST = [["alpha", "10.1", "20.1", "15.1"], ["beta", "10.2", "20.2", "15.2"], ["gamma", "10.3", "20.3", "15.3"]]
+    SECOND = [["delta", "11.1", "21.1", "16.1"], ["epsilon", "11.2", "21.2", "16.2"], ["zeta", "11.3", "21.3", "16.3"]]
+    XS = (76, 160, 220, 280)
+    SHIFTED = (76, 166, 226, 286)  # the values of the second group line up with none of the first: the search ends there
+    WHOLE = ("| Model | Clean | Noisy | Mean |\n| --- | --- | --- | --- |\n| alpha | 10.1 | 20.1 | 15.1 |\n| beta | 10.2 | 20.2 | 15.2 |\n"
+             "| gamma | 10.3 | 20.3 | 15.3 |\n| delta | 11.1 | 21.1 | 16.1 |\n| epsilon | 11.2 | 21.2 | 16.2 |\n| zeta | 11.3 | 21.3 | 16.3 |")
+
+    @staticmethod
+    def _parts(monkeypatch) -> list[int]:
+        """How many tables each page had before its parts were joined: a test in which the search found one tests nothing."""
+        from opendockit.extractors import pdf
+
+        seen, join = [], pdf._join_parts_between_rules
+
+        def counted(page):
+            seen.append(len(page.tables))
+            join(page)
+
+        monkeypatch.setattr(pdf, "_join_parts_between_rules", counted)
+        return seen
+
+    def _page(self, *, second: list[list[str]] | None = None, start: float = 286, rules: tuple[float, ...] = (200, 222, 274, 328),
+              xs: tuple[float, ...] = SHIFTED, first_xs: tuple[float, ...] = XS, extra: tuple = (), shade: tuple[float, float] | None = None,
+              upright: tuple[float, float, float] | None = None) -> bytes:
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for index, line in enumerate(_BODY):
+            pdf.setFont("Helvetica", 10)
+            pdf.drawString(72, 780 - 14 * index, line)
+        if shade:  # each cell of the shaded rows is filled, as LaTeX's colortbl does
+            edges = (72, 150, 210, 270, 320)
+            for row in range(3):
+                for x0, x1 in zip(edges, edges[1:], strict=False):
+                    pdf.setFillGray(0.9)
+                    pdf.rect(x0, 842 - (shade[0] + 16 * (row + 1)), x1 - x0, 16, stroke=0, fill=1)
+            pdf.setFillGray(0)
+        pdf.setLineWidth(0.5)
+        for top in rules:
+            pdf.line(72, 842 - top, 320, 842 - top)
+        if upright:
+            pdf.line(upright[0], 842 - upright[1], upright[0], 842 - upright[2])
+        rows = _rows(self.HEADER, 214, first_xs) + _rows(self.FIRST, 236, first_xs) + _rows(second or self.SECOND, start, xs)
+        pdf.setFont("Helvetica", 10)
+        for top, cells in [*rows, *extra]:
+            for x, text in cells:
+                pdf.drawString(x, 842 - top, text)
+        pdf.save()
+        return buffer.getvalue()
+
+    def test_groups_of_rows_with_one_rule_between_them_are_one_table(self, monkeypatch):
+        parts = self._parts(monkeypatch)
+        text = convert(self._page(), "a.pdf", _PLAIN).text
+        assert parts == [2] and self.WHOLE in text and text.count("\n| --- |") == 1
+
+    def test_groups_set_apart_by_space_between_the_same_two_rules_are_one_table(self, monkeypatch):
+        parts = self._parts(monkeypatch)
+        assert self.WHOLE in convert(self._page(rules=(200, 222, 328)), "a.pdf", _PLAIN).text and parts == [2]
+
+    def test_three_groups_are_one_table(self, monkeypatch):
+        parts = self._parts(monkeypatch)
+        third = tuple(_rows([["eta", "12.1", "22.1", "17.1"], ["theta", "12.2", "22.2", "17.2"], ["iota", "12.3", "22.3", "17.3"]], 336, self.XS))
+        text = convert(self._page(rules=(200, 222, 274, 324, 378), extra=third), "a.pdf", _PLAIN).text
+        assert parts == [3] and f"{self.WHOLE}\n| eta | 12.1 | 22.1 | 17.1 |" in text
+
+    def test_shaded_rows_at_the_end_belong_to_the_table(self, monkeypatch):
+        parts = self._parts(monkeypatch)
+        text = convert(self._page(shade=(280, 328), start=290, rules=(200, 222, 275, 330), xs=self.XS), "a.pdf", _PLAIN).text
+        assert parts == [2] and self.WHOLE in text
+
+    def test_two_tables_with_rules_of_their_own_stay_two(self, monkeypatch):
+        parts = self._parts(monkeypatch)
+        text = convert(self._page(rules=(200, 222, 272, 277, 328)), "a.pdf", _PLAIN).text
+        assert parts == [2] and "| delta | 11.1 | 21.1 | 16.1 |\n| --- |" in text
+
+    def test_parts_without_a_rule_above_or_below_stay_apart(self, monkeypatch):
+        parts = self._parts(monkeypatch)
+        for rules in ((200, 222, 274), (274, 328), (222.0,)):
+            assert "| delta | 11.1 | 21.1 | 16.1 |\n| --- |" in convert(self._page(rules=rules), "a.pdf", _PLAIN).text, rules
+        assert parts == [2, 2, 2]
+
+    def test_a_table_further_below_or_after_a_line_of_text_stays_its_own(self, monkeypatch):
+        parts = self._parts(monkeypatch)
+        far = self._page(start=292, rules=(200, 222, 277, 334))
+        titled = self._page(start=290, rules=(200, 222, 332), extra=((279, [(76, "Results of the second run of all the samples")]),))
+        assert "| delta | 11.1 | 21.1 | 16.1 |\n| --- |" in convert(far, "a.pdf", _PLAIN).text
+        text = convert(titled, "a.pdf", _PLAIN).text
+        assert "| gamma | 10.3 | 20.3 | 15.3 |\n| delta" not in text and "Results of the second run" in text and parts[0] == 2
+
+    def test_a_header_written_again_begins_a_table(self, monkeypatch):
+        parts = self._parts(monkeypatch)
+        text = convert(self._page(second=[*self.HEADER, *self.SECOND], rules=(200, 222, 274, 344)), "a.pdf", _PLAIN).text
+        assert parts == [2] and text.count("| Model | Clean | Noisy | Mean |\n| --- |") == 2
+
+    def test_a_part_with_a_header_of_its_own_stays_a_table(self, monkeypatch):
+        parts = self._parts(monkeypatch)
+        years = [["Product", "Clean", "Noisy", "Mean"], *self.SECOND]
+        names = [["Panel", "Low", "Middle", "High"], *self.SECOND]
+        for second in (years, names):
+            text = convert(self._page(second=second, rules=(200, 222, 274, 344)), "a.pdf", _PLAIN).text
+            assert " | ".join(second[0]) + " |\n| --- |" in text, second[0]
+        assert parts == [2, 2]
+
+    def test_the_day_beside_each_group_of_a_schedule_keeps_its_place(self, monkeypatch):
+        parts = self._parts(monkeypatch)
+        dated = self._page(rules=(200, 222, 328), xs=(166, 246, 306, 366), first_xs=(160, 240, 300, 360),
+                           extra=((278, [(76, "26 May")]),))
+        text = convert(dated, "a.pdf", _PLAIN).text
+        assert parts == [2] and text.index("gamma") < text.index("26 May") < text.index("delta")
+
+    def test_other_columns_or_a_vertical_line_keep_two_tables(self, monkeypatch):
+        parts = self._parts(monkeypatch)
+        more = [[*row, "9.5"] for row in self.SECOND]
+        text = convert(self._page(second=more, xs=(76, 130, 190, 240, 290)), "a.pdf", _PLAIN).text
+        assert "| delta | 11.1 | 21.1 | 16.1 | 9.5 |\n| --- |" in text
+        text = convert(self._page(upright=(320, 200, 328)), "a.pdf", _PLAIN).text
+        assert "| delta | 11.1 | 21.1 | 16.1 |\n| --- |" in text and parts == [2, 2]
+
+    def test_boxes_of_a_form_under_one_another_stay_tables_of_their_own(self):
+        """The courses of a list, the months of a calendar: grids with the same columns, one rule between them."""
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for box, names in enumerate((["Course", "Algebra"], ["Course", "Geometry"])):
+            pdf.grid([72, 180, 320], [742 - 48 * box - 16 * line - 4 * box for line in range(4)])
+            for row, cells in enumerate([names, ["Hours", str(30 + box)], ["Room", f"B{box}"]]):
+                for x, cell in zip((76, 184), cells, strict=True):
+                    pdf.drawString(x, 731 - 52 * box - 16 * row, cell)
+        pdf.save()
+        assert convert(buffer.getvalue(), "a.pdf", _PLAIN).text.count("| Course |") == 2
+
+    @staticmethod
+    def _joined(change=None, **page_fields) -> int:
+        """The tables left of two parts that are one, after `change` was made to them."""
+        from opendockit.extractors._pdf_banded_tables import _join_parts_between_rules
+        from opendockit.extractors._pdf_model import _Line, _Page, _Table
+
+        def part(top: float, names: str) -> _Table:
+            lines = [[_Line(top + 12 * row, top + 12 * row + 10, x, x + 40, text, 10) for x, text in ((80, name), (180, f"1{name}"), (280, "2"))]
+                     for row, name in enumerate(names)]
+            return _Table(top=top, text="", bottom=top + 34, x0=80, x1=320, rows=[[line.text for line in row] for row in lines],
+                          spans=((80, 120), (180, 220), (280, 320)), lines=lines)
+
+        upper, lower = part(110, "abc"), part(150, "def")
+        page = _Page(number=1, width=600, height=800, lines=[], tables=[upper, lower], has_images=False, view=(0, 0, 600, 800))
+        page.rules = [(100, 75, 325), (147, 75, 325), (190, 75, 325)]
+        for name, value in page_fields.items():
+            setattr(page, name, value)
+        if change is not None:
+            change(upper, lower)
+        _join_parts_between_rules(page)
+        if len(page.tables) == 1:
+            assert [row[0] for row in upper.rows] == list("abcdef") and upper.text.count("\n") == 6 and upper.bottom == 184
+            assert len(upper.lines) in (0, 6) and not upper.cells
+        return len(page.tables)
+
+    def test_what_makes_two_parts_one_table(self):
+        from opendockit.extractors._pdf_model import _Line
+
+        def ruled(table) -> None:
+            table.lines, table.cells = [], ((80, 150, 120, 160),)
+
+        assert self._joined() == 1
+        assert self._joined(lambda upper, lower: ruled(lower)) == 1 and self._joined(lambda upper, lower: ruled(upper)) == 1
+        assert self._joined(lambda upper, lower: (ruled(upper), ruled(lower))) == 2
+        assert self._joined(lambda upper, lower: setattr(lower, "spans", ((80, 120), (130, 170), (180, 220)))) == 2
+        assert self._joined(lambda upper, lower: setattr(lower, "formula", True)) == 2
+        assert self._joined(lambda upper, lower: setattr(upper, "merges", ((0, 0, 1, 2),))) == 2
+        assert self._joined(lines=[_Line(144, 150, 80, 120, "between", 6)]) == 2
+        assert self._joined(lines=[_Line(144, 150, 400, 440, "beside", 6)]) == 1
+        assert self._joined(lambda upper, lower: lower.rows[0].__setitem__(slice(1, 3), upper.rows[0][1:])) == 2   # '2024 | 2023' again
+        assert self._joined(lambda upper, lower: setattr(lower, "cell_lines", {0: ()})) == 2   # a picture in a cell
+        assert self._joined(lines=[_Line(140, 150, 60, 74, "25 May", 10)], rules=[(100, 50, 325), (190, 50, 325)]) == 2
+        assert self._joined(rules=[(100, 50, 400), (145, 75, 325), (148, 75, 325), (190, 50, 400)]) == 2   # rules of their own
+        assert self._joined(rules=[(100, 75, 325), (145, 180, 220), (148, 75, 325), (190, 75, 325)]) == 1   # a value underlined
+        assert self._joined(rules=[(100, 75, 200), (147, 75, 200), (190, 75, 200)]) == 2   # rules of a narrower table
+        assert self._joined(rules=[(60, 75, 325), (147, 75, 325), (790, 75, 325)]) == 2   # those of the page itself
+
+    def test_a_thousand_parts_take_no_long_time(self):
+        """The text of the table is written once, not at every part."""
+        from opendockit.extractors import _pdf_banded_tables as banded
+        from opendockit.extractors._pdf_model import _Line, _Page, _Table
+
+        tables = [_Table(top=10 + 0.5 * index, text="", bottom=10.4 + 0.5 * index, x0=80, x1=220, rows=[[str(index), str(index)]],
+                         spans=((80, 120), (180, 220)), lines=[[_Line(10 + 0.5 * index, 10.4 + 0.5 * index, 80, 120, str(index), 1)]])
+                  for index in range(1000)]
+        page = _Page(number=1, width=600, height=800, lines=[], tables=tables, has_images=False, view=(0, 0, 600, 800))
+        page.rules = [(5, 75, 325), (560, 75, 325)]
+        written = []
+        real = banded.render_table
+        banded.render_table = lambda rows: written.append(len(rows)) or real(rows)
+        try:
+            banded._join_parts_between_rules(page)
+        finally:
+            banded.render_table = real
+        assert written == [1000] and len(page.tables) == 1

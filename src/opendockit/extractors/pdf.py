@@ -86,7 +86,7 @@ from opendockit.extractors._pdf_artifacts import (
     _without_drawing_artifacts,
     _xobject_owners,
 )
-from opendockit.extractors._pdf_banded_tables import _extract_banded_tables, _upright_rules
+from opendockit.extractors._pdf_banded_tables import _extract_banded_tables, _join_parts_between_rules, _upright_rules
 from opendockit.extractors._pdf_bidi import _PAGE_READING, _RIGHT_TO_LEFT, _number_set_apart, _page_reading
 from opendockit.extractors._pdf_chars import (
     _drawn_text,
@@ -828,6 +828,7 @@ def _find_tables_and_order(page: _Page) -> None:
     _join_ruled_header_lines(page)
     _extract_gutter_tables(page)
     _extract_aligned_tables(page)
+    _join_parts_between_rules(page)
     _extract_banded_tables(page)
     _extract_record_tables(page)
     _extract_price_lists(page)

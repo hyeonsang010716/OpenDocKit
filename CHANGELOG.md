@@ -30,6 +30,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: a table drawn with horizontal rules only whose rows stand in groups, set apart by a rule, some space or shading, is
+  written as one table and no longer as several, the later ones with a row of values for a header.
 - PDF: the labels of a chart, a diagram or a map that curves run through are written as text and no longer as a table with its
   words cut at the grid lines. Charts of bars or points alone, and diagrams joined by straight lines, can still be tables.
 - PDF: a matrix, or a displayed formula with a sum, a root or tall brackets, that TeX set is written as its lines and no longer
