@@ -12,6 +12,7 @@ import statistics
 from pdfplumber.table import TableFinder, TableSettings
 
 from opendockit._compat import sum
+from opendockit.extractors._pdf_broken_rules import _with_rows_between_breaks
 from opendockit.extractors._pdf_cell_text import _cell_rows, _text_outside
 from opendockit.extractors._pdf_chars import _drawn_text
 from opendockit.extractors._pdf_clip_tables import _clip_tables
@@ -461,6 +462,7 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
                                                   if not any(_encloses(other.bbox, table.bbox) for other in open_sided)])
     # after the shaded rows, which find a shaded table again from the page's own rules
     found = [_closed_above_open_header(page, table) for table in found]
+    found = [_with_rows_between_breaks(page, table, lambda: _verticals_by_x(page)[1]) for table in found]
     if clipped is not stated:
         read = [table for table in found if _read_as_a_table(page, table, page_area) is not None]
         stated = _not_ruled_beyond(page, [table for table in clipped

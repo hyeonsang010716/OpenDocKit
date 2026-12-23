@@ -30,6 +30,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: a table with vertical rules and no rule between its rows, as TeX sets most tables with vertical rules, has its rows. All
+  of them were one row with every value of a column in one cell (`Alpha<br>Beta | 0.81<br>0.77`). They are told by the vertical
+  rules, which TeX draws in one piece for each row.
 - PDF: a table drawn with horizontal rules only whose rows stand in groups, set apart by a rule, some space or shading, is
   written as one table and no longer as several, the later ones with a row of values for a header.
 - PDF: the labels of a chart, a diagram or a map that curves run through are written as text and no longer as a table with its
