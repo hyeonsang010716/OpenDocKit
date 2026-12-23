@@ -321,13 +321,22 @@ def _table_tree(element: object, *, with_text: bool) -> Node:
     return Node(tag, children=[_table_tree(child, with_text=with_text) for child in element if isinstance(child.tag, str)])  # type: ignore[attr-defined]
 
 
+def table_markup(text: str) -> str:
+    """The tables of `text` without the text between them, in which the '<' of 'if a<b, then' opens a tag for an HTML
+    parser and takes the table after it along. A table that is never closed is kept to the end, as a parser reads it."""
+    spans = _table_spans(text)
+    rest = text[spans[-1][1] if spans else 0:]
+    unclosed = re.search(r"<table\b", rest, re.IGNORECASE)
+    return "\n".join([*(text[start:end] for start, end in spans), *([rest[unclosed.start():]] if unclosed else [])])
+
+
 def _table_forest(text: str) -> object | None:
     """Every table of `text` under one root, so a document's tables are compared together and in order.
 
     The reference metric gets there by wrapping the tables twice and letting the HTML parser nest them in the outer
     table; the same string is built here, so that the same parser gives the same tree.
     """
-    found = [str(table) for table in BeautifulSoup(text, "html.parser").find_all("table")]
+    found = [str(table) for table in BeautifulSoup(table_markup(text), "html.parser").find_all("table")]
     if not found:
         return None
     source = "<html><body><table><html><body>\n" + "\n".join(found) + "\n</body></html></table></body></html>"
@@ -381,7 +390,13 @@ def reading_order(reference: str, result: str) -> tuple[float | None, float | No
 
 # Words --------------------------------------------------------------------------------------------------------------
 
-_TAG = re.compile(r"<[^>]*>")
+# A tag of HTML is known by its name and the form of its attributes, not by its brackets: a text holds 'p<0.05 … q>0.1',
+# 'if a<b and c>d', '<https://example.org>' and '<user name>' too. Taking whatever stands between a '<' and the next '>'
+# for a tag once lost pages of text on one side of a comparison and not on the other.
+_TAG_NAMES = ("a|abbr|b|blockquote|br|caption|center|code|col|colgroup|dd|del|div|dl|dt|em|figcaption|figure|font|h[1-6]|hr|i|img|ins|kbd|li|"
+              "mark|ol|p|pre|q|s|samp|section|small|span|strike|strong|sub|sup|table|tbody|td|tfoot|th|thead|tr|tt|u|ul|var")
+_ATTRIBUTE = r"""\s+[a-z][a-z0-9:_-]*\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s"'=<>`]+)"""
+TAG = re.compile(rf"<!--.*?-->|</?(?:{_TAG_NAMES})(?:{_ATTRIBUTE})*\s*/?>", re.IGNORECASE | re.DOTALL)
 _WORD = re.compile(r"[^\W_]+")
 # The marks of emphasis, strikethrough and code, which stand inside a word as often as around one ('**장관**은')
 _INLINE_MARKS = re.compile(r"\*+|~~|`")
@@ -390,7 +405,7 @@ _INLINE_MARKS = re.compile(r"\*+|~~|`")
 def _words_of(text: str) -> Counter[str]:
     """The words of a text: its runs of letters and digits, the tags of its tables taken for spaces and its inline marks
     for nothing — '**장관**은' is the word '장관은', as it is in a text written without emphasis."""
-    return Counter(_WORD.findall(_INLINE_MARKS.sub("", unescape(_TAG.sub(" ", text)))))
+    return Counter(_WORD.findall(_INLINE_MARKS.sub("", unescape(TAG.sub(" ", text)))))
 
 
 def words(reference: str, result: str) -> float | None:
@@ -421,8 +436,6 @@ _THEMATIC_BREAK = re.compile(r"^\s{0,3}([-*_])(?:\s*\1){2,}\s*$")
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _PICTURE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-# A tag of HTML, which begins with a letter: 'a < b and c > d' holds none
-_HTML_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
 _GONE = "\x00"  # stands where a comment or a picture was, so that a line holding nothing else is no blank line
 
 
@@ -471,7 +484,7 @@ def blocks(markdown: str) -> list[tuple[str, str]]:
     for start, end in [*_table_spans(markdown), (len(markdown), len(markdown))]:
         current: list[str] | None = None
         for line in markdown[position:start].splitlines():
-            line = unescape(_HTML_TAG.sub(" ", line))
+            line = unescape(TAG.sub(" ", line))
             if not line.replace(_GONE, "").strip():
                 if _GONE not in line:
                     current = None  # a blank line
@@ -492,7 +505,7 @@ def blocks(markdown: str) -> list[tuple[str, str]]:
             else:
                 current[1] += " " + line
         if start < end:
-            found.append(["table", unescape(_TAG.sub(" ", markdown[start:end]))])
+            found.append(["table", unescape(TAG.sub(" ", markdown[start:end]))])
         position = end
     return [(kind, letters) for kind, letters in ((kind, _letters(text)) for kind, text in found) if letters]
 

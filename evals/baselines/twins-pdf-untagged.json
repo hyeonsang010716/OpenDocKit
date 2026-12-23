@@ -33,7 +33,7 @@
    "documents": 200
   },
   "paras": {
-   "mean": 0.9017,
+   "mean": 0.9018,
    "documents": 198
   }
  },
@@ -87,8 +87,8 @@
    "mhs_s": 1.0,
    "words": 1.0,
    "paras": 1.0,
-   "paras_held": 3,
-   "paras_asked": 3
+   "paras_held": 4,
+   "paras_asked": 4
   },
   "01030000000005": {
    "overall": 1.0,
@@ -1463,7 +1463,7 @@
    "teds_s": 0.9416,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9804,
+   "words": 0.981,
    "paras": 1.0,
    "paras_held": 7,
    "paras_asked": 7
