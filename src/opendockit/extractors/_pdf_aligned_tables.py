@@ -13,6 +13,7 @@ import unicodedata
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_continued_tables import _YEAR_OR_DATE, _is_value_piece
+from opendockit.extractors._pdf_drawings import _is_drawing, _row_boxes, _stand_in
 from opendockit.extractors._pdf_model import (
     _COLUMN_LINES_MIN,
     _FAR_VALUE,
@@ -22,6 +23,7 @@ from opendockit.extractors._pdf_model import (
     _TABLE_MIN_COLUMNS,
     _TABLE_MIN_ROWS,
     _TABLE_ROW_TOLERANCE,
+    _BoxIndex,
     _Line,
     _original_lines_of,
     _Page,
@@ -74,6 +76,7 @@ def _extract_aligned_tables(page: _Page) -> None:
 
 def _extract_tables(page: _Page) -> None:
     used: set[int] = set()
+    in_charts = _BoxIndex(page.drawings)
     for run in _aligned_table_runs(page):
         header = run[0]
         grid = [[""] * len(header) for _ in run]
@@ -96,10 +99,17 @@ def _extract_tables(page: _Page) -> None:
         cells = [line for row in run for line in row]
         placed = [[line for row, row_columns in zip(run, columns, strict=True)
                    for line, other in zip(row, row_columns, strict=True) if other == column] for column in range(len(header))]
-        page.tables.append(_Table(top=header[0].top, text=render_table(grid), bottom=max(line.bottom for line in cells),
-                                  x0=min(line.x0 for line in cells), x1=max(line.x1 for line in cells), rows=grid,
-                                  spans=tuple((min(line.x0 for line in lines), max(line.x1 for line in lines)) for lines in placed),
-                                  lines=run, formula=_set_in_math_fonts(run, grid, page.rules)))
+        spans = tuple((min(line.x0 for line in lines), max(line.x1 for line in lines)) for lines in placed)
+        x0, top, x1, bottom = (min(line.x0 for line in cells), min(line.top for line in cells),
+                               max(line.x1 for line in cells), max(line.bottom for line in cells))
+        boxes = _row_boxes(spans, top, bottom, len(grid))
+        if _stand_in(in_charts, cells):
+            continue  # the numbers along the axes of a chart stand in rows too (Pinned by: test_pdf_drawings.py)
+        if _is_drawing(boxes, page.strokes):
+            page.drawings.extend(boxes)  # the labels of a chart or a diagram stay lines
+            continue
+        page.tables.append(_Table(top=header[0].top, text=render_table(grid), bottom=bottom, x0=x0, x1=x1, rows=grid,
+                                  spans=spans, lines=run, formula=_set_in_math_fonts(run, grid, page.rules)))
         # for split pieces (_split_merged_cells) the original line is removed, and for a joined cell its original lines
         used.update(id(original) for line in cells for original in _original_lines_of(line))
     if used:

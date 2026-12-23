@@ -6,6 +6,7 @@ import re
 from statistics import median
 
 from opendockit._compat import sum
+from opendockit.extractors._pdf_drawings import _is_drawing, _row_boxes
 from opendockit.extractors._pdf_model import _Line, _original_lines_of, _Page, _Table, _visual_rows
 from opendockit.markdown import render_table
 
@@ -63,6 +64,10 @@ def _extract_banded_tables(page: _Page) -> None:
         if found is None:
             continue
         table, lines = found
+        boxes = _row_boxes(table.spans, table.top, table.bottom, len(table.rows))
+        if _is_drawing(boxes, page.strokes):
+            page.drawings.extend(boxes)
+            continue
         page.tables.append(table)
         used.update(id(original) for line in lines for original in _original_lines_of(line))
     if used:

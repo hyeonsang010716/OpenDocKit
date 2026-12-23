@@ -54,6 +54,7 @@ src/opendockit/
     ├── _pdf_shaded_tables.py # tables marked by shading, with or without rules
     ├── _pdf_open_tables.py # tables open at the sides, rules drawn in pieces, split headers
     ├── _pdf_banded_tables.py # tables drawn with horizontal rules only
+    ├── _pdf_drawings.py # charts and diagrams found as tables: the curves that run through their cells
     ├── _pdf_gutter_tables.py # tables without any rule whose cells wrap
     ├── _pdf_tagged_tables.py # tables the structure tree of a tagged PDF states
     ├── _pdf_clip_tables.py   # tables Hangul's PDF export states by the clip of each cell

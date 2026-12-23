@@ -30,6 +30,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: the labels of a chart, a diagram or a map that curves run through are written as text and no longer as a table with its
+  words cut at the grid lines. Charts of bars or points alone, and diagrams joined by straight lines, can still be tables.
 - PDF: a matrix, or a displayed formula with a sum, a root or tall brackets, that TeX set is written as its lines and no longer
   as a table of its pieces.
 - PDF: a word divided with a hyphen at the end of a line is written whole also when the document writes it only once, where its
