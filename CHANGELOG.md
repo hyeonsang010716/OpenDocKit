@@ -16,6 +16,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   Headers and footers, charts and the pictures of Word 6.0 / 95 files still need LibreOffice, and a warning says so.
 - `metadata["modified"]`: when a document says it was last changed, in ISO 8601, for PDF, DOCX, PPTX, XLSX, DOC, PPT, XLS,
   HWP, HWPX, OpenDocument and EPUB. The LangChain, LlamaIndex, Dify, Open WebUI and MCP integrations hand it on.
+- Dify plugin: a **Chunk length** setting. With it `documents` holds pieces ready to embed, each with its headings and the header
+  and merged cells of its table, where they fit. Cut by characters, the values of a table with merged cells stood in the wrong columns.
+- Dify plugin: a `partial` output, true when the conversion reports that text of the document is missing or may be (only the preview of a copy-protected
+  HWP file, scanned pages, a damaged file, the size limit), for a workflow to branch on.
 - `metadata` of XLSX has the author, and that of XLS, and of DOC and PPT without LibreOffice, the title and the author.
 
 ### Changed

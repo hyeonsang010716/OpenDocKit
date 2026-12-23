@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -160,13 +161,22 @@ class TestDeclarations:
         for tool in provider["tools"]:
             assert (PLUGIN / _yaml(tool)["extra"]["python"]["source"]).is_file()
 
-    def test_the_tool_reads_the_one_parameter_it_declares(self):
+    def test_the_tool_reads_the_parameters_it_declares(self):
         tool = _yaml("tools/convert_document.yaml")
         code = (PLUGIN / tool["extra"]["python"]["source"]).read_text(encoding="utf-8")
 
-        assert [parameter["name"] for parameter in tool["parameters"]] == ["file"]
+        assert [parameter["name"] for parameter in tool["parameters"]] == ["file", "chunk_length"]
         assert tool["parameters"][0]["type"] == "file" and tool["parameters"][0]["required"] is True
         assert re.findall(r'tool_parameters\["(\w+)"\]', code) == ["file"]
+        assert re.findall(r'tool_parameters\.get\("(\w+)"\)', code) == ["chunk_length"]
+
+    def test_a_workflow_saved_without_the_chunk_length_runs_as_before(self):
+        """The setting came after the tool was published: it is optional and off, and the person who builds the workflow
+        sets it (`form`), not the model of an agent (`llm`)."""
+        setting = _yaml("tools/convert_document.yaml")["parameters"][1]
+
+        assert (setting["type"], setting["required"], setting["default"], setting["form"]) == ("number", False, 0, "form")
+        assert _conversion().chunk_length(setting["default"]) is None
 
     def test_the_variables_it_sends_are_the_ones_its_schema_names(self):
         tool = _yaml("tools/convert_document.yaml")
@@ -206,6 +216,184 @@ class TestUploadName:
         assert _conversion().upload_name(filename, extension) == name
 
 
+class TestChunkLength:
+    @pytest.mark.parametrize("value", [None, "", 0, 0.0, "0"])
+    def test_none_is_no_chunks(self, value):
+        assert _conversion().chunk_length(value) is None
+
+    @pytest.mark.parametrize(("value", "length"), [(100, 100), (1000, 1000), (1000.0, 1000), ("1000", 1000)])
+    def test_a_length_is_a_whole_number(self, value, length):
+        read = _conversion().chunk_length(value)
+
+        assert read == length and type(read) is int
+
+    @pytest.mark.parametrize("value", [-1, 1, 99, 100.5, True, float("nan"), float("inf"), 10**400, "long", [1000]])
+    def test_anything_else_fails_with_a_fixed_sentence(self, value):
+        conversion = _conversion()
+
+        with pytest.raises(conversion.ChunkLengthError) as raised:
+            conversion.chunk_length(value)
+
+        assert str(raised.value) == conversion.BAD_CHUNK_LENGTH
+
+
+def _converted_here(monkeypatch, data: bytes, filename: str, max_length: int | None = None):
+    """`convert_upload` without its worker process, which `TestConversion` runs."""
+    conversion = _conversion()
+    monkeypatch.setattr(conversion, "_converted", lambda data, filename: opendockit.convert(data, filename, conversion.OPTIONS))
+    return conversion.convert_upload(data, filename, max_length)
+
+
+def _page_with_a_long_table() -> bytes:
+    """Four regions, each a cell over eight rows, and a total whose cell reaches over two columns: written as HTML."""
+    rows = "".join(f"<tr>{f'<td rowspan=8>Region {region}</td>' if not item else ''}<td>Item {item}</td><td>{region}{item}1</td>"
+                   f"<td>{region}{item}2</td></tr>" for region in range(4) for item in range(8))
+    return ("<h1>Budget</h1><p>In million won.</p><table><tr><th>Region</th><th>Item</th><th>2024</th><th>2025</th></tr>"
+            f"{rows}<tr><td colspan=2>Total</td><td>7</td><td>8</td></tr></table>").encode()
+
+
+class TestChunks:
+    def test_each_chunk_of_a_long_table_keeps_its_header_and_merged_cell(self, monkeypatch):
+        """A person who feeds Korean notices to Dify reported it: a table cut by characters has its values in other columns, and
+        nobody sees it before an answer is wrong. In the text a merged cell of an HTML table stands in its first row only."""
+        converted = _converted_here(monkeypatch, _page_with_a_long_table(), "budget.html", 500)
+
+        chunks = [document["page_content"] for document in converted.documents]
+        assert '<td rowspan="8">Region 1</td>' in converted.text
+        assert len(chunks) > 3 and all(len(chunk) <= 500 for chunk in chunks)
+        for chunk in chunks:
+            header, first, *_ = [line for line in chunk.splitlines() if line.startswith("<tr>")]
+            assert header == "<tr><th>Region</th><th>Item</th><th>2024</th><th>2025</th></tr>"
+            assert "Region" in first or "Total" in first
+            assert chunk.startswith("# Budget")
+        # Every value is beside its region: the regions of the rows, read as a browser places them
+        placed = {}
+        for chunk in chunks:
+            region = None
+            for line in chunk.splitlines():
+                if found := re.search(r"Region (\d)</td>", line):
+                    region = found.group(1)
+                if found := re.search(r"<td>Item (\d)</td><td>(\d+)</td>", line):
+                    placed[found.group(2)] = (region, found.group(1))
+        assert placed == {f"{region}{item}1": (str(region), str(item)) for region in range(4) for item in range(8)}
+
+    def test_chunks_carry_where_they_are_from_and_leave_the_text_alone(self, monkeypatch):
+        whole = _converted_here(monkeypatch, _page_with_a_long_table(), "budget.html")
+        cut = _converted_here(monkeypatch, _page_with_a_long_table(), "budget.html", 500)
+
+        assert cut.text == whole.text and len(whole.documents) == 1
+        metadata = cut.documents[1]["metadata"]
+        assert metadata["source"] == "budget.html" and metadata["headings"] == "Budget"
+        assert 0 < metadata["start"] < metadata["end"] <= len(cut.text)
+
+    def test_a_chunk_of_a_pdf_names_its_page(self, monkeypatch):
+        converted = _converted_here(monkeypatch, builder.pdf_bytes(pages=3), "report.pdf", 100)
+
+        assert {document["metadata"]["section_index"] for document in converted.documents} == {1, 2, 3}
+
+    def test_a_file_without_text_fails_with_a_chunk_length_too(self, monkeypatch):
+        with pytest.raises(ValueError, match="No text could be extracted"):
+            _converted_here(monkeypatch, _hidden_sheet_only_workbook("Pay"), "pay.xlsx", 1000)
+
+
+class TestTheTool:
+    """The tool class itself, with stand-ins for the two names it takes from the Dify SDK, which is not installed here."""
+
+    def _outputs(self, monkeypatch, parameters: dict, data: bytes, filename: str) -> dict:
+        conversion = _conversion()
+        monkeypatch.setattr(conversion, "_converted", lambda data, filename: opendockit.convert(data, filename, conversion.OPTIONS))
+
+        class Tool:
+            def create_text_message(self, text):
+                return "text", text
+
+            def create_variable_message(self, name, value):
+                return name, value
+
+        entities = SimpleNamespace(ToolInvokeMessage=object)
+        for name, module in {"dify_plugin": SimpleNamespace(Tool=Tool), "dify_plugin.entities": SimpleNamespace(tool=entities),
+                             "dify_plugin.entities.tool": entities, "tools": SimpleNamespace(conversion=conversion),
+                             "tools.conversion": conversion}.items():
+            monkeypatch.setitem(sys.modules, name, module)
+        code = compile((PLUGIN / "tools" / "convert_document.py").read_text(encoding="utf-8"), "convert_document.py", "exec")
+        names = {"__name__": "convert_document"}
+        exec(code, names)
+        file = SimpleNamespace(filename=filename, extension=Path(filename).suffix, blob=data)
+        return dict(names["ConvertDocumentTool"]()._invoke({"file": file, **parameters}))
+
+    def test_the_chunk_length_of_the_node_cuts_the_documents(self, monkeypatch):
+        outputs = self._outputs(monkeypatch, {"chunk_length": 500}, _page_with_a_long_table(), "budget.html")
+
+        assert len(outputs["documents"]) > 3 and outputs["partial"] is False
+
+    @pytest.mark.parametrize("parameters", [{}, {"chunk_length": None}, {"chunk_length": 0}])
+    def test_without_one_the_documents_are_as_before(self, monkeypatch, parameters):
+        outputs = self._outputs(monkeypatch, parameters, _page_with_a_long_table(), "budget.html")
+
+        assert [document["page_content"] for document in outputs["documents"]] == [outputs["text"]]
+
+    def test_a_cut_document_says_so(self, monkeypatch):
+        outputs = self._outputs(monkeypatch, {}, b"A line of a long text file.\n" * 20_000, "long.txt")
+
+        assert outputs["partial"] is True and outputs["warnings"]
+
+
+class TestPartial:
+    def test_the_kinds_are_codes_of_the_library(self):
+        """A code that is renamed would turn `partial` off without a word."""
+        from opendockit.warning_codes import WARNING_CODES
+
+        partial = _conversion()._PARTIAL
+        assert partial <= WARNING_CODES.keys()
+        # Written out: a kind that is added or dropped is a decision (docs/decisions/integrations.md)
+        assert partial == {"text_limit", "page_limit", "content_limit", "needs_ocr", "pages_unread", "damaged_part", "preview_text",
+                           "more_warnings"}
+
+    def test_the_preview_of_a_copy_protected_hwp_is_partial(self, monkeypatch):
+        """The preview is about a thousand characters and reads like a whole document: its length tells nobody."""
+        preview = "2026년 지원사업 공고 " * 60
+        data = builder.ole_file({"FileHeader": builder.hwp_file_header(0b100), "PrvText": preview.encode("utf-16-le"),
+                                 "BodyText/Section0": b"", "ViewText/Section0": b"encrypted"})
+
+        converted = _converted_here(monkeypatch, data, "notice.hwp")
+
+        assert converted.partial is True
+        assert "지원사업" in converted.text and "copy-protected" in converted.warnings[0]
+
+    def test_a_document_cut_at_the_limit_is_partial(self, monkeypatch):
+        converted = _converted_here(monkeypatch, b"A line of a long text file.\n" * 20_000, "long.txt")
+
+        assert converted.partial is True
+
+    def test_a_pdf_with_a_scanned_page_is_partial(self, monkeypatch):
+        """No picture is decoded here, and the page is still known to be a scan."""
+        import pypdfium2
+
+        merged = pypdfium2.PdfDocument(builder.pdf_bytes(pages=1))
+        merged.import_pages(pypdfium2.PdfDocument(builder.pdf_scanned_in_strips([[]])))
+        buffer = BytesIO()
+        merged.save(buffer)
+
+        converted = _converted_here(monkeypatch, buffer.getvalue(), "signed.pdf")
+
+        assert converted.partial is True and converted.text
+
+    def test_a_whole_document_is_not_partial(self, monkeypatch):
+        assert _converted_here(monkeypatch, builder.hwpx_bytes(), "notice.hwpx").partial is False
+
+    def test_what_is_left_out_by_design_is_not_partial(self, monkeypatch):
+        from openpyxl import load_workbook
+
+        workbook = load_workbook(BytesIO(_hidden_sheet_only_workbook("Notes")))
+        workbook.worksheets[0]["A1"] = "Sales"
+        buffer = BytesIO()
+        workbook.save(buffer)
+
+        converted = _converted_here(monkeypatch, buffer.getvalue(), "sales.xlsx")
+
+        assert converted.warnings and converted.partial is False
+
+
 class TestWhatIsShipped:
     def test_ignore_file_keeps_local_state_out_of_the_package(self):
         ignored = (PLUGIN / ".difyignore").read_text(encoding="utf-8").split()
@@ -227,6 +415,7 @@ class TestConversion:
         assert len(converted.documents) == 1
         assert converted.documents[0]["page_content"] == converted.text
         assert converted.documents[0]["metadata"]["source"] == "notice.hwpx"
+        assert converted.partial is False
 
     def test_a_pdf_gives_one_document_per_page(self):
         converted = _conversion().convert_upload(builder.pdf_bytes(pages=3), "report.pdf")
