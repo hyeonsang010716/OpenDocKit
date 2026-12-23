@@ -269,8 +269,9 @@ Details: its [README](../plugins/openclaw-plugin/README.md).
 
 [`plugins/dify-plugin/`](../plugins/dify-plugin) is a tool plugin for [Dify](https://github.com/langgenius/dify) and its
 Marketplace. Its one tool, **Convert to Markdown**, takes a file from a Workflow or Chatflow and returns the Markdown
-(`text`), one document per page, slide or sheet with the metadata above (`documents`), and the `warnings`. Dify reads
-no HWP or HWPX by itself; to accept them, a file input needs **Other file types** with `.hwp` and `.hwpx`.
+(`text`), one document per page, slide or sheet with the metadata above (`documents`), the `warnings`, and `partial`:
+true when the conversion reports that text of the document is missing or may be. With a **Chunk length**, `documents` holds the pieces of
+`mode="chunks"` instead. Dify reads no HWP or HWPX by itself; to accept them, a file input needs **Other file types** with `.hwp` and `.hwpx`.
 
 Each file is converted in a worker process of its own (`IsolatedConverter`), since every plugin of a Dify shares one
 runtime. Dify does not accept `.hwp` or `.hwpx` uploads into a knowledge base yet, so the plugin serves Workflows and

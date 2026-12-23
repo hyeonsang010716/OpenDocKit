@@ -6,7 +6,7 @@ identity:
 description:
   human:
     en_US: Convert a document to Markdown. HWP/HWPX, PDF, Word, PowerPoint, Excel, CSV, OpenDocument, RTF, EPUB, HTML and email.
-  llm: Convert an uploaded document to Markdown, keeping headings, lists, footnotes and tables (merged cells are repeated in every row). Reads HWP and HWPX (Hangul), PDF, DOCX, PPTX, DOC, PPT, XLSX, XLS, CSV, ODT, ODS, ODP, RTF, EPUB, HTML and EML files. Returns the whole text, and one document per page, slide or sheet.
+  llm: Convert an uploaded document to Markdown, keeping headings, lists, footnotes and tables with their merged cells. Reads HWP and HWPX (Hangul), PDF, DOCX, PPTX, DOC, PPT, XLSX, XLS, CSV, ODT, ODS, ODP, RTF, EPUB, HTML and EML files. Returns the whole text, and one document per page, slide or sheet.
 parameters:
   - name: file
     type: file
@@ -17,6 +17,17 @@ parameters:
       en_US: The file to convert.
     llm_description: The document to convert to Markdown.
     form: llm
+  - name: chunk_length
+    type: number
+    required: false
+    default: 0
+    min: 0
+    precision: 0
+    label:
+      en_US: Chunk length
+    human_description:
+      en_US: The most characters a chunk in documents can have, for example 1000. Each chunk repeats its headings and the header and merged cells of its table, where they fit (use several hundred or more for tables). At least 100; 0 for one document per page, slide or sheet.
+    form: form
 output_schema:
   type: object
   properties:
@@ -24,12 +35,15 @@ output_schema:
       type: array
       items:
         type: object
-      description: One document per page, slide or sheet that has text (one for the whole file when it has no such units), each with page_content and metadata.
+      description: One document per page, slide or sheet that has text (one for the whole file when it has no such units), or per chunk when a chunk length is set, each with page_content and metadata.
     warnings:
       type: array
       items:
         type: string
       description: What was skipped or approximated, in plain sentences.
+    partial:
+      type: boolean
+      description: True when the conversion reports that text of the document is missing or may be, such as a copy-protected HWP file of which only the beginning can be read, or scanned pages. The warnings say what.
 extra:
   python:
     source: tools/convert_document.py
