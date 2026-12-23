@@ -101,6 +101,7 @@ from opendockit.extractors._pdf_chars import (
     _scripted_text,
     _small_digits,
     _text_from_chars,
+    _word_places,
 )
 from opendockit.extractors._pdf_code import _as_typed, _drop_broken_listings, _fixed_fonts, _mark_code, _with_listings
 from opendockit.extractors._pdf_continued_tables import _carry_table_headers, _join_ruled_header_lines
@@ -126,6 +127,7 @@ from opendockit.extractors._pdf_forms import (
 )
 from opendockit.extractors._pdf_glyph_repair import _Glyphs, _pdfium_glyphs, _repair_replacement_chars
 from opendockit.extractors._pdf_gutter_tables import _extract_gutter_tables
+from opendockit.extractors._pdf_header_bands import _join_headers_between_rules, _may_be_a_header
 from opendockit.extractors._pdf_links import _attach_links
 from opendockit.extractors._pdf_margins import (
     _body_font_size,
@@ -829,6 +831,7 @@ def _find_tables_and_order(page: _Page) -> None:
     _extract_gutter_tables(page)
     _extract_aligned_tables(page)
     _join_parts_between_rules(page)
+    _join_headers_between_rules(page)
     _extract_banded_tables(page)
     _extract_record_tables(page)
     _extract_price_lists(page)
@@ -1777,6 +1780,8 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
 
     fixed_fonts = _fixed_fonts(chars)
     lines, line_owners = [], []
+    rules = _thin_rules(page) if prepared else []
+    rule_tops = [top for top, _, _ in rules]
     kept_lines: dict[str, list[dict]] = {}  # text → lines already kept (to find copies of a line drawn on top of the same text)
     # A raised number the line texts do not show as raised (see `_Page.unshown_marks`): in a body line, or a small digit in the
     # table cells or the sideways text, where scripts are not marked
@@ -1831,7 +1836,8 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                            marked=_is_marked_line(inside), letters=letters, math_letters=math_letters, digits=digits,
                            big_signs=big_signs,
                            first_word=None if leftwards else _first_word(inside, text),
-                           typed=None if leftwards else _as_typed(inside, fixed_fonts)))
+                           typed=None if leftwards else _as_typed(inside, fixed_fonts),
+                           words=() if leftwards or not _may_be_a_header(rule_tops, top) else _word_places(inside, text)))
         line_owners.append(owner)
     lines = _place_xobject_lines(lines, line_owners)
     _mark_checkboxes(page, lines, [bbox for bbox, _, _, _ in tables])
@@ -1875,7 +1881,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                  hidden_chars=hidden_chars if not lines and not tables and not sideways_text else 0,
                  clipped_chars=clipped_chars, unmapped=unmapped, lost_text=lost_text,
                  undecodable=blank and _has_undecodable_contents(layout_page), unmeasured=unmeasured,
-                 rules=_thin_rules(page) if lines else [], bands=_shade_bands(page) if lines else [],
+                 rules=rules if lines else [], bands=_shade_bands(page) if lines else [],
                  uprights=_upright_rules(page) if lines else [], strokes=strokes, drawings=drawings,
                  tagged=_tagged_on(layout_page, page_chars) if lines else [],
                  letter_shapes=_letter_shapes(page.curves, sorted((line.top, line.bottom, line.x0, line.x1) for line in lines),

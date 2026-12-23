@@ -98,7 +98,8 @@ def _join_ruled_header_lines(page: _Page) -> None:
         else:
             joined = [_Line(top=top, bottom=max(line.bottom for line in column), x0=column[-1].x0 if grouped_cell else
                             min(line.x0 for line in column), x1=column[-1].x1 if grouped_cell else max(line.x1 for line in column),
-                            text=" ".join(line.text for line in column), size=statistics.median(line.size for line in column))
+                            text=" ".join(line.text for line in column), size=statistics.median(line.size for line in column),
+                            words=column[0].words if len(column) == 1 else ())
                       for column in columns for grouped_cell in [any(column is cell for cell in grouped)]]
         taken = {id(line) for line in inside}
         # placed where the first header line was in reading order

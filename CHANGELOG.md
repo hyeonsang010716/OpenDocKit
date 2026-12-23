@@ -30,6 +30,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: a table with a rule above and under its header keeps the header where its names stand close together or over groups of
+  columns. The names came out as paragraphs above the table, some as headings, and the first row of values as its header.
 - PDF: a table with vertical rules and no rule between its rows, as TeX sets most tables with vertical rules, has its rows. All
   of them were one row with every value of a column in one cell (`Alpha<br>Beta | 0.81<br>0.77`). They are told by the vertical
   rules, which TeX draws in one piece for each row.

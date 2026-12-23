@@ -380,6 +380,29 @@ def _gap_parts(chars: list[dict], text: str, size: float, unspaced: float | None
     return parts if _RIGHT_TO_LEFT.search(text) and " ".join(part[2] for part in reversed(parts)) == text else ()
 
 
+_SCRIPT_MARKS = str.maketrans("", "", "_^{}\\")
+
+
+def _word_places(chars: list[dict], text: str) -> tuple[tuple[float, float, str], ...]:
+    """The words of a line (`text`, made from `chars`) and where each starts and ends on the page, left to right. An empty
+    tuple when the characters from left to right are not those of the text (the marks of scripts apart)."""
+    glyphs = sorted((char for char in chars if char["text"].strip()), key=lambda char: char["x0"])
+    placed = [(letter, glyph) for glyph in glyphs
+              for letter in unicodedata.normalize("NFKC", glyph["text"]).translate(_SCRIPT_MARKS) if not letter.isspace()]
+    words, place = [], 0
+    for word in text.split():
+        letters = "".join(unicodedata.normalize("NFKC", word).translate(_SCRIPT_MARKS).split())
+        own = placed[place:place + len(letters)]
+        if "".join(letter for letter, _ in own) != letters:
+            return ()
+        place += len(letters)
+        if own:
+            words.append((own[0][1]["x0"], max(glyph["x1"] for _, glyph in own), word))
+        elif words:
+            words[-1] = (*words[-1][:2], f"{words[-1][2]} {word}")
+    return tuple(words) if place == len(placed) else ()
+
+
 class _SpaceStarts:
     """The space characters of a line indexed by x0, answering 'which start strictly between a and b' (in their original order,
     as a scan gives them). With an x0 that is not a finite number the list is scanned as before — such a value has no place in the
