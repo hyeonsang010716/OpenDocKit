@@ -60,6 +60,14 @@ _LOOKS_MAX = 3
 _OPENS_TEXT = re.compile(r"#|//|/\*|--|<!--|['\"%;]")
 _OPENS_COMMENT = re.compile(r"#|//|/\*|--|<!--|;|%")
 _LINE_NUMBER = re.compile(r"\d{1,5}$")
+# The marks a line of code may take from the font of its Hangul (`_text_goes_on`)
+_QUOTE_MARKS = frozenset("\"'")
+# A line begins where the text of a page does when it begins less than this right of it, in points, and a name in the margin
+# ends this far or further before it (`_apart_from_names`)
+_EDGE_SLACK = 1.0
+# Two pieces stand on one line when their middles are no further apart than this share of a height: of the lower of the
+# two where the lines are put in order (`_row_by_row`), of the later one where it joins its row (`_blocks`)
+_SAME_LINE = 0.3
 
 
 @dataclass
@@ -79,13 +87,27 @@ class _Block:
 
 
 class _ByHeight:
-    """The lines of a page by their middle, so that a block looks at the lines beside it and not at the whole page, and where its
-    second column of text begins."""
+    """The lines of a page by their middle, so that a block looks at the lines beside it and not at the whole page, where its
+    second column of text begins, and where its text begins (`text_left`, or None)."""
 
     def __init__(self, lines: list[_Line], width: float) -> None:
         self._lines = sorted(lines, key=lambda line: line.top + line.bottom)
         self._middles = [(line.top + line.bottom) / 2 for line in self._lines]
-        self._columns = self._second_columns(width * _COLUMN_WIDTH_MIN)
+        self.wide = width * _COLUMN_WIDTH_MIN
+        self._columns = self._second_columns(self.wide)
+        edges: dict[int, list[float]] = {}
+        for line in lines:
+            if line.typed is None and line.x1 - line.x0 >= self.wide:
+                edges.setdefault(round(line.x0), []).append(line.x0)
+        # Where the text of the page begins: the leftmost place, rounded to a point, where three of its wider lines that are
+        # not of fixed pitch begin. What ends before it stands in the margin (`_apart_from_names`). None where a line that
+        # is not of fixed pitch reaches over that place from the left: the text of such a page begins somewhere else
+        # (paragraphs that start set in and go on at the margin, a list whose marks are read with their items), and that
+        # place is the edge of nothing
+        self.text_left = min((min(found) for found in edges.values() if len(found) >= _COLUMN_LINES_MIN), default=None)
+        if self.text_left is not None and any(line.typed is None and line.x0 <= self.text_left - _EDGE_SLACK and line.x1 > self.text_left
+                                              for line in lines):
+            self.text_left = None
 
     def _second_columns(self, wide: float) -> list[float]:
         """The left edges of the columns of text to the right of another, from left to right."""
@@ -100,6 +122,10 @@ class _ByHeight:
 
     def column(self, line: _Line) -> int:
         return bisect_right(self._columns, line.x0 + 3)
+
+    def at(self, top: float, bottom: float) -> list[_Line]:
+        """The lines with their middle between two heights."""
+        return self._lines[bisect_left(self._middles, top):bisect_right(self._middles, bottom)]
 
     def beside(self, block: _Block, below: float = 0.0) -> list[_Line]:
         """The lines at the height of a block, and `below` it, in its column."""
@@ -151,10 +177,53 @@ def _after_line_number(ink: list[dict], fixed: dict[str, float]) -> int:
     return count if other and text["fontname"] in fixed and text["x0"] - last["x1"] > text["size"] * 0.2 else 0
 
 
+def _text_goes_on(typed: list[dict], rest: list[dict], fixed: dict[str, float]) -> bool:
+    """Whether a line that starts in a font of fixed pitch goes on as text: its first character outside ASCII is a Hangul, kana
+    or Han letter, and an ASCII character after it, before the sign of a comment and other than a quote mark, is set in a
+    font that is not of the pitch of the line. A font of Hangul whose Latin letters are all as wide as each other is of
+    fixed pitch on a page that shows enough of them, and no font of the code: it is as wide as the code or it is text.
+    Inside a string that is open where the first of those letters stands, the figures and the full stop of a sentence
+    may come with its Hangul.
+
+    Deliberate: what follows the first character outside ASCII was not asked for its font, because the Hangul of a comment
+    comes from another font. So a sentence that names a function at its start, `count_coins(n)` with a particle and
+    `return` with the words after it, was typed as far as it was looked at: under or over a listing it became a line of it,
+    cut out of its paragraph and written inside the fence. Of 68 Korean documents with a code block, 11 held such a line.
+    The full stop, the brackets and the figures of a sentence come from a font of the text, often that of its Hangul, and
+    those of a line of code from the font of the code, also where the text of the same document takes them from the font
+    of its Hangul. In 19 repositories that were read, of the lines that start typed and go on in Hangul, 342 of the 414
+    that stand in no listing of their sources hold such a character and none of the 299 that stand in one; in 4 of those
+    a quote mark alone is of another font, which is why a quote mark is not asked. Not asked from the sign of a comment
+    on, wherever it stands in the line: a comment may be set in another font as a whole. Nor after another first
+    character: the `$` of a prompt was drawn in the bold face of the text after a tilde from a font of signs.
+
+    Known gaps: a line of a sentence with no ASCII after its first Hangul, or with none but that of the code, is still
+    typed. A particle right after the name said it of 18 more lines of text, and of none of a listing; it was dropped
+    because the body of a comment over several lines and of a docstring reads the same, as does a name of the code or of a
+    folder that ends in Hangul. And a line of code whose full stop after the Hangul comes from a font of the text, outside
+    such a string and a comment, is no line of its listing, which is cut there or lost: none of the 299
+    (Pinned by: test_pdf_code.py::TestTextBesideCode)."""
+    before = "".join(char["text"] for char in typed)
+    if not _CJK.match(rest[0]["text"]) or _OPENS_COMMENT.search(before) or any(before.count(mark) % 2 for mark in _QUOTE_MARKS):
+        return False  # the words of a comment, or of a string that is open
+    after = "".join(char["text"] for char in rest)
+    comment = _OPENS_COMMENT.search(after)
+    left, width = comment.start() if comment else len(after), fixed[typed[0]["fontname"]]
+    for char in rest:
+        if left <= 0:
+            break
+        left -= len(char["text"])
+        if (char["text"].isascii() and char["text"] not in _QUOTE_MARKS
+                and abs(fixed.get(char["fontname"], 0.0) - width) > _WIDTH_SPREAD):
+            return True
+    return False
+
+
 def _as_typed(chars: list[dict], fixed: dict[str, float]) -> tuple[float, float, str, str] | None:
     """The pitch of a line, where its first character stands, its text with every space it shows and its number, or None for a line that is
     not set in a font of fixed pitch as a whole. A comment in Korean may come from another font: a font of fixed pitch often has
-    no such letters. The number of the line, set in another font before it, is no part of the text (`_line_numbers`)."""
+    no such letters; a sentence that starts with a name of the code is no such line (`_text_goes_on`). The number of the line,
+    set in another font before it, is no part of the text (`_line_numbers`)."""
     if not fixed:
         return None
     ink = sorted((char if char["text"] != "\xad" else {**char, "text": _drawn_text(char["text"])} for char in chars if char["text"].strip()),
@@ -171,6 +240,8 @@ def _as_typed(chars: list[dict], fixed: dict[str, float]) -> tuple[float, float,
         return None  # a raised or lowered sign, small capitals
     pitch = fixed[ascii_ink[0]["fontname"]] * sizes[0]
     if not pitch > 0:
+        return None
+    if other < len(ink) and _text_goes_on(ascii_ink, ink[other:], fixed):
         return None
     parts = [ink[0]["text"]]
     for before, char in pairwise(ink):
@@ -203,11 +274,12 @@ def _mark_code(pages: list[_Page], titles: dict[int, set[str]], body_size: float
                                  if (numbers := _line_numbers(by_height, block)) is not None]))
     if not any(sure for _, blocks in found for _, _, sure in blocks):
         return
-    code_pitches = _pitches_of_code([(block, sure) for _, blocks in found for block, _, sure in blocks])
+    may_belong = {id(block): sure or _may_belong_to_code(_rows_of(block)) for _, blocks in found for block, _, sure in blocks}
+    code_pitches = _pitches_of_code([(block, sure, may_belong[id(block)]) for _, blocks in found for block, _, sure in blocks])
     number = 0
     for page, blocks in found:
         for block, numbers, sure in blocks:
-            if sure or (round(block.pitch, 1) in code_pitches and _may_belong_to_code(_rows_of(block))):
+            if sure or (round(block.pitch, 1) in code_pitches and may_belong[id(block)]):
                 number += 1
                 page.listings[number] = ([*(line for row in block.rows for line in row), *numbers], _written(block, number))
         if page.listings:
@@ -257,26 +329,41 @@ def _drop_broken_listings(page: _Page, looks: int) -> bool:
     return bool(broken)
 
 
-def _pitches_of_code(blocks: list[tuple[_Block, bool]]) -> set[float]:
-    """The pitches a document sets its code in: `_CODE_BLOCKS_MIN` listings or more that read as code, and at least half of the
-    lines of every block of that pitch. What such a document sets in it beside them is what a program printed or a file of
-    settings, which hold no statement (Pinned by: test_pdf_code.py::TestListing::test_output_beside_listings_is_a_listing)."""
-    of_pitch: dict[float, list[tuple[int, bool]]] = {}
-    for block, sure in blocks:
-        of_pitch.setdefault(round(block.pitch, 1), []).append((len(block.rows), sure))
-    return {pitch for pitch, sizes in of_pitch.items()
-            if sum(1 for _, sure in sizes if sure) >= _CODE_BLOCKS_MIN
-            and sum(rows for rows, sure in sizes if sure) * 2 >= sum(rows for rows, _ in sizes)}
+def _pitches_of_code(blocks: list[tuple[_Block, bool, bool]]) -> set[float]:
+    """The pitches a document sets its code in, from its blocks, each with whether it reads as code and whether it may belong to
+    code (`_may_belong_to_code`): `_CODE_BLOCKS_MIN` listings or more that read as code, with at least as many lines as the
+    blocks of that pitch that are text, which are those of two lines or more that may not belong to code (sentences, lines
+    of another script, lines without a letter). What such a document sets in it beside them is what a program printed or
+    a file of settings, which hold no statement (Pinned by: test_pdf_code.py::TestListing::test_output_beside_listings_is_a_listing).
+
+    Deliberate: what may belong to code does not weigh against the pitch. The listings had to hold half of all the lines of
+    their pitch, so what the programs printed was counted against itself: a course whose programs print more than they hold
+    had none of its tables of output as a listing, and one that stood at the half lost them all when a line of text left a
+    listing. No limit is set on how much may stand beside the code: the manuals of LaTeX that gain most hold sixteen such
+    lines for each line that reads as code, and before, such a block was a listing only where the listings together held
+    as many lines as all the rest. A line of its own that is no statement is a path or a line a paragraph quotes, and does
+    not weigh against the pitch (Pinned by: test_pdf_code.py::TestListing::test_more_output_than_code,
+    test_pdf_code.py::TestListing::test_more_text_than_code_in_the_pitch)."""
+    of_pitch: dict[float, list[int]] = {}
+    for block, sure, may_belong in blocks:
+        counts = of_pitch.setdefault(round(block.pitch, 1), [0, 0, 0])
+        if sure:
+            counts[0] += 1
+            counts[1] += len(block.rows)
+        elif len(block.rows) > 1 and not may_belong:
+            counts[2] += len(block.rows)
+    return {pitch for pitch, (listings, code, text) in of_pitch.items() if listings >= _CODE_BLOCKS_MIN and code >= text}
 
 
 def _blocks(page: _Page, lines: list[_Line], by_height: _ByHeight) -> list[_Block]:
     """The blocks the lines of fixed pitch of a page make, from top to bottom. A line belongs to the block above it when it stands
-    on its grid not far under it, or right under it, and with no other text, table or picture between."""
+    on its grid not far under it, or right under it, and with no other text, table or picture between. A name in the margin
+    is no line of a block (`_apart_from_names`)."""
     others = _others(page, lines)
     tops = [top for top, *_ in others]
     blocks: list[_Block] = []
     open_blocks: list[_Block] = []
-    for line in sorted(lines, key=lambda line: (line.top + line.bottom, line.x0)):
+    for line in _row_by_row(lines):
         pitch, left, *_ = line.typed
         middle, height = (line.top + line.bottom) / 2, line.height
         for block in reversed(open_blocks):
@@ -285,7 +372,7 @@ def _blocks(page: _Page, lines: list[_Line], by_height: _ByHeight) -> list[_Bloc
             if abs(pitch - block.pitch) > block.pitch * _WIDTH_SPREAD or by_height.column(line) != by_height.column(row[0]):
                 continue
             on_grid = abs(steps - round(steps)) <= _GRID_TOLERANCE
-            if abs(middle - (row[-1].top + row[-1].bottom) / 2) <= height * 0.3:
+            if abs(middle - (row[-1].top + row[-1].bottom) / 2) <= height * _SAME_LINE:
                 if not on_grid:
                     continue
                 gap = (line.x0 - max(piece.x1 for piece in row)) / pitch
@@ -302,9 +389,115 @@ def _blocks(page: _Page, lines: list[_Line], by_height: _ByHeight) -> list[_Bloc
             blocks.append(_Block(pitch, left, [[line]]))
             open_blocks.append(blocks[-1])
         open_blocks = [block for block in open_blocks if line.top - block.bottom <= height * _LINE_STEP_MAX][-8:]
+    blocks = [part for block in blocks for part in _apart_from_names(by_height, block)]
     for block in blocks:
         _take_comments(by_height, block)
     return blocks
+
+
+def _apart_from_names(by_height: _ByHeight, block: _Block) -> list[_Block]:
+    """The block cut over and under each name that stands in the margin beside the text: the name is a block of its own, and
+    so is what stands over it and what stands under it. The whole of the block says what a name is. Each of its lines
+    ends before the text of the page begins (`_ByHeight.text_left`) or begins in the text, none reaches from the margin
+    into the text, and the leftmost of those in the text begins where the text does, to a point. A name is a line of the
+    first kind that ends a point or more before the text, with only lines of the second right over it and right under
+    it in the block, and with a line of the text beside it: one that is not of fixed pitch, at its height and right of
+    it, that stands over or under one of those lines of the block. Beside anything of fixed pitch it is no name. And
+    every line of the block that ends before the text is a name, or the block is left as it is: one such line without
+    text beside it is a line of the code (a bracket, the key of a file of settings), and so are the others. What stands
+    beside one of the names at least is as wide as the lines that say where the text begins: a sentence is, and most
+    notes beside a line of code are not.
+
+    Deliberate: a manual sets the name of a command in its margin, in the font of the code, beside the sentence that says
+    what follows, and the line of code under that sentence. The name and the line were one block, on one grid and not far
+    apart, with the sentence beside the first of its lines and not between the two: as a listing they were written
+    before the sentence that leads to the line. Under a listing the name became its last line, and every line of the
+    listing was set in by as far as the margin is wide. Asked of the whole block, once it is made, after five forms that
+    asked each line as it came and cut listings in two: a note beside `{`, `}` or `try:` in a listing stands over the
+    line that follows as the sentence beside a name does, and only the margin tells the two apart. A listing that
+    begins with the text or right of it has no line in the margin, and one that begins left of the text has, but for
+    the gap below, a line that reaches into it. Where the text of a page begins is asked with the same care
+    (`_ByHeight.text_left`): the first lines of paragraphs are set in by a whole number of letters of the code in the
+    usual settings, to less than a point (15 points and three letters of 5.25 in a LaTeX article, two letters of Hangul
+    and four of a code font half as wide), so that the lines of a listing begin right where such a page seems to begin.
+
+    Known gaps: a name beside a line of the listing itself is still a piece of that line; a name is left in its block,
+    as before, over code that is set in from where the text begins, in a block with a line that reaches from the
+    margin into the text, right over or under another name, beside a sentence that ends before the code under it
+    begins, in a second column, beside words alone and no sentence, and on a page with fewer than three wider lines of
+    text or with a line of text that reaches from its margin into the text (a heading, a running head, a name read as
+    one line with its sentence). A listing that begins left of the text is cut at each of its short lines there, and
+    what follows comes out of its order, where each of them has a note beside it, one of the notes as wide as a
+    sentence, no line of the listing reaches from there into the text, and the lines between them are set in to where
+    the text begins, to a point: brackets, or the keys of a file of settings, with a note beside every one. A cut
+    makes blocks of other lines, and whether a document sets its code in one pitch is counted in blocks
+    (`_pitches_of_code`): in a document with just three listings, one of them a name with its line of code, the others
+    lose their fences with it
+    (Pinned by: test_pdf_code.py::TestListing::test_a_name_in_the_margin_beside_the_text,
+    test_pdf_code.py::TestListing::test_what_is_no_name_in_the_margin,
+    test_pdf_code.py::TestListing::test_a_note_beside_a_short_line_of_a_listing,
+    test_pdf_code.py::TestListing::test_a_short_line_left_of_the_text_with_a_note_beside_it)."""
+    edge = by_height.text_left
+    spans = [(min(piece.x0 for piece in row), max(piece.x1 for piece in row)) for row in block.rows]
+    if edge is None or any(left <= edge - _EDGE_SLACK and right > edge for left, right in spans):
+        return [block]
+    if min((left for left, right in spans if right > edge), default=edge + _EDGE_SLACK) >= edge + _EDGE_SLACK:
+        return [block]
+    names: dict[int, float] = {}  # and how wide the text beside each is
+    for at, row in enumerate(block.rows):
+        if spans[at][1] > edge:
+            continue
+        around = spans[max(at - 1, 0):at] + spans[at + 1:at + 2]
+        if not (spans[at][1] <= edge - _EDGE_SLACK and around and min(right for _, right in around) > edge):
+            return [block]
+        names[at] = _text_beside(by_height, row, around)
+        if not names[at]:
+            return [block]
+    if max(names.values(), default=0.0) < by_height.wide:
+        return [block]
+    parts: list[list[list[_Line]]] = [[]]
+    for at, row in enumerate(block.rows):
+        if at in names:
+            parts += [[row], []]
+        else:
+            parts[-1].append(row)
+    return [_Block(block.pitch, min(row[0].typed[1] for row in rows), rows) for rows in parts if rows]
+
+
+def _text_beside(by_height: _ByHeight, row: list[_Line], around: list[tuple[float, float]]) -> float:
+    """How wide the widest line of the text is that stands beside a line in the margin, over or under one of the lines
+    `around` it (their left and right ends); 0 when there is none, or something of fixed pitch stands beside it. Such
+    a line begins in the text: one that reached there from the margin would leave the page without a margin
+    (`_ByHeight.text_left`)."""
+    end = max(piece.x1 for piece in row)
+    beside = [other for other in by_height.at(min(piece.top for piece in row), max(piece.bottom for piece in row)) if other.x0 >= end]
+    if any(other.typed is not None for other in beside):
+        return 0.0
+    return max((other.x1 - other.x0 for other in beside if any(other.x0 < right and left < other.x1 for left, right in around)), default=0.0)
+
+
+def _row_by_row(lines: list[_Line]) -> list[_Line]:
+    """The lines of fixed pitch of a page from top to bottom, those at one height from left to right. At one height are those
+    that `_blocks` takes for pieces of one line in whichever order they come: no further from the highest of them than
+    `_SAME_LINE` of the lowest of their heights.
+
+    Deliberate: the middle of a line alone does not say it. A comment whose letters are taller than those of the code
+    (Hangul after `#`, a slanted face) has its middle a fraction of a point higher and came before the code of its own
+    line: the code was refused as standing left of the row, and the two went on as two blocks, each with the lines of the
+    other beside it, so that neither was a listing. A figure in the middle of a row of a table of output came after the
+    one at its end, which had begun a block of its own by then
+    (Pinned by: test_pdf_code.py::TestListing::test_a_comment_that_comes_before_the_code_of_its_line)."""
+    rows: list[list[_Line]] = []
+    first = lowest = 0.0  # the middle of the first piece of the row, which is its highest, and the lowest of its heights
+    for line in sorted(lines, key=lambda line: (line.top + line.bottom, line.x0)):
+        middle = (line.top + line.bottom) / 2
+        if rows and middle - first <= min(line.height, lowest) * _SAME_LINE:
+            rows[-1].append(line)
+            lowest = min(lowest, line.height)
+        else:
+            rows.append([line])
+            first, lowest = middle, line.height
+    return [line for row in rows for line in sorted(row, key=lambda line: line.x0)]
 
 
 def _take_comments(by_height: _ByHeight, block: _Block) -> None:
