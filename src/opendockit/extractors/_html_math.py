@@ -352,8 +352,12 @@ def _mathml_latex(node: object, depth: int) -> str:
     # Unknown elements have their child elements and the text between them joined in order. Joining only the elements lost the
     # `-` of `<math>- <span>…</span></math>`
     # (Pinned by: test_core_round45.py::TestLimitOnBrokenHtml::test_text_beside_elements_inside_math_is_kept).
-    tag_parts = iter(binomials(parts))
-    return "".join(next(tag_parts) if isinstance(child, Tag) else _mathml_latex(child, depth + 1) for child in node.children)
+    # The text counts for a binomial coefficient too: in `(x n over k y)` the parentheses are not those of the fraction, and
+    # taken from the elements alone they were dropped, `x\binom{n}{k}y`
+    # (Pinned by: test_core_html.py::TestMathMl::test_text_between_the_parentheses_and_a_fraction_keeps_them).
+    tag_parts = iter(parts)
+    pieces = [next(tag_parts) if isinstance(child, Tag) else _mathml_latex(child, depth + 1) for child in node.children]
+    return "".join(binomials([piece for piece in pieces if piece]))
 
 
 def _tag_name(tag: Tag) -> str:
