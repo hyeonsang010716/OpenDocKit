@@ -35,6 +35,7 @@ from opendockit.extractors._hangul import (
     typed_number,
 )
 from opendockit.extractors._inline import resolve_inline
+from opendockit.extractors._pdf_bylines import _bylines
 from opendockit.extractors._pdf_code import _code_text
 from opendockit.extractors._pdf_drawings import _stand_in
 from opendockit.extractors._pdf_links import _mark_links, link_table_text, relink_lines
@@ -2246,7 +2247,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
             else:
                 found.append(None)
             previous = paragraph
-        labels = _label_runs(page, paragraphs, found) | _labels_in_drawings(page, paragraphs)
+        labels = _label_runs(page, paragraphs, found) | _labels_in_drawings(page, paragraphs) | _bylines(paragraphs, found)
         page.labels = frozenset(id(line) for index in labels for line in paragraphs[index].lines)
         page.section_heads = {}
         numbered_lines += _numbered_lines(page, paragraphs, body_size, over_the_break,
