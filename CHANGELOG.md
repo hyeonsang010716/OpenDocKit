@@ -44,6 +44,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   longer headings (`## Mary Smith`), where they stand over a mail address written with their name, or carry the mark of a
   note or an affiliation with no other names under them. A size only they were set in is no heading level any more, so the
   sections of such a paper are one level higher.
+- PDF: the authors of a paper set side by side under its title, each with her affiliation and address of mail under her name
+  (three in a row, as the formats of ACM and IEEE set them), are written one after another, each with her own lines. They came
+  out as a table whose rows mixed the lines of different authors when one had a line more than the others, and the one or two
+  authors of a shorter last row were read as the heads of the two columns of the page: the fifth author stood after the whole
+  first column. Where a line of the authors cannot be placed, the table stays as it was. A picture at the head of the right
+  column under the authors stays over its caption: it was written right under them, before the whole left column.
 - PDF: a table with a rule above and under its header keeps the header where its names stand close together or over groups of
   columns. The names came out as paragraphs above the table, some as headings, and the first row of values as its header.
 - PDF: a table with vertical rules and no rule between its rows, as TeX sets most tables with vertical rules, has its rows. All

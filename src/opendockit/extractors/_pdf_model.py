@@ -495,6 +495,10 @@ class _Table:
     # A displayed formula set in the fonts of formulas, found as a borderless table (`_pdf_aligned_tables._set_in_math_fonts`):
     # it keeps its place and its lines as a table does, and is written as its rows, one line each (`_formula_text`)
     formula: bool = False
+    # The grid of the authors of a paper, found as a borderless table (`_pdf_author_grid._take_author_grids`): the lines
+    # of each author, in the order of the authors. It keeps its place as a table does, has no `spans` and no `lines`,
+    # and is written author by author (`_authors_text`)
+    authors: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
