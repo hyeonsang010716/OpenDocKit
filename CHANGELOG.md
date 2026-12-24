@@ -63,6 +63,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `Fig. 2.`, `그림 1`), are written as text: the numbers along the axes of a bar chart or a heat map and the words in the
   boxes of a diagram are no longer tables, and the names in a chart no longer headings. A table shown as a figure stays a
   table, and so do examples or prompts set side by side in one.
+- PDF: a table that a document names (`Table 3:`, `TABLE II`, `표 2` over or under it) and draws between horizontal rules of
+  one width, as papers do, is read whole. Where no table was found between those rules, a part of one or several pieces, what
+  stands there is one table: its columns where the words of its rows leave room, the rows over its first inner rule as the
+  header, a row that goes on in the line under it as one row. Tables side by side under one caption are read each on its own.
 - PDF: a matrix, or a displayed formula with a sum, a root or tall brackets, that TeX set is written as its lines and no longer
   as a table of its pieces.
 - PDF: a word divided with a hyphen at the end of a line is written whole also when the document writes it only once, where its

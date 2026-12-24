@@ -2,6 +2,7 @@
 and with no vertical line (the tables of papers and textbooks). Run after the borderless tables, on the lines they left.
 """
 
+from collections.abc import Collection
 import re
 from statistics import median
 
@@ -79,12 +80,13 @@ def _extract_banded_tables(page: _Page) -> None:
         page.lines = [line for line in page.lines if id(line) not in used]
 
 
-def _join_parts_between_rules(page: _Page) -> None:
+def _join_parts_between_rules(page: _Page, of: Collection[int] | None = None) -> None:
     """Make one table of the borderless tables that lie one under another between the rules of one table.
 
     Groups of rows are set apart by a rule or by some space, and the search for aligned rows ended there: a table of
     four groups came out as four, three of them without a header. The rows a writer shades at the end of such a table
     are found as a ruled table of their own, and join the rows above them too. See `_are_one_table` for when.
+    With `of` (the `id` of tables), only parts of those tables are joined.
     Pinned by: test_pdf_banded_tables.py::TestTableInParts
     """
     if page.simple or not 2 <= len(page.rules) <= _RULES_MAX or len(page.tables) < 2:
@@ -93,7 +95,8 @@ def _join_parts_between_rules(page: _Page) -> None:
     whole: list[_Table] = []
     joined: dict[int, _Table] = {}
     for table in sorted(page.tables, key=lambda table: table.top):
-        upper = next((other for other in reversed(whole) if _are_one_table(page, other, table, groups)), None)
+        upper = next((other for other in reversed(whole) if (of is None or id(other) in of or id(table) in of)
+                      and _are_one_table(page, other, table, groups)), None)
         if upper is None:
             whole.append(table)
         else:
