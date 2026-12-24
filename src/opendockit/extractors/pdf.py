@@ -105,7 +105,7 @@ from opendockit.extractors._pdf_chars import (
 )
 from opendockit.extractors._pdf_code import _as_typed, _drop_broken_listings, _fixed_fonts, _mark_code, _with_listings
 from opendockit.extractors._pdf_continued_tables import _carry_table_headers, _join_ruled_header_lines
-from opendockit.extractors._pdf_drawings import _open_strokes
+from opendockit.extractors._pdf_drawings import _named_figures, _open_strokes
 from opendockit.extractors._pdf_figures import (
     _figure_boxes,
     _is_scanned,
@@ -1709,10 +1709,12 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     turned = page is not as_drawn
     dropped = [] if turned else dropped
     placement_fit, placement_pending = _repair_placed_runs(page, placement_fit)
+    named_figures = [] if turned else _named_figures(layout_page)
     drawings: list[tuple[float, float, float, float]] = []
+    label_grids: list[tuple[float, float, float, float]] = []
     strokes = _open_strokes(page)
     tables = _with_headers_above(page, _real_tables(_without_unadvanced_spaces(_without_highlights(_without_chart_bars(
-        _without_nested_fills(_without_glyph_outlines(_without_unbounded_shapes(page)))))), strokes, drawings))
+        _without_nested_fills(_without_glyph_outlines(_without_unbounded_shapes(page)))))), strokes, drawings, named_figures, label_grids))
     # What is taken out of the body flow is not the whole table area but the characters actually inside cells. Characters where the
     # table finder could not build a cell (e.g. a table continued onto the next page without a bottom border) are not held by any
     # cell, so removing by area would make them vanish silently
@@ -1853,8 +1855,10 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                            words=() if leftwards or not _may_be_a_header(rule_tops, top) else _word_places(inside, text)))
         line_owners.append(owner)
     lines = _place_xobject_lines(lines, line_owners)
-    _mark_checkboxes(page, lines, [bbox for bbox, _, _, _ in tables])
-    _mark_circle_bullets(page, lines)
+    # The squares and dots in the grid of a named figure are parts of the drawing, as they were while the grid was a table
+    # (Pinned by: test_pdf_named_figures.py::TestShapesOfAFigure)
+    _mark_checkboxes(page, lines, [*(bbox for bbox, _, _, _ in tables), *label_grids])
+    _mark_circle_bullets(page, lines, label_grids)
 
     if not lines and chars:
         # A page for which layout analysis could not build lines (rare) is read with simple extraction instead.
@@ -1895,7 +1899,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                  clipped_chars=clipped_chars, unmapped=unmapped, lost_text=lost_text,
                  undecodable=blank and _has_undecodable_contents(layout_page), unmeasured=unmeasured,
                  rules=rules if lines else [], bands=_shade_bands(page) if lines else [],
-                 uprights=_upright_rules(page) if lines else [], strokes=strokes, drawings=drawings,
+                 uprights=_upright_rules(page) if lines else [], strokes=strokes, drawings=drawings, named_figures=named_figures,
                  tagged=_tagged_on(layout_page, page_chars) if lines else [],
                  letter_shapes=_letter_shapes(page.curves, sorted((line.top, line.bottom, line.x0, line.x1) for line in lines),
                                               chars, char_tops) if lines else 0,

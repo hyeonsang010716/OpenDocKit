@@ -101,7 +101,7 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
         _put_checkbox_mark(box, ticked, chars, spanning, before, after)
 
 
-def _mark_circle_bullets(page: object, lines: list[_Line]) -> None:
+def _mark_circle_bullets(page: object, lines: list[_Line], drawings: list[tuple[float, float, float, float]] | None = None) -> None:
     """Puts a small circle bullet drawn as a curve (filled circle → •, outlined circle → ◦) in front of the line that starts to its
     right at the same height.
 
@@ -111,7 +111,7 @@ def _mark_circle_bullets(page: object, lines: list[_Line]) -> None:
     `_MARKER_GAP_RATIO` × the line height) and whose height contains the circle's vertical centre. The circle has a nearly square
     box, a diameter of at least `_SHADE_MIN_SIDE`, smaller than a check box (`_CHECKBOX_SIDE`) and at most 0.6 × the line height —
     a circle as large as the line height (a radio button) is not a bullet. A line already starting with a bullet or box character
-    is left alone.
+    is left alone, and so is a shape in one of the `drawings` (the grids of the named figures of the page, read as text).
 
     Chrome draws level 3 bullets as filled rectangles of the same size (not curves); by the same position rule ▪ is placed (▫ if
     outline only) (Pinned by:
@@ -123,6 +123,8 @@ def _mark_circle_bullets(page: object, lines: list[_Line]) -> None:
     for curve in [*page.curves, *page.rects]:
         width, height = curve["x1"] - curve["x0"], curve["bottom"] - curve["top"]
         if not (_SHADE_MIN_SIDE <= width < _CHECKBOX_SIDE[0] and abs(width - height) <= 0.5) or not (curve.get("fill") or curve.get("stroke")):
+            continue
+        if drawings and _inside_any(curve, drawings):
             continue
         middle = (curve["top"] + curve["bottom"]) / 2
         line = min((line for line in spanning.at(middle) if line.top <= middle <= line.bottom and width <= line.height * 0.6

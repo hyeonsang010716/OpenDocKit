@@ -16,7 +16,7 @@ from opendockit.extractors._pdf_broken_rules import _with_rows_between_breaks
 from opendockit.extractors._pdf_cell_text import _cell_rows, _text_outside
 from opendockit.extractors._pdf_chars import _drawn_text
 from opendockit.extractors._pdf_clip_tables import _clip_tables
-from opendockit.extractors._pdf_drawings import _is_drawing, _is_written_grid, _Stroke
+from opendockit.extractors._pdf_drawings import _is_drawing, _is_written_grid, _stands_in, _Stroke
 from opendockit.extractors._pdf_model import (
     _CAPTION_LABEL,
     _CHECKBOX_SIDE,
@@ -418,13 +418,17 @@ def _read_as_a_table(page: object, table: object, page_area: float) -> tuple[lis
 
 @_dropping_page_indexes
 def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
-                 drawings: list[tuple[float, float, float, float]] | None = None) -> list[
+                 drawings: list[tuple[float, float, float, float]] | None = None,
+                 figures: Sequence[tuple[float, float, float, float]] = (),
+                 label_grids: list[tuple[float, float, float, float]] | None = None) -> list[
         tuple[tuple[float, float, float, float], list[list[str]], list[tuple], tuple[list[str], list[str]] | None]]:
     """Filter layout boxes out of the ruled tables: page frames (a box that covers the page but has hardly any cells), outer boxes
     that enclose another table, and boxes whose content is a single column.
 
-    A grid that is the field of a chart or a diagram (`_pdf_drawings._is_drawing`, asked with the `strokes` of the page) is no
-    table either; its cells are put in `drawings`. The characters of a filtered-out box are read as body flow. Returns (bbox, cell
+    A grid that is the field of a chart or a diagram (`_pdf_drawings._is_drawing`, asked with the `strokes` of the page), or
+    that stands in a drawing the document calls a figure (`figures`, `_pdf_drawings._named_figures`), is no table either; its
+    cells are put in `drawings`, and the box of one in a figure in `label_grids`. The characters of a filtered-out box are read
+    as body flow. Returns (bbox, cell
     matrix, list of cell boxes, the two rows of a two-level header merged into the top row of the matrix as they were found, or
     None).
     """
@@ -469,11 +473,11 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
                                           if not any(_overlapping(table.bbox, other.bbox) for other in read)])
     if stated:
         found = stated + [table for table in found if not left_out(table)]
-    candidates = []
+    candidates, labels = [], set()
     for table in found:
         read = _read_as_a_table(page, table, page_area)
-        if (read is not None and not _is_written_grid(read[0]) and not any(table is other for other in stated)
-                and _is_drawing(list(table.cells), strokes)):
+        may_be_drawn = read is not None and not _is_written_grid(read[0]) and not any(table is other for other in stated)
+        if may_be_drawn and _is_drawing(list(table.cells), strokes):
             # The grid lines of a chart make cells of the field its curves run through, and the boxes of a diagram those its
             # connectors do: the labels are read as text (Pinned by: test_pdf_drawings.py)
             if drawings is not None:
@@ -485,11 +489,22 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
             rows = [[cell or "" for cell in row] for row in (*merged[:1], *cells[header_rows:])]
             header = tuple([cell or "" for cell in row] for row in cells[:2]) if header_rows == 2 else None
             candidates.append((table.bbox, rows, list(table.cells), table, header))
+            if may_be_drawn and _stands_in(candidates[-1][0], figures):
+                labels.add(id(candidates[-1][0]))  # (the box of a table is made anew each time it is asked for)
 
     kept, absorbed = [], set()
     for bbox, rows, boxes, table, header in candidates:
         inner = [other for other in candidates if other[0] is not bbox and _encloses(bbox, other[0])]
-        if inner:
+        if id(bbox) in labels:
+            # The labels of a drawing the document calls a figure are read as text too, and the rows in its boxes are
+            # labels as those in the field of a chart are. Asked only here: a box that is drawn around this table from
+            # beyond the figure is still judged by the table it holds, and left out for it
+            # (Pinned by: test_pdf_named_figures.py)
+            if drawings is not None:
+                drawings.extend(boxes)
+            if label_grids is not None:
+                label_grids.append(bbox)
+        elif inner:
             rows = _with_inner_tables(table, rows, inner)
             if rows is None:
                 continue

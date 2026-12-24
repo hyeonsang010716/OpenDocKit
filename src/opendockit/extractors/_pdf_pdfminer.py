@@ -1949,6 +1949,7 @@ _CLIP = "_opendockit_clip"
 _REACH = "_opendockit_reach"  # on a pdfminer font: (`_reach`)
 _FORM_CLIP = "_opendockit_form_clip"
 _FORM_BOX = "_opendockit_form_box"  # on the stream of a form: the corners of its /BBox and its /Matrix, or False
+_SHOWN = "_opendockit_shown"  # on the figure of a form: the clip it was drawn under, cut to its box (`shown_box`)
 _CLIP_WANTED = "_opendockit_clip_wanted"  # on an interpreter: `W` came and the path is not ended yet
 _MEASURED = "_opendockit_measured_path"  # on an interpreter (`_path_box`)
 _CLIPPED = "_opendockit_clipped"  # on the layout of a page: how many characters that are no space were dropped
@@ -2070,10 +2071,38 @@ def _form_inside_its_clip(self: PDFPageInterpreter, xobjid_arg: object) -> None:
         _fill_unit_square(self)  # a rule drawn as a picture (`_is_painted_pixel`)
         return
     setattr(device, _FORM_CLIP, clip)
+    held = _held(device)
     try:
         _do_xobject(self, xobjid_arg)
     finally:
         setattr(device, _FORM_CLIP, before)
+    _note_where_shown(device, held, clip)
+
+
+def _held(device: object) -> tuple[object, int] | None:
+    """What the layout holds so far, where the next figure will be put."""
+    item = getattr(device, "cur_item", None)
+    objs = getattr(item, "_objs", None)
+    return (item, len(objs)) if isinstance(objs, list) else None
+
+
+def _note_where_shown(device: object, held: tuple[object, int] | None, clip: _Clip | None) -> None:
+    """Notes on the figure pdfminer has made of a form the part of the page it was shown in (`shown_box`)."""
+    if held is None or clip is None:
+        return
+    item, count = held
+    objs = item._objs  # type: ignore[attr-defined]
+    if getattr(device, "cur_item", None) is item and len(objs) == count + 1 and isinstance(objs[-1], LTFigure):
+        objs[-1].__dict__[_SHOWN] = clip
+
+
+def shown_box(figure: LTFigure) -> _Clip | None:
+    """The part of the page a form was shown in, in pdfminer's coordinates: the clip in force where it was drawn, cut to
+    its /BBox (the box of the path of `W`, never smaller than the real clip), or None when it was drawn under no clip
+    and its box could not be measured. A paper that shows a part of a page of drawings includes the whole page as a form
+    and clips it: the box pdfminer gives the figure is that of the whole page, lying over the text around the part shown
+    (`_pdf_drawings._named_figures`)."""
+    return figure.__dict__.get(_SHOWN)
 
 
 _render_string = PDFTextDevice.render_string
