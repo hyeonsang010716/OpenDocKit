@@ -161,6 +161,14 @@ from opendockit.extractors._pdf_model import (
     _space_at_end,
     _visual_rows,
 )
+from opendockit.extractors._pdf_named_tables import (
+    _from_the_left,
+    _heights_of_named_tables,
+    _may_be_of_a_named_table,
+    _Named,
+    _named_regions,
+    _named_tables,
+)
 from opendockit.extractors._pdf_outline import _mark_outline_headings, _outline_titles
 from opendockit.extractors._pdf_paragraphs import (
     _DATES_HEAD_SECTIONS,
@@ -828,6 +836,21 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
 
 def _find_tables_and_order(page: _Page) -> None:
     """The tables of a page that are drawn without a grid, and its lines in the order they are read."""
+    named = _named_regions(page)
+    if named.regions:
+        _find_tables_around_named_ones(page, named)
+    else:
+        _find_tables(page)
+    _read_tables_from_the_right(page)
+    _put_raised_numbers_back(page)
+    _join_row_fragments(page)
+    _read_columns_in_turn(page)
+    _read_alternating_sides_in_turn(page)
+    _read_lone_lines_in_place(page)
+    _read_sidebar_first(page)
+
+
+def _find_tables(page: _Page) -> None:
     _join_leader_entries(page)
     _join_ruled_header_lines(page)
     _extract_gutter_tables(page)
@@ -837,13 +860,32 @@ def _find_tables_and_order(page: _Page) -> None:
     _extract_banded_tables(page)
     _extract_record_tables(page)
     _extract_price_lists(page)
-    _read_tables_from_the_right(page)
-    _put_raised_numbers_back(page)
-    _join_row_fragments(page)
-    _read_columns_in_turn(page)
-    _read_alternating_sides_in_turn(page)
-    _read_lone_lines_in_place(page)
-    _read_sidebar_first(page)
+
+
+def _find_tables_around_named_ones(page: _Page, named: _Named) -> None:
+    """`_find_tables` for a page with a region its document names as a table (`_pdf_named_tables`). Where the searches do
+    not find such a table whole it is read from its region, and the searches are taken back and look at the page again
+    without its lines: what they had made of them, with lines from beside the region, is then made of those lines alone
+    (Pinned by: test_pdf_named_tables.py::TestTheRestOfThePage)."""
+    lines, tables, drawings = list(page.lines), list(page.tables), list(page.drawings)
+    prose_lines, listed_chars = set(page.prose_lines), page.listed_chars
+    # what the searches write on a line or a table is taken back with them
+    written_on = [(item, tuple(getattr(item, name) for name in item.__slots__)) for item in (*lines, *tables)]
+    _find_tables(page)
+    read = _named_tables(page, named)
+    if not read:
+        return
+    for item, state in written_on:
+        for name, value in zip(item.__slots__, state, strict=True):
+            setattr(item, name, value)
+    taken = {id(line) for _, own in read for line in own}
+    page.lines, page.tables, page.drawings = [line for line in lines if id(line) not in taken], tables, drawings
+    page.prose_lines, page.listed_chars = prose_lines, listed_chars
+    _find_tables(page)
+    page.tables.extend(table for table, _ in read)
+    # the rows a writer shades at the end of a table are a table with rules of their own: they join the one read
+    _join_parts_between_rules(page, {id(table) for table, _ in read})
+    _from_the_left(page.tables, {id(table) for table, _ in read})
 
 
 def _find_order_around_listings(page: _Page) -> None:
@@ -1797,6 +1839,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     lines, line_owners = [], []
     rules = _thin_rules(page) if prepared else []
     rule_tops = [top for top, _, _ in rules]
+    named_tables = _heights_of_named_tables(rules, [text for _, _, text, _ in prepared], page.height)
     kept_lines: dict[str, list[dict]] = {}  # text → lines already kept (to find copies of a line drawn on top of the same text)
     # A raised number the line texts do not show as raised (see `_Page.unshown_marks`): in a body line, or a small digit in the
     # table cells or the sideways text, where scripts are not marked
@@ -1852,7 +1895,8 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                            big_signs=big_signs,
                            first_word=None if leftwards else _first_word(inside, text),
                            typed=None if leftwards else _as_typed(inside, fixed_fonts),
-                           words=() if leftwards or not _may_be_a_header(rule_tops, top) else _word_places(inside, text)))
+                           words=() if leftwards or not (_may_be_of_a_named_table(named_tables, top, bottom) or _may_be_a_header(rule_tops, top))
+                           else _word_places(inside, text)))
         line_owners.append(owner)
     lines = _place_xobject_lines(lines, line_owners)
     # The squares and dots in the grid of a named figure are parts of the drawing, as they were while the grid was a table
