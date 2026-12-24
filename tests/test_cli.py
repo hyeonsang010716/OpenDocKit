@@ -681,6 +681,28 @@ class TestOutputFile:
             f"Could not write the output file (another program has it open; close it there and try again): {target}\n")
         assert target.read_text(encoding="utf-8") == "이전 내용\n"
 
+    @pytest.mark.skipif(os.name != "nt", reason="sharing modes that refuse a writer are Windows")
+    def test_a_file_that_may_not_be_written_and_is_read_elsewhere_is_a_permission(self, tmp_path, monkeypatch, capsys):
+        """`-o FILE` writes the file where it is, and a program that reads it and lets others write it is not in the way of
+        that: such a program only stands in the way of replacing the file, as the folder mode writes a result. Asked about
+        replacing, a read-only output that a viewer has open would be said to be open in another program."""
+        (tmp_path / "a.txt").write_text("본문\n", encoding="utf-8")
+        target = tmp_path / "out.md"
+        target.write_text("이전 내용\n", encoding="utf-8")
+        target.chmod(0o444)
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("sys.argv", ["opendockit", "a.txt", "-o", str(target)])
+        try:
+            with open(target, encoding="utf-8"):   # as a viewer holds it: others may read and write it
+                code = main()
+        finally:
+            target.chmod(0o666)
+
+        assert code == 1
+        assert capsys.readouterr().err == (
+            f"Could not write the output file (it may be a directory, or permission may be missing): {target}\n")
+        assert target.read_text(encoding="utf-8") == "이전 내용\n"
+
     @staticmethod
     def _counting_describer(calls):
         class CountingDescriber:

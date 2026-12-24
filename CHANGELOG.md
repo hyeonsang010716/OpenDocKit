@@ -72,6 +72,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   bytes is read in it, with a mark at each broken place. One broken byte garbled the whole text.
 - HTML and EPUB: a MathML formula whose `alttext` is a sentence (`Alternative text not available`) is read from its MathML. The
   sentence stood in place of the formula.
+- Command line, Windows: a result of a folder converted with `--overwrite` that another program has open is said to be open
+  there, and is kept as it was. Windows does not let a file that is open be replaced, also where its program lets others
+  write it, and the run said the result might be a directory or lack a permission.
 - After a code block with a fence of four marks or more, two ranges in one sentence (`40~60 … 10~20`) are guarded against being
   struck through as elsewhere.
 - PDF: the number of a contract, a form or a revision in the header or footer of every page (`Form OSP-0499-10`, `Contract 4711/22 |

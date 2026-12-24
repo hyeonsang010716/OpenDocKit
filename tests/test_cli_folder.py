@@ -420,3 +420,60 @@ class TestArguments:
 
         assert code == 1 and lines[-1].startswith("Cannot use --describe: ")
         assert _files(tmp_path / "out") == set()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="elsewhere a file that is open is replaced all the same")
+class TestResultAnotherProgramHasOpen:
+    """A result is written to a file of its own and then given its name, so that no half of a result is ever there. Windows
+    refuses that while another program has the result open, also one that lets others read and write the file, as nearly
+    every program does: only one that lets others delete it would not be in the way."""
+
+    def test_the_run_says_that_it_is_open_and_keeps_it(self, folder, tmp_path, monkeypatch, capsys):
+        """The run said the result might be a directory or lack a permission."""
+        out = tmp_path / "out"
+        assert _run(monkeypatch, capsys, folder, "-o", out)[0] == 0
+        held = out / "보고서.docx.md"
+        before = held.read_bytes()
+
+        with open(held, encoding="utf-8"):   # as a viewer holds it: others may read and write it, and not replace it
+            code, lines = _run(monkeypatch, capsys, folder, "-o", out, "--overwrite")
+
+        assert code == 1 and "Converted: 2. Failed: 1." in lines
+        assert lines[-1] == ("[failed] 보고서.docx: Could not write the result (another program has it open; close it there "
+                             "and try again).")
+        assert held.read_bytes() == before
+        assert _files(out) == {"보고서.docx.md", "하위/공고.hwpx.md", "하위/deep/note.txt.md"}   # and no file of the attempt
+
+        code, lines = _run(monkeypatch, capsys, folder, "-o", out, "--overwrite")   # closed there: it is written
+
+        assert code == 0 and "Converted: 3. Failed: 0." in lines
+
+    def test_a_file_is_held_against_replacing_by_a_program_that_lets_others_write_it(self, tmp_path):
+        """Asked whether the file can be written, Windows says yes of such a holder, which is why the run blamed a
+        permission: what is asked now is whether it can be replaced."""
+        from opendockit import _windows
+
+        path = tmp_path / "result.md"
+        path.write_text("result\n", encoding="utf-8")
+
+        assert not _windows.held_by_another_program(str(path), for_replacing=True)
+        with open(path, encoding="utf-8"):
+            assert _windows.held_by_another_program(str(path), for_replacing=True)
+            assert not _windows.held_by_another_program(str(path), for_writing=True)
+        assert not _windows.held_by_another_program(str(path), for_replacing=True)
+        assert not _windows.held_by_another_program(str(tmp_path / "missing.md"), for_replacing=True)
+
+    def test_a_result_that_may_not_be_written_is_still_a_permission(self, folder, tmp_path, monkeypatch, capsys):
+        """A read-only result is not open anywhere: the sentence about a permission stays."""
+        out = tmp_path / "out"
+        assert _run(monkeypatch, capsys, folder, "-o", out)[0] == 0
+        fixed = out / "보고서.docx.md"
+        fixed.chmod(0o444)
+        try:
+            code, lines = _run(monkeypatch, capsys, folder, "-o", out, "--overwrite")
+        finally:
+            fixed.chmod(0o666)
+
+        assert code == 1
+        assert lines[-1] == ("[failed] 보고서.docx: Could not write the result (it may be a directory, or permission may be "
+                             "missing).")

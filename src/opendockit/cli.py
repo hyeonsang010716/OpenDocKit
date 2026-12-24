@@ -224,7 +224,7 @@ def _convert_folder(source: Path, target: Path, args: argparse.Namespace, option
                     ask=((lambda result: _ask_models(result, _describer(args), _refiner(args), _refined(args), args.refine_pages))
                          if args.describe or _refined(args) else None), pictures=args.describe, body=body,
                     lists_warnings=not args.json, say=_error, unreadable=_unreadable,
-                    unwritable=lambda path: f"Could not write the result ({_why_unwritable(path)}).")
+                    unwritable=lambda path: f"Could not write the result ({_why_unwritable(path, replaced=True)}).")
 
     try:
         asyncio.run(_check_models(_describer(args), _refiner(args)))   # before the first file, not at the first picture
@@ -388,8 +388,12 @@ def _write_file(target: Path, print_output: Callable[[TextIO], None]) -> int:
     return 0
 
 
-def _why_unwritable(target: Path) -> str:
-    if _windows is not None and _windows.held_by_another_program(str(target), for_writing=True):
+def _why_unwritable(target: Path, *, replaced: bool = False) -> str:
+    """Why `target` could not be written. `replaced`: it was to be replaced by a file written beside it, as the folder mode
+    writes a result, which Windows refuses also while a program that lets others write the file has it open
+    (Pinned by: test_cli_folder.py::TestResultAnotherProgramHasOpen)."""
+    if _windows is not None and (_windows.held_by_another_program(str(target), for_writing=True)
+                                 or (replaced and _windows.held_by_another_program(str(target), for_replacing=True))):
         return "another program has it open; close it there and try again"
     return _NOT_WRITABLE
 
