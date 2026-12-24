@@ -987,6 +987,83 @@ class TestRunner:
 
     @pytest.mark.timing
     @pytest.mark.no_rerun  # starts processes and checks how they end: one failure can be a real race
+    @pytest.mark.skipif(os.name != "nt", reason="taskkill, and the folders Windows looks for a program in")
+    def test_the_taskkill_of_windows_ends_the_launcher_whatever_the_current_folder_holds_windows(self, tmp_path, monkeypatch):
+        """Started by its bare name, taskkill was looked for in the current folder before the system folder: a program of
+        that name put where a conversion runs was started in its place, with the arguments meant for taskkill, and what
+        the launcher had started was left running. The stand-in is a harmless program of Windows under that name. A
+        process started by the one that is ended stands for `soffice.bin`, which only `taskkill /T` ends."""
+        import shutil
+
+        system = os.path.join(os.environ["SystemRoot"], "System32")
+        shutil.copyfile(os.path.join(system, "whoami.exe"), tmp_path / "taskkill.exe")
+        pid_file = tmp_path / "started.pid"
+        script = ("import subprocess, sys, time\n"
+                  "started = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+                  "open(sys.argv[1], 'w').write(str(started.pid))\n"
+                  "time.sleep(120)\n")
+        executable, environment = interpreter_itself()
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)   # as Windows is by default
+        launcher = subprocess.Popen([executable, "-c", script, str(pid_file)], env=environment)
+        started = None
+        try:
+            deadline = time.monotonic() + 30
+            while not (pid_file.exists() and pid_file.read_text().strip()):
+                assert time.monotonic() < deadline, "the stand-in launcher did not start its process"
+                time.sleep(0.05)
+            started = int(pid_file.read_text())
+
+            legacy._kill(launcher, False)
+
+            assert launcher.poll() is not None
+            assert wait_until_gone(started, 10), "what the launcher started outlived it: the taskkill of Windows did not run"
+        finally:
+            launcher.kill()
+            if started is not None and process_is_alive(started):
+                subprocess.run([os.path.join(system, "taskkill.exe"), "/T", "/F", "/PID", str(started)], capture_output=True,
+                               check=False)
+
+    @pytest.mark.skipif(os.name != "nt", reason="taskkill is Windows'")
+    def test_taskkill_is_started_by_its_full_path_windows(self, monkeypatch):
+        started = []
+
+        class Launcher:
+            pid, ended = 4242, False
+
+            def poll(self):
+                return 0 if self.ended else None
+
+            def kill(self):
+                self.ended = True
+
+            def wait(self, timeout=None):
+                return 0
+
+        monkeypatch.setattr(legacy.subprocess, "run", lambda command, **options: started.append(command))
+
+        legacy._kill(Launcher(), False)
+
+        taskkill = os.path.join(os.environ["SystemRoot"], "System32", "taskkill.exe")
+        assert len(started) == 1 and started[0][1:] == ["/T", "/F", "/PID", "4242"]
+        assert os.path.isabs(started[0][0]) and os.path.normcase(started[0][0]) == os.path.normcase(taskkill)
+
+    @pytest.mark.skipif(os.name != "nt", reason="the system folder is Windows'")
+    def test_a_program_of_windows_is_named_in_the_system_folder_windows(self, monkeypatch):
+        taskkill = os.path.join(os.environ["SystemRoot"], "System32", "taskkill.exe")
+
+        named = legacy._windows.system_program("taskkill.exe")
+
+        assert os.path.isfile(named) and os.path.normcase(named) == os.path.normcase(taskkill)
+
+        def no_kernel():
+            raise OSError("no kernel32")
+
+        monkeypatch.setattr(legacy._windows, "_kernel32", no_kernel)   # the folder cannot be asked for: SystemRoot names it
+        assert os.path.normcase(legacy._windows.system_program("taskkill.exe")) == os.path.normcase(taskkill)
+
+    @pytest.mark.timing
+    @pytest.mark.no_rerun  # starts processes and checks how they end: one failure can be a real race
     @pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to remove a folder that is a process's current directory")
     def test_the_windows_guard_removes_a_folder_still_held_as_a_current_directory(self, tmp_path):
         """Windows refuses to remove a folder that a running process has as its current directory, and LibreOffice is started

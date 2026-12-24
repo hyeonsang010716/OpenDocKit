@@ -294,7 +294,29 @@ def _kernel32() -> ctypes.WinDLL:
     library.CreateDirectoryW.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p]
     library.LocalFree.restype = ctypes.c_void_p
     library.LocalFree.argtypes = [ctypes.c_void_p]
+    library.GetSystemDirectoryW.restype = wintypes.UINT
+    library.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
     return library
+
+
+def system_program(name: str) -> str:
+    """The full path of a program of Windows itself (`taskkill.exe`): the one in the system folder.
+
+    Started by its bare name, a program is looked for by Windows in the folder of the running program and in the current
+    folder before the system folder (unless `NoDefaultCurrentDirectoryInExePath` is set, which it is not by default).
+    Measured on Windows 11: with a `taskkill.exe` put in the current folder, ending a process the way a LibreOffice past
+    its time limit is ended (`legacy._kill`) started that program, with `/T /F /PID` and the process id meant for the
+    real one. Windows is asked for the folder (`GetSystemDirectoryW`), not the environment. Nothing raises: where it
+    cannot be asked, the folder is the one `SystemRoot` names.
+    """
+    try:
+        folder = ctypes.create_unicode_buffer(MAX_PATH)
+        length = _kernel32().GetSystemDirectoryW(folder, len(folder))
+        if 0 < length < len(folder):
+            return os.path.join(folder.value, name)
+    except (OSError, AttributeError, ValueError):
+        pass
+    return os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32", name)
 
 
 def has_console() -> bool:

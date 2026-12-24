@@ -59,6 +59,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Windows: a file that a sync program such as OneDrive keeps online, read while it cannot download it (closed, or no
   network), is said to be so by the command line, its folder mode and the MCP server. They said the file might be a folder
   or lack a permission, or only that it could not be read. A denied read of such a file is still said to be a permission.
+- Windows: a LibreOffice that passed its time limit is ended by the `taskkill` of Windows itself, started by its full path.
+  Started by its bare name, a program named `taskkill.exe` in the current folder of the server was started in its place.
 - A list whose items are set two levels down or more with nothing above them to nest in (the first paragraphs of a slide, items
   under a paragraph that is no list item) is a list in a Markdown reader. Written with four spaces or more, it was drawn as a code
   block, or its words joined the line above. It is written two spaces in.
