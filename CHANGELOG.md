@@ -40,6 +40,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: the rules of a paper made with dvips and Ghostscript are read. Such a page paints every rule as a picture of one pixel
   stretched to its length, and none was seen: tables with rules came out without their grid or their header, and the notes under
   the rule at the foot of a page as text with `^1` in front.
+- PDF: the names of the authors of a paper, set larger than its text between the title and the abstract, are text and no
+  longer headings (`## Mary Smith`), where they stand over a mail address written with their name, or carry the mark of a
+  note or an affiliation with no other names under them. A size only they were set in is no heading level any more, so the
+  sections of such a paper are one level higher.
 - PDF: a table with a rule above and under its header keeps the header where its names stand close together or over groups of
   columns. The names came out as paragraphs above the table, some as headings, and the first row of values as its header.
 - PDF: a table with vertical rules and no rule between its rows, as TeX sets most tables with vertical rules, has its rows. All
