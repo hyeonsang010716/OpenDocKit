@@ -46,7 +46,8 @@ No setup or credentials are needed.
 
 - **No OCR.** Scanned pages and images have no text to extract; the tool fails with "No text could be extracted from
   this file". A scan whose pages hold a little
-  text of their own (a stamp, a typed number) gives that text only, and `partial` is `true`. A picture inside a document keeps the alt text its author gave it, as `[Image: …]`.
+  text of their own (a stamp, a typed number) gives that text only. `partial` is then `true`, except for a single scanned
+  page with typed text in its middle, which looks like a cover. A picture inside a document keeps the alt text its author gave it, as `[Image: …]`.
 - **Copy-protected HWP** (배포용 문서). The body is encrypted and is not decrypted: `text` holds only the preview Hangul
   saved in the file, about the first 1,000 characters, and `partial` is `true`. HWP files with a password or DRM fail.
 - **HWP 3.x and older** files, which also end in `.hwp`, are not read; the tool fails with a message that asks to save
