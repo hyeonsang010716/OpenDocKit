@@ -7,7 +7,7 @@ from statistics import median
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_continued_tables import _same_columns
-from opendockit.extractors._pdf_drawings import _is_drawing, _row_boxes
+from opendockit.extractors._pdf_drawings import _are_labels_of_a_figure, _is_drawing, _row_boxes
 from opendockit.extractors._pdf_model import _Line, _original_lines_of, _Page, _Table, _visual_rows
 from opendockit.markdown import render_table
 
@@ -67,6 +67,8 @@ def _extract_banded_tables(page: _Page) -> None:
         if found is None:
             continue
         table, lines = found
+        if _are_labels_of_a_figure(page.named_figures, lines, table.rows):
+            continue  # the grid lines of a chart in a named figure are rules of one width too (Pinned by: test_pdf_named_figures.py)
         boxes = _row_boxes(table.spans, table.top, table.bottom, len(table.rows))
         if _is_drawing(boxes, page.strokes):
             page.drawings.extend(boxes)

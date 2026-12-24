@@ -9,6 +9,7 @@ from statistics import median
 from opendockit._compat import sum
 from opendockit.extractors._pdf_aligned_tables import _is_formula
 from opendockit.extractors._pdf_banded_tables import _GUTTER_MIN, _pieces
+from opendockit.extractors._pdf_drawings import _are_labels_of_a_figure
 from opendockit.extractors._pdf_gutter_tables import _WORD
 from opendockit.extractors._pdf_model import _Line, _original_lines_of, _Page, _runs_on, _Table, _visual_rows
 from opendockit.markdown import render_table
@@ -82,6 +83,8 @@ def _extract_record_tables(page: _Page) -> None:
             # Columns this search cannot tell apart: no part of the block is tried again, which would make a table of
             # its lower rows under a wrapped line taken for a header
             start, tried = end, 0
+        elif found is not None and _are_labels_of_a_figure(page.named_figures, found[1], found[0].rows):
+            start, tried = end, 0  # the labels of a drawing the document calls a figure (Pinned by: test_pdf_named_figures.py)
         elif found is not None:
             table, taken = found
             page.tables.append(table)

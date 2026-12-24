@@ -49,6 +49,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   written as one table and no longer as several, the later ones with a row of values for a header.
 - PDF: the labels of a chart, a diagram or a map that curves run through are written as text and no longer as a table with its
   words cut at the grid lines. Charts of bars or points alone, and diagrams joined by straight lines, can still be tables.
+- PDF: the labels of a figure that a document includes as a drawing of its own, with a caption under it (`Figure 3:`,
+  `Fig. 2.`, `그림 1`), are written as text: the numbers along the axes of a bar chart or a heat map and the words in the
+  boxes of a diagram are no longer tables, and the names in a chart no longer headings. A table shown as a figure stays a
+  table, and so do examples or prompts set side by side in one.
 - PDF: a matrix, or a displayed formula with a sum, a root or tall brackets, that TeX set is written as its lines and no longer
   as a table of its pieces.
 - PDF: a word divided with a hyphen at the end of a line is written whole also when the document writes it only once, where its

@@ -2099,9 +2099,9 @@ def _label_runs(page: _Page, paragraphs: list[_Paragraph], keys: list[_HeadingKe
 def _labels_in_drawings(page: _Page, paragraphs: list[_Paragraph]) -> frozenset[int]:
     """The paragraphs that stand in the cells of a chart or a diagram that was found as a table (`_Page.drawings`): its labels,
     whatever size they are set in, are no headings (Pinned by: test_pdf_drawings.py::TestLabels)."""
-    if not page.drawings:
+    if not page.drawings and not page.named_figures:
         return frozenset()
-    cells = _BoxIndex(page.drawings)
+    cells = _BoxIndex([*page.drawings, *page.named_figures])
     return frozenset(index for index, paragraph in enumerate(paragraphs) if _stand_in(cells, paragraph.lines))
 
 

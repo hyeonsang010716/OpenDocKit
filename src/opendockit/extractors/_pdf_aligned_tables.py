@@ -13,7 +13,7 @@ import unicodedata
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_continued_tables import _YEAR_OR_DATE, _is_value_piece
-from opendockit.extractors._pdf_drawings import _is_drawing, _row_boxes, _stand_in
+from opendockit.extractors._pdf_drawings import _are_labels_of_a_figure, _is_drawing, _row_boxes, _stand_in
 from opendockit.extractors._pdf_model import (
     _COLUMN_LINES_MIN,
     _FAR_VALUE,
@@ -105,6 +105,8 @@ def _extract_tables(page: _Page) -> None:
         boxes = _row_boxes(spans, top, bottom, len(grid))
         if _stand_in(in_charts, cells):
             continue  # the numbers along the axes of a chart stand in rows too (Pinned by: test_pdf_drawings.py)
+        if _are_labels_of_a_figure(page.named_figures, cells, grid):
+            continue  # so do the labels of a drawing the document calls a figure (Pinned by: test_pdf_named_figures.py)
         if _is_drawing(boxes, page.strokes):
             page.drawings.extend(boxes)  # the labels of a chart or a diagram stay lines
             continue
