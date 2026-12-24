@@ -716,6 +716,163 @@ def _same_scan_on_every_page(pages: int) -> bytes:
     return buffer.getvalue()
 
 
+class TestScansReadWithoutPictures:
+    """With `decode_images=False` or `extract_images=False` no page is handed over as a picture. A scan with a file number or a
+    stamp as its only text came out as that number, with no warning: whoever reads the text alone (Dify, Open WebUI,
+    LightRAG, `--no-images`) could not know that the pages were missing."""
+
+    OPTIONS = pytest.mark.parametrize("options", [{"decode_images": False}, {"extract_images": False}],
+                                      ids=["no decoding", "no pictures"])
+    SENTENCE = "hold little text besides pictures, and what the pictures show was not read: they may need OCR."
+
+    def _named(self, data: bytes, options: dict) -> list[int]:
+        result = convert(data, "scan.pdf", ConvertOptions(**options))
+        named = [detail.pages for detail in result.warning_details if self.SENTENCE in detail.message]
+        assert len(named) <= 1 and not result.images
+        return list(named[0]) if named else []
+
+    @OPTIONS
+    @pytest.mark.parametrize("line", ["DOC 2026-123 / {}", "문서번호 2026-123 / {}쪽"], ids=["Latin", "Hangul"])
+    def test_pages_with_a_file_number_alone_are_named(self, options, line):
+        data = builder.pdf_scanned_in_strips([[line.format(page)] for page in (1, 2, 3)])
+
+        assert self._named(data, options) == [1, 2, 3]
+
+    @OPTIONS
+    def test_the_text_is_that_of_the_default_conversion_and_has_a_code(self, options):
+        data = _scan_with_text_layer([_LATIN_FRAGMENTS] * 4, table_on_last=True)
+
+        plain = convert(data, "scan.pdf", ConvertOptions(**options))
+
+        assert plain.text == convert(data, "scan.pdf").text and "454965" in plain.text
+        assert plain.warning_codes == ["needs_ocr"] and not plain.is_empty
+
+    @OPTIONS
+    def test_a_title_over_a_photo_is_not_named(self, options):
+        """A cover and a divider in a document of other pages: with pictures they are handed over, but no text is missing."""
+        body = [f"Line {row} of a page that says what the report has to say about harbours and boats." for row in range(30)]
+        titles = ["", "", "", "", "", "", "", "", "", "Annual report of the harbour office", "2026"]
+        data = _scan_with_text_layer([titles, body, body, titles, body], dense=True, covered=[True, False, False, True, False])
+
+        handed = [image.section_index for image in convert(data, "report.pdf").images if image.kind is ImageKind.PAGE]
+
+        assert handed == [1, 4] and self._named(data, options) == []
+
+    @OPTIONS
+    def test_the_cover_and_the_last_page_of_a_short_document_are_not_named(self, options):
+        body = [f"Line {row} of a page that says what the report has to say about harbours and boats." for row in range(30)]
+        data = _scan_with_text_layer([[""] * 9 + ["Annual report"], body, [""] * 9 + ["Thank you"]], dense=True,
+                                     covered=[True, False, True])
+
+        assert self._named(data, options) == []
+
+    @OPTIONS
+    def test_a_full_page_among_sparse_ones_is_not_named(self, options):
+        """The text layer is doubted by the median of the pages, so a page full of text is among those doubted."""
+        body = [f"Line {row} of a page that says what the report has to say about harbours and boats." for row in range(40)]
+        data = _scan_with_text_layer([_LATIN_FRAGMENTS] * 4 + [body], dense=True)
+
+        assert self._named(data, options) == [1, 2, 3, 4]
+
+    @OPTIONS
+    @pytest.mark.parametrize("angle", [20, 90], ids=["slanted", "sideways"])
+    def test_a_turned_title_over_a_photo_is_not_named(self, options, angle):
+        """Such text is not among the lines of the page, of which the page number alone was looked at."""
+        from reportlab.lib.utils import ImageReader
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        pdf.drawImage(ImageReader(BytesIO(builder.png_bytes(600, 800))), 0, 0, 595, 842)
+        pdf.drawString(290, 30, "12")
+        pdf.translate(300, 400)
+        pdf.rotate(angle)
+        pdf.drawString(0, 0, "Annual report of the harbour office")
+        pdf.save()
+
+        assert "Annual report" in convert(buffer.getvalue(), "a.pdf", ConvertOptions(**options)).text
+        assert self._named(buffer.getvalue(), options) == []
+
+    @OPTIONS
+    def test_a_long_form_value_is_text(self, options):
+        from reportlab.lib.utils import ImageReader
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        pdf.drawImage(ImageReader(BytesIO(builder.png_bytes(400, 200))), 72, 700, 40, 20)
+        pdf.acroForm.textfield(name="Report", value="What happened on the boat. " * 30, maxlen=2000, fieldFlags="multiline",
+                               x=72, y=100, width=400, height=500)
+        pdf.save()
+
+        assert self._named(buffer.getvalue(), options) == []
+
+    @OPTIONS
+    def test_a_certificate_of_one_page_is_not_named(self, options):
+        lines = ["", "", "", "", "", "", "", "", "Certificate of participation", "Kim Example", "Five kilometres in 36 minutes"]
+
+        assert self._named(_scan_with_text_layer([lines], dense=True), options) == []
+
+    @OPTIONS
+    @pytest.mark.parametrize("row", [0, 42], ids=["top", "bottom"])
+    def test_a_scanned_page_with_a_stamp_in_its_margin_is_named_among_other_pages(self, options, row):
+        """A signed page scanned into a typed document."""
+        body = [f"Line {row} of a page that says what the report has to say about harbours and boats." for row in range(30)]
+        data = _scan_with_text_layer([body, body, [""] * row + ["Attachment 7"], body], dense=True,
+                                     covered=[False, False, True, False])
+
+        assert self._named(data, options) == [3]
+
+    @OPTIONS
+    def test_the_pages_are_those_handed_over_with_pictures(self, options):
+        """A text layer of Latin fragments over a scan (more than 100 characters a page), a page of it with a ruled table."""
+        data = _scan_with_text_layer([_LATIN_FRAGMENTS] * 4, table_on_last=True)
+
+        handed = [image.section_index for image in convert(data, "scan.pdf").images if image.kind is ImageKind.PAGE]
+
+        assert self._named(data, options) == handed == [1, 2, 3]
+
+    @OPTIONS
+    def test_a_scan_with_its_text_layer_is_not_named(self, options):
+        lines = [f"한글 OCR 글자층 {row + 1}번째 줄: 스캔 문서를 문자 인식한 결과가 얹혀 있습니다." for row in range(12)]
+
+        assert self._named(builder.pdf_scanned_in_strips([lines, lines]), options) == []
+
+    @OPTIONS
+    def test_little_text_beside_pictures_that_do_not_cover_the_page_is_not_named(self, options):
+        data = builder.pdf_scanned_in_strips([["사진 넉 장 아래 설명 글입니다."]], strips=4, gap=12)
+
+        assert self._named(data, options) == []
+
+    @OPTIONS
+    def test_a_picture_and_the_values_of_a_form_are_named(self, options):
+        """The page has no text but what was filled in, and the picture does not cover it. Without the values it is named as
+        a page that needs OCR, and with pictures it is handed over."""
+        from reportlab.lib.utils import ImageReader
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        pdf.drawImage(ImageReader(BytesIO(builder.png_bytes(400, 200))), 72, 500, 200, 100)
+        pdf.acroForm.textfield(name="Name", value="Kim Example", x=72, y=300, width=200, height=20)
+        pdf.save()
+
+        assert self._named(buffer.getvalue(), options) == [1]
+
+    @OPTIONS
+    def test_a_page_without_any_text_keeps_its_own_warning(self, options):
+        result = convert(builder.pdf_scanned_in_strips([[], ["COPY"]]), "scan.pdf", ConvertOptions(**options))
+
+        assert result.warnings == [
+            "1 page(s) (1) whose text exists only as images are empty because they need OCR.",
+            f"1 PDF page(s) (2) {self.SENTENCE}"]
+
+    def test_nothing_is_said_when_the_pages_are_handed_over(self):
+        result = convert(builder.pdf_scanned_in_strips([["COPY"]]), "scan.pdf")
+
+        assert result.images and not any(self.SENTENCE in warning for warning in result.warnings)
+
+
 class TestDescribeImages:
     def test_failure_keeps_placeholder_and_warns(self):
         result = described(builder.png_bytes(), "a.png", FakeDescriber(fail_ids={1}))

@@ -34,6 +34,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF read without its pictures (`decode_images` or `extract_images` off, `--no-images`, the Dify plugin, Open WebUI, LightRAG): a
+  scan whose pages hold only a stamp or a file number as text has a warning that names those pages (`needs_ocr`). It came out as
+  that number alone, with nothing to say that the pages were not read.
 - PDF: a table with a rule above and under its header keeps the header where its names stand close together or over groups of
   columns. The names came out as paragraphs above the table, some as headings, and the first row of values as its header.
 - PDF: a table with vertical rules and no rule between its rows, as TeX sets most tables with vertical rules, has its rows. All
