@@ -12,6 +12,7 @@ import statistics
 import unicodedata
 
 from opendockit._compat import sum
+from opendockit.extractors._pdf_author_grid import _take_author_grids
 from opendockit.extractors._pdf_continued_tables import _YEAR_OR_DATE, _is_value_piece
 from opendockit.extractors._pdf_drawings import _are_labels_of_a_figure, _is_drawing, _row_boxes, _stand_in
 from opendockit.extractors._pdf_model import (
@@ -77,7 +78,7 @@ def _extract_aligned_tables(page: _Page) -> None:
 def _extract_tables(page: _Page) -> None:
     used: set[int] = set()
     in_charts = _BoxIndex(page.drawings)
-    for run in _aligned_table_runs(page):
+    for run in _take_author_grids(page, _aligned_table_runs(page), used):
         header = run[0]
         grid = [[""] * len(header) for _ in run]
         columns = [_row_columns(row, header) for row in run]
