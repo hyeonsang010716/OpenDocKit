@@ -113,6 +113,7 @@ from opendockit.extractors._pdf_figures import (
     _page_images,
     _page_picture,
     _PageRenderer,
+    _pages_of_unread_pictures,
     _untrusted_text_layer_pages,
 )
 from opendockit.extractors._pdf_footnotes import _link_footnotes
@@ -795,10 +796,11 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
     # tables and the character area changes.
     # A page that has lost its text (`_Page.lost_text`) is handed over the same way and named by warnings of its own
     # (`_add_unmapped_warnings`).
-    pictured = options.extract_images and not extraction.exceeded
-    untrusted = [page for page in _untrusted_text_layer_pages(pages) if not page.lost_text] if pictured else []
-    for page in [*untrusted, *(page for page in pages if page.lost_text and pictured)]:
-        page.text_untrusted = True
+    # Without pictures such a page is only named (`_write_pages`). It is not marked, so its text is written as before.
+    untrusted = [] if extraction.exceeded else [page for page in _untrusted_text_layer_pages(pages) if not page.lost_text]
+    if options.extract_images and not extraction.exceeded:
+        for page in [*untrusted, *(page for page in pages if page.lost_text)]:
+            page.text_untrusted = True
     # The body size is measured before borderless tables are taken out. Table cell characters are body text too, and in a document
     # where only headings remain afterwards the baseline went wrong.
     body_size = _body_font_size(pages)
@@ -875,6 +877,10 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
     undrawable: list[int] = []  # the same, where the page could not be rendered at all
     left_out: dict[int, int] = {}  # page → its glyphs without a Unicode mapping (`_CID`), which are left out of its text
     unread: list[int] = []  # pages that have lost their text so (`_Page.lost_text`) and are not handed over as a picture
+    # Without pictures nobody is handed the pages whose text is in their picture, so they are named: a scan of which the file
+    # number alone is text came out as that number, with no warning
+    # (Pinned by: test_image.py::TestScansReadWithoutPictures).
+    unseen = [] if options.extract_images or extraction.exceeded else _pages_of_unread_pictures(pages, untrusted)
     # Once the limit is exceeded no pictures are rendered (that leads on to image decoding and vision model calls, all of it wasted).
     renderer = None
     try:
@@ -920,7 +926,8 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
     # test_image.py::TestPdfImages::test_untrusted_pages_beyond_the_picture_budget_are_not_said_to_be_handed_over).
     # A page that pdfium could not render is not past the budget: it was named with 'there were too many pictures' as well
     # (Pinned by: test_image.py::TestPdfImages::test_untrusted_page_that_cannot_be_rendered_is_not_blamed_on_the_picture_budget).
-    handed = [page.number for page in untrusted if page.number not in unrendered and page.number not in undrawable]
+    handed = [page.number for page in untrusted if page.text_untrusted
+              and page.number not in unrendered and page.number not in undrawable]
     if handed:
         extraction.warnings.append(
             f"{len(handed)} PDF page(s) ({_page_list(handed)}) appear to have no body text in their "
@@ -940,6 +947,12 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
         extraction.warnings.append(
             f"{len(scanned)} page(s) ({_page_list(scanned)}) whose text exists only as images are empty because they need OCR.")
         extraction.note_pages(scanned)
+    unseen = [number for number in unseen if number not in scanned]  # (a page without any text is named above)
+    if unseen:
+        extraction.warnings.append(
+            f"{len(unseen)} PDF page(s) ({_page_list(unseen)}) hold little text besides pictures, and what the pictures show "
+            "was not read: they may need OCR.")
+        extraction.note_pages(unseen)
     _add_unmapped_warnings(extraction, [page.number for page in pages if page.lost_text and page.number not in unread],
                            [number for number in unread if number not in scanned], left_out)
 
