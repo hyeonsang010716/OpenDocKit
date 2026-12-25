@@ -389,7 +389,7 @@ def _word_places(chars: list[dict], text: str) -> tuple[tuple[float, float, str]
     glyphs = sorted((char for char in chars if char["text"].strip()), key=lambda char: char["x0"])
     placed = [(letter, glyph) for glyph in glyphs
               for letter in unicodedata.normalize("NFKC", glyph["text"]).translate(_SCRIPT_MARKS) if not letter.isspace()]
-    words, place = [], 0
+    words, place, before = [], 0, ""
     for word in text.split():
         letters = "".join(unicodedata.normalize("NFKC", word).translate(_SCRIPT_MARKS).split())
         own = placed[place:place + len(letters)]
@@ -397,9 +397,12 @@ def _word_places(chars: list[dict], text: str) -> tuple[tuple[float, float, str]
             return ()
         place += len(letters)
         if own:
-            words.append((own[0][1]["x0"], max(glyph["x1"] for _, glyph in own), word))
+            words.append((own[0][1]["x0"], max(glyph["x1"] for _, glyph in own), f"{before}{word}"))
+            before = ""
         elif words:
             words[-1] = (*words[-1][:2], f"{words[-1][2]} {word}")
+        else:  # a word of marks alone (a full-width '^' or '_') has no place of its own: it is said with the next one
+            before += f"{word} "
     return tuple(words) if place == len(placed) else ()
 
 

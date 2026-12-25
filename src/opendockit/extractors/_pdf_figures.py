@@ -4,7 +4,7 @@ pdfium within the pixel budget, and the pages that are a scan or whose text laye
 
 from bisect import bisect_left, bisect_right, insort
 from io import BytesIO
-from itertools import islice
+from itertools import chain, islice
 import math
 import re
 import statistics
@@ -35,6 +35,10 @@ _SCAN_MAX_TEXT_CHARS = 100
 # Latin and digit fragments was 0.033, a scan with proper OCR 0.111, and a designed one-page certificate 0.062 (a value set from 3
 # samples).
 _UNTRUSTED_LAYER_MAX_TEXT_AREA = 0.05
+# The part of the page's height at its top and at its bottom where a stamp stands (`_pages_of_unread_pictures`)
+_STAMP_MARGIN = 0.12
+# More text than this on a page is not little: what fills `_UNTRUSTED_LAYER_MAX_TEXT_AREA` of an A4 page at 10 pt
+_LITTLE_TEXT_CHARS = 500
 _HANGUL = re.compile(r"[가-힣]")
 
 
@@ -477,6 +481,50 @@ def _is_scanned(page: _Page) -> bool:
         return page.has_images or page.has_outlines
     text_chars = sum(len(line.text) for line in page.lines) + sum(len(text) for text in page.sideways)
     return text_chars <= _SCAN_MAX_TEXT_CHARS and any(_covers_page(page, box) for *box, _ in page.figures)
+
+
+def _pages_of_unread_pictures(pages: list[_Page], untrusted: list[_Page]) -> list[int]:
+    """The numbers of the pages whose text is most likely in their picture alone, in a conversion that hands no page over as
+    a picture: a warning names them.
+
+    Handed over with pictures are all pages with a picture behind little text (`_is_scanned`, `untrusted`), because a
+    title page read twice costs one call. Named, it would cost more: of the 91 documents that had such a page among 3,729,
+    most were a cover, a divider or a slide with its title over a photo, where no text is missing, and a warning that is
+    mostly wrong is not read. So a page is named only when one of these holds:
+
+    - It has no text of its own, only the values of a form, a note, or the first copy of a running head.
+    - Its lines all stand in the top or bottom margin (`_STAMP_MARGIN`): a stamp, a file number, a page number. A title
+      stands in the page. Text turned on its side or slanted has no place here, so a page with some is not told this way.
+    - All pages read, two or more, have a picture behind such little text or none, or two thirds of them and three at least:
+      a scan with scattered pieces of text. A cover and a last page around one page of text are not one, nor is a certificate.
+
+    And none that holds more than `_LITTLE_TEXT_CHARS` in all: the pages of `untrusted` are found by the median of the
+    document, and a form or slanted text is not among the lines `_is_scanned` counts.
+
+    Known accepted gap: a single scanned page with typed text in the middle is not named
+    (Pinned by: test_image.py::TestScansReadWithoutPictures)."""
+    doubted = {page.number for page in untrusted}
+    found = [page for page in pages if not page.lost_text and (page.number in doubted or _is_scanned(page))
+             and _chars_of_every_kind(page) <= _LITTLE_TEXT_CHARS]
+    covered = {page.number for page in found if any(_covers_page(page, box) for *box, _ in page.figures)}
+    others = len(pages) - len(covered)
+    a_scan = len(covered) >= 2 and not others or len(covered) >= 3 and others * 2 <= len(covered)
+    return [page.number for page in found if a_scan and page.number in covered or _has_only_a_stamp(page)]
+
+
+def _chars_of_every_kind(page: _Page) -> int:
+    return sum(map(len, chain((line.text for line in page.lines), (table.text for table in page.tables), page.sideways,
+                              page.tilted, page.form_values)))
+
+
+def _has_only_a_stamp(page: _Page) -> bool:
+    """Whether the page has no text of its own but lines in its top and bottom margins. Not told of a page turned to be read
+    (vertical writing), nor of lines without a place (`size` 0: simple extraction)."""
+    if page.tables or page.sideways or page.tilted or page.lines and page.before_turning is not None:
+        return False
+    top, bottom = page.view[1], page.view[3]
+    margin = (bottom - top) * _STAMP_MARGIN
+    return all(line.size > 0 and (line.bottom <= top + margin or line.top >= bottom - margin) for line in page.lines)
 
 
 def _untrusted_text_layer_pages(pages: list[_Page]) -> list[_Page]:

@@ -495,6 +495,10 @@ class _Table:
     # A displayed formula set in the fonts of formulas, found as a borderless table (`_pdf_aligned_tables._set_in_math_fonts`):
     # it keeps its place and its lines as a table does, and is written as its rows, one line each (`_formula_text`)
     formula: bool = False
+    # The grid of the authors of a paper, found as a borderless table (`_pdf_author_grid._take_author_grids`): the lines
+    # of each author, in the order of the authors. It keeps its place as a table does, has no `spans` and no `lines`,
+    # and is written author by author (`_authors_text`)
+    authors: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -625,6 +629,8 @@ class _Page:
     strokes: list = field(default_factory=list)
     # The cells (x0, top, x1, bottom) of the charts and diagrams that were found as tables (`_pdf_drawings._is_drawing`)
     drawings: list[tuple[float, float, float, float]] = field(default_factory=list)
+    # The embedded drawings (x0, top, x1, bottom) that the document calls a figure (`_pdf_drawings._named_figures`)
+    named_figures: list[tuple[float, float, float, float]] = field(default_factory=list)
     # A '^' character is drawn on the page. The raised numbers of the line text are written with '^' (`_scripted_text`), so on
     # such a page a typed '^1' cannot be told from a raised 1 and footnotes are not linked (`_pdf_footnotes._link_footnotes`).
     literal_carets: bool = False
