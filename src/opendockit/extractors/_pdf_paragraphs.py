@@ -35,6 +35,7 @@ from opendockit.extractors._hangul import (
     typed_number,
 )
 from opendockit.extractors._inline import resolve_inline
+from opendockit.extractors._pdf_bylines import _bylines
 from opendockit.extractors._pdf_code import _code_text
 from opendockit.extractors._pdf_drawings import _stand_in
 from opendockit.extractors._pdf_links import _mark_links, link_table_text, relink_lines
@@ -176,9 +177,9 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
     # cell is put in that cell.
     images = _place_images_in_cells(page.tables, images or [])
     blocks = [((table.top, table.x0, table.x1, table.bottom),
-               _formula_text(table) or _bar_of_table(table) or link_table_text(_spanned_text(table), (table.x0, table.top, table.x1, table.bottom),
-                                                       page.link_entries, from_the_right=table.from_the_right,
-                                                       cells=_link_cells(table)))
+               _formula_text(table) or _bar_of_table(table) or link_table_text(
+                   _authors_text(table) or _spanned_text(table), (table.x0, table.top, table.x1, table.bottom),
+                   page.link_entries, from_the_right=table.from_the_right, cells=_link_cells(table)))
               for table in page.tables]
     page.headings += sum(1 for table in page.tables if _bar_of_table(table))
     blocks += images
@@ -195,6 +196,7 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
     def order(block: tuple[tuple[float, ...], str]) -> tuple[float, float]:
         return (starts[block[1]], block[0][1]) if block[1] in follows else (block[0][0], -math.inf)
 
+    authors = [table for table in page.tables if table.authors]
     for (block_top, x0, x1, block_bottom), block_text in sorted(blocks, key=order):
         position = next((index for index, (top, _, is_block) in enumerate(items)
                          if not is_block and top >= block_top), len(items))
@@ -203,7 +205,8 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
                             if is_block and text == follows[block_text]) + 1
         elif (position < len(items) and _in_other_column(spans[position], x0, x1, spans)
                 and _columns_apart(spans[position], (block_top, block_bottom, x0, x1), boxes)):
-            position = _position_in_column(items, spans, block_top, x0, x1)
+            position = _position_in_column(items, spans, block_top, x0, x1,
+                                           _end_of_the_authors_over(authors, (block_top, x0, x1, block_bottom), boxes))
         elif ((position == len(items) or not _in_other_column(spans[position], x0, x1, spans))
               and _after_other_column(items, spans, position, (block_top, block_bottom, x0, x1), boxes)):
             position = _position_in_column(items, spans, block_top, x0, x1)
@@ -407,6 +410,12 @@ def _formula_text(table: _Table) -> str:
         return ""
     rows = [" ".join(cell.replace("<br>", " ") for cell in row if cell) for row in table.rows]
     return escape_block_marks("\n".join(row for row in rows if row))
+
+
+def _authors_text(table: _Table) -> str:
+    """The grid of the authors of a paper found as a table (`_Table.authors`) as it is written: each author a block of
+    her lines, with the marks of a block escaped as in a paragraph; "" for any other table."""
+    return "\n\n".join(escape_block_marks("\n".join(lines)) for lines in table.authors)
 
 
 def _table_text(table: _Table) -> str:
@@ -642,8 +651,23 @@ def _after_other_column(items: list[tuple[float, str, bool]], spans: list[tuple[
     return any((reach := bisect_left(tops, bottom)) and lowest[reach - 1] > other_top for other_top, bottom in column)
 
 
+def _end_of_the_authors_over(authors: list[_Table], box: tuple[float, float, float, float],
+                             boxes: list[tuple[float, float, float, float]]) -> float:
+    """Where the authors of a paper (`authors`, the tables written author by author) end over the table or picture in
+    `box` (top, x0, x1, bottom) that has a paragraph (`boxes` = top, bottom, x0, x1) beside it on its left: text that
+    is read before it. -inf when none ends over it, when nothing stands so beside it (a picture over both columns, or
+    with the text on its right, follows the authors), and for the authors of a further row themselves, which follow
+    those over them."""
+    top, x0, _, bottom = box
+    if any((table.top, table.x0, table.x1, table.bottom) == box for table in authors):
+        return -math.inf
+    if not any(right <= x0 and _beside((other_top, other_bottom), (top, bottom)) for other_top, other_bottom, _, right in boxes):
+        return -math.inf
+    return max((table.bottom for table in authors if table.bottom <= top), default=-math.inf)
+
+
 def _position_in_column(items: list[tuple[float, str, bool]], spans: list[tuple[float, float]],
-                        block_top: float, x0: float, x1: float) -> int:
+                        block_top: float, x0: float, x1: float, floor: float = -math.inf) -> int:
     """When the position chosen by height is a paragraph of another column, the position that puts the table or picture in the
     flow of its own column (the paragraphs overlapping it horizontally).
 
@@ -651,9 +675,15 @@ def _position_in_column(items: list[tuple[float, str, bool]], spans: list[tuple[
     paragraph starting below the table'. It goes after the last paragraph above it in the same column (after any table or
     picture already placed there), or, when there is no such paragraph, before the first paragraph below it in the same
     column (pinned by: test_pdf.py::TestBlockPlacement).
+
+    Deliberate: a paragraph that begins over `floor`, the end of the authors of a paper written author by author
+    (`_Table.authors`) over the table or picture, is none of its column. The title over the authors reaches over every
+    column, and a picture at the head of the right column of a paper went right under the authors, before the whole
+    left column and away from the caption under it. The authors of a further row have no floor: they follow those
+    over them (Pinned by: test_pdf_author_grid.py::TestAPictureUnderTheAuthors).
     """
-    column = [index for index, (_, _, is_block) in enumerate(items)
-              if not is_block and spans[index][0] < x1 and x0 < spans[index][1]]
+    column = [index for index, (top, _, is_block) in enumerate(items)
+              if not is_block and top >= floor and spans[index][0] < x1 and x0 < spans[index][1]]
     above = [index for index in column if items[index][0] < block_top]
     if not above:
         # before the topmost paragraph, not the first in reading order (a page where a slide's picture caption was read
@@ -2099,9 +2129,9 @@ def _label_runs(page: _Page, paragraphs: list[_Paragraph], keys: list[_HeadingKe
 def _labels_in_drawings(page: _Page, paragraphs: list[_Paragraph]) -> frozenset[int]:
     """The paragraphs that stand in the cells of a chart or a diagram that was found as a table (`_Page.drawings`): its labels,
     whatever size they are set in, are no headings (Pinned by: test_pdf_drawings.py::TestLabels)."""
-    if not page.drawings:
+    if not page.drawings and not page.named_figures:
         return frozenset()
-    cells = _BoxIndex(page.drawings)
+    cells = _BoxIndex([*page.drawings, *page.named_figures])
     return frozenset(index for index, paragraph in enumerate(paragraphs) if _stand_in(cells, paragraph.lines))
 
 
@@ -2246,7 +2276,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
             else:
                 found.append(None)
             previous = paragraph
-        labels = _label_runs(page, paragraphs, found) | _labels_in_drawings(page, paragraphs)
+        labels = _label_runs(page, paragraphs, found) | _labels_in_drawings(page, paragraphs) | _bylines(paragraphs, found)
         page.labels = frozenset(id(line) for index in labels for line in paragraphs[index].lines)
         page.section_heads = {}
         numbered_lines += _numbered_lines(page, paragraphs, body_size, over_the_break,

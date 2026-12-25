@@ -3,6 +3,7 @@ with nothing between two rows but the next line. Run before the borderless table
 wider gap between rows than between the lines of a cell — a gap Word and LibreOffice do not leave.
 """
 
+from itertools import chain as chained
 from itertools import pairwise
 import re
 from statistics import median
@@ -10,6 +11,7 @@ from statistics import median
 from opendockit._compat import sum
 from opendockit.extractors._pdf_aligned_tables import _is_formula, _set_in_math_fonts, _table_columns
 from opendockit.extractors._pdf_banded_tables import _FILLED_MIN, _GUTTER_MIN, _columns, _pieces
+from opendockit.extractors._pdf_drawings import _are_labels_of_a_figure
 from opendockit.extractors._pdf_model import (
     _BREAKS_ANYWHERE,
     _UNSPACED,
@@ -90,7 +92,9 @@ def _extract_gutter_tables(page: _Page) -> None:
         found = _gutter_table(rows[start:end], page.rules) if end - start >= _MIN_LINES else None
         if found is not None and page_columns is not None and found.x0 < page_columns[0] and found.x1 > page_columns[1]:
             found = None
-        if found is not None:
+        if found is not None and _are_labels_of_a_figure(page.named_figures, chained.from_iterable(rows[start:end]), found.rows):
+            start, tried = end, 0  # the labels of a drawing the document calls a figure (Pinned by: test_pdf_named_figures.py)
+        elif found is not None:
             page.tables.append(found)
             used.update(id(original) for row in rows[start:end] for line in row for original in _original_lines_of(line))
             start, tried = end, 0

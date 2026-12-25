@@ -343,6 +343,13 @@ class TestWhereTheWordsStand:
         assert _word_places(chars, "fi2 ab") == ()
         assert _word_places(chars, "ab fi") == ()
 
+    def test_a_word_of_marks_alone_is_said_with_the_word_beside_it(self):
+        """A full-width '^' or '_' is a mark of a script to the comparison, and has no place: it is not lost for that."""
+        chars = [{"text": text, "x0": x, "x1": x + 5.0} for x, text in ((0, "\uff3e"), (10, "\uff3f"), (20, "a"), (30, "\uff3e"), (40, "b"))]
+
+        assert _word_places(chars, "\uff3e \uff3f a \uff3e b") == ((20, 25.0, "\uff3e \uff3f a \uff3e"), (40, 45.0, "b"))
+        assert _word_places(chars[:2], "\uff3e \uff3f") == ()
+
     def test_only_lines_right_under_a_rule_keep_them(self):
         tops = [100.0, 200.0, 500.0]
 
