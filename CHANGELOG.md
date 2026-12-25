@@ -69,6 +69,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   header, a row that goes on in the line under it as one row. Tables side by side under one caption are read each on its own.
 - PDF: a matrix, or a displayed formula with a sum, a root or tall brackets, that TeX set is written as its lines and no longer
   as a table of its pieces.
+- PDF, Windows: a font that names its encoding as a network path (`\\host\share\x`) no longer makes Windows connect to that
+  host while the PDF is converted. pdfminer asked the file system about the name before it checked it, and Windows then tries
+  SMB and WebDAV with the user's credentials: a PDF of 873 bytes held a conversion for 42 seconds. A name that is a path is
+  now no encoding, on every system, before anything is asked.
+- PDF, Windows: the character tables of pdfminer are read from pdfminer's own folder. pdfminer looks first in
+  `\usr\share\pdfminer` of the current drive there, a folder any user of the machine can create, so one user could change the
+  characters another user's Korean, Chinese or Japanese PDFs came out with. `CMAP_PATH`, when set, is looked in as before.
 - PDF: a word divided with a hyphen at the end of a line is written whole also when the document writes it only once, where its
   halves are no words of the document and its other words hold the letters across the break. Of the divided words of
   scientific papers that were left as `implemen-` / `tation`, seven in ten are now joined.

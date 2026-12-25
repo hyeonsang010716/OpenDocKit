@@ -10,9 +10,12 @@ from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
+import gzip
 from io import BytesIO
 from itertools import count, islice
+import json
 import math
+import os
 import re
 import struct
 import sys
@@ -2492,6 +2495,51 @@ def _fill(table: dict, base: dict) -> None:
             _fill(inner, below)
 
 
+# What no name of a CMap holds: the 148 pdfminer ships are letters, digits and hyphens.
+_NOT_IN_A_CMAP_NAME = re.compile(r"[\\/:]")
+_OWN_CMAP_FOLDER = os.path.join(os.path.dirname(pdffont.__file__), "cmap")
+
+
+def _cmap_file(name: str) -> object:
+    """`CMapDB._load_data(name)`, for a name that is a file name, and on Windows from pdfminer's own folder.
+
+    The name comes from the document: the /Encoding of a font, and for the table to Unicode the Registry and Ordering of
+    its /CIDSystemInfo. pdfminer joins it to each of its folders and asks the file system about the result
+    (`os.path.realpath`) before it checks that the result is inside the folder.
+
+    A name that is a path of its own is so looked up as that path, and on Windows `\\\\host\\share\\x` is a connection to
+    `host`: Windows tries SMB and then WebDAV, offering the user's credentials, and waits for the answer. Measured on
+    Windows 11 with an address no network routes: a PDF of 873 bytes with one such font took 42 s to convert, with
+    connections tried to ports 445 and 80 of the address. `convert` is offline, and a name with a separator or a colon
+    names no CMap, so it is refused before anything is asked, on every system, as a CMap that is not there
+    (Pinned by: test_pdf_fonts.py::TestCMapNamesFromTheDocument).
+
+    pdfminer looks in `CMAP_PATH` first, `/usr/share/pdfminer/` when it is not set, and then in its own folder. On Windows
+    that default is `\\usr\\share\\pdfminer` of the current drive, which any user of the machine may create (`C:\\` lets
+    authenticated users add folders), so one user could change the characters every other user's PDFs come out with: with
+    a table put there, `100만` of a Korean PDF came out as `900만`. On Windows it is not looked in: a CMap is read from
+    pdfminer's own folder, as `_load_data` reads it. Where `CMAP_PATH` is set the folders are pdfminer's, as before: that
+    is the choice of whoever runs the process. Elsewhere nothing changes: `/usr/share` is the administrator's there
+    (Pinned by: test_pdf_fonts.py::TestCMapNamesFromTheDocument::test_the_folder_any_user_can_make_is_not_looked_in_windows).
+    """
+    name = name.replace("\0", "")   # as pdfminer takes it
+    if _NOT_IN_A_CMAP_NAME.search(name):
+        raise CMapDB.CMapNotFound(name)
+    if os.name != "nt" or "CMAP_PATH" in os.environ:
+        return _cmap_data(name)
+    path = os.path.join(_OWN_CMAP_FOLDER, f"{name}.json.gz")
+    if not os.path.exists(path):
+        raise CMapDB.CMapNotFound(name)
+    with gzip.open(path, "rt", encoding="utf-8") as file:
+        data = json.load(file)
+    for key in ("CID2UNICHR_H", "CID2UNICHR_V"):
+        if key in data:
+            data[key] = {int(cid): char for cid, char in data[key].items()}
+    if data.get("CODE2CID"):
+        data["CODE2CID"] = CMapDB._convert_code2cid_keys(data["CODE2CID"])
+    return type(str(name), (), data)
+
+
 def _cmap_data_with_its_base(name: str) -> object:
     """`CMapDB._load_data` with the four predefined CMaps of `_CMAP_BUILT_ON` made whole.
 
@@ -2500,7 +2548,7 @@ def _cmap_data_with_its_base(name: str) -> object:
     Chinese in ETenms-B5-H the second bytes of the characters, read as Latin letters. With the codes of the base each is the
     CMap Adobe publishes, code for code; what it holds itself stays. Every other CMap is loaded as before
     (Pinned by: test_pdf_fonts.py::TestCMapWithoutItsBase)."""
-    data = _cmap_data(name)
+    data = _cmap_file(name)
     base = _CMAP_BUILT_ON.get(name)
     if base is not None:
         _fill(data.CODE2CID, CMapDB.get_cmap(base).code2cid)

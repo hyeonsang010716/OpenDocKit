@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from importlib.metadata import version
+import os
 import random
 import re
 import struct
@@ -1342,3 +1343,112 @@ class TestCMapWithoutItsBase:
         assert list(whole.decode("0年".encode("utf-16-be"))) == [247, *base.decode("年".encode("utf-16-be"))]
         assert list(base.decode("0".encode("utf-16-be"))) == [17]
         assert CMapDB.get_cmap("UniJIS-UCS2-HW-V").is_vertical() and not whole.is_vertical()
+
+
+class TestCMapNamesFromTheDocument:
+    """The name of a predefined CMap comes from the document, and pdfminer asks the file system about it joined to its
+    folders before it checks where that leads. A name that is a path was so looked up as that path: on Windows
+    `\\\\host\\share\\x` made a connection to `host`, and a folder any user can make was read before pdfminer's own."""
+
+    _PATHS = ["\\\\example.invalid\\share\\cmap", "//example.invalid/share/cmap", "\\\\?\\UNC\\example.invalid\\share\\cmap",
+              "\\\\.\\pipe\\cmap", "C:\\Windows\\cmap", "C:cmap", "..\\cmap", "../cmap", "folder/cmap", "cmap:stream",
+              "\\\0\\example.invalid\\share\\cmap"]
+
+    @staticmethod
+    def _asked(monkeypatch) -> list[str]:
+        """What the file system is asked about from here on. A network path is noted and not looked up, so that the code
+        from before the fix would make no connection here either."""
+        import gzip
+
+        asked: list[str] = []
+        resolve, exists, opened = os.path.realpath, os.path.exists, gzip.open
+
+        def realpath(path, *args, **kwargs):
+            asked.append(str(path))
+            return str(path) if str(path).startswith(("\\\\", "//")) else resolve(path, *args, **kwargs)
+
+        def path_exists(path):
+            asked.append(str(path))
+            return False if str(path).startswith(("\\\\", "//")) else exists(path)
+
+        def gzip_open(path, *args, **kwargs):
+            asked.append(str(path))
+            return opened(path, *args, **kwargs)
+
+        monkeypatch.setattr(os.path, "realpath", realpath)
+        monkeypatch.setattr(os.path, "exists", path_exists)
+        monkeypatch.setattr(gzip, "open", gzip_open)
+        return asked
+
+    @pytest.mark.parametrize("name", _PATHS)
+    def test_a_name_that_is_a_path_names_no_cmap_and_nothing_is_asked(self, monkeypatch, name):
+        asked = self._asked(monkeypatch)
+
+        with pytest.raises(CMapDB.CMapNotFound):
+            CMapDB._load_data(name)
+        with pytest.raises(CMapDB.CMapNotFound):
+            CMapDB._load_data(f"to-unicode-Adobe-{name}")   # the Ordering of a /CIDSystemInfo
+
+        assert asked == []
+
+    def test_a_font_whose_encoding_is_a_network_path_is_read_as_one_with_an_unknown_encoding(self, monkeypatch):
+        """873 bytes with one such font took 42 s to convert on Windows, with connections tried to ports 445 and 80 of
+        the address it named."""
+        asked = self._asked(monkeypatch)
+        line = "계약 금액은 100만 원입니다".encode("utf-16-be")
+        page = TestCMapWithoutItsBase._page
+
+        result = convert(page("#5C#5Cexample.invalid#5Cshare#5Ccmap", "Korea1", line), "a.pdf")
+        unknown = convert(page("No-Such-CMap-H", "Korea1", line), "a.pdf")
+
+        assert not [path for path in asked if "example.invalid" in path]
+        assert (result.text, result.warnings) == (unknown.text, unknown.warnings)
+
+    def test_every_cmap_of_pdfminer_is_loaded_as_pdfminer_loads_it(self, monkeypatch):
+        """On Windows a CMap is read by this package's own code, from pdfminer's folder: what it gives is what
+        `CMapDB._load_data` of pdfminer gives, for every CMap pdfminer ships. A name with NUL bytes is taken without them,
+        as pdfminer takes it."""
+        from opendockit.extractors import _pdf_pdfminer
+
+        def held(data: type) -> dict:
+            return {key: value for key, value in vars(data).items() if not key.startswith("__")}
+
+        monkeypatch.delenv("CMAP_PATH", raising=False)
+        names = sorted(name[:-len(".json.gz")] for name in os.listdir(_pdf_pdfminer._OWN_CMAP_FOLDER) if name.endswith(".json.gz"))
+        assert len(names) >= 148
+        for name in names:
+            ours, theirs = _pdf_pdfminer._cmap_file(name), _pdf_pdfminer._cmap_data(name)
+            assert ours.__name__ == theirs.__name__ == name
+            assert held(ours) == held(theirs), name
+        assert held(_pdf_pdfminer._cmap_file("UniKS-\0UCS2-H\0")) == held(_pdf_pdfminer._cmap_data("UniKS-UCS2-H"))
+        with pytest.raises(CMapDB.CMapNotFound):
+            _pdf_pdfminer._cmap_file("No-Such-CMap-H")
+
+    @pytest.mark.skipif(os.name != "nt", reason="`/usr/share/pdfminer/` is a folder of the current drive only on Windows")
+    def test_the_folder_any_user_can_make_is_not_looked_in_windows(self, monkeypatch):
+        """pdfminer looks in `/usr/share/pdfminer/` before its own folder: on Windows `\\usr\\share\\pdfminer` of the current
+        drive, which any user of the machine may create. With a table put there, `100만` came out as `900만`."""
+        from opendockit.extractors import _pdf_pdfminer
+
+        def pdfminer_folders(name: str) -> object:
+            raise AssertionError("pdfminer's own search, which starts in the folder any user can make")
+
+        monkeypatch.delenv("CMAP_PATH", raising=False)
+        monkeypatch.setattr(_pdf_pdfminer, "_cmap_data", pdfminer_folders)
+        asked = self._asked(monkeypatch)
+
+        data = _pdf_pdfminer._cmap_file("to-unicode-Adobe-Korea1")
+
+        assert data.CID2UNICHR_H[1] == " "
+        assert asked and all(os.path.dirname(path) == _pdf_pdfminer._OWN_CMAP_FOLDER for path in asked)
+
+    def test_a_folder_named_in_cmap_path_is_looked_in_as_before(self, monkeypatch, tmp_path):
+        """`CMAP_PATH` is the choice of whoever runs the process: a CMap of one's own put there is found, on every system."""
+        import shutil
+
+        from opendockit.extractors import _pdf_pdfminer
+
+        shutil.copyfile(os.path.join(_pdf_pdfminer._OWN_CMAP_FOLDER, "H.json.gz"), tmp_path / "My-Own-H.json.gz")
+        monkeypatch.setenv("CMAP_PATH", str(tmp_path))
+
+        assert _pdf_pdfminer._cmap_file("My-Own-H").CODE2CID == _pdf_pdfminer._cmap_data("H").CODE2CID
