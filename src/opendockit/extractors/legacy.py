@@ -612,9 +612,12 @@ def _kill(process: subprocess.Popen, own_group: bool) -> None:
     elif process.poll() is None:
         # Windows: `taskkill /T` ends the launcher together with the `soffice.bin` it started. CREATE_NO_WINDOW, as for the
         # guard: started from a process without a console (pythonw, a service, an app's MCP server) a console program
-        # opens a window of its own.
+        # opens a window of its own. The taskkill of the system folder, by its full path: by its bare name, Windows starts
+        # one found in the current folder first (Pinned by: test_legacy.py::TestRunner::
+        # test_the_taskkill_of_windows_ends_the_launcher_whatever_the_current_folder_holds_windows).
+        taskkill = _windows.system_program("taskkill.exe") if _windows is not None else "taskkill"
         try:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], stdin=subprocess.DEVNULL,
+            subprocess.run([taskkill, "/T", "/F", "/PID", str(process.pid)], stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.TimeoutExpired):
