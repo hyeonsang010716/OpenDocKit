@@ -98,6 +98,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PPT without LibreOffice: a PowerPoint 95 presentation converted with `max_chars=None` is read. It was refused as corrupted.
 - PPT read through LibreOffice: boxes that say only `<date/time>`, `<footer>` or `<header>`, which LibreOffice writes for empty
   areas of a page, are no longer part of the slides and the speaker notes.
+- Command line, Windows: a folder whose name is typed with a space at its end (`opendockit "docs " -o "out "`) is the folder
+  Windows opens for that name. Its documents were reported as files that cannot be read, and the results of a run that said
+  `Converted` were written into a second folder whose name ends in the space, beside an empty `out`.
 - HTML and mail: a page or message that declares Shift_JIS, EUC-JP, GB2312, GB18030, Big5 or EUC-KR and holds a few broken
   bytes is read in it, with a mark at each broken place. One broken byte garbled the whole text.
 - HTML and EPUB: a MathML formula whose `alttext` is a sentence (`Alternative text not available`) is read from its MathML. The

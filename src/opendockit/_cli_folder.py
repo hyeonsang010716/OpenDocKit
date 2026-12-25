@@ -81,7 +81,7 @@ class Folder:
         converter = IsolatedConverter(timeout=_TIMEOUT, memory_limit=_MEMORY_LIMIT)
         try:
             for number, name in enumerate(documents, start=1):
-                target = _system(self.target / f"{name}{self.suffix}")
+                target = _below(self.target, f"{name}{self.suffix}")
                 reason = self._refused(name, target)
                 if reason:
                     self._fail(run, name, reason)
@@ -115,7 +115,7 @@ class Folder:
         return None
 
     async def _convert_one(self, converter: IsolatedConverter, name: Path, target: str, run: Run) -> bool:
-        source = Path(_system(self.source / name))
+        source = Path(_below(self.source, name))
         try:
             data, _ = read_file(source, self.options)
         except ConversionError as exc:
@@ -246,6 +246,18 @@ def _system(path: Path) -> str:
     if _windows is not None:
         return _windows.long_path(str(path))
     return str(path) if path.is_absolute() else os.path.join(os.getcwd(), path)
+
+
+def _below(folder: Path, name: object) -> str:
+    """The file `name`, a path below `folder` as the folder lists it, as the system is asked for it.
+
+    The name is joined to the folder as the system takes the folder, not to the folder as it was typed. Windows takes the
+    spaces and periods from the end of a path, so `"out "` is the folder `out`; in `"out \\a.md"` the space is no longer at
+    the end and stays, and the long form is taken as it is written. The files of a folder typed with a space at its end
+    were so looked for, and the results written, in another folder, whose name really ends in the space: the documents
+    could not be read, and the results were where the command line does not find them by that name, beside an empty `out`
+    (Pinned by: test_cli_folder.py::TestFolderNamedWithASpaceAtItsEnd)."""
+    return os.path.join(_system(folder), name)
 
 
 def _folded(name: Path) -> str:

@@ -497,3 +497,40 @@ class TestArguments:
 
         assert code == 1 and lines[-1].startswith("Cannot use --describe: ")
         assert _files(tmp_path / "out") == set()
+
+
+class TestFolderNamedWithASpaceAtItsEnd:
+    """Windows takes the spaces and periods from the end of a path, so `"docs "` names the folder `docs`. The paths of the
+    files below were made from the name as it was typed, in the long form, which Windows takes as it is written: they led
+    into a folder whose name really ends in a space, which is another folder, and one the command line does not find by
+    that name."""
+
+    _RESULTS = {"보고서.docx.md", "하위/공고.hwpx.md", "하위/deep/note.txt.md"}
+
+    @pytest.mark.skipif(os.name != "nt", reason="only Windows takes a space or a period from the end of a path")
+    @pytest.mark.parametrize("end", [" ", ".", ". "], ids=["space", "period", "period and space"])
+    def test_the_folder_of_the_documents(self, folder, tmp_path, monkeypatch, capsys, end):
+        """Every file was reported as one that cannot be read."""
+        code, lines = _run(monkeypatch, capsys, str(folder) + end, "-o", tmp_path / "out")
+
+        assert code == 0 and "Converted: 3. Failed: 0." in lines
+        assert _files(tmp_path / "out") == self._RESULTS
+
+    @pytest.mark.skipif(os.name != "nt", reason="only Windows takes a space or a period from the end of a path")
+    @pytest.mark.parametrize("end", [" ", ".", ". "], ids=["space", "period", "period and space"])
+    def test_the_folder_for_the_results(self, folder, tmp_path, monkeypatch, capsys, end):
+        """The run said `Converted`, the folder Windows opens stayed empty, and the results were in a second folder beside
+        it whose name ended in the space."""
+        code, lines = _run(monkeypatch, capsys, folder, "-o", str(tmp_path / "out") + end)
+
+        assert code == 0 and "Converted: 3. Failed: 0." in lines
+        assert sorted(os.listdir(tmp_path)) == sorted(["out", folder.name])
+        assert _files(tmp_path / "out") == self._RESULTS
+
+    @pytest.mark.skipif(os.name == "nt", reason="elsewhere a name may end in a space, and names another folder")
+    def test_elsewhere_a_name_that_ends_in_a_space_is_that_folder(self, folder, tmp_path, monkeypatch, capsys):
+        code, lines = _run(monkeypatch, capsys, folder, "-o", str(tmp_path / "out "))
+
+        assert code == 0 and "Converted: 3. Failed: 0." in lines
+        assert sorted(os.listdir(tmp_path)) == sorted(["out ", folder.name])
+        assert _files(tmp_path / "out ") == self._RESULTS
