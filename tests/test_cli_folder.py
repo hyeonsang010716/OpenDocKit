@@ -262,6 +262,26 @@ class TestResultAnotherProgramHasOpen:
         assert lines[-1] == ("[failed] 보고서.docx: Could not write the result (it may be a directory, or permission may be "
                              "missing).")
 
+    def test_a_result_that_may_not_be_written_and_is_open_elsewhere_is_said_to_be_open(self, folder, tmp_path, monkeypatch,
+                                                                                         capsys):
+        """Both stand in the way of replacing it, and Windows lets a file that may not be written be opened for the right
+        to delete it, so it is the program that has it open that is found. Closed there, it is a permission."""
+        out = tmp_path / "out"
+        assert _run(monkeypatch, capsys, folder, "-o", out)[0] == 0
+        fixed = out / "보고서.docx.md"
+        before = fixed.read_bytes()
+        fixed.chmod(0o444)
+        try:
+            with open(fixed, encoding="utf-8"):
+                code, lines = _run(monkeypatch, capsys, folder, "-o", out, "--overwrite")
+        finally:
+            fixed.chmod(0o666)
+
+        assert code == 1
+        assert lines[-1] == ("[failed] 보고서.docx: Could not write the result (another program has it open; close it there "
+                             "and try again).")
+        assert fixed.read_bytes() == before
+
 
 class TestWhatIsConverted:
     def test_other_kinds_are_counted_and_hidden_files_are_not_looked_at(self, folder, tmp_path, monkeypatch, capsys):
