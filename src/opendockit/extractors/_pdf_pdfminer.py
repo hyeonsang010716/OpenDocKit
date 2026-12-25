@@ -36,7 +36,7 @@ from pdfminer.layout import (
     LTTextLineHorizontal,
 )
 from pdfminer.pdfdevice import PDFTextDevice
-from pdfminer.pdfinterp import LITERAL_FORM, PDFContentParser, PDFGraphicState, PDFPageInterpreter
+from pdfminer.pdfinterp import LITERAL_FORM, LITERAL_IMAGE, PDFContentParser, PDFGraphicState, PDFPageInterpreter
 from pdfminer.pdftypes import (
     LITERALS_ASCII85_DECODE,
     LITERALS_ASCIIHEX_DECODE,
@@ -1949,6 +1949,7 @@ _CLIP = "_opendockit_clip"
 _REACH = "_opendockit_reach"  # on a pdfminer font: (`_reach`)
 _FORM_CLIP = "_opendockit_form_clip"
 _FORM_BOX = "_opendockit_form_box"  # on the stream of a form: the corners of its /BBox and its /Matrix, or False
+_SHOWN = "_opendockit_shown"  # on the figure of a form: the clip it was drawn under, cut to its box (`shown_box`)
 _CLIP_WANTED = "_opendockit_clip_wanted"  # on an interpreter: `W` came and the path is not ended yet
 _MEASURED = "_opendockit_measured_path"  # on an interpreter (`_path_box`)
 _CLIPPED = "_opendockit_clipped"  # on the layout of a page: how many characters that are no space were dropped
@@ -2039,13 +2040,18 @@ def _state_inside_the_clip(self: PDFPageInterpreter, ctm: object) -> None:
 
 
 def _form_inside_its_clip(self: PDFPageInterpreter, xobjid_arg: object) -> None:
-    """`Do`: a form XObject is drawn inside the clip in force cut to its own /BBox."""
+    """`Do`: a form XObject is drawn inside the clip in force cut to its own /BBox, and a picture that is a rule as
+    that rule (`_draws_a_rule`)."""
     device = self.device
     before = getattr(device, _FORM_CLIP, None)
     clip = getattr(self.graphicstate, _CLIP, None)
+    pixel = False
     try:
         xobj = resolve1(self.xobjmap.get(literal_name(xobjid_arg)))
         if isinstance(xobj, PDFStream):
+            # (what pdfminer draws as a picture: `do_Do`)
+            pixel = (xobj.get("Subtype") is LITERAL_IMAGE and "Width" in xobj and "Height" in xobj
+                     and _draws_a_rule(self, xobj))
             placed = xobj.__dict__.get(_FORM_BOX)  # read once: a form may be drawn tens of thousands of times
             if placed is None:
                 placed = False
@@ -2061,11 +2067,42 @@ def _form_inside_its_clip(self: PDFPageInterpreter, xobjid_arg: object) -> None:
                     clip = _cut_to(clip, box)
     except Exception:  # noqa: BLE001 — a box that cannot be measured clips nothing
         pass
+    if pixel:
+        _fill_unit_square(self)  # a rule drawn as a picture (`_is_painted_pixel`)
+        return
     setattr(device, _FORM_CLIP, clip)
+    held = _held(device)
     try:
         _do_xobject(self, xobjid_arg)
     finally:
         setattr(device, _FORM_CLIP, before)
+    _note_where_shown(device, held, clip)
+
+
+def _held(device: object) -> tuple[object, int] | None:
+    """What the layout holds so far, where the next figure will be put."""
+    item = getattr(device, "cur_item", None)
+    objs = getattr(item, "_objs", None)
+    return (item, len(objs)) if isinstance(objs, list) else None
+
+
+def _note_where_shown(device: object, held: tuple[object, int] | None, clip: _Clip | None) -> None:
+    """Notes on the figure pdfminer has made of a form the part of the page it was shown in (`shown_box`)."""
+    if held is None or clip is None:
+        return
+    item, count = held
+    objs = item._objs  # type: ignore[attr-defined]
+    if getattr(device, "cur_item", None) is item and len(objs) == count + 1 and isinstance(objs[-1], LTFigure):
+        objs[-1].__dict__[_SHOWN] = clip
+
+
+def shown_box(figure: LTFigure) -> _Clip | None:
+    """The part of the page a form was shown in, in pdfminer's coordinates: the clip in force where it was drawn, cut to
+    its /BBox (the box of the path of `W`, never smaller than the real clip), or None when it was drawn under no clip
+    and its box could not be measured. A paper that shows a part of a page of drawings includes the whole page as a form
+    and clips it: the box pdfminer gives the figure is that of the whole page, lying over the text around the part shown
+    (`_pdf_drawings._named_figures`)."""
+    return figure.__dict__.get(_SHOWN)
 
 
 _render_string = PDFTextDevice.render_string
@@ -2244,13 +2281,80 @@ PDFPageInterpreter.init_state = _state_inside_the_clip
 PDFPageInterpreter.do_Do = _form_inside_its_clip
 
 
+# A picture of one pixel whose data is longer than this many bytes is not one that draws a rule, and is not decoded
+_PIXEL_DATA_MAX = 64
+# ... and one stretched to more than this (pt) both across and down is an area, one stretched to no more either way a dot
+_PIXEL_RULE_MAX = 3.0
+_PIXEL = "_opendockit_pixel"  # on a picture: whether it is one painted pixel (read once: it may be drawn thousands of times)
+
+
+def _is_painted_pixel(image: PDFStream) -> bool:
+    """Whether a picture is a stencil mask (`/ImageMask true`) of one pixel that is painted: a rectangle filled with the
+    current colour, whatever it is stretched to (PDF 32000-1 8.9.6.2).
+
+    A mask with its one sample left unpainted draws nothing, and a picture of one pixel that is no mask has a colour of
+    its own: both stay pictures, and so does a mask whose sample cannot be read."""
+    painted = image.__dict__.get(_PIXEL)
+    if painted is None:
+        painted = False
+        try:
+            if (resolve1(image.get_any(("W", "Width"))) == 1 and resolve1(image.get_any(("H", "Height"))) == 1
+                    and resolve1(image.get_any(("IM", "ImageMask"))) is True
+                    and len(image.get_rawdata() or b"") <= _PIXEL_DATA_MAX):
+                filters = image.get_filters()
+                if all(name in LITERALS_FLATE_DECODE for name, _ in filters):
+                    # Data without a filter is read as it lies: decoding keeps the stream for as long as the document
+                    # is read, and a page may draw thousands of rules, each a stream of its own
+                    data = (not filters and image.decipher is None and image.get_rawdata()) or image.get_data()
+                    # the sample that is painted: 0, or 1 under `/Decode [1 0]`
+                    decode = resolve1(image.get_any(("D", "Decode")))
+                    marks = resolve1(decode[0]) if decode else 0
+                    painted = data[0] >> 7 == marks  # the first bit of the first byte is the sample
+        except Exception:  # noqa: BLE001 — a picture that cannot be read is left to the reader of pictures
+            painted = False
+        image.__dict__[_PIXEL] = painted
+    return painted
+
+
+def _draws_a_rule(interpreter: PDFPageInterpreter, image: PDFStream) -> bool:
+    """Whether a picture drawn now is a rule: one painted pixel (`_is_painted_pixel`) stretched to no more than
+    `_PIXEL_RULE_MAX` one way and to more the other. It is then drawn as the rectangle it is (`_fill_unit_square`) and
+    not as a picture.
+
+    dvips with Ghostscript paints every rule of a page as a mask of one pixel stretched to its length: read as
+    pictures, no table of such a paper had a rule and no footnote its rule, in 84 of 11,653 real documents. A pixel
+    stretched over an area is the ground of a slide or the box of a figure, and stays a picture: as rectangles those
+    became the cells of tables that are none. One that stays small both ways is a dot of a plot or of a picture drawn
+    dot by dot, tens of thousands on a page, and one stretched to nothing paints nothing.
+    Pinned by: test_pdf_pixel_rules.py (docs/decisions/pdf-tables.md)"""
+    if not _is_painted_pixel(image):
+        return False
+    try:
+        a, b, c, d, x, y = (float(value) for value in interpreter.ctm)
+        thin, long = sorted((math.hypot(a, b), math.hypot(c, d)))
+        # (a pixel at no place, under a matrix that ran over, stays with the pictures, which are guarded against it)
+        return 0.0 < thin <= _PIXEL_RULE_MAX < long and math.isfinite(a + b + c + d + x + y)
+    except Exception:  # noqa: BLE001 — under a matrix that cannot be read it stays a picture
+        return False
+
+
+def _fill_unit_square(interpreter: PDFPageInterpreter) -> None:
+    """Draws the rectangle a painted pixel is (`_is_painted_pixel`): the unit square under the matrix in force."""
+    square = [("m", 0, 0), ("l", 1, 0), ("l", 1, 1), ("l", 0, 1), ("h",)]
+    interpreter.device.paint_path(interpreter.graphicstate, False, True, False, square)
+
+
 _IMAGE_CLIPS = "_opendockit_image_clips"  # on the layout of a page (`image_clips`)
 _inline_image = PDFPageInterpreter.do_EI
 _render_image = PDFPageAggregatorWithMarkedContent.render_image
 
 
 def _inline_image_inside_its_clip(self: PDFPageInterpreter, obj: object) -> None:
-    """`EI`: an inline image is drawn inside the clip in force, as one drawn by `Do` is (`_form_inside_its_clip`)."""
+    """`EI`: an inline image is drawn inside the clip in force, as one drawn by `Do` is (`_form_inside_its_clip`), and
+    one that is a rule as that rule (`_draws_a_rule`)."""
+    if isinstance(obj, PDFStream) and _draws_a_rule(self, obj):
+        _fill_unit_square(self)
+        return
     device = self.device
     before = getattr(device, _FORM_CLIP, None)
     setattr(device, _FORM_CLIP, getattr(self.graphicstate, _CLIP, None))

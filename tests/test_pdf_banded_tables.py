@@ -267,7 +267,7 @@ class TestTableInParts:
         assert convert(buffer.getvalue(), "a.pdf", _PLAIN).text.count("| Course |") == 2
 
     @staticmethod
-    def _joined(change=None, **page_fields) -> int:
+    def _joined(change=None, of=None, **page_fields) -> int:
         """The tables left of two parts that are one, after `change` was made to them."""
         from opendockit.extractors._pdf_banded_tables import _join_parts_between_rules
         from opendockit.extractors._pdf_model import _Line, _Page, _Table
@@ -285,7 +285,7 @@ class TestTableInParts:
             setattr(page, name, value)
         if change is not None:
             change(upper, lower)
-        _join_parts_between_rules(page)
+        _join_parts_between_rules(page, of and {id(table) for name, table in (("upper", upper), ("lower", lower)) if name in of})
         if len(page.tables) == 1:
             assert [row[0] for row in upper.rows] == list("abcdef") and upper.text.count("\n") == 6 and upper.bottom == 184
             assert len(upper.lines) in (0, 6) and not upper.cells
@@ -312,6 +312,11 @@ class TestTableInParts:
         assert self._joined(rules=[(100, 75, 325), (145, 180, 220), (148, 75, 325), (190, 75, 325)]) == 1   # a value underlined
         assert self._joined(rules=[(100, 75, 200), (147, 75, 200), (190, 75, 200)]) == 2   # rules of a narrower table
         assert self._joined(rules=[(60, 75, 325), (147, 75, 325), (790, 75, 325)]) == 2   # those of the page itself
+
+    def test_only_the_parts_of_the_tables_asked_for(self):
+        """After the tables a document names were read (`pdf._find_tables_around_named_ones`), no other parts are joined."""
+        assert self._joined(of=("upper",)) == 1 and self._joined(of=("lower",)) == 1
+        assert self._joined(of=("neither",)) == 2
 
     def test_a_thousand_parts_take_no_long_time(self):
         """The text of the table is written once, not at every part."""
