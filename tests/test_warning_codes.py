@@ -390,4 +390,4 @@ class TestDetails:
                         following = ast.unparse(body[index + 1]) if index + 1 < len(body) else ""
                         assert following in {f"extraction.note_pages({name})" for name in (*named, named[0].removeprefix("sorted(")[:-1])}
                         self._found = getattr(self, "_found", 0) + 1
-        assert self._found == 15
+        assert self._found == 16

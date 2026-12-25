@@ -22,8 +22,9 @@ WARNING_CODES: dict[str, str] = {
     "content_limit": "A bound of the reader left part of the content out: rows of a very large table, columns past "
                      "`max_sheet_cols`, chapters, sections, messages, pages of a TIFF, pictures past a count or a size, "
                      "parts that hold too much markup, pictures past `max_images` left undescribed.",
-    "needs_ocr": "Pages whose text exists only as a picture are empty, or have lost much of their text because their fonts "
-                 "give no Unicode for it, or the file holds nothing but pictures: they were not read by a vision model.",
+    "needs_ocr": "Pages whose text exists only as a picture are empty, or hold little text besides pictures, or "
+                 "have lost much of their text because their fonts give no Unicode for it, or the file holds nothing but "
+                 "pictures: they were not read by a vision model.",
     "pages_as_images": "Pages without body text in their text layer, or whose fonts give no Unicode for much of it, were "
                        "handed over whole as pictures, for a vision model to read.",
     "pages_simplified": "Pages were read with less analysis than the others (no tables or headings, or no reading "
@@ -102,6 +103,8 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
     ("needs_ocr", r"The file holds only pictures, and what they show was not read because they did not go through image "
                   r"description \(OCR\)\."),
     ("needs_ocr", r"\d+ page\(s\) \(.*\) whose text exists only as images are empty because they need OCR\."),
+    ("needs_ocr", r"\d+ PDF page\(s\) \(.*\) hold little text besides pictures, and what the pictures show was not "
+                  r"read: they may need OCR\."),
     ("needs_ocr", r"The images take too much memory once prepared \(more than max_uncompressed_bytes\), so \d+ "
                   r"page\(s\) whose text exists only as an image \(.*\) were left out and are empty.*"),
     ("needs_ocr", r"There are many images, so only \d+ were selected for description \(scanned pages first\)\. \d+ "

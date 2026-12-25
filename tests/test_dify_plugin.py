@@ -378,6 +378,14 @@ class TestPartial:
 
         assert converted.partial is True and converted.text
 
+    def test_a_scan_with_a_file_number_as_its_only_text_is_partial(self, monkeypatch):
+        """The number came out as if it were the document, and `partial` was false."""
+        data = builder.pdf_scanned_in_strips([[f"문서번호 2026-123 / {page}쪽"] for page in (1, 2, 3)])
+
+        converted = _converted_here(monkeypatch, data, "contract.pdf")
+
+        assert converted.partial is True and "2026-123" in converted.text
+
     def test_a_whole_document_is_not_partial(self, monkeypatch):
         assert _converted_here(monkeypatch, builder.hwpx_bytes(), "notice.hwpx").partial is False
 

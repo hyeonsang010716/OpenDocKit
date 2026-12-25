@@ -26,6 +26,7 @@ This page is a summary for people building an upload screen on top of OpenDocKit
   - some columns were dropped because the column limit was exceeded;
   - an image could not be described;
   - pages whose text exists only as an image were not described;
+  - pages hold little text besides pictures, and the pictures were not extracted;
   - the file holds only pictures, and they were not described;
   - a vision model was to correct the tables of some pages and did not answer;
   - conversion stopped because the character limit was exceeded;

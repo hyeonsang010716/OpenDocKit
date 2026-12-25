@@ -34,6 +34,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF read without its pictures (`decode_images` or `extract_images` off, `--no-images`, the Dify plugin, Open WebUI, LightRAG): a
+  scan whose pages hold only a stamp or a file number as text has a warning that names those pages (`needs_ocr`). It came out as
+  that number alone, with nothing to say that the pages were not read.
+- PDF: the rules of a paper made with dvips and Ghostscript are read. Such a page paints every rule as a picture of one pixel
+  stretched to its length, and none was seen: tables with rules came out without their grid or their header, and the notes under
+  the rule at the foot of a page as text with `^1` in front.
+- PDF: the names of the authors of a paper, set larger than its text between the title and the abstract, are text and no
+  longer headings (`## Mary Smith`), where they stand over a mail address written with their name, or carry the mark of a
+  note or an affiliation with no other names under them. A size only they were set in is no heading level any more, so the
+  sections of such a paper are one level higher.
+- PDF: the authors of a paper set side by side under its title, each with her affiliation and address of mail under her name
+  (three in a row, as the formats of ACM and IEEE set them), are written one after another, each with her own lines. They came
+  out as a table whose rows mixed the lines of different authors when one had a line more than the others, and the one or two
+  authors of a shorter last row were read as the heads of the two columns of the page: the fifth author stood after the whole
+  first column. Where a line of the authors cannot be placed, the table stays as it was. A picture at the head of the right
+  column under the authors stays over its caption: it was written right under them, before the whole left column.
 - PDF: a table with a rule above and under its header keeps the header where its names stand close together or over groups of
   columns. The names came out as paragraphs above the table, some as headings, and the first row of values as its header.
 - PDF: a table with vertical rules and no rule between its rows, as TeX sets most tables with vertical rules, has its rows. All
@@ -43,6 +59,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   written as one table and no longer as several, the later ones with a row of values for a header.
 - PDF: the labels of a chart, a diagram or a map that curves run through are written as text and no longer as a table with its
   words cut at the grid lines. Charts of bars or points alone, and diagrams joined by straight lines, can still be tables.
+- PDF: the labels of a figure that a document includes as a drawing of its own, with a caption under it (`Figure 3:`,
+  `Fig. 2.`, `그림 1`), are written as text: the numbers along the axes of a bar chart or a heat map and the words in the
+  boxes of a diagram are no longer tables, and the names in a chart no longer headings. A table shown as a figure stays a
+  table, and so do examples or prompts set side by side in one.
+- PDF: a table that a document names (`Table 3:`, `TABLE II`, `표 2` over or under it) and draws between horizontal rules of
+  one width, as papers do, is read whole. Where no table was found between those rules, a part of one or several pieces, what
+  stands there is one table: its columns where the words of its rows leave room, the rows over its first inner rule as the
+  header, a row that goes on in the line under it as one row. Tables side by side under one caption are read each on its own.
 - PDF: a matrix, or a displayed formula with a sum, a root or tall brackets, that TeX set is written as its lines and no longer
   as a table of its pieces.
 - PDF, Windows: a font that names its encoding as a network path (`\\host\share\x`) no longer makes Windows connect to that
