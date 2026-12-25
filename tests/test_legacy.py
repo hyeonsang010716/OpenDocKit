@@ -170,10 +170,55 @@ class TestLookup:
         machine.on_path = {"soffice": "/opt/homebrew/bin/soffice", "libreoffice": "/usr/bin/libreoffice"}
         assert legacy.find_soffice() == "/opt/homebrew/bin/soffice"
 
-    def test_standard_macos_application_is_found_without_path(self, machine):
-        machine.files = {"/Applications/LibreOffice.app/Contents/MacOS/soffice"}
+    @pytest.mark.parametrize("program", ["/Applications/LibreOffice.app/Contents/MacOS/soffice",
+                                         "/usr/lib/libreoffice/program/soffice", "/opt/libreoffice/program/soffice"])
+    def test_standard_place_of_macos_or_linux_is_found_without_path(self, machine, monkeypatch, program):
+        monkeypatch.setattr(legacy, "_ON_WINDOWS", False)
+        machine.files = {program}
 
-        assert legacy.find_soffice() == "/Applications/LibreOffice.app/Contents/MacOS/soffice"
+        assert legacy.find_soffice() == program
+
+    def test_the_places_of_other_systems_are_not_looked_in_on_windows(self, machine, monkeypatch):
+        """A path that starts with `/` is a path of the current drive on Windows, and `C:\\` lets every user of the machine
+        add folders: a program put at `\\usr\\lib\\libreoffice\\program\\soffice` was found before the LibreOffice of Program
+        Files, and started in its place."""
+        monkeypatch.setattr(legacy, "_ON_WINDOWS", True)
+        monkeypatch.setenv("PROGRAMFILES", "C:\\Program Files")
+        installed = os.path.join("C:\\Program Files", "LibreOffice", "program", "soffice.exe")
+        elsewhere = {legacy._MACOS_PROGRAM, *legacy._LINUX_PROGRAMS}
+        machine.files = {*elsewhere, installed}
+
+        assert legacy.find_soffice() == installed
+
+        legacy.reset_soffice_cache()
+        machine.files = elsewhere
+        assert legacy.find_soffice() is None
+
+    def test_the_places_of_other_systems_are_left_out_on_windows_alone(self):
+        assert legacy._ON_WINDOWS is (os.name == "nt")
+
+    @pytest.mark.skipif(os.name != "nt", reason="only on Windows is a program looked for in a folder PATH does not name")
+    @pytest.mark.parametrize("situation", ["by default", "PATH ends in ;", "no PATH"])
+    def test_a_program_in_the_current_folder_is_not_libreoffice_windows(self, tmp_path, monkeypatch, situation):
+        """A `soffice.exe` in the folder a server runs from was found before the LibreOffice that is installed, and started
+        for every .doc and .ppt: by default, and where Windows is told not to look in the current folder too when PATH
+        ends in a `;` or is not set. The lookup of the machine itself, with nothing stood in."""
+        for name in ("soffice.exe", "libreoffice.exe"):
+            (tmp_path / name).write_bytes(b"")
+        monkeypatch.chdir(tmp_path)
+        if situation == "by default":
+            monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+        else:
+            monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "1")
+            if situation == "PATH ends in ;":
+                monkeypatch.setenv("PATH", os.environ.get("PATH", "").rstrip(";") + ";")
+            else:
+                monkeypatch.delenv("PATH", raising=False)
+
+        found = legacy.find_soffice()
+
+        assert found is None or os.path.isabs(found)
+        assert found is None or not os.path.samefile(os.path.dirname(found), tmp_path)
 
     def test_standard_windows_folder_is_found_without_path(self, machine, monkeypatch):
         monkeypatch.setenv("PROGRAMFILES", "C:\\Program Files")

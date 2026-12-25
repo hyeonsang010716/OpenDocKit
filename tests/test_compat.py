@@ -145,8 +145,9 @@ class TestTheOldestPython:
 
 
 class TestWhich:
-    """`which` searches as `shutil.which` of 3.12: on Windows not in the current folder where the system says not to
-    (`NoDefaultCurrentDirectoryInExePath`). Windows under 3.11 is simulated by the module's flag, on every system."""
+    """`which` never gives a program of the current folder that PATH does not name (Windows): `shutil.which` looks there
+    first by default, and also where PATH has an empty entry or is not set. Windows is simulated by the module's flag and
+    a stand-in for `shutil.which`, on every system; `TestWhichOnWindows` asks the `shutil.which` of this Python."""
 
     @staticmethod
     def _program(folder, name="soffice.EXE"):
@@ -155,53 +156,130 @@ class TestWhich:
         program.chmod(0o755)
         return str(program)
 
-    @pytest.fixture
-    def windows_3_11(self, monkeypatch, tmp_path):
+    @pytest.fixture(params=[False, True], ids=["by default", "NoDefaultCurrentDirectoryInExePath set"])
+    def windows(self, request, monkeypatch, tmp_path):
+        """Windows with one folder on PATH, where `shutil.which` finds the program in the current folder."""
         folder = tmp_path / "bin"
         folder.mkdir()
-        monkeypatch.setattr(_compat, "_CURRENT_FOLDER_ALWAYS", True)
+        monkeypatch.setattr(_compat, "_WINDOWS", True)
         monkeypatch.setenv("PATH", str(folder))
         monkeypatch.setenv("PATHEXT", ".EXE")
+        if request.param:
+            monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "1")
+        else:
+            monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
         monkeypatch.setattr(_compat.shutil, "which", lambda name: os.path.join(os.curdir, name + ".EXE"))
         return folder
 
-    def test_a_program_in_the_current_folder_is_passed_over_where_windows_says_not_to_look_there(self, windows_3_11, monkeypatch):
-        monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "1")
-        on_path = self._program(windows_3_11)
+    def test_a_program_in_the_current_folder_is_passed_over_for_the_one_on_path(self, windows):
+        on_path = self._program(windows)
 
         assert _compat.which("soffice") == on_path
 
-    def test_nothing_is_found_where_the_program_is_only_in_the_current_folder(self, windows_3_11, monkeypatch):
-        monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "1")
+    def test_nothing_is_found_where_the_program_is_only_in_the_current_folder(self, windows):
+        """It was started as LibreOffice, for every .doc and .ppt, where Windows was not told otherwise: the default."""
+        assert _compat.which("soffice") is None
+
+    def test_a_program_found_for_an_empty_entry_of_path_is_passed_over(self, windows, monkeypatch):
+        """A PATH that ends in `;` has an empty entry, which is the current folder to `shutil.which`: it gives the bare
+        name of a program there, also where Windows was told not to look in the current folder."""
+        monkeypatch.setenv("PATH", str(windows) + os.pathsep)
+        monkeypatch.setattr(_compat.shutil, "which", lambda name: name + ".EXE")
+
+        assert _compat.which("soffice") is None
+        on_path = self._program(windows)
+        assert _compat.which("soffice") == on_path
+
+    @pytest.mark.parametrize("found", [os.path.join(os.curdir, "soffice.EXE"), os.path.join("C:\\bin", "soffice.EXE")],
+                             ids=["the current folder", "the other folder of os.defpath"])
+    def test_without_path_no_folder_is_searched(self, windows, monkeypatch, found):
+        """Without PATH `shutil.which` searches `os.defpath`, on Windows `.;C:\\bin`: the current folder, and one any user
+        of the machine can create."""
+        self._program(windows)
+        monkeypatch.delenv("PATH")
+        monkeypatch.setattr(_compat.shutil, "which", lambda name: found)
 
         assert _compat.which("soffice") is None
 
-    def test_the_current_folder_is_searched_where_windows_does_not_say_otherwise(self, windows_3_11, monkeypatch):
-        monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
-        self._program(windows_3_11)
+    def test_what_shutil_found_in_a_folder_of_path_is_given_as_it_is(self, windows, monkeypatch):
+        found = os.path.join(str(windows), "elsewhere", "soffice.COM")
+        monkeypatch.setattr(_compat.shutil, "which", lambda name: found)
+
+        assert _compat.which("soffice") == found
+
+    def test_the_current_folder_is_searched_where_path_names_it(self, windows, monkeypatch, tmp_path):
+        """PATH is the choice of whoever runs the process: a `.` in it is the current folder, asked for."""
+        here = tmp_path / "here"
+        here.mkdir()
+        self._program(here)
+        monkeypatch.chdir(here)
+        monkeypatch.setenv("PATH", os.pathsep.join((str(windows), os.curdir)))
 
         assert _compat.which("soffice") == os.path.join(os.curdir, "soffice.EXE")
 
-    def test_a_name_with_its_extension_is_tried_as_it_is(self, windows_3_11, monkeypatch):
-        monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "1")
-        self._program(windows_3_11, "soffice.EXE.EXE")
-        named = self._program(windows_3_11, "soffice.EXE")
+    def test_a_name_with_its_extension_is_tried_as_it_is(self, windows):
+        self._program(windows, "soffice.EXE.EXE")
+        named = self._program(windows, "soffice.EXE")
 
         assert _compat.which("soffice.EXE") == named
 
-    def test_a_folder_named_as_the_program_is_passed_over_for_the_next_folder_of_path(self, windows_3_11, monkeypatch, tmp_path):
-        monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "1")
-        (windows_3_11 / "soffice.EXE").mkdir()
+    def test_a_folder_named_as_the_program_is_passed_over_for_the_next_folder_of_path(self, windows, monkeypatch, tmp_path):
+        (windows / "soffice.EXE").mkdir()
         later = tmp_path / "later"
         later.mkdir()
-        monkeypatch.setenv("PATH", os.pathsep.join((str(windows_3_11), "", str(later))))
+        monkeypatch.setenv("PATH", os.pathsep.join((str(windows), "", str(later))))
         program = self._program(later)
 
         assert _compat.which("soffice") == program
 
     def test_elsewhere_it_is_shutil_which(self, monkeypatch):
-        monkeypatch.setattr(_compat, "_CURRENT_FOLDER_ALWAYS", False)
-        monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "1")
+        monkeypatch.setattr(_compat, "_WINDOWS", False)
         monkeypatch.setattr(_compat.shutil, "which", lambda name: os.path.join(os.curdir, name))
 
         assert _compat.which("soffice") == os.path.join(os.curdir, "soffice")
+
+    def test_the_flag_is_windows(self):
+        assert _compat._WINDOWS is (sys.platform == "win32")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only on Windows does `shutil.which` look in a folder PATH does not name")
+class TestWhichOnWindows:
+    """The same with the `shutil.which` of this Python and real files: a `soffice.exe` in the current folder, in each of the
+    three situations in which `shutil.which` finds it there (measured with 3.11.15, 3.12.3 and 3.13.14)."""
+
+    @pytest.fixture(params=["by default", "PATH ends in ;", "no PATH"])
+    def situation(self, request, monkeypatch, tmp_path):
+        """The current folder holds `soffice.exe` and `libreoffice.exe`; PATH names one other folder, which is returned."""
+        here, on_path = tmp_path / "here", tmp_path / "on path"
+        here.mkdir()
+        on_path.mkdir()
+        for name in ("soffice.exe", "libreoffice.exe"):
+            (here / name).write_bytes(b"")
+        monkeypatch.chdir(here)
+        monkeypatch.delenv("PATHEXT", raising=False)
+        if request.param == "by default":
+            monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+            monkeypatch.setenv("PATH", str(on_path))
+        else:   # found in the current folder though Windows is told not to look there
+            monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "1")
+            if request.param == "PATH ends in ;":
+                monkeypatch.setenv("PATH", str(on_path) + ";")
+            else:
+                monkeypatch.delenv("PATH", raising=False)
+        return request.param, on_path
+
+    def test_a_program_of_the_current_folder_is_not_found(self, situation):
+        assert _compat.which("soffice") is None
+        assert _compat.which("libreoffice") is None
+
+    def test_the_program_in_a_folder_of_path_is_found(self, situation):
+        name, on_path = situation
+        (on_path / "soffice.exe").write_bytes(b"")
+
+        found = _compat.which("soffice")
+
+        if name == "no PATH":
+            assert found is None
+        else:
+            assert found is not None and os.path.isabs(found)
+            assert os.path.normcase(found) == os.path.normcase(str(on_path / "soffice.exe"))
