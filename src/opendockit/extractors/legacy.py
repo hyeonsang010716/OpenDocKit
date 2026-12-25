@@ -102,6 +102,12 @@ CONVERTED_WARNING = "The document was converted with LibreOffice before reading,
 _PROGRAM_NAMES = ("soffice", "libreoffice")
 _MACOS_PROGRAM = "/Applications/LibreOffice.app/Contents/MacOS/soffice"
 _LINUX_PROGRAMS = ("/usr/lib/libreoffice/program/soffice", "/usr/lib64/libreoffice/program/soffice", "/opt/libreoffice/program/soffice")
+# Whether the places above are looked in: not on Windows, where a path that starts with `/` is a path of the current
+# drive. `C:\` lets every user of the machine add folders, so `\usr\lib\libreoffice\program\soffice` was a place any of them
+# could put a program in, and it was looked in before Program Files: measured on Windows 11 (a drive letter pointed at a
+# scratch folder that held a stand-in there), that program was started as LibreOffice
+# (Pinned by: test_legacy.py::TestLookup::test_the_places_of_other_systems_are_not_looked_in_on_windows).
+_ON_WINDOWS = os.name == "nt"
 _WINDOWS_FOLDER_VARIABLES = ("PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432")
 # Where Windows itself records the folders, read when the environment does not name them. A process cannot count on its
 # environment: an MCP client starts its servers with a short list of variables, and the one of the official SDK has no
@@ -281,10 +287,10 @@ def reset_soffice_cache() -> None:
 @lru_cache(maxsize=1)
 def _installed_soffice() -> str | None:
     for name in _PROGRAM_NAMES:
-        found = which(name)   # not in the current folder where Windows says not to, on 3.11 too (`_compat`)
+        found = which(name)   # on Windows never a program of the current folder that PATH does not name (`_compat.which`)
         if found:
             return found
-    candidates = [_MACOS_PROGRAM, *_LINUX_PROGRAMS]
+    candidates = [] if _ON_WINDOWS else [_MACOS_PROGRAM, *_LINUX_PROGRAMS]
     for variable in _WINDOWS_FOLDER_VARIABLES:
         folder = os.environ.get(variable)
         if folder:

@@ -11,11 +11,13 @@ came out different on 3.11, all from pdfplumber, which snaps rules with the buil
 (Pinned by: test_compat.py). Not made the same: 3.14 adds an int among floats with the compensation too, and each version
 has its own Unicode database (14.0 in 3.11, 15.0 in 3.12), as 3.12, 3.13 and 3.14 differ among themselves already.
 
-`which`: on Windows `shutil.which` looks in the current folder before the folders of PATH; from 3.12 it does not where
-the system says not to (the variable `NoDefaultCurrentDirectoryInExePath` set, `NeedCurrentDirectoryForExePath`), and
-on 3.11 it always did, so a program put in the folder a server runs from would have been started as LibreOffice
-(legacy.md). On 3.11 under Windows with the variable set, a program found in the current folder is passed over and
-PATH alone is searched, as 3.12 does (Pinned by: test_compat.py::TestWhich).
+`which`: on Windows `shutil.which` looks in the current folder before the folders of PATH, so a program put in the
+folder a server runs from was started as LibreOffice (legacy-office.md). From 3.12 it does not where the system says not
+to (the variable `NoDefaultCurrentDirectoryInExePath`), which Windows does not set by default; and with the variable set
+it still does where PATH ends in a `;` (an empty entry is the current folder to it) and where there is no PATH at all
+(it searches `os.defpath`, `.;C:\\bin`). Measured on Windows 11 with 3.11.15, 3.12.3 and 3.13.14: a `soffice.exe` in the
+current folder was found in each of those cases. `which` here never gives a program of the current folder that PATH does
+not name, on any version and whatever the variable says; elsewhere it is `shutil.which` (Pinned by: test_compat.py::TestWhich).
 """
 
 import builtins
@@ -110,30 +112,36 @@ def sum_as_from_3_12(iterable, /, start=0):
 
 sum = sum if sys.version_info >= (3, 12) else sum_as_from_3_12
 
-# Where `shutil.which` searches the current folder first whatever the system says: Windows before Python 3.12
-_CURRENT_FOLDER_ALWAYS = sys.platform == "win32" and sys.version_info < (3, 12)
-# The variable by which Windows is told that a program is not to be looked for in the current folder
-_NO_CURRENT_FOLDER = "NoDefaultCurrentDirectoryInExePath"
+# Where `shutil.which` searches the current folder though PATH does not name it: Windows
+_WINDOWS = sys.platform == "win32"
 # The extensions of a program where PATHEXT says none (those of `shutil`)
 _DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC"
 
 
 def which(name: str) -> str | None:
-    """`shutil.which(name)` as Python 3.12 searches: on Windows not in the current folder where the system says not to."""
+    """`shutil.which(name)`, and on Windows never a program of the current folder that PATH does not name.
+
+    What `shutil.which` found in a folder of PATH is what it found. What it found in the current folder is passed over
+    and the folders of PATH alone are searched (`_on_path`), and so is everything where there is no PATH at all, where
+    `shutil.which` searches `os.defpath` (`.;C:\\bin`) in its place: the current folder, and one any user of the machine
+    can create."""
     found = shutil.which(name)
-    if found is None or not _CURRENT_FOLDER_ALWAYS or _NO_CURRENT_FOLDER not in os.environ:
+    if found is None or not _WINDOWS:
         return found
-    return found if os.path.dirname(found) != os.curdir else _on_path(name)
+    if "PATH" in os.environ and os.path.dirname(found) not in ("", os.curdir):
+        return found
+    return _on_path(name)
 
 
 def _on_path(name: str) -> str | None:
-    """The program `name` in the folders of PATH alone, in their order, as `shutil.which` looks on Windows: the name as
-    it is where it ends in an extension of PATHEXT, and then the name with each extension."""
+    """The program `name` in the folders PATH names, in their order, as `shutil.which` looks on Windows: the name as it
+    is where it ends in an extension of PATHEXT, and then the name with each extension. An empty entry of PATH (a `;`
+    at its end) names no folder, and without PATH no folder is searched."""
     extensions = [extension.rstrip(".") for extension in (os.environ.get("PATHEXT") or _DEFAULT_PATHEXT).split(os.pathsep)
                   if extension]
     names = [name] if any(name.upper().endswith(extension.upper()) for extension in extensions) else []
     names += [name + extension for extension in extensions]
-    for folder in os.environ.get("PATH", os.defpath).split(os.pathsep):
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
         for each in names if folder else ():
             candidate = os.path.join(folder, each)
             if os.path.exists(candidate) and os.access(candidate, os.F_OK | os.X_OK) and not os.path.isdir(candidate):
