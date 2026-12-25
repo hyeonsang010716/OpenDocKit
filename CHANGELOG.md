@@ -37,6 +37,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF read without its pictures (`decode_images` or `extract_images` off, `--no-images`, the Dify plugin, Open WebUI, LightRAG): a
   scan whose pages hold only a stamp or a file number as text has a warning that names those pages (`needs_ocr`). It came out as
   that number alone, with nothing to say that the pages were not read.
+- PDF: a picture on a page turned by `/Rotate`, whose visible area does not lie in the middle of the sheet, is cut out where it
+  is shown. It was cut out beside its place, and a scan on such a page with a few characters of text was not seen to be one.
 - PDF: the rules of a paper made with dvips and Ghostscript are read. Such a page paints every rule as a picture of one pixel
   stretched to its length, and none was seen: tables with rules came out without their grid or their header, and the notes under
   the rule at the foot of a page as text with `^1` in front.

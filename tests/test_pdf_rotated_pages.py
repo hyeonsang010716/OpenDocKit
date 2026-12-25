@@ -12,6 +12,7 @@ from PIL import Image
 import pytest
 
 from opendockit import ConvertOptions, convert
+from opendockit.models import ImageKind
 
 
 def _landscape_pdf(rotation: int, draw, pages_before: int = 0) -> bytes:
@@ -98,6 +99,62 @@ class TestRotatedPages:
         assert result.text.count("사업계획서") == 1
         assert "별표 1. 연도별 투자 계획" in result.sections[4].text
 
+
+
+class TestVisibleAreaOffTheMiddle:
+    """pdfplumber swaps the axes of the CropBox of a turned page but does not turn it: what it cuts off the left of the sheet was
+    taken to be cut off the right."""
+
+    SHOWN = (20, 200, 420, 800)  # of a sheet of 595 x 842: cut by 20 at the left, 175 at the right, 200 below, 42 above
+
+    def _pdf(self, rotation: int, picture: tuple[int, int, int, int], origin: tuple[int, int] = (0, 0)) -> bytes:
+        from reportlab.lib.utils import ImageReader
+        from reportlab.pdfgen import canvas
+
+        solid = BytesIO()
+        Image.new("RGB", (400, 600), (200, 30, 30)).save(solid, format="PNG")
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        pdf.translate(*origin)
+        x0, y0, x1, y1 = picture
+        pdf.drawImage(ImageReader(solid), x0, y0, x1 - x0, y1 - y0)
+        pdf.saveState()
+        pdf.translate(200, 500)
+        pdf.rotate(rotation)  # upright as the page is shown
+        pdf.drawString(0, 0, "No. 12")
+        pdf.restoreState()
+        pdf.save()
+        dx, dy = origin
+        left, bottom, right, top = self.SHOWN
+        data = buffer.getvalue()
+        for old, new in ((b"/Rotate 0", b"/Rotate %d" % rotation),
+                         (b"/MediaBox [ 0 0 595 842 ]", b"/MediaBox [ %d %d %d %d ] /CropBox [ %d %d %d %d ]" % (
+                             dx, dy, 595 + dx, 842 + dy, left + dx, bottom + dy, right + dx, top + dy))):
+            assert data.count(old) == 1
+            data = data.replace(old, new)
+        return data
+
+    @pytest.mark.parametrize("origin", [(0, 0), (30, -70)])
+    @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+    def test_a_picture_is_cut_out_where_it_is_shown(self, rotation, origin):
+        result = convert(self._pdf(rotation, (40, 220, 140, 370), origin), "a.pdf")
+
+        [image] = result.images
+        figure = Image.open(BytesIO(image.data)).convert("RGB")
+        assert (figure.width > figure.height) == (rotation in (90, 270))
+        right, bottom = figure.width - 6, figure.height - 6
+        for point in ((5, 5), (right, 5), (5, bottom), (right, bottom)):
+            red, green, _ = figure.getpixel(point)
+            assert red > 150 and green < 90
+
+    @pytest.mark.parametrize("origin", [(0, 0), (30, -70)])
+    @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+    def test_a_scan_with_a_few_characters_is_a_scan(self, rotation, origin):
+        result = convert(self._pdf(rotation, self.SHOWN, origin), "a.pdf")
+
+        assert [image.kind for image in result.images] == [ImageKind.PAGE]
+        assert "No. 12" in result.text
+        assert any("no body text" in warning for warning in result.warnings)
 
 def _merged_cell_open_at_the_bottom(pdf, left: float) -> None:
     """A two-column ruled table whose bottom rule closes only the first column (the second cell of the last row is open)."""

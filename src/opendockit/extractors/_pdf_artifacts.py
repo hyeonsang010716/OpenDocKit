@@ -979,7 +979,16 @@ def _view_box(page: object) -> tuple[float, float, float, float]:
     to the MediaBox and pdfium draws only the visible area, so when cropping a picture the top-left of this area must be moved to the
     origin. Without that, the blank paper and body text beside the picture were cropped instead of the picture
     (Pinned by: test_image.py::test_figure_is_cropped_where_it_is_shown_when_page_boxes_are_offset).
+
+    For a page turned by /Rotate pdfplumber swaps the axes of the boxes but does not turn them: what the CropBox cuts off one side
+    of the MediaBox is stated on the opposite side. A picture was cropped beside its place, and a scan with a stamp on it did not
+    seem to cover its page (Pinned by: test_pdf_rotated_pages.py::TestVisibleAreaOffTheMiddle).
     """
     media, crop = page.mediabox, page.cropbox
+    rotation = getattr(page, "rotation", 0) % 360
+    if rotation in (180, 270):  # left and right
+        crop = (media[0] + media[2] - crop[2], crop[1], media[0] + media[2] - crop[0], crop[3])
+    if rotation in (90, 180):  # top and bottom
+        crop = (crop[0], media[1] + media[3] - crop[3], crop[2], media[1] + media[3] - crop[1])
     view = (max(media[0], crop[0]), max(media[1], crop[1]), min(media[2], crop[2]), min(media[3], crop[3]))
     return tuple(float(value) for value in (view if view[0] < view[2] and view[1] < view[3] else media))
