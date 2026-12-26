@@ -24,6 +24,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- PDF: where the outline (bookmarks) of a document begins under its title, the title is `#` and the outline is counted from
+  under it, its first depth `##`; a heading the outline leaves out has the level of the headings set like it, and a numbered one
+  as large as they are stands where the numbered headings of the outline put it. The title and the sections of a paper made
+  with hyperref were all `#`, 'References' stood one level under the sections, and `3.3` left out of the outline could stand
+  two levels under `3.2`.
 - PDF: a listing of code set in a font of fixed pitch is a code block with its indentation and blank lines. The indentation was
   lost, `# comments` became headings, and comments under one another a table. Line numbers beside a listing are left out.
 - DOCX and ODT: paragraphs in a style for code (`Source Code`, or `HTML Preformatted`, `Preformatted Text` and the like when they

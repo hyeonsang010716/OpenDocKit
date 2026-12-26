@@ -533,6 +533,9 @@ class _Page:
     # The level of each heading whose section number gives its depth ('2.1' one below '2'), by the `id` of its first
     # line (`_pdf_paragraphs._levels_by_section_numbers`), found by `_heading_levels` for `_render_page`
     numbered_levels: dict[int, int] = field(default_factory=dict)
+    # How many levels the headings of the outline stand under the depth it gives them: 1 where the title of the document
+    # stands over the outline (`_pdf_paragraphs._levels_beside_the_outline`), found by `_heading_levels` for `_render_page`
+    outline_shift: int = 0
     # The lines (by `id`) that are the numbered title of a section at the size of the text, each with its level
     # (`_pdf_paragraphs._numbered_lines`, found once for the document by `_heading_levels`: the numbers go on over pages).
     section_heads: dict[int, int] = field(default_factory=dict)
