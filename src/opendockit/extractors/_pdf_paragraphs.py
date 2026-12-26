@@ -59,6 +59,7 @@ from opendockit.extractors._pdf_model import (
     _Table,
     _word_chars,
 )
+from opendockit.extractors._pdf_paper_title import _title_of_the_paper
 from opendockit.extractors._pdf_ruled_tables import _in_cell, _spanned_text
 from opendockit.markdown import escape_block_marks, render_table
 
@@ -1304,7 +1305,10 @@ def _heading_shaped(paragraph: _Paragraph, body_size: float = 0.0) -> bool:
     A paragraph at least `_TITLE_SIZE_RATIO` times the body size (`body_size`, where the caller knows it) may be three
     lines: the title on the cover of a report, set large in a narrow measure ('Restrictions on Land Ownership / by
     Foreigners in Selected / Jurisdictions' at 26pt over a 10.5pt body), was body text and the date under it the only
-    heading of the page (Pinned by: test_pdf_headings.py::TestTitlesOfThreeLines)."""
+    heading of the page (Pinned by: test_pdf_headings.py::TestTitlesOfThreeLines).
+
+    The title of a paper (`_Line.title` on each of its lines, `_mark_the_title`) may be longer than either bound, and
+    is held to everything else (Pinned by: test_pdf_paper_title.py::TestTheShapeOfAMarkedParagraph)."""
     if paragraph.lines[0].code:
         return False  # a listing (`_pdf_code`)
     text = " ".join(line.text for line in paragraph.lines)
@@ -1323,7 +1327,8 @@ def _heading_shaped(paragraph: _Paragraph, body_size: float = 0.0) -> bool:
     counted = [line for line in paragraph.lines if not _LONE_SECTION_NUMBER.match(line.text.strip())]
     largest = max(line.size for line in paragraph.lines)
     lines_max = 3 if body_size and largest >= body_size * _TITLE_SIZE_RATIO and _title_text(text.strip()) else 2
-    if not counted or not largest or len(counted) > lines_max or len(text) > 100 or _BULLET_START.match(text):
+    long = not all(line.title for line in paragraph.lines) and (len(counted) > lines_max or len(text) > 100)
+    if not counted or not largest or long or _BULLET_START.match(text):
         return False
     word_chars = _word_chars(text)
     return word_chars >= 2 and word_chars >= len(text.replace(" ", "")) * 0.5
@@ -1390,8 +1395,16 @@ def _slightly_larger_text(paragraph: _Paragraph, body_size: float) -> bool:
 
     Deliberate: the band was looked at by size only, so an 11.5pt pull quote over a 10pt body and 10.5pt paragraphs over a
     9pt body became headings ('## Revenue grew in every region this year.') (Pinned by:
-    test_pdf_headings.py::TestHeadingSizes::test_a_sentence_a_little_larger_than_the_body_is_body_text)."""
+    test_pdf_headings.py::TestHeadingSizes::test_a_sentence_a_little_larger_than_the_body_is_body_text).
+
+    The long title of a paper (`_Line.title`, `_mark_the_title`) is none: the largest paragraph over its abstract, where
+    a quotation or a paragraph of the text is not looked for. Taken for one, a title in bold was a heading by its weight
+    where nothing in it read as a value or a question, at a level under the sections, and where the sections had its
+    size it was text that left a level empty (Pinned by:
+    test_pdf_paper_title.py::TestTheTitleOfAPaper::test_a_title_a_little_larger_than_the_text_is_a_heading)."""
     if not body_size or max(line.size for line in paragraph.lines) / body_size >= _HEADING_MIN_RATIO:
+        return False
+    if all(line.title for line in paragraph.lines):
         return False
     text = " ".join(line.text for line in paragraph.lines).strip()
     return len(text) > _SLIGHTLY_LARGER_MAX_CHARS or _ends_like_a_sentence(text)
@@ -2247,15 +2260,42 @@ def _heading_key(paragraph: _Paragraph, heading_levels: dict[_HeadingKey, int], 
     return None
 
 
+def _mark_the_title(paragraphs: list[_Paragraph], body_size: float) -> _Paragraph | None:
+    """Mark the title of a paper among the paragraphs of a page (`_pdf_paper_title._title_of_the_paper`) where it is
+    longer than a heading may be (`_heading_shaped` refuses it): `_Line.title` on each of its lines, by which
+    `_heading_shaped` forgives its length and `_slightly_larger_text` takes it for no sentence. The paragraph that
+    was marked, None where none was.
+
+    Deliberate: a title that is a heading by its shape is not marked, and stays what it was in everything. Marked, a
+    bold title of 62 characters at 1.15 times the text was a heading by its size where it had been one by its weight,
+    at the same level, and its size became a heading size of the document: eight labels of a drawing set at that size
+    in half points (11.28 pt beside its 11.52) were headings, '## Co' and '## 1373 K' (Pinned by:
+    test_pdf_paper_title.py::TestTheTitleOfAPaper::test_a_title_that_is_a_heading_by_its_shape_is_left_as_it_was)."""
+    title = _title_of_the_paper(paragraphs, body_size)
+    if title is None or _heading_shaped(title, body_size):
+        return None
+    for line in title.lines:
+        line.title = True
+    return title
+
+
 def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> dict[_HeadingKey, int]:
     """Heading key (`_heading_key`) → level. The heading sizes in the document are mapped, largest first, to #, ## and ###
     (### from the fourth size onward); at the same size a bold heading at about the body size comes after a larger one, so
-    those come last. Decimal section numbers, where the document has them, say more (`_levels_by_section_numbers`)."""
+    those come last. Decimal section numbers, where the document has them, say more (`_levels_by_section_numbers`).
+
+    Deliberate: the long title of a paper (`_mark_the_title`) on a page after the first headings of the document takes
+    no part in this. Its size is the first level where no other heading has it, and the level of the others where
+    one has (the papers of a volume, some with a short title). Ranked with them it stood alone on the first level and
+    every other heading one deeper: the title in English on the last page of a paper in Greek, over its abstract, put
+    the eleven sections before it under nothing. The title on the first page with headings is ranked as any other
+    heading, and the sections stand under it (Pinned by: test_pdf_paper_title.py::TestATitleAfterTheFirstHeadings)."""
     bold_allowed = not _bold_body(pages)
     keys: set[_HeadingKey] = set()
     numbered_titles: list[_NumberedTitle] = []
     numbered_lines: list[_NumberedLine] = []
     styles: list[_Style] = []
+    late: set[_HeadingKey] = set()
     over_the_break = False
     for number, page in enumerate(pages):
         if page.simple:
@@ -2263,6 +2303,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
             continue
         # the paragraphs as they are written (`_render_page`): a head by its mark is one of its own, and text to the titles
         paragraphs, _, _ = _paragraphs_with_heads(page, line_gap, body_size, pages[number + 1] if number + 1 < len(pages) else None)
+        title = _mark_the_title(paragraphs, body_size)
         side_by_side = _side_by_side_lines(page.lines, paragraphs, body_size)
         previous = None
         # a document that sets its body in bold has no headings at the body size: a numbered one would open them to every bold line
@@ -2288,6 +2329,9 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
         # of the document, and a numbered one is no numbered title
         headings = [(index, key) for index, key in enumerate(found) if key and index not in labels
                     and (key[1] or not _address_set_large(paragraphs[index]))]
+        if title is not None and styles:
+            late.update(key for index, key in headings if paragraphs[index] is title)
+            headings = [(index, key) for index, key in headings if paragraphs[index] is not title]
         keys.update(key for _, key in headings)
         kept = dict(headings)
         styles += [_style(kept.get(index), paragraph, number) for index, paragraph in enumerate(paragraphs)
@@ -2314,6 +2358,8 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
     # ('3 Online-Tools' over the outline of a chapter printed alone)
     numbered = [(*title[:4], title[4] and title[4] + shift) for title in numbered_titles if not shift or levels[title[2]] > 1]
     _levels_by_section_numbers(numbered, ranked, levels, marks)
+    for key in late:
+        levels.setdefault(key, 1)
     return levels
 
 

@@ -242,6 +242,8 @@ class _Line:
     # A line of a table of contents: an entry with its page number or a line among the entries
     # (`_pdf_row_joins._mark_the_entries`). No heading.
     among_entries: bool = False
+    # A line of the title of a paper (`_pdf_paragraphs._mark_the_title`): a heading however long it is.
+    title: bool = False
     # Every character of the line stands in what the document marks as no part of its content (`/Artifact`): a header, a
     # footer, a page number (`_pdf_margins._marked_keys`). Lines built from other lines leave it False.
     marked: bool = False
