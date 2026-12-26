@@ -51,6 +51,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   longer headings (`## Mary Smith`), where they stand over a mail address written with their name, or carry the mark of a
   note or an affiliation with no other names under them. A size only they were set in is no heading level any more, so the
   sections of such a paper are one level higher.
+- PDF: the title of a paper is a heading however long it is, up to six lines and 250 characters, where it stands over the
+  abstract as the largest paragraph there. A title of three lines, or of more than 100 characters, was a paragraph, and the
+  sections under it took the top level.
 - PDF: the authors of a paper set side by side under its title, each with her affiliation and address of mail under her name
   (three in a row, as the formats of ACM and IEEE set them), are written one after another, each with her own lines. They came
   out as a table whose rows mixed the lines of different authors when one had a line more than the others, and the one or two
