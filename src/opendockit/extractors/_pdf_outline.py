@@ -1,6 +1,8 @@
 """The outline (bookmarks) of a PDF: the author's own list of headings. A line whose text is the title of an entry that
 points at its page is a heading at the entry's depth (`_outline_titles`, `_mark_outline_headings`), as the tag tree is
-trusted for tables only where the page agrees with it.
+trusted for tables only where the page agrees with it. Where the title of the document stands over the outline the depth is
+counted from under it, and the headings the outline leaves out take their levels from those it names
+(`_pdf_paragraphs._levels_beside_the_outline`).
 
 The outline and the named destinations are walked by hand, each object once and a bounded number in all: pdfminer's
 `get_outlines` and `lookup_name` follow `/Next`, `/First` and `/Kids` without remembering where they have been, and an

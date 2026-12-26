@@ -21,7 +21,8 @@ Text flow:
 
 - Reading order, including two-column layouts, two-column layouts with wide line or paragraph spacing, and side-by-side text boxes.
 - Headings named by the document's outline (bookmarks): a line whose text is the title of an entry pointing at its page is a
-  heading at the entry's depth.
+  heading at the entry's depth, one level under it where the title of the document stands over the outline (the title of a
+  paper is `#`, its sections `##`). A heading the outline leaves out ('References') has the level of the headings set like it.
 - Paragraphs, and headings inferred from font size and weight (a short bold line at about the body size, such as
   `5. The dynamics`, is a heading too). A paragraph ends where its last line stops short of the edge although the next
   word would have fit there.

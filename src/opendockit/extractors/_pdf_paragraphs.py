@@ -140,7 +140,8 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
         elif key is None and id(paragraph.lines[0]) not in page.labels and len(paragraph.lines) == 1:
             level = page.section_heads.get(id(paragraph.lines[0]), level)  # a numbered title at the size of the text
         if all(line.outline_level for line in paragraph.lines):
-            level = min(line.outline_level for line in paragraph.lines)  # the author's own heading (`_pdf_outline`)
+            # the author's own heading (`_pdf_outline`), under the title of the document (`_levels_beside_the_outline`)
+            level = min(min(line.outline_level for line in paragraph.lines) + page.outline_shift, _DEEPEST_LEVEL)
             page.headings_stated += index not in bars
         page.headings += bool(bars[index] if index in bars else level)
         if index in bars:
@@ -2254,6 +2255,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
     keys: set[_HeadingKey] = set()
     numbered_titles: list[_NumberedTitle] = []
     numbered_lines: list[_NumberedLine] = []
+    styles: list[_Style] = []
     over_the_break = False
     for number, page in enumerate(pages):
         if page.simple:
@@ -2287,6 +2289,9 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
         headings = [(index, key) for index, key in enumerate(found) if key and index not in labels
                     and (key[1] or not _address_set_large(paragraphs[index]))]
         keys.update(key for _, key in headings)
+        kept = dict(headings)
+        styles += [_style(kept.get(index), paragraph, number) for index, paragraph in enumerate(paragraphs)
+                   if index in kept or _outline_level(paragraph)]
         numbered_titles += [(page, paragraphs[index].lines[0], key, number, _outline_level(paragraphs[index]))
                             for index, key in headings if (number := _section_number(paragraphs[index].lines[0].text))]
     texts = [" ".join(entry.line.text.split()) for entry in numbered_lines]
@@ -2300,9 +2305,111 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
         if entry.heads:
             entry.page.section_heads[id(entry.line)] = numbered_title_level(entry.number)
     ranked = sorted(keys, key=lambda key: (-key[0], key[1]))
-    levels = {key: min(rank, 3) for rank, key in enumerate(ranked, start=1)}
-    _levels_by_section_numbers(numbered_titles, ranked, levels)
+    levels = {key: min(rank, _SIZE_LEVELS_MAX) for rank, key in enumerate(ranked, start=1)}
+    marks = _levels_beside_the_outline(styles, ranked, levels)
+    shift = min(marks, default=1) - 1
+    for page in pages:
+        page.outline_shift = shift
+    # the title of the document, on the first level over the outline, is no section by a number it begins with
+    # ('3 Online-Tools' over the outline of a chapter printed alone)
+    numbered = [(*title[:4], title[4] and title[4] + shift) for title in numbered_titles if not shift or levels[title[2]] > 1]
+    _levels_by_section_numbers(numbered, ranked, levels, marks)
     return levels
+
+
+# The levels the sizes of a document are told apart for (`_heading_levels`: `###` from the third size on)
+_SIZE_LEVELS_MAX = 3
+# A heading as `_heading_levels` meets it, in the order of the document: its key (None for a paragraph that only the
+# outline makes one), the depth the outline gives it (0 where it does not name it), its size and the place of its page
+_Style = tuple[_HeadingKey | None, int, float, int]
+
+
+def _style(key: _HeadingKey | None, paragraph: _Paragraph, page: int) -> _Style:
+    """The heading of `paragraph` for `_levels_beside_the_outline`. Its size is that of its largest line, in the steps
+    of `_heading_size` (the size of its key, where it has one); 0 when no line of it has a size that is a number, as a
+    paragraph only the outline makes a heading may be, and such a heading tells nothing about the size of its depth."""
+    size = max((line.size for line in paragraph.lines if math.isfinite(line.size)), default=0.0)
+    return key, _outline_level(paragraph), round(size * 2) / 2, page
+
+
+def _levels_beside_the_outline(styles: list[_Style], ranked: list[_HeadingKey],
+                               levels: dict[_HeadingKey, int]) -> dict[int, float]:
+    """Where the outline of a document names headings (`_pdf_outline`), the levels of the others are told from theirs,
+    not from the rank of every size (`levels` is changed in place), and the size of the headings the outline names is
+    returned for each level it has them on (the size most of them have): from the second level where the title of the
+    document stands over the outline (`_title_over_the_outline`), else from the first. Nothing is returned where
+    nothing is told from the outline.
+
+    - A heading the outline does not name, set like headings it names (one key, `_heading_key`), has their level
+      (`_depths_of_the_keys`): the 'References' of a paper stands level with its numbered sections, not under them.
+    - Any other has the level of the first depth of the outline whose entries are no larger than it (the size most
+      entries of the depth have, whether that size makes headings or only the outline does): level with the first
+      depth when it is larger than that, between two depths with the smaller.
+    - The sizes under every depth of the outline keep their order, one level each under the deepest, down to the third
+      level: under an outline of three depths or more they stand level with the deepest, the sizes of a document being
+      told apart for three levels as they are without an outline (`_SIZE_LEVELS_MAX`).
+
+    Deliberate: nothing is told from an outline whose deeper depth is set larger than a shallower one. Its entries were
+    found on other lines than its headings (the name of the chapter in the foot of the page), and every size above
+    those lines would stand level with the chapters; the levels stay what they are without the rule (Pinned by:
+    test_pdf_levels_beside_outline.py)."""
+    first = next((place for place, style in enumerate(styles) if style[1]), None)
+    sizes = _sizes_of_the_depths(styles)
+    if first is None or 1 not in sizes or any(sizes[deep] > sizes[depth] for depth in sizes for deep in sizes if deep > depth):
+        return {}
+    title = _title_over_the_outline(styles, first, sizes)
+    shift = int(title < math.inf)
+    named = _depths_of_the_keys(styles, sizes)
+    deepest, below = max(sizes), 0
+    for key in ranked:
+        depth = named.get(key) or min((depth for depth, size in sizes.items() if size <= key[0]), default=0)
+        if not depth:
+            below += 1
+            depth = max(deepest, min(deepest + below, _SIZE_LEVELS_MAX))
+        levels[key] = 1 if key[0] >= title else min(depth + shift, _DEEPEST_LEVEL)
+    return {depth + shift: size for depth, size in sizes.items()}
+
+
+def _title_over_the_outline(styles: list[_Style], first: int, sizes: dict[int, float]) -> float:
+    """The size of the title of the document where it stands over the outline, else infinity: a heading the outline does
+    not name, set larger than the entries of its first depth (the size most of them have), before the first heading it
+    names (`first`, its place in `styles`). The outline of a paper begins at its sections and gives them the depth 1,
+    which is the level of the title: the title is `#` and the first depth `##`, as in the same paper without an
+    outline. A heading as large as the title is on the first level wherever it stands ('Supplementary material' set
+    larger further on does not put the title under it).
+
+    Deliberate: an outline with one heading at its first depth and the others under it holds the title itself, where
+    that heading stands on the page of the larger line: the line is the name of the journal over the title of an
+    article, and the title is not put under it."""
+    front = [(key[0], page) for key, _, _, page in styles[:first] if key is not None and key[0] > sizes[1]]
+    if not front:
+        return math.inf
+    title = max(size for size, _ in front)
+    page = [page for size, page in front if size == title][-1]
+    roots = [root for _, depth, _, root in styles if depth == 1]
+    return math.inf if len(roots) == 1 and len(sizes) > 1 and roots[0] == page else title
+
+
+def _depths_of_the_keys(styles: list[_Style], sizes: dict[int, float]) -> dict[_HeadingKey, int]:
+    """The depth of the outline each key stands for: the depth most headings of the key have that the outline names
+    (the shallower of two as common). Deliberate: a key smaller than the size of that depth (`sizes`) stands for none.
+    It is an odd entry of the depth ('Literatur' set like the titles of the boxes among sections set larger), and what
+    is set like it is not level with the depth."""
+    depths: dict[_HeadingKey, Counter[int]] = {}
+    for key, depth, _, _ in styles:
+        if key is not None and depth:
+            depths.setdefault(key, Counter())[depth] += 1
+    named = {key: min(counts, key=lambda depth: (-counts[depth], depth)) for key, counts in depths.items()}
+    return {key: depth for key, depth in named.items() if key[0] >= sizes[depth]}
+
+
+def _sizes_of_the_depths(styles: list[_Style]) -> dict[int, float]:
+    """The size most headings of each depth of the outline have (the larger of two as common; `_style`)."""
+    counts: dict[int, Counter[float]] = {}
+    for _, depth, size, _ in styles:
+        if depth and size:
+            counts.setdefault(depth, Counter())[size] += 1
+    return {depth: max(sizes, key=lambda size: (sizes[size], size)) for depth, sizes in counts.items()}
 
 
 class _NumberedLine(NamedTuple):
@@ -2533,14 +2640,32 @@ def _numbers_are_sections(numbers: list[tuple[int, ...]]) -> bool:
     return placed >= _NUMBERS_IN_ORDER_MIN * deeper
 
 
-def _levels_by_section_numbers(titles: list[_NumberedTitle], ranked: list[_HeadingKey],
-                               levels: dict[_HeadingKey, int]) -> None:
+def _levels_by_section_numbers(titles: list[_NumberedTitle], ranked: list[_HeadingKey], levels: dict[_HeadingKey, int],
+                               marks: dict[int, float] | None = None) -> None:
     """Where the headings of a document carry the decimal numbers of its sections (`_numbers_are_sections`), a numbered
     heading has the level its number says: the level most headings of the shallowest numbers have, by their size or
     by the outline of the document, and one more for each further part of the number (kept on its page,
     `_Page.numbered_levels`; a heading of the outline keeps the outline's level). A heading without a number that is
     set like the numbered ones of one depth has their level, no smaller style stands higher than a larger one, and no
     level is left empty between two (`levels` is changed in place).
+
+    Beside an outline the levels are told from (`marks`: the size of its headings at each level,
+    `_levels_beside_the_outline`), the outline says where the shallowest numbers stand with every numbered heading it
+    names, '2.1' at its second depth as much as '2' at its first: '2.4.3', left out between '2.4.2' and '2.4.4', stands
+    with them though more running heads than sections begin with a number. Deliberate: a line the outline does not
+    name, set smaller than the headings it names at the level the number says, is not one of them. It is the running
+    head of a section ('1.2 Basics' on every second page), an item of a list set bold ('1. Precision'), a line of the
+    contents or of an algorithm ('16 else'), and keeps the level of its style: with the level of its number 19 of
+    1,092 real documents had such lines level with their chapters or sections. It is one of them all the same where
+    most numbered lines set like it (one key), with numbers of its depth, are headings the outline names at the level
+    the number says: a section named after a command and set in the face of code ('8.1 spack compiler list' at 13 pt
+    among sections of 14.5 pt, its entry of the outline found on the command line under it) stands with the 26
+    sections set like it, not under them. Headings the outline names at another level than their numbers say tell
+    nothing of it: the lines of a specification begin with the number of their paragraph ('65 2.2.6 Notations' at
+    the third depth), and '71 Table 2' set like them is no chapter. And such a line has the level of its number
+    without giving it to the lines set like it that have none: the notes and the lines of a synopsis in the face of
+    those sections stay where their style has them (Pinned by:
+    test_pdf_levels_beside_outline.py::TestSectionNumbersBesideTheOutline).
 
     The size alone gave '1.', '2.1' and '2.1.1' one level where they are set alike, and `###` to all of them from the
     fourth size of the document on: of 2,111 pairs of headings of different depths in 157 real documents, 1,294 were
@@ -2555,13 +2680,25 @@ def _levels_by_section_numbers(titles: list[_NumberedTitle], ranked: list[_Headi
     tops = {title[3] for title in titles if len(title[3]) == top}
     titles = [title for title in titles if len(title[3]) > top or title[3][-1] <= _SECTION_STEP_MAX
               or any((*title[3][:-1], title[3][-1] + step) in tops for step in (-2, -1, 1))]
-    at_the_top = [outlined or levels[key] for _, _, key, number, outlined in titles if len(number) == top]
+    # Where the shallowest numbers stand: said by each of them, with the level the outline gives it or the level of its
+    # size. Beside an outline the levels are told from, every numbered heading it names says it: its own level, less
+    # one for each further part of its number
+    marks = marks or {}
+    at_the_top = [max(outlined - len(number) + top, 1) if outlined else levels[key] for _, _, key, number, outlined in titles
+                  if len(number) == top or (outlined and marks)]
     if not at_the_top:
         return
     anchor = max(set(at_the_top), key=lambda level: (at_the_top.count(level), -level))
+    # each title with its style: its key and the level its number says
+    styled = [(title, (title[2], anchor + len(title[3]) - top)) for title in titles]
+    named = Counter(style for title, style in styled if title[4] == style[1])
+    alike = Counter(style for _, style in styled)
+    large = {style for _, style in styled if style[0][0] >= marks.get(style[1], 0)}
+    styled = [(title, style) for title, style in styled if style in large or 2 * named[style] > alike[style]]
+    titles = [title for title, _ in styled]
     shallowest: dict[_HeadingKey, int] = {}
-    for _, _, key, number, outlined in titles:
-        if not outlined:
+    for (_, _, key, number, outlined), style in styled:
+        if not outlined and style in large:
             shallowest[key] = min(shallowest.get(key, len(number)), len(number))
     floor = 0
     for key in ranked:
