@@ -23,6 +23,7 @@ from lxml import etree
 from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, UnsupportedFormatError
 from opendockit.extractors import load
+from opendockit.extractors._alternate_content import settle_alternate_content
 from opendockit.extractors._charts import embedded_table, related_loader, render_chart, render_chartex, render_smartart
 from opendockit.extractors._code_styles import CodeParagraphs, code_style
 from opendockit.extractors._converted import drops_clock_fields, is_clock_field
@@ -1455,6 +1456,9 @@ def extract_docx(data: bytes, options: ConvertOptions) -> Extraction:
     document = part.document
     if document.element.body is None:
         etree.SubElement(document.element, _w("body"))
+    # Each part that holds text is settled before anything is read of it: of alternate content the branch that is shown is left
+    # to read (`settle_alternate_content`; Pinned by: test_office_alternate_content.py::TestDocxAlternateContent)
+    settle_alternate_content(document.element.body)
     renderer = _DocxRenderer(document, options, extraction)
     _keep_filled_placeholders(document.element.body, renderer.placeholders)
     # The body is read paragraph by paragraph and table by table while counting characters. Once the limit is exceeded, the rest of
@@ -1582,6 +1586,7 @@ def _header_footer_text(document: object, renderer: _DocxRenderer, kind: str, op
             if options.max_chars is not None and written > options.max_chars:
                 return join_blocks(seen), written
             rendered.add(part)
+            settle_alternate_content(element)
             _keep_filled_placeholders(element, renderer.placeholders)
             text = join_blocks(renderer.render_story(part, element))
             if text and text not in seen:
@@ -1650,6 +1655,7 @@ def _note_parts(document: object, placeholders: dict[str, str]) -> dict[str, tup
                      if not rel.is_external and (rel.reltype or "").endswith(f"/{kind}s")), None)
         root = parse_part(part.blob) if part is not None else None
         if root is not None:
+            settle_alternate_content(root)
             _keep_filled_placeholders(root, placeholders)
             found[kind] = (part, root)
     if found:
@@ -1714,6 +1720,7 @@ def _comments(document: object) -> str:
     root = parse_part(related["comments"].blob) if "comments" in related else None
     if root is None:
         return ""
+    settle_alternate_content(root)
     extended = parse_part(related["commentsExtended"].blob) if "commentsExtended" in related else None
     replies = {entry.get(f"{{{_W15}}}paraId") for entry in extended.iter(f"{{{_W15}}}commentEx")
                if entry.get(f"{{{_W15}}}paraIdParent")} if extended is not None else set()

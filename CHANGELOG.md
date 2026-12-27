@@ -39,6 +39,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- DOCX: of alternate content (`mc:AlternateContent`, one content for the programs that know a feature and another for those
+  that do not) the branch Word shows is read. The first choice was read whatever it required, so a document could show one
+  amount to the person who opens it and give another to the program that reads it; a paragraph or table inside alternate
+  content standing among the blocks of the body was not read at all; and a drawing Office for Mac pasted was left out with a
+  warning. What Word understands was measured on Word 16.118 for Mac.
 - PDF read without its pictures (`decode_images` or `extract_images` off, `--no-images`, the Dify plugin, Open WebUI, LightRAG): a
   scan whose pages hold only a stamp or a file number as text has a warning that names those pages (`needs_ocr`). It came out as
   that number alone, with nothing to say that the pages were not read.
