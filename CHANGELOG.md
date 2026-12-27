@@ -44,6 +44,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   amount to the person who opens it and give another to the program that reads it; a paragraph or table inside alternate
   content standing among the blocks of the body was not read at all; and a drawing Office for Mac pasted was left out with a
   warning. What Word understands was measured on Word 16.118 for Mac.
+- PPTX and the drawings of XLSX: of alternate content the branch PowerPoint or Excel shows is read, by what each of them
+  understands (measured on 16.118 for Mac; neither takes the VML that Word does). A slide or a sheet could show one figure
+  and give another to the program that reads it. On a slide, a paragraph, a table row or a table cell inside alternate
+  content, and a text box inside alternate content inside a branch, are read where PowerPoint shows them; they were left out,
+  and so was a picture as Office for Mac writes it, without a warning. A fallback beside a choice that is empty, which
+  PowerPoint does not show, is not read.
 - PDF read without its pictures (`decode_images` or `extract_images` off, `--no-images`, the Dify plugin, Open WebUI, LightRAG): a
   scan whose pages hold only a stamp or a file number as text has a warning that names those pages (`needs_ocr`). It came out as
   that number alone, with nothing to say that the pages were not read.

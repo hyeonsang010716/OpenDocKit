@@ -103,6 +103,22 @@ _UNDERSTOOD_NAMES = {
 _UNDERSTOOD = frozenset(root + name for root, names in _UNDERSTOOD_NAMES.items() for name in names.split())
 
 
+_OFFICE = "http://schemas.microsoft.com/office/"
+_VML = "urn:schemas-microsoft-com:vml"
+# What PowerPoint and Excel understand, measured the same way (both 16.118 for Mac, one text box on a slide or a sheet for
+# each of the 2,518 names): PowerPoint showed the choice for 297 and Excel for 306. Neither takes VML, which Word does: the
+# choice of an embedded object requires it (`v`), and what they show of the object is the picture in its fallback.
+# PowerPoint does not take ten names Word and Excel do, nine of them its own; both take two names of Word that Word does
+# not (for the first Word does not open a document), and PowerPoint one more
+# (Pinned by: test_office_alternate_content.py::TestPptxAlternateContent, TestXlsxDrawingAlternateContent).
+_NOT_WORD = frozenset((_OFFICE + "word/2003/wordml", _OFFICE + "word/2026/wordml/icanvas"))
+_NOT_POWERPOINT = frozenset((_VML, _OFFICE + "drawing/2022/imageformula", *(_OFFICE + "powerpoint/" + name for name in (
+    "2016/4/main", "2016/tableofcontents", "2018/4/main", "2019/04/main", "2019/08/main", "2019/09/main", "2019/12/main",
+    "2021/06/main", "2026/10/main/morphV2"))))
+UNDERSTOOD_BY_WORD = _UNDERSTOOD
+UNDERSTOOD_BY_POWERPOINT = (_UNDERSTOOD - _NOT_POWERPOINT) | _NOT_WORD | {_OFFICE + "drawing/2021/livefeed"}
+UNDERSTOOD_BY_EXCEL = (_UNDERSTOOD - {_VML}) | _NOT_WORD
+
 # The most prefixes that may be bound one after the other, with no alternate content and no end of an element between
 # them, inside a child of the root that holds alternate content (`_settle_under`). The root Word writes binds 37.
 _MOST_BOUND_IN_A_ROW = 1024
@@ -111,10 +127,25 @@ _MOST_BOUND_IN_A_ROW = 1024
 _MOST_ANSWERS = 256
 
 
-def _understood(required: str, namespaces: dict) -> bool:
+def _understood(required: str, namespaces: dict, understood: frozenset[str]) -> bool:
     """Whether every prefix of a `Requires` names a namespace that is understood, as the prefixes are bound where it stands.
     A prefix bound to nothing is passed over (`settle_alternate_content`)."""
-    return all(namespaces[prefix] in _UNDERSTOOD for prefix in required.split() if prefix in namespaces)
+    return all(namespaces[prefix] in understood for prefix in required.split() if prefix in namespaces)
+
+
+def branches_read(alternate: etree._Element) -> tuple[etree._Element, ...]:
+    """The branches of a settled `mc:AlternateContent` in the order a reader tries them: its choice, then the fallback
+    kept beside it, wherever each stands in the element. The fallback is for the reader that can make nothing of what the
+    choice holds (a new kind of shape, an equation in a drawing). PowerPoint and Excel do not open a document whose
+    fallback is written before its choice, so there the choice is read first as in a DOCX
+    (Pinned by: test_office_alternate_content.py::TestBranchesRead)."""
+    choice = fallback = None
+    for branch in alternate:
+        if branch.tag == CHOICE:
+            choice = branch if choice is None else choice
+        elif branch.tag == FALLBACK and fallback is None:
+            fallback = branch
+    return tuple(branch for branch in (choice, fallback) if branch is not None)
 
 
 def _leave_shown(alternate: etree._Element, shown: etree._Element | None, choices: int) -> None:
@@ -132,20 +163,34 @@ def _leave_shown(alternate: etree._Element, shown: etree._Element | None, choice
                 branch.clear()
                 alternate.remove(branch)
             branch = following
-    if shown is None:
-        fallback = alternate.find(FALLBACK)
-        if fallback is not None:
-            fallback.tag = CHOICE
-            # A choice requires nothing once it is the one shown: `Requires` on a fallback, which means nothing there,
-            # took the branch out when the part was settled a second time
-            fallback.attrib.pop("Requires", None)
+    named = shown is None
+    if named:
+        shown = next(alternate.iterchildren(FALLBACK), None)
+        if shown is None:
+            return
+        shown.tag = CHOICE
+        # A choice requires nothing once it is the one shown: `Requires` on a fallback, which means nothing there,
+        # took the branch out when the part was settled a second time
+        shown.attrib.pop("Requires", None)
+    # A fallback is kept only beside a choice that is shown and holds something: for the reader that can make nothing of
+    # what the choice holds. Beside one that holds nothing, nothing is what the program shows (PowerPoint, for a shape and
+    # for a paragraph), and beside a fallback that is shown, a second one is not the content of anything: either was read
+    # by the readers that take the fallback when the choice gives them nothing, text that nobody sees
+    # (Pinned by: test_office_alternate_content.py::TestBranchesRead). Deliberate: a comment counts as something held.
+    # Telling it from an element costs every alternate content of every document a look at its children, 4 % of the
+    # time of a DOCX of 60,000 emoji, for a choice no program writes
+    if (named or not len(shown)) and len(alternate) > 1:
+        for fallback in list(alternate.iterchildren(FALLBACK)):
+            fallback.clear()  # emptied first, as a choice is
+            alternate.remove(fallback)
 
 
-def settle_alternate_content(root: etree._Element) -> None:
+def settle_alternate_content(root: etree._Element, understood: frozenset[str] = UNDERSTOOD_BY_WORD) -> int:
     """Leave, in the copy of a part being read, of every `mc:AlternateContent` under `root` the branch that is shown as its
     only `mc:Choice`: its first `mc:Choice` whose required namespaces (`Requires`, a list of prefixes) are all understood
-    (`_UNDERSTOOD`), otherwise its `mc:Fallback`, otherwise nothing: what Word shows. What is read after that takes the one
-    choice there is and leaves any fallback, as it always has.
+    by the program of the format (`understood`: Word's table, PowerPoint's or Excel's), otherwise its `mc:Fallback`,
+    otherwise nothing: what that program shows. What is read after that takes the one choice there is and leaves any
+    fallback, as it always has.
 
     The first `mc:Choice` was read whatever it required, and inside a paragraph every choice was. A document can then say
     one thing to the person who opens it and another to the program that reads it: a choice requiring a namespace no
@@ -167,13 +212,19 @@ def settle_alternate_content(root: etree._Element) -> None:
     scope (`nsmap`) builds the whole table of them every time: a document of 216 KB with 32,000 prefixes bound on its root
     and 32,000 choices took 67 s. Walking the whole part costs every document that has one text box a quarter of a
     microsecond for each of its elements, 60 ms of a real one with 253,000
-    (Pinned by: test_office_alternate_content.py::TestTimeOfSettling)."""
+    (Pinned by: test_office_alternate_content.py::TestTimeOfSettling).
+
+    Returns the most namespace declarations there can be around one of them, 0 when there is none: what a reader that
+    moves an element there has lxml search through (`pptx._unwrap_alternate_content`). The prefixes in scope at `root` are
+    counted once for `root` and once for each element above it, since each may declare them again and nothing tells
+    without the cost that is to be avoided."""
     found = root.iter(ALTERNATE_CONTENT)
     alternate = next(found, None)
     if alternate is None:
-        return
+        return 0
     namespaces: dict = root.nsmap  # a table of its own each time it is asked for
     answers: dict[str, bool] = {}
+    most = 0
     while alternate is not None:
         block = alternate
         while block is not root and (parent := block.getparent()) is not root:
@@ -181,13 +232,15 @@ def settle_alternate_content(root: etree._Element) -> None:
         following = None
         for _ in block.iter(ALTERNATE_CONTENT):
             following = next(found, None)  # the first one past this child of the root, taken before the child is changed
-        _settle_under(block, namespaces, answers)
+        most = max(most, _settle_under(block, namespaces, answers, understood))
         alternate = following
+    return len(namespaces) * (1 + len(tuple(root.iterancestors()))) + most
 
 
-def _settle_under(block: etree._Element, namespaces: dict, answers: dict[str, bool]) -> None:
+def _settle_under(block: etree._Element, namespaces: dict, answers: dict[str, bool], understood: frozenset[str]) -> int:
     """Settle the alternate content of one child of the root. `namespaces` are the prefixes bound above it, and are the same
-    when the pass is over; `answers` holds, for the prefixes as they are bound, whether a `Requires` is understood.
+    when the pass is over; `answers` holds, for the prefixes as they are bound, whether a `Requires` is understood. Returns
+    the most prefixes bound inside the child around one of its `mc:AlternateContent`.
 
     Deliberate: a child in which more than `_MOST_BOUND_IN_A_ROW` prefixes are bound in a row is too much markup, and the
     document is not converted. lxml hands the bindings of one element out from the front of a list, which costs the square
@@ -197,7 +250,7 @@ def _settle_under(block: etree._Element, namespaces: dict, answers: dict[str, bo
     (Pinned by: test_office_alternate_content.py::TestPrefixesBoundInARow)."""
     replaced: list[tuple[str, str | None]] = []
     inside: list[list] = []  # of each element the pass is in: the element, its choice that is shown, its choices so far
-    in_a_row = 0
+    in_a_row = most = 0
     walk = etree.iterwalk(block, events=("start-ns", "end-ns", "start", "end"), tag=(ALTERNATE_CONTENT, CHOICE))
     for event, item in walk:
         if event == "start-ns":
@@ -227,12 +280,14 @@ def _settle_under(block: etree._Element, namespaces: dict, answers: dict[str, bo
                 if answer is None:
                     if len(answers) >= _MOST_ANSWERS:
                         answers.clear()
-                    answer = answers[required] = _understood(required, namespaces)
+                    answer = answers[required] = _understood(required, namespaces, understood)
                 if answer:
                     state[1] = item
                 else:
                     walk.skip_subtree()
         elif event == "start":
             inside.append([item, None, 0])
+            most = max(most, len(replaced))
         else:
             _leave_shown(*inside.pop())
+    return most
