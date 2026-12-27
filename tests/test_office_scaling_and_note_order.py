@@ -231,6 +231,29 @@ class TestPptxManyShapesWrappedInAlternateContent:
 
         assert ratio < 8  # linear gives about 4 times for 4 times the input, quadratic about 16 times
 
+    @pytest.mark.timing
+    def test_wrapper_is_removed_in_linear_time_whatever_its_other_branch_holds(self):
+        """lxml takes an element out in time that grows with the square of what its children hold: a wrapper whose fallback
+        held 200,000 shapes took 5.1 s to remove (0.08 s for 25,000). It is emptied first."""
+        from lxml import etree
+
+        from opendockit.extractors.pptx import _unwrap_alternate_content
+
+        def seconds(count: int) -> float:
+            timer = Fastest()
+            for _ in timer:
+                tree = etree.fromstring(
+                    '<p:spTree xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                    'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:AlternateContent>'
+                    '<mc:Choice Requires="p"><p:sp/></mc:Choice><mc:Fallback>' + "<p:sp/>" * count
+                    + "</mc:Fallback></mc:AlternateContent></p:spTree>")
+                with timer:
+                    _unwrap_alternate_content(tree, None)
+                assert len(tree) == 1
+            return timer.seconds
+
+        assert seconds(100_000) < 8 * seconds(25_000) + 0.02  # 1.27 s against 0.08 s when it is removed as it stands
+
     def test_wrapped_shapes_keep_their_order_and_choice(self):
         from opendockit.extractors.pptx import _unwrap_alternate_content
 

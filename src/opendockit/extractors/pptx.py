@@ -29,7 +29,8 @@ from pptx.shapes.shapetree import SlideShapeFactory
 from pptx.table import _Row
 
 from opendockit._compat import sum
-from opendockit.exceptions import CorruptedDocumentError, UnsupportedFormatError
+from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError, UnsupportedFormatError
+from opendockit.extractors._alternate_content import UNDERSTOOD_BY_POWERPOINT, branches_read, settle_alternate_content
 from opendockit.extractors._charts import related_loader, render_chart, render_chartex, render_smartart
 from opendockit.extractors._converted import (
     DATE_PLACEHOLDER,
@@ -73,6 +74,7 @@ from opendockit.extractors._package import (
     related_part,
 )
 from opendockit.extractors._symbols import SYMBOL_GLYPHS, symbol_font_text
+from opendockit.extractors._xml import TOO_MUCH_MARKUP
 from opendockit.markdown import TableGrid, clean_characters, escape_block_marks, solid_length
 from opendockit.models import ConvertOptions, Extraction, Section, SectionKind
 
@@ -315,8 +317,22 @@ def extract_pptx(data: bytes, options: ConvertOptions) -> Extraction:
     return extraction
 
 
-def _unwrap_alternate_content(tree: object, part: object) -> None:
-    """Replace an `mc:AlternateContent` sitting in a shape slot with the shapes inside it (only in the in-memory copy used while reading).
+# Where an `mc:AlternateContent` stands for an element python-pptx looks for among the children: the paragraphs of a text body,
+# the rows of a table, the cells of a row, the text body of a shape or a cell, the table of a frame, the picture of a picture
+# shape (→ the element looked for there).
+_SLOTS = {f"{{{_PRESENTATION}}}txBody": f"{{{_DRAWING}}}p", f"{{{_DRAWING}}}txBody": f"{{{_DRAWING}}}p",
+          f"{{{_DRAWING}}}tbl": f"{{{_DRAWING}}}tr", f"{{{_DRAWING}}}tr": f"{{{_DRAWING}}}tc",
+          f"{{{_PRESENTATION}}}sp": f"{{{_PRESENTATION}}}txBody", f"{{{_DRAWING}}}tc": f"{{{_DRAWING}}}txBody",
+          f"{{{_DRAWING}}}graphicData": f"{{{_DRAWING}}}tbl", f"{{{_PRESENTATION}}}pic": f"{{{_PRESENTATION}}}blipFill"}
+# The most namespace declarations there may be around alternate content out of which something is moved
+# (`_unwrap_alternate_content`)
+_MOST_PREFIXES_AROUND_A_MOVE = 512
+_ALTERNATE_CONTENT = f"{{{_MARKUP_COMPATIBILITY}}}AlternateContent"
+
+
+def _unwrap_alternate_content(tree: object, part: object, bound: int = 0) -> None:
+    """Replace an `mc:AlternateContent` sitting in a shape slot with the shapes inside it (only in the in-memory copy used while
+    reading). The tree was settled first (`settle_alternate_content`): its `mc:Choice` is the branch PowerPoint shows.
 
     PowerPoint wraps a shape that uses a newer feature, such as a text box holding an equation, in `mc:Choice` (new version) +
     `mc:Fallback` (substitute picture or shape). python-pptx does not count this wrapper as a shape, so the text was dropped entirely.
@@ -327,35 +343,74 @@ def _unwrap_alternate_content(tree: object, part: object) -> None:
     read. The frame of the new version was taken as a known shape and the picture discarded, so the chart vanished with neither data nor
     picture. If there is no fallback either, the frame is kept and a `[Chart]` placeholder is emitted
     (Pinned by: test_office.py::TestPptxLayoutAndEmbeddedObjects::test_chartex_without_readable_data_falls_back_to_its_picture).
+
+    A wrapper standing among the paragraphs of a text body, the rows of a table or the cells of a row, or in the place of a
+    text body, of the table of a frame or of the picture of a picture shape (`_SLOTS`), is replaced by what its choice holds
+    there, and so is a wrapper inside a branch, once the branch is in its place: PowerPoint shows all of these, and none was
+    read (Pinned by: test_office_alternate_content.py::TestPptxWrappedParagraphsRowsAndCells, TestPptxSlots). A wrapper
+    whose choice holds nothing looked for there is left where it is: in a frame it holds an embedded object, read from there.
+
+    Deliberate: a slide with more than `_MOST_PREFIXES_AROUND_A_MOVE` namespace declarations around alternate content
+    (`bound`, from the settling) out of which something is moved is too much markup, and the document is not converted. For
+    every element it moves, and for every prefix that element binds itself, lxml searches the declarations around the new
+    place: 20,000 wrapped shapes on a slide binding 80,000 prefixes took 9.1 s, 20,000 wrapped paragraphs under 200,000
+    prefixes would take 16.5 s. The root of a real slide binds 14 at most, which counts 42; a slide with nothing to move
+    is converted whatever it binds (Pinned by: test_office_alternate_content.py::TestPptxPrefixesAroundAMove).
     """
-    for alternate in list(tree.iter(f"{{{_MARKUP_COMPATIBILITY}}}AlternateContent")):
+    for alternate in list(tree.iter(_ALTERNATE_CONTENT)):
         parent = alternate.getparent()
-        if parent is None or parent.tag not in _SHAPE_CONTAINERS:
+        if parent is None:
             continue
-        choice, fallback = _branch_shapes(alternate, "Choice"), _branch_shapes(alternate, "Fallback")
-        charts = [shape for shape in choice if _has_chartex(shape)]
-        is_unreadable_chart = bool(charts) and not any(_chartex_is_readable(shape, part) for shape in charts)
-        shapes = fallback if fallback and (not choice or is_unreadable_chart) else choice
+        if parent.tag in _SHAPE_CONTAINERS:
+            shown = _shown_shapes(alternate, part)
+        elif parent.tag in _SLOTS:
+            shown = _branch_children(alternate, "Choice", (_SLOTS[parent.tag], _ALTERNATE_CONTENT))
+            if not shown:
+                continue
+        else:
+            continue
+        if shown and bound > _MOST_PREFIXES_AROUND_A_MOVE:
+            raise DocumentTooLargeError(TOO_MUCH_MARKUP)
         # The shapes are moved in front of the wrapper, which is then removed. Finding its position with `parent.index` and
         # inserting there walked the sibling list for every wrapper: 40,000 wrapped shapes took 19.6 s against 3.5 s unwrapped
         # (Pinned by: test_office_scaling_and_note_order.py::TestPptxManyShapesWrappedInAlternateContent).
-        for shape in shapes:
-            alternate.addprevious(shape)
+        for element in shown:
+            alternate.addprevious(element)
+        # Emptied before it is removed: lxml takes an element out in time that grows with the square of what its children
+        # hold, so a wrapper whose branch that is not read held 200,000 shapes took 5.1 s to remove
+        # (Pinned by: test_office_scaling_and_note_order.py::TestPptxManyShapesWrappedInAlternateContent::
+        # test_wrapper_is_removed_in_linear_time_whatever_its_other_branch_holds).
+        alternate.clear()
         parent.remove(alternate)
 
 
+def _shown_shapes(alternate: object, part: object) -> list[object]:
+    """The shapes that stand for a wrapper in a shape slot: those of its choice, or of its fallback (`_unwrap_alternate_content`)."""
+    choice, fallback = _branch_shapes(alternate, "Choice"), _branch_shapes(alternate, "Fallback")
+    charts = [shape for shape in choice if _has_chartex(shape)]
+    is_unreadable_chart = bool(charts) and not any(_chartex_is_readable(shape, part) for shape in charts)
+    return fallback if fallback and (not choice or is_unreadable_chart) else choice
+
+
 def _branch_shapes(alternate: object, name: str) -> list[object]:
-    """Shapes in one branch (mc:Choice / mc:Fallback) of an `mc:AlternateContent`."""
+    """Shapes in one branch (mc:Choice / mc:Fallback) of an `mc:AlternateContent`, and the wrappers of shapes inside it."""
+    return _branch_children(alternate, name, (*_SHAPE_TAGS, _ALTERNATE_CONTENT))
+
+
+def _branch_children(alternate: object, name: str, tags: tuple[str, ...]) -> list[object]:
     branch = alternate.find(f"{{{_MARKUP_COMPATIBILITY}}}{name}")
-    return [child for child in branch if child.tag in _SHAPE_TAGS] if branch is not None else []
+    return [child for child in branch if child.tag in tags] if branch is not None else []
 
 
 def _render_slide(slide: object, index: int, options: ConvertOptions, extraction: Extraction,
                   unread_ole: list[object], authors: dict[str, str]) -> Section:
+    # Before anything is read or dropped: of alternate content the branch PowerPoint shows is left to read
+    # (Pinned by: test_office_alternate_content.py::TestPptxAlternateContent)
+    bound = settle_alternate_content(slide.shapes._spTree, UNDERSTOOD_BY_POWERPOINT)
     unreadable = _drop_unreadable_shapes(slide.shapes._spTree)
     _drop_clock_fields(slide.shapes._spTree)
     _drop_placeholder_words(slide.shapes._spTree, SLIDE_PLACEHOLDER_WORDS)
-    _unwrap_alternate_content(slide.shapes._spTree, slide.part)
+    _unwrap_alternate_content(slide.shapes._spTree, slide.part, bound)
 
     # Only the shape used as the title is left out of the body. Leaving out every title placeholder made the text of a second title
     # placeholder vanish
@@ -462,6 +517,7 @@ def _speaker_notes(notes_slide: object) -> str:
     `_paragraph_level`, like the body — python-pptx's `paragraph.level` raised ValueError on 'x' and '²'. Unknown placeholder types are
     removed before iteration, as on a slide (`_drop_unreadable_shapes`).
     """
+    bound = settle_alternate_content(notes_slide.shapes._spTree, UNDERSTOOD_BY_POWERPOINT)
     _drop_unreadable_shapes(notes_slide.shapes._spTree)
     _drop_clock_fields(notes_slide.shapes._spTree)
     _drop_placeholder_words(notes_slide.shapes._spTree, NOTES_PLACEHOLDER_WORDS)
@@ -469,7 +525,7 @@ def _speaker_notes(notes_slide: object) -> str:
     # box on the notes page was dropped with its text
     # (Pinned by: test_office_cells_and_notes.py::TestPptxSpeakerNoteLevels::
     # test_text_box_wrapped_in_alternate_content_on_the_notes_page_is_part_of_the_notes).
-    _unwrap_alternate_content(notes_slide.shapes._spTree, notes_slide.part)
+    _unwrap_alternate_content(notes_slide.shapes._spTree, notes_slide.part, bound)
     body = notes_slide.notes_text_frame
     # A text box placed separately on the notes page (the way LibreOffice exports notes) is notes too. Placeholders such as the slide
     # picture, page number and header are not notes text
@@ -1294,7 +1350,7 @@ def _inline_parts(container: object, inline: _Inline | None = None) -> list[str]
         elif name == "m":  # a14:m. An equation paragraph (m:oMathPara) may hold several equations
             parts.extend(render_omml(equation) for equation in child.iter(f"{{{_MATH}}}oMath"))
         elif child.tag == f"{{{_MARKUP_COMPATIBILITY}}}AlternateContent":
-            for branch in child:
+            for branch in branches_read(child):
                 branch_parts = _inline_parts(branch, inline)
                 if "".join(branch_parts).strip():
                     parts.extend(branch_parts)

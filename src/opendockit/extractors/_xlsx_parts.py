@@ -15,6 +15,7 @@ from lxml import etree
 from openpyxl.utils.cell import coordinate_to_tuple
 
 from opendockit._compat import sum
+from opendockit.extractors._alternate_content import UNDERSTOOD_BY_EXCEL, branches_read, settle_alternate_content
 from opendockit.extractors._charts import package_loader, render_chart, render_chartex, render_smartart
 from opendockit.extractors._notation import chars_left
 from opendockit.extractors._openpyxl_reading import _READING, _CellPicture
@@ -69,6 +70,8 @@ _DRAWING = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
 _DRAWING_MAIN = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _ANCHORS = frozenset(f"{{{_DRAWING}}}{name}" for name in ("twoCellAnchor", "oneCellAnchor", "absoluteAnchor"))
 _TEXT_BODY = f"{{{_DRAWING}}}txBody"
+_PARAGRAPH, _TEXT, _LINE_BREAK = (f"{{{_DRAWING_MAIN}}}{name}" for name in ("p", "t", "br"))
+_PARAGRAPH_PROPERTIES = frozenset(f"{{{_DRAWING_MAIN}}}{name}" for name in ("pPr", "endParaRPr"))
 _ALTERNATE_CONTENT = "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent"
 _CHART_RENDERERS = {"{http://schemas.openxmlformats.org/drawingml/2006/chart}chart": render_chart,
                     "{http://schemas.microsoft.com/office/drawing/2014/chartex}chart": render_chartex}
@@ -395,7 +398,10 @@ def _items_of_drawing(archive: zipfile.ZipFile, names: set[str],
     except etree.XMLSyntaxError:
         return ()
     media = _part_relations(archive, names, drawing)
-    return tuple((position, text, embed, media) for position, text, embed in _drawing_items(root, None))
+    # Of alternate content the branch Excel shows is left to read. A drawing that holds none, as nearly all, has its text
+    # read as it always was (Pinned by: test_office_alternate_content.py::TestXlsxDrawingAlternateContent)
+    text_of = _text_body if settle_alternate_content(root, UNDERSTOOD_BY_EXCEL) else _plain_text_body
+    return tuple((position, text, embed, media) for position, text, embed in _drawing_items(root, None, text_of))
 
 
 def _once_per_part(key: tuple[str, ...], read: Callable[[], T]) -> T:
@@ -411,25 +417,25 @@ def _once_per_part(key: tuple[str, ...], read: Callable[[], T]) -> T:
     return reading.part_results[key]
 
 
-def _drawing_items(element: etree._Element,
-                   position: tuple[int, int] | None) -> Iterator[tuple[tuple[int, int] | None, str, str]]:
+def _drawing_items(element: etree._Element, position: tuple[int, int] | None,
+                   text_of: Callable[[etree._Element], str]) -> Iterator[tuple[tuple[int, int] | None, str, str]]:
     """Turn the text box/shape text and picture references of drawing XML into (row/column where placed, text, picture relationship
-    id). Group shapes are descended into as well.
+    id). Group shapes are descended into as well. `text_of` reads the text body of a shape.
 
     For `mc:AlternateContent`, mc:Choice is read first and mc:Fallback only when that yields nothing (they are alternative
     representations of the same shape, so reading both would emit it twice — same rule as PPTX).
     """
     for child in element:
         if child.tag in _ANCHORS:
-            yield from _drawing_items(child, _anchor_position(child))
+            yield from _drawing_items(child, _anchor_position(child), text_of)
         elif child.tag == _ALTERNATE_CONTENT:
-            for branch in child:
-                items = list(_drawing_items(branch, position))
+            for branch in branches_read(child):
+                items = list(_drawing_items(branch, position, text_of))
                 if items:
                     yield from items
                     break
         elif child.tag == _TEXT_BODY:
-            text = _text_body(child)
+            text = text_of(child)
             if text:
                 yield position, text, ""
         elif child.tag == _BLIP:
@@ -438,8 +444,8 @@ def _drawing_items(element: etree._Element,
             yield position, "", f"{_CHART_REFERENCE}{child.tag}\0{child.get(_RELATIONSHIP_ID, '')}"
         elif child.tag == _DIAGRAM_RELATIONS:
             yield position, "", f"{_CHART_REFERENCE}{child.tag}\0{child.get(_DIAGRAM_DATA, '')}"
-        elif isinstance(child.tag, str):
-            yield from _drawing_items(child, position)
+        elif len(child):  # an element that holds nothing gives nothing: half of the elements of a drawing
+            yield from _drawing_items(child, position, text_of)
 
 
 def _chart_text(archive: zipfile.ZipFile, names: set[str], kind: str, path: str, room: int | None = None,
@@ -489,14 +495,58 @@ def _anchor_position(anchor: etree._Element) -> tuple[int, int] | None:
         return None
 
 
-def _text_body(body: etree._Element) -> str:
+def _plain_text_body(body: etree._Element) -> str:
     """Text of a text box or shape. One line per paragraph; a line break inside a paragraph (a:br) is a line break too."""
     lines = []
-    for paragraph in body.iter(f"{{{_DRAWING_MAIN}}}p"):
-        pieces = [(node.text or "") if node.tag == f"{{{_DRAWING_MAIN}}}t" else "\n"
-                  for node in paragraph.iter(f"{{{_DRAWING_MAIN}}}t", f"{{{_DRAWING_MAIN}}}br")]
-        lines.append("".join(pieces).strip())
+    for paragraph in body.iter(_PARAGRAPH):
+        nodes = paragraph.iter(_TEXT, _LINE_BREAK)
+        lines.append("".join((node.text or "") if node.tag == _TEXT else "\n" for node in nodes).strip())
     return "\n".join(line for line in lines if line)
+
+
+def _text_body(body: etree._Element) -> str:
+    """Text of a text box or shape of a drawing that holds alternate content (settled: `_items_of_drawing`).
+
+    Inside alternate content the fallback beside the choice that is shown is not read when the choice gives text or a
+    line break, or a paragraph that holds one: Excel shows the choice alone, and both were read, one after the other. The
+    fallback of a choice that gives none, an equation, is read as before
+    (Pinned by: test_office_alternate_content.py::TestXlsxDrawingAlternateContent)."""
+    # Nearly always the body itself holds none, and its elements are found by lxml: walked one by one, the paragraphs of
+    # a text box as Excel writes them took twice as long
+    if next(body.iter(_ALTERNATE_CONTENT), None) is None:
+        return _plain_text_body(body)
+    return "\n".join(line for line in _texts_read(body, (_PARAGRAPH,), _line) if line)
+
+
+def _line(paragraph: etree._Element) -> str | None:
+    """The line of a paragraph; None when it holds neither text nor a line break but something else that is shown (an
+    equation and nothing else), which the fallback beside it then says in text. A paragraph that holds nothing is an
+    empty line, as Excel shows it."""
+    pieces = list(_texts_read(paragraph, (_TEXT, _LINE_BREAK), _piece))
+    if pieces or all(child.tag in _PARAGRAPH_PROPERTIES for child in paragraph):
+        return "".join(pieces).strip()
+    return None
+
+
+def _piece(node: etree._Element) -> str:
+    return (node.text or "") if node.tag == _TEXT else "\n"
+
+
+def _texts_read(element: etree._Element, tags: tuple[str, ...],
+                text_of: Callable[[etree._Element], str | None]) -> Iterator[str | None]:
+    """What `text_of` gives for the elements of these tags under `element`, in order; of an `mc:AlternateContent`, for those
+    of its first branch that gives anything but None."""
+    for child in element:
+        if child.tag in tags:
+            yield text_of(child)
+        elif child.tag == _ALTERNATE_CONTENT:
+            for branch in branches_read(child):
+                texts = list(_texts_read(branch, tags, text_of))
+                if any(text is not None for text in texts):
+                    yield from texts
+                    break
+        elif len(child):
+            yield from _texts_read(child, tags, text_of)
 
 
 _RICH_DATA = "http://schemas.microsoft.com/office/spreadsheetml/2017/richdata"

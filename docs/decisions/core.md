@@ -83,7 +83,7 @@ src/opendockit/
     ├── _html_render.py # the prepared tree → Markdown: blocks, inline text, lists, tables and their cells
     ├── _docx_runs.py # the text of a DOCX paragraph: runs, tracked changes, fields, form fields, symbol fonts, what a run looks like
     ├── _docx_parts.py # DOCX styles and numbering definitions
-    ├── _alternate_content.py # the branch of an mc:AlternateContent that is read: the one Word shows
+    ├── _alternate_content.py # the branch of an mc:AlternateContent that is read: the one Word, PowerPoint or Excel shows
     ├── _mathml.py   # presentation MathML → LaTeX: the rules HTML and ODF share
     ├── _hangul.py   # paragraph rules shared by HWP and HWPX: outline headings, the head on the first text piece, numbers of object-only paragraphs
     ├── _equation.py # Hancom equation script → LaTeX (HWP/HWPX). The original script when it cannot be converted
