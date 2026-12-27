@@ -11,6 +11,7 @@ from docx.opc.part import Part, PartFactory
 from docx.parts.document import DocumentPart
 from lxml import etree
 
+from opendockit.extractors._alternate_content import ALTERNATE_CONTENT, CHOICE, FALLBACK
 from opendockit.extractors._charts import drawing_paragraph_lines
 from opendockit.extractors._converted import drops_clock_fields, is_clock_field
 from opendockit.extractors._inline import (
@@ -115,6 +116,17 @@ _VANISH = f"{_w('rPr')}/{_w('vanish')}"
 _RUN_FONTS = f"{_w('rPr')}/{_w('rFonts')}"
 
 
+# Children of a paragraph or run whose inside is not its text (`_ParagraphReader.walk`), and the chart a paragraph is asked
+# for at each alternate content: names built once, not for every child of every paragraph
+_NOT_WALKED = frozenset((_w("txbxContent"), FALLBACK, _w("pPr"), _w("rPr"), _w("moveFrom"), _w("del")))
+_CHARTEX_CHART = f"{{{_CHARTEX}}}chart"
+_RUN, _TEXT, _CONTROL, _SIMPLE_FIELD = _w("r"), _w("t"), _w("sdt"), _w("fldSimple")
+# Every child `_ParagraphReader.character` reads: any other, which is most of them (each run, each alternate content and its
+# choice), is told from these at once and not compared with each name in turn
+_CHARACTERS = frozenset((
+    _w("tab"), _w("ptab"), _w("br"), _w("cr"), _w("noBreakHyphen"), f"{{{_A}}}blip", f"{{{_V}}}imagedata", _w("object"),
+    f"{{{_CHART}}}chart", f"{{{_DIAGRAM}}}relIds", _w("sym"), _w("fldChar"), _w("instrText"), f"{{{_M}}}oMath", _SYMEX,
+    _w("footnoteReference"), _w("endnoteReference")))
 # Text elements that are not emitted when on the instruction side of a complex field (`_paragraph_text`).
 _FIELD_CODE_TEXT = {_w(name) for name in ("t", "tab", "ptab", "br", "cr", "noBreakHyphen", "sym")}
 # Reading the instruction of an EQ field (Word 'Enclose Characters', overstrike) (`_equation_field_text`). Switches look like `\o`,
@@ -147,12 +159,16 @@ class _Inline:
 
 
 def _children(container: etree._Element, *tags: str) -> Iterator[etree._Element]:
-    """Children whose tag is in `tags`, in document order. When a content control (w:sdt) or custom XML (w:customXml) wraps them, its
-    inside is searched.
+    """Children whose tag is in `tags`, in document order. When a content control (w:sdt), custom XML (w:customXml) or alternate
+    content (mc:AlternateContent) wraps them, its inside is searched.
 
     Form and repeating-section documents wrap not only paragraphs and tables but also table rows and cells in content controls.
     Looking only at direct children makes those rows and cells vanish without a warning
     (Pinned by: test_office.py::test_table_row_wrapped_in_content_control_is_kept).
+    Of alternate content, the choice is searched: the one that is shown, in a part that was settled before it is read
+    (`_alternate_content.settle_alternate_content`). A paragraph or table inside one that stands among the blocks was not
+    read at all, whichever branch held it: the amount Word shows was missing from the text
+    (Pinned by: test_office_alternate_content.py::TestDocxAlternateContent::test_blocks_inside_alternate_content_are_read).
     """
     for child in container:
         if child.tag in tags:
@@ -163,6 +179,10 @@ def _children(container: etree._Element, *tags: str) -> Iterator[etree._Element]
                 yield from _children(content, *tags)
         elif child.tag == _w("customXml"):
             yield from _children(child, *tags)
+        elif child.tag == ALTERNATE_CONTENT:
+            choice = child.find(CHOICE)
+            if choice is not None:
+                yield from _children(choice, *tags)
 
 
 def _paragraph_text(paragraph: etree._Element, notes: "_NoteLabels | None",
@@ -318,21 +338,21 @@ class _ParagraphReader:
         """Read the children of `element` in order. A child no case takes is walked into."""
         for child in element:
             tag = child.tag
-            if tag in (_w("txbxContent"), f"{{{_MC}}}Fallback", _w("pPr"), _w("rPr"), _w("moveFrom"), _w("del")):
+            if tag in _NOT_WALKED:
                 continue
             if tag in _FIELD_CODE_TEXT and (self.instruction_fields or self.clock_results):
                 if tag == _w("t") and self.instruction_fields:
                     self.fields[-1].hidden.append((len(self.parts), child.text or ""))
                 continue
-            if tag == _w("r") and _is_on(child.find(_VANISH)):
+            if tag == _RUN and _is_on(child.find(_VANISH)):
                 self.hidden_run(child)
                 continue
-            if (tag == _w("sdt") and _shows_placeholder(child)) or (
-                    self.clocks and tag == _w("fldSimple") and is_clock_field(child.get(_w("instr"), ""), child.get(_w("fldLock")))):
+            if (tag == _CONTROL and _shows_placeholder(child)) or (
+                    self.clocks and tag == _SIMPLE_FIELD and is_clock_field(child.get(_w("instr"), ""), child.get(_w("fldLock")))):
                 continue
             if self.custom_marks and child in self.custom_marks:
                 continue
-            if tag == _w("t"):
+            if tag == _TEXT:
                 look = self.look(element)
                 text = symbol_font_text(look.symbol_font, child.text or "", ascii_font=look.ascii_font, latin_font=look.latin_font)
                 if look.painted_box:
@@ -361,7 +381,9 @@ class _ParagraphReader:
 
     def character(self, child: etree._Element, tag: str, element: etree._Element) -> bool:
         """A child that stands for characters, a picture, an object or a mark where it is, read without walking into it; False
-        for any other child. `element` is the run around it."""
+        for any other child (`_CHARACTERS` names every child read here). `element` is the run around it."""
+        if tag not in _CHARACTERS:
+            return False
         parts = self.parts
         if tag in (_w("tab"), _w("ptab")):
             parts.append("\t")
@@ -405,7 +427,7 @@ class _ParagraphReader:
     def container(self, child: etree._Element, tag: str) -> bool:
         """A child whose own children are read with something around them (a chart's fallback, a simple field, a hyperlink,
         ruby, a raised or lowered run); False for any other child."""
-        if tag == f"{{{_MC}}}AlternateContent" and next(child.iter(f"{{{_CHARTEX}}}chart"), None) is not None:
+        if tag == ALTERNATE_CONTENT and next(child.iter(_CHARTEX_CHART), None) is not None:
             self.chartex(child)
         elif tag == _w("fldSimple"):
             self.simple_field(child)

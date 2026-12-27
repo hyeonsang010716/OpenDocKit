@@ -1,0 +1,238 @@
+"""The branch of an `mc:AlternateContent` that is read (ECMA-376 Part 3, Markup Compatibility and Extensibility)."""
+
+from lxml import etree
+
+from opendockit.exceptions import DocumentTooLargeError
+from opendockit.extractors._xml import TOO_MUCH_MARKUP
+
+
+MARKUP_COMPATIBILITY = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+ALTERNATE_CONTENT = f"{{{MARKUP_COMPATIBILITY}}}AlternateContent"
+CHOICE = f"{{{MARKUP_COMPATIBILITY}}}Choice"
+FALLBACK = f"{{{MARKUP_COMPATIBILITY}}}Fallback"
+
+# The namespaces Word understands, measured: Word (16.118 for Mac) was given a document with one `mc:AlternateContent` for each
+# of 2,518 names, every name the program files of Word, Excel and PowerPoint hold and every namespace 1,451 real Office files
+# declare, the choice requiring that name, and showed the choice for these 305 and the fallback for the rest. Among the rest
+# are namespaces made up under Microsoft's address, those of other programs (WPS Office, Hancom Office), those Office for Mac
+# alone writes, and a few of Excel and PowerPoint that Word does not take; one name, `office/word/2003/wordml`, Word does not
+# open a document for, and it is not here either. A namespace a later Word adds is not here until it is asked again
+# (`settle_alternate_content`): its choice gives way to the fallback, which is what the Word of today shows.
+_UNDERSTOOD_NAMES = {
+    "http://schemas.microsoft.com/office/": """
+    2004/7/core 2006/01/customui 2006/01/customui/currentDocument 2006/01/customui/special 2006/activeX 2006/digsig 2006/xmlPackage
+    2007/6/19/audiovideo 2009/07/customui 2018/1/dataController 2018/1/formulaDataSource 2019/extlst 2020/mipLabelMetadata 2026/docMark
+    comments/2020/reactions drawing/2007/8/2/chart drawing/2008/diagram drawing/2010/chartDrawing drawing/2010/compatibility
+    drawing/2010/diagram drawing/2010/main drawing/2010/picture drawing/2010/slicer drawing/2012/chart drawing/2012/chartStyle drawing/2012/main
+    drawing/2012/slicer drawing/2012/timeslicer drawing/2013/diagram/command drawing/2013/main/command drawing/2014/chart drawing/2014/chart/ac
+    drawing/2014/chart/command drawing/2014/chartex drawing/2014/main drawing/2015/06/chart drawing/2015/10/21/chartex drawing/2015/9/8/chartex
+    drawing/2016/11/diagram drawing/2016/11/main drawing/2016/12/diagram drawing/2016/5/10/chartex drawing/2016/5/12/chartex
+    drawing/2016/5/13/chartex drawing/2016/5/9/chartex drawing/2016/SVG/main drawing/2016/ink drawing/2017/03/chart drawing/2017/biplat/command
+    drawing/2017/decorative drawing/2017/model3d drawing/2018/hyperlinkcolor drawing/2018/sketchyshapes drawing/2019/03/chart
+    drawing/2021/scriptlink drawing/2022/imageformula excel/2006/7/main excel/2006/main excel/2010/spreadsheetDrawing
+    excel/2013/spreadsheetDrawing/command graphics/2017/inkAnalysisData intelligence/2020/intelligence office/2005/8
+    office/2011/9/metroDictionary officeart/2005/8/oss powerpoint/2010/main powerpoint/2012/main powerpoint/2012/roamingSettings
+    powerpoint/2013/contentapp powerpoint/2013/main/command powerpoint/2014/autolayout powerpoint/2014/inkAction powerpoint/2015/09/main
+    powerpoint/2015/10/main powerpoint/2015/main powerpoint/2015/main/appState powerpoint/2015/realtimeCollab powerpoint/2016/4/main
+    powerpoint/2016/6/main powerpoint/2016/sectionzoom powerpoint/2016/slidezoom powerpoint/2016/summaryzoom powerpoint/2016/tableofcontents
+    powerpoint/2017/10/main powerpoint/2017/3/main powerpoint/2018/4/main powerpoint/2018/8/main powerpoint/2019/04/main powerpoint/2019/08/main
+    powerpoint/2019/09/main powerpoint/2019/12/main powerpoint/2019/9/main/command powerpoint/2020/02/main powerpoint/2020/12/main
+    powerpoint/2021/06/main powerpoint/2022/03/main powerpoint/2022/06/main/command powerpoint/2022/08/main powerpoint/2023/02/main
+    powerpoint/2026/10/main/morphV2 reactions/2026/reactionDetails spreadsheetml/2009/9/ac spreadsheetml/2009/9/main spreadsheetml/2010/11/ac
+    spreadsheetml/2010/11/main spreadsheetml/2011/1/ac spreadsheetml/2014/11/main spreadsheetml/2014/revision spreadsheetml/2015/02/main
+    spreadsheetml/2015/revision2 spreadsheetml/2016/01/main spreadsheetml/2016/pivotdefaultlayout spreadsheetml/2016/revision10
+    spreadsheetml/2016/revision11 spreadsheetml/2016/revision12 spreadsheetml/2016/revision13 spreadsheetml/2016/revision14
+    spreadsheetml/2016/revision15 spreadsheetml/2016/revision3 spreadsheetml/2016/revision4 spreadsheetml/2016/revision5
+    spreadsheetml/2016/revision6 spreadsheetml/2016/revision7 spreadsheetml/2016/revision8 spreadsheetml/2016/revision9
+    spreadsheetml/2017/dynamicarray spreadsheetml/2017/revision16 spreadsheetml/2017/revision17 spreadsheetml/2017/revision18
+    spreadsheetml/2017/revision19 spreadsheetml/2017/revision20 spreadsheetml/2017/revisiondn spreadsheetml/2017/revisionxd
+    spreadsheetml/2017/richdata spreadsheetml/2017/richdata2 spreadsheetml/2018/08/main spreadsheetml/2018/calcfeatures
+    spreadsheetml/2018/revision21 spreadsheetml/2018/revision22 spreadsheetml/2018/revision23 spreadsheetml/2018/revision24
+    spreadsheetml/2018/revision25 spreadsheetml/2018/revision26 spreadsheetml/2018/revision27 spreadsheetml/2018/revision28
+    spreadsheetml/2018/revision29 spreadsheetml/2018/revision30 spreadsheetml/2018/revisionshte spreadsheetml/2018/threadedcomments
+    spreadsheetml/2019/03/main spreadsheetml/2019/documenttasks spreadsheetml/2019/extlinksprops spreadsheetml/2019/namedsheetviews
+    spreadsheetml/2019/revision31 spreadsheetml/2019/revision32 spreadsheetml/2019/revision33 spreadsheetml/2019/revision34
+    spreadsheetml/2019/revision35 spreadsheetml/2019/revision36 spreadsheetml/2019/revision38 spreadsheetml/2019/revision39
+    spreadsheetml/2019/revision40 spreadsheetml/2020/10/main spreadsheetml/2020/pivotNov2020 spreadsheetml/2020/revisionvr
+    spreadsheetml/2020/richdatawebimage spreadsheetml/2020/richdataweblink spreadsheetml/2020/richvaluerefresh
+    spreadsheetml/2020/threadedcomments2 spreadsheetml/2021/extlinks2021 spreadsheetml/2021/lineagehistory spreadsheetml/2022/featurepropertybag
+    spreadsheetml/2022/pivotRichData spreadsheetml/2022/pivotVersionInfo spreadsheetml/2022/pythonscript spreadsheetml/2022/revisionsb
+    spreadsheetml/2022/richvaluerel spreadsheetml/2023/dataSourceVersioning spreadsheetml/2023/externalCodeService
+    spreadsheetml/2023/externalCodeShowDiagnostic spreadsheetml/2023/externalDataModel spreadsheetml/2023/msForms
+    spreadsheetml/2023/pivot2023Calculation spreadsheetml/2023/python spreadsheetml/2023/showDataTypeIcons spreadsheetml/2024/pivotAutoRefresh
+    spreadsheetml/2024/workbookCompatibilityVersion spreadsheetml/2025/externalCodeService2 spreadsheetml/2025/functionCache
+    spreadsheetml/2025/pivotDataHasHeaders spreadsheetml/2025/pivotDataSource spreadsheetml/2026/extlinks2026
+    spreadsheetml/2026/pivotDataSourceClean spreadsheetml/2026/pivotRichDataCompat spreadsheetml/2026/pythonRuntime tasks/2019/documenttasks
+    thememl/2012/main visio/2012/main visio/2012/theme webextensions/taskpanes/2010/11 webextensions/webextension/2010/11 word/2003/auxHint
+    word/2003/wordml/sp2 word/2005/10/wordml word/2005/11/1/wordml word/2005/12/wordml word/2006/1/wordml word/2006/wordml word/2010/11/wordml
+    word/2010/wordml word/2010/wordprocessingCanvas word/2010/wordprocessingDrawing word/2010/wordprocessingGroup word/2010/wordprocessingInk
+    word/2010/wordprocessingShape word/2012/wordml word/2012/wordprocessingDrawing word/2014/wordprocessingDrawing/command
+    word/2015/wordml/symex word/2016/wordml/cid word/2018/wordml word/2018/wordml/cex word/2018/wordml/inkalignment word/2020/oembed
+    word/2020/wordml/sdtdatahash word/2023/wordml/word16du word/2024/wordml/sdtformatlock word/2026/wordml/cei
+    """,
+    "http://schemas.microsoft.com/": """
+    LiveSearch/2008/04/XML/element LiveSearch/2008/04/XML/multimedia NLG/2011/OfficeDefinitions aml/2001/core ink/2010/main internal/ID/AirBud
+    internal/ID/Story/test internal/bishared internal/chart/test internal/diagram/test internal/docs/desktop/test internal/docs/test
+    internal/drawing/SceneGraph/test internal/drawing/test internal/powerpoint/test projectml/2012/main schemaLibrary/2003/core
+    server/powerpoint/2009/main server/powerpoint/2009/mobile
+    """,
+    "http://schemas.openxmlformats.org/": """
+    drawingml/2006/3/chartdr drawingml/2006/chart drawingml/2006/chartDrawing drawingml/2006/compatibility drawingml/2006/diagram
+    drawingml/2006/lockedCanvas drawingml/2006/main drawingml/2006/picture drawingml/2006/presentationDrawing drawingml/2006/spreadsheetDrawing
+    drawingml/2006/table drawingml/2006/wordprocessingDrawing markup-compatibility/2006 officeDocument/2006/2/activeX
+    officeDocument/2006/bibliography officeDocument/2006/customXml officeDocument/2006/math officeDocument/2006/relationships
+    package/2006/digital-signature package/2006/relationships pageml/2006/3/main presentationml/2006/main presentationml/2006/ole
+    projectml/2010/main schemaLibrary/2006/main spreadsheetml/2006/5/main spreadsheetml/2006/7/main spreadsheetml/2006/main
+    wordprocessingml/2006/2/main wordprocessingml/2006/3/main wordprocessingml/2006/5/main wordprocessingml/2006/6/main
+    wordprocessingml/2006/main
+    """,
+    "http://purl.oclc.org/ooxml/": """
+    drawingml/chart drawingml/chartDrawing drawingml/diagram drawingml/lockedCanvas drawingml/main drawingml/picture
+    drawingml/spreadsheetDrawing drawingml/wordprocessingDrawing officeDocument/bibliography officeDocument/customXml officeDocument/math
+    officeDocument/relationships presentationml/main schemaLibrary/main spreadsheetml/main wordprocessingml/main
+    """,
+    "urn:schemas-microsoft-com:": "office:odc office:office office:word vml",
+    "": """
+    http://www.w3.org/1998/Math/MathML
+    http://www.w3.org/2001/XMLSchema-instance
+    http://www.w3.org/2003/04/emma
+    http://www.w3.org/2003/InkML
+    uuid:C2F41010-65B3-11d1-A29F-00AA00C14882
+    """,
+}
+_UNDERSTOOD = frozenset(root + name for root, names in _UNDERSTOOD_NAMES.items() for name in names.split())
+
+
+# The most prefixes that may be bound one after the other, with no alternate content and no end of an element between
+# them, inside a child of the root that holds alternate content (`_settle_under`). The root Word writes binds 37.
+_MOST_BOUND_IN_A_ROW = 1024
+# The most answers kept for the prefixes as they are bound (`_settle_under`): a document of 300,000 different `Requires`
+# held them all, 19 MB
+_MOST_ANSWERS = 256
+
+
+def _understood(required: str, namespaces: dict) -> bool:
+    """Whether every prefix of a `Requires` names a namespace that is understood, as the prefixes are bound where it stands.
+    A prefix bound to nothing is passed over (`settle_alternate_content`)."""
+    return all(namespaces[prefix] in _UNDERSTOOD for prefix in required.split() if prefix in namespaces)
+
+
+def _leave_shown(alternate: etree._Element, shown: etree._Element | None, choices: int) -> None:
+    """Take out of an `mc:AlternateContent` the choices that are not shown, and name its fallback a choice when no choice is.
+
+    A branch is emptied before it is taken out, and nothing is moved: lxml's `remove` took 4.8 s for one branch of 200,000
+    children (four times the time for twice the children) where emptying it takes 4 ms, and putting the content of a
+    fallback in the place of its element cost a search through the namespaces bound above for every element moved, 22 s
+    in a document of 659 KB that binds 128,000 (Pinned by: test_office_alternate_content.py::TestTimeOfSettling)."""
+    if choices > (shown is not None):
+        branch = alternate[0]
+        while branch is not None:
+            following = branch.getnext()
+            if branch.tag == CHOICE and branch is not shown:
+                branch.clear()
+                alternate.remove(branch)
+            branch = following
+    if shown is None:
+        fallback = alternate.find(FALLBACK)
+        if fallback is not None:
+            fallback.tag = CHOICE
+            # A choice requires nothing once it is the one shown: `Requires` on a fallback, which means nothing there,
+            # took the branch out when the part was settled a second time
+            fallback.attrib.pop("Requires", None)
+
+
+def settle_alternate_content(root: etree._Element) -> None:
+    """Leave, in the copy of a part being read, of every `mc:AlternateContent` under `root` the branch that is shown as its
+    only `mc:Choice`: its first `mc:Choice` whose required namespaces (`Requires`, a list of prefixes) are all understood
+    (`_UNDERSTOOD`), otherwise its `mc:Fallback`, otherwise nothing: what Word shows. What is read after that takes the one
+    choice there is and leaves any fallback, as it always has.
+
+    The first `mc:Choice` was read whatever it required, and inside a paragraph every choice was. A document can then say
+    one thing to the person who opens it and another to the program that reads it: a choice requiring a namespace no
+    program knows holds the text to be read, and the fallback, which is what Word shows, the text to be seen (the amount of
+    a contract, a clause). The prefix is looked up where the choice stands, so a known prefix bound to another namespace is
+    not taken for the known one (Pinned by: test_office_alternate_content.py::TestBranchThatIsShown).
+
+    The choices that are not shown are taken out, so that nothing that reads the part meets them; a fallback that is shown is
+    named a choice where it stands; the fallback beside a choice that is shown stays, as the picture of a chart that cannot
+    be read. An element with a single choice that is shown, which is what Office writes nearly always, is not touched, and a
+    part without any is not walked (Pinned by: test_office_alternate_content.py::TestSettledTree).
+
+    Deliberate: a prefix bound to no namespace is passed over, so a choice without `Requires`, or requiring only such
+    prefixes, counts as understood. Word does not open a document that has one, so there is nothing shown to follow, and a
+    document written by hand or by a small generator has its content there.
+
+    Only the children of `root` that hold alternate content are walked, each in one pass that follows the prefixes as they
+    are bound and unbound, and a choice that is not shown is not walked into. Asking each choice for the namespaces in
+    scope (`nsmap`) builds the whole table of them every time: a document of 216 KB with 32,000 prefixes bound on its root
+    and 32,000 choices took 67 s. Walking the whole part costs every document that has one text box a quarter of a
+    microsecond for each of its elements, 60 ms of a real one with 253,000
+    (Pinned by: test_office_alternate_content.py::TestTimeOfSettling)."""
+    found = root.iter(ALTERNATE_CONTENT)
+    alternate = next(found, None)
+    if alternate is None:
+        return
+    namespaces: dict = root.nsmap  # a table of its own each time it is asked for
+    answers: dict[str, bool] = {}
+    while alternate is not None:
+        block = alternate
+        while block is not root and (parent := block.getparent()) is not root:
+            block = parent
+        following = None
+        for _ in block.iter(ALTERNATE_CONTENT):
+            following = next(found, None)  # the first one past this child of the root, taken before the child is changed
+        _settle_under(block, namespaces, answers)
+        alternate = following
+
+
+def _settle_under(block: etree._Element, namespaces: dict, answers: dict[str, bool]) -> None:
+    """Settle the alternate content of one child of the root. `namespaces` are the prefixes bound above it, and are the same
+    when the pass is over; `answers` holds, for the prefixes as they are bound, whether a `Requires` is understood.
+
+    Deliberate: a child in which more than `_MOST_BOUND_IN_A_ROW` prefixes are bound in a row is too much markup, and the
+    document is not converted. lxml hands the bindings of one element out from the front of a list, which costs the square
+    of their number, at its start and again at its end: a paragraph binding 200,000 prefixes around one emoji (1 MB) took
+    4.8 s for 0.1 s, twelve of 266,000 (15 MB, inside the budget of markup) 105 s for 1.2 s, and nothing else tells what
+    one element binds without building the table of all that is in scope. No program writes such an element
+    (Pinned by: test_office_alternate_content.py::TestPrefixesBoundInARow)."""
+    replaced: list[tuple[str, str | None]] = []
+    inside: list[list] = []  # of each element the pass is in: the element, its choice that is shown, its choices so far
+    in_a_row = 0
+    walk = etree.iterwalk(block, events=("start-ns", "end-ns", "start", "end"), tag=(ALTERNATE_CONTENT, CHOICE))
+    for event, item in walk:
+        if event == "start-ns":
+            in_a_row += 1
+            if in_a_row > _MOST_BOUND_IN_A_ROW:
+                raise DocumentTooLargeError(TOO_MUCH_MARKUP)
+            replaced.append((item[0], namespaces.get(item[0])))
+            namespaces[item[0]] = item[1]
+            if answers:
+                answers.clear()
+            continue
+        in_a_row = 0
+        if event == "end-ns":
+            prefix, before = replaced.pop()
+            if before is None:
+                del namespaces[prefix]
+            else:
+                namespaces[prefix] = before
+            if answers:
+                answers.clear()
+        elif item.tag == CHOICE:
+            if event == "start" and inside and item.getparent() is inside[-1][0]:
+                state = inside[-1]
+                state[2] += 1
+                required = item.get("Requires") or ""
+                answer = answers.get(required) if state[1] is None else False
+                if answer is None:
+                    if len(answers) >= _MOST_ANSWERS:
+                        answers.clear()
+                    answer = answers[required] = _understood(required, namespaces)
+                if answer:
+                    state[1] = item
+                else:
+                    walk.skip_subtree()
+        elif event == "start":
+            inside.append([item, None, 0])
+        else:
+            _leave_shown(*inside.pop())
