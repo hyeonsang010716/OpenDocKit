@@ -39,8 +39,9 @@ from openpyxl.xml.functions import iterparse as _openpyxl_iterparse
 
 from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors._codecs import lent_by_windows
-from opendockit.extractors._package import decimal_int, named_part, parse_tree
+from opendockit.extractors._package import _xml_parser, named_part, parse_tree
 from opendockit.extractors._sheet_format import _format_within_length, _is_date_number_format, _is_elapsed_format
+from opendockit.extractors._xlsx_styles import StylesNotWritten, display_formats_only, is_number, styles_excel_takes
 from opendockit.extractors._xml import TOO_MUCH_MARKUP, charge_kept_markup, markup_left
 
 
@@ -105,6 +106,8 @@ class _CellReading:
     styles_by_id: dict[object, object] = field(default_factory=dict)  # cell-format index → the same, for streamed cells
     struck_fonts: frozenset[int] = frozenset()  # indexes of the workbook's fonts that are struck through (`spreadsheet._strike_cells`)
     struck_styles: frozenset[int] = frozenset()  # cell-format indexes with such a font, for streamed cells
+    styles_reduced: bool = False  # openpyxl was given the styles reduced to their display formats (`_StylesExcelTakes`)
+    formats_lost: bool = False  # and a display format was lost in that
 
 
 # Deliberate: the cell interpretation of openpyxl's sheet parser (`WorkSheetParser.parse_cell`) and the place that knows the number
@@ -204,7 +207,7 @@ def _raw_cell(parser: object, element: object) -> dict:
     """A cell openpyxl could not interpret: if only its cell-format index is non-numeric, drop that and interpret it again. Otherwise
     use the text exactly as written in the file (the booleans 'true'/'false' become booleans; a shared-string index has no text to
     point to, so it is blank). `malformed` is the number of cells left as raw text (0 or 1)."""
-    if not _is_number(element.get("s", "0")):
+    if not is_number(element.get("s", "0")):
         stripped = copy.deepcopy(element)  # small, since it is a single cell. The original element belongs to the parser, so it is left untouched
         stripped.attrib.pop("s", None)
         counter = parser.col_counter
@@ -232,7 +235,7 @@ def _raw_cell(parser: object, element: object) -> dict:
     # (Pinned by: test_spreadsheet_damaged_parts.py::TestMalformedTextRunProperties::test_inline_string_with_a_malformed_run_is_read_as_its_text)
     data_type = element.get("t", "n")
     inline = element.find(_openpyxl_sheet_reader.INLINE_STRING)
-    style = int(element.get("s")) if _is_number(element.get("s")) else 0
+    style = int(element.get("s")) if is_number(element.get("s")) else 0
     if data_type == "inlineStr" and inline is not None:
         return {"row": row, "column": column, "value": _plain_string(inline), "data_type": "s", "style_id": style,
                 "malformed": 0}
@@ -340,14 +343,70 @@ def _tolerant_string_table(original: Callable[..., list], rich: bool) -> Callabl
     return read
 
 
-def _apply_stylesheet_noting_styles(archive: object, workbook: openpyxl.Workbook) -> object:
-    applied = _apply_stylesheet(archive, workbook)
+class _StylesExcelTakes:
+    """The archive as openpyxl's `apply_stylesheet` reads it, which is one part: the styles, with their alternate content
+    settled (`styles_excel_takes`), or reduced to display formats where they cannot be written that way, and from the
+    first time `reduced` is set."""
+
+    def __init__(self, archive: object) -> None:
+        self._archive = archive
+        self.written = False  # what was given is a copy written here, with all the styles hold
+        self.reduced = False
+        self.formats_lost = False
+
+    def read(self, name: str) -> bytes:
+        data = self._archive.read(name)
+        if not self.reduced:
+            try:
+                taken = styles_excel_takes(data)
+            except StylesNotWritten:
+                self.reduced = True
+            else:
+                self.written = taken is not data
+                return taken
+        # Not charged to the budget of markup: openpyxl read these styles before, whatever they held
+        styles, self.formats_lost = display_formats_only(etree.fromstring(data, parser=_xml_parser()))
+        return styles
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._archive, name)  # whatever else a later openpyxl asks of the archive
+
+
+def _apply_stylesheet_noting_styles(archive: object, workbook: openpyxl.Workbook) -> None:
+    """openpyxl's `apply_stylesheet` on the styles as Excel takes them.
+
+    Deliberate: whatever is wrong with a copy written here, the styles are applied once more, reduced to display formats,
+    and the workbook is read on. The parser refuses a copy (a start tag that grew past what it reads), and openpyxl an
+    entry that stood in alternate content, which it passed over before: the workbook was converted, with every later
+    format in the wrong place. Reading the whole workbook again from outside, as for styles openpyxl rejects by
+    themselves, refused some of these: with a second defect in the workbook only one of the two was repaired, and its
+    parts were charged twice to the budget of markup
+    (Pinned by: test_office_alternate_content.py::TestXlsxStylesNotWritten)."""
     reading = _READING.get()
-    if reading is not None:
-        reading.style_count = len(workbook._cell_styles)
-        _numbers_under_literal_codes(workbook)
-        _elapsed_styles_as_durations(workbook)
-    return applied
+    if reading is None:
+        _apply_stylesheet(archive, workbook)
+        return
+    styles = _StylesExcelTakes(archive)
+    refused = False
+    try:
+        _apply_and_note(styles, workbook, reading)
+    except MemoryError:
+        raise
+    except Exception:  # of a copy written here, any failure means: the styles as openpyxl can take them
+        if not styles.written:
+            raise
+        refused = True
+    if refused:  # out of the handler, which keeps what was made of the copy
+        styles.reduced = True
+        _apply_and_note(styles, workbook, reading)
+    reading.styles_reduced, reading.formats_lost = styles.reduced, styles.formats_lost
+
+
+def _apply_and_note(styles: _StylesExcelTakes, workbook: openpyxl.Workbook, reading: _CellReading) -> None:
+    _apply_stylesheet(styles, workbook)
+    reading.style_count = len(workbook._cell_styles)
+    _numbers_under_literal_codes(workbook)
+    _elapsed_styles_as_durations(workbook)
 
 
 def _style_format(workbook: openpyxl.Workbook, index: int) -> str:
@@ -1263,9 +1322,3 @@ _openpyxl_excel_reader.ExcelReader.read_custom = _skipped_while_reading(_openpyx
 _openpyxl_excel_reader.ExcelReader.read_chartsheet = _chartsheet_without_parts
 _openpyxl_workbook_reader.WorkbookParser.find_sheets = _sheets_noting_parts
 _openpyxl_workbook_reader.WorkbookParser.pivot_caches = property(_no_pivot_caches_while_reading)
-
-
-def _is_number(value: str | None) -> bool:
-    # Digits `int()` refuses (more than 4,300 of them) are not a number either: a cell style index like that rejected the whole
-    # document (Pinned by: test_audit_spreadsheet.py::TestIntegerAttributesTooLongToRead).
-    return value is not None and value.strip().isascii() and decimal_int(value.strip(), None) is not None

@@ -1,16 +1,24 @@
 """Which branch of an `mc:AlternateContent` is read: the one the document shows, not always the first."""
 
+import hashlib
+import inspect
 from io import BytesIO
 import re
+import sys
+import tracemalloc
 import zipfile
 
 from lxml import etree
+import openpyxl
+from openpyxl.xml.constants import SHEET_MAIN_NS
 import pytest
 
 from opendockit import ConvertOptions, convert
-from opendockit.exceptions import DocumentTooLargeError
+from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError
 from opendockit.extractors import _alternate_content as alternate_content
-from opendockit.extractors._alternate_content import _UNDERSTOOD, settle_alternate_content
+from opendockit.extractors import _openpyxl_reading, _xlsx_styles, _xml, spreadsheet
+from opendockit.extractors._alternate_content import _UNDERSTOOD, children_shown, settle_alternate_content
+from opendockit.extractors._xlsx_styles import StylesNotWritten, shows_its_letters, styles_excel_takes
 from tests import builder
 from tests.test_office import (
     _OLE_FRAME,
@@ -25,7 +33,7 @@ from tests.test_office import (
 )
 from tests.test_office_comments import _commented, _docx_with_comments
 from tests.test_office_scaling_and_note_order import _docx_with_notes
-from tests.test_spreadsheet import _text_box, _xlsx_with_drawing
+from tests.test_spreadsheet import _text_box, _xlsx_with_damaged_styles, _xlsx_with_drawing
 from tests.timing import Fastest, allowed, fastest
 
 
@@ -1243,6 +1251,1012 @@ class TestXlsxDrawingAlternateContent:
             "box one", "box two"]
 
 
+_X14 = 'xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" Requires="x14"'
+
+
+def _cell_format(number_format: int, font: int = 0) -> str:
+    return f'<xf numFmtId="{number_format}" fontId="{font}" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>'
+
+
+_GENERAL, _TWO_DECIMALS, _DATE = _cell_format(0), _cell_format(2), _cell_format(14)
+_PLAIN_FONT = '<font><sz val="11"/><name val="Calibri"/></font>'
+_STRUCK_FONT = '<font><strike/><sz val="11"/><name val="Calibri"/></font>'
+
+
+def _xlsx_with_styles(cell_formats: str, *, fonts: str = "", number_formats: str = "", bound: str = "",
+                      damage: tuple[str, str] | None = None, codec: str = "utf-8") -> bytes:
+    """A sheet whose B2 (45000) has the second of these cell formats and B3 (45001) the third, with these fonts and
+    number formats when given; `bound` are attributes for the root of the styles, `damage` a replacement in them, and
+    `codec` what they are written in."""
+    workbook = openpyxl.Workbook()
+    for row in (["label", "value"], ["second", 45000], ["third", 45001]):
+        workbook.active.append(row)
+    buffer = BytesIO()
+    workbook.save(buffer)
+
+    def styles(xml: str) -> str:
+        xml = re.sub(r"<cellXfs.*?</cellXfs>", f'<cellXfs count="3">{cell_formats}</cellXfs>', xml, count=1, flags=re.DOTALL)
+        if fonts:
+            xml = re.sub(r"<fonts.*?</fonts>", f'<fonts count="3">{fonts}</fonts>', xml, count=1, flags=re.DOTALL)
+        if number_formats:
+            assert '<numFmts count="0"/>' in xml
+            xml = xml.replace('<numFmts count="0"/>', f'<numFmts count="1">{number_formats}</numFmts>', 1)
+        if damage:
+            assert damage[0] in xml
+            xml = xml.replace(*damage, 1)
+        return xml.replace("<styleSheet ", f"<styleSheet {bound} ", 1)
+
+    def cells(xml: str) -> str:
+        for address, cell_format in (("B2", 1), ("B3", 2)):
+            xml, found = re.subn(rf'<c r="{address}"( s="\d+")?', f'<c r="{address}" s="{cell_format}"', xml, count=1)
+            assert found
+        return xml
+
+    data = builder.zip_with(buffer.getvalue(), edit={"xl/styles.xml": styles, "xl/worksheets/sheet1.xml": cells})
+    if codec == "utf-8":
+        return data
+    rewritten = BytesIO()
+    with zipfile.ZipFile(BytesIO(data)) as source, zipfile.ZipFile(rewritten, "w", zipfile.ZIP_DEFLATED) as target:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == "xl/styles.xml":
+                content = (f'<?xml version="1.0" encoding="{codec.removesuffix("-be")}"?>' + content.decode().split("?>", 1)[-1]).encode(
+                    codec if codec.endswith("-be") else codec + "-le")
+            target.writestr(name, content)
+    return rewritten.getvalue()
+
+
+def _second_and_third(data: bytes) -> tuple[list[str], list[str]]:
+    """What the cells of the second and of the third cell format show, and the warnings."""
+    result = convert(data, "a.xlsx")
+    return [re.search(rf"\| {label} \| (.*?) \|", result.text).group(1) for label in ("second", "third")], result.warnings
+
+
+class TestXlsxStylesAlternateContent:
+    """A cell names its format by its place among the cell formats, a format its font by its place among the fonts.
+    Hancom Office writes some of these entries inside `mc:AlternateContent` (the choice for itself, the fallback for the
+    others; one workbook of the 828 read here, a sample of Apache POI). openpyxl keeps of the cell formats and of the
+    number formats only the elements it knows by name, and makes a font of any element: every cell format after a
+    wrapped one was taken for the one before it, a wrapped number format was lost and a wrapped font was a plain one,
+    without a warning. Excel (16.118 for Mac) counts, in the place of the element, what its rule takes of it."""
+
+    @pytest.fixture(params=[False, True], ids=["full-load", "streamed"])
+    def streamed(self, request, monkeypatch):
+        """Both ways a sheet is read: loaded whole, and streamed (a merged-cell cap below zero streams every sheet)."""
+        if request.param:
+            monkeypatch.setattr(spreadsheet, "_MAX_MERGED_CELLS", -1)
+
+    @pytest.mark.parametrize("attributes", [_UNKNOWN, _FORGED, _OTHER_PROGRAM, _VML_REQUIRED])
+    def test_cell_format_of_the_fallback_stands_where_a_choice_is_not_understood(self, streamed, attributes):
+        """Excel shows the date and the two decimals; the date came out as `45000.00` and the amount as `45001`. VML is a
+        namespace Word understands and Excel does not."""
+        formats = _GENERAL + _wrapped((attributes, _TWO_DECIMALS), fallback=_DATE) + _TWO_DECIMALS
+
+        assert _second_and_third(_xlsx_with_styles(formats)) == (["2023-03-15", "45001.00"], [])
+
+    def test_cell_format_of_a_choice_that_is_understood_stands_in_its_place(self, streamed):
+        formats = _GENERAL + _wrapped((_X14, _DATE), fallback=_GENERAL) + _TWO_DECIMALS
+
+        assert _second_and_third(_xlsx_with_styles(formats)) == (["2023-03-15", "45001.00"], [])
+
+    def test_alternate_content_without_a_branch_to_show_has_no_place(self, streamed):
+        """Asked, Excel gives the second cell format to what follows the element: two decimals, then the date."""
+        formats = _GENERAL + _wrapped((_UNKNOWN, _DATE)) + _TWO_DECIMALS + _DATE
+
+        assert _second_and_third(_xlsx_with_styles(formats)) == (["45000.00", "2023-03-16"], [])
+
+    def test_alternate_content_inside_the_branch_that_is_taken_is_settled_too(self, streamed):
+        inner = _alternate((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE)
+        formats = _GENERAL + _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=inner) + _TWO_DECIMALS
+
+        assert _second_and_third(_xlsx_with_styles(formats)) == (["2023-03-15", "45001.00"], [])
+
+    def test_font_of_the_fallback_is_the_font_of_its_place(self, streamed):
+        """The second font is struck through in the fallback only: Excel strikes the cell that names it, not the next."""
+        fonts = _PLAIN_FONT + _wrapped((_UNKNOWN, _PLAIN_FONT), fallback=_STRUCK_FONT) + _PLAIN_FONT
+        formats = _cell_format(0, 0) + _cell_format(0, 1) + _cell_format(0, 2)
+
+        assert _second_and_third(_xlsx_with_styles(formats, fonts=fonts)) == (["~~45000~~", "45001"], [])
+
+    def test_number_format_of_the_fallback_is_known_by_its_id(self, streamed):
+        """Excel gives the cell `yyyy-mm-dd`; the format was not found and the date came out as `45000`."""
+        number_formats = _wrapped((_UNKNOWN, '<numFmt numFmtId="164" formatCode="0.0"/>'),
+                                  fallback='<numFmt numFmtId="164" formatCode="yyyy-mm-dd"/>')
+        formats = _GENERAL + _cell_format(164) + _TWO_DECIMALS
+
+        assert _second_and_third(_xlsx_with_styles(formats, number_formats=number_formats)) == (["2023-03-15", "45001.00"], [])
+
+    def test_styles_openpyxl_rejects_keep_each_cell_format_in_its_place(self, streamed):
+        """As the workbook this was found in, whose styles are read again for their display formats only."""
+        formats = _GENERAL + _wrapped((_VML_REQUIRED, _TWO_DECIMALS), fallback=_DATE) + _TWO_DECIMALS
+        data = _xlsx_with_styles(formats, damage=("<cellStyle ", '<cellStyle ZMIENNA_contentFontsCount="1" '))
+
+        shown, warnings = _second_and_third(data)
+
+        assert shown == ["2023-03-15", "45001.00"]
+        assert warnings == ["Some cell style information is corrupted, so only number and date display formats were kept."]
+
+    def test_styles_openpyxl_rejects_keep_as_many_formats_of_conditions_as_excel_counts(self):
+        """A condition names its dxf by its place, so the reduced stylesheet holds as many as there were: those in the
+        choice Excel takes are counted with the others."""
+        def damage(xml: str) -> str:
+            wrapped = re.sub(r"<dxf>.*?</dxf>", lambda entry: entry.group(0) + _wrapped((_UNKNOWN, ""), fallback=entry.group(0) * 2),
+                             xml, flags=re.DOTALL)
+            assert wrapped != xml
+            return wrapped
+
+        reduced, lost = spreadsheet._with_number_formats_only(_xlsx_with_damaged_styles(damage))
+
+        assert not lost
+        with zipfile.ZipFile(BytesIO(reduced)) as archive:
+            assert archive.read("xl/styles.xml").count(b"<dxf/>") == 3
+
+    def test_styles_openpyxl_rejects_keep_the_number_format_excel_takes(self, streamed):
+        codes = _wrapped((_UNKNOWN, '<numFmt numFmtId="164" formatCode="0.0"/>'), fallback='<numFmt numFmtId="164" formatCode="0.000"/>')
+        formats = _GENERAL + _cell_format(164) + _GENERAL
+        data = _xlsx_with_styles(formats, number_formats=codes, damage=("<cellStyle ", '<cellStyle ZMIENNA_contentFontsCount="1" '))
+
+        shown, warnings = _second_and_third(data)
+
+        assert shown == ["45000.000", "45001"]
+        assert warnings == ["Some cell style information is corrupted, so only number and date display formats were kept."]
+
+    def test_styles_openpyxl_rejects_keep_the_list_excel_takes_where_the_whole_list_is_wrapped(self, streamed):
+        of_the_choice = f'<cellXfs count="3">{_GENERAL}{_TWO_DECIMALS}{_DATE}</cellXfs>'
+        of_the_fallback = f'<cellXfs count="3">{_GENERAL}{_DATE}{_TWO_DECIMALS}</cellXfs>'
+        wrapped = _wrapped((_UNKNOWN, of_the_choice), fallback=of_the_fallback)
+        data = builder.zip_with(_xlsx_with_styles(_GENERAL, damage=(f'<cellXfs count="3">{_GENERAL}</cellXfs>', wrapped)), edit={
+            "xl/styles.xml": lambda xml: xml.replace("<cellStyle ", '<cellStyle ZMIENNA_contentFontsCount="1" ', 1)})
+
+        shown, warnings = _second_and_third(data)
+
+        assert shown == ["2023-03-15", "45001.00"]
+        assert warnings == ["Some cell style information is corrupted, so only number and date display formats were kept."]
+
+    def test_styles_openpyxl_rejects_keep_the_choice_excel_takes_and_not_the_fallback_beside_it(self, streamed):
+        formats = _GENERAL + _wrapped((_X14, _DATE), fallback=_TWO_DECIMALS + _TWO_DECIMALS) + _TWO_DECIMALS
+        data = _xlsx_with_styles(formats, damage=("<cellStyle ", '<cellStyle ZMIENNA_contentFontsCount="1" '))
+
+        shown, warnings = _second_and_third(data)
+
+        assert shown == ["2023-03-15", "45001.00"]
+        assert warnings == ["Some cell style information is corrupted, so only number and date display formats were kept."]
+
+    def test_styles_openpyxl_rejects_count_an_entry_only_in_the_list_of_its_kind(self, streamed):
+        """A cell format written among the number formats is none, as before."""
+        formats = _GENERAL + _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE) + _TWO_DECIMALS
+        data = _xlsx_with_styles(formats, number_formats='<xf numFmtId="2"/>',
+                                 damage=("<cellStyle ", '<cellStyle ZMIENNA_contentFontsCount="1" '))
+
+        assert _second_and_third(data)[0] == ["2023-03-15", "45001.00"]
+
+    def test_styles_too_large_for_a_tree_give_no_cell_a_format_that_may_be_of_another(self, streamed, monkeypatch):
+        """Read without a tree, the entries of both branches were counted: the date came out as `45000.00` and the cell
+        after it as a date. Which of them counts is not told there, so every cell is left without a display format, and
+        the warning says so."""
+        monkeypatch.setattr(spreadsheet, "_MAX_STYLE_ENTRIES", 1)
+        wrapped = _GENERAL + _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE) + _TWO_DECIMALS
+
+        shown, warnings = _second_and_third(_xlsx_with_styles(wrapped))
+        plain = _second_and_third(_xlsx_with_styles(_GENERAL + _DATE + _TWO_DECIMALS))
+
+        assert shown == ["45000", "45001"]
+        assert len(warnings) == 1 and warnings[0].endswith("so dates and amounts may appear as numbers.")
+        assert plain == (["2023-03-15", "45001.00"], [self._LARGE])
+
+    _LARGE = "The workbook's style table is unusually large, so only number and date display formats were read."
+
+    @pytest.mark.parametrize("fonts", [
+        _PLAIN_FONT + _wrapped((_UNKNOWN, _PLAIN_FONT), fallback=_STRUCK_FONT) + _PLAIN_FONT,
+        f'<font><name val="AlternateContent"/></font><font><name val="&lt;mc:AlternateContent&gt;"/></font>{_PLAIN_FONT}',
+        _PLAIN_FONT + _wrapped((_UNKNOWN, _PLAIN_FONT), fallback=_STRUCK_FONT).replace("mc:", "\u00e9:") + _PLAIN_FONT,
+    ], ids=["wrapped font", "the word in a value", "wrapped font under a prefix of other letters"])
+    def test_styles_too_large_for_a_tree_give_no_format_when_they_hold_the_word_anywhere(self, streamed, monkeypatch, fonts):
+        """Where an alternate content stands is not told without a tree: one around the list of cell formats begins before
+        it, and patterns that looked for its tags took a closing tag written in a comment for the end of one, and read the
+        list of the branch Excel does not take with no warning. The word is looked for, and nothing else."""
+        monkeypatch.setattr(spreadsheet, "_MAX_STYLE_ENTRIES", 1)
+
+        shown, warnings = _second_and_third(_xlsx_with_styles(_GENERAL + _DATE + _TWO_DECIMALS, fonts=fonts, bound=f'xmlns:\u00e9="{_MC}"'))
+
+        assert shown == ["45000", "45001"]
+        assert len(warnings) == 1 and warnings[0].endswith("so dates and amounts may appear as numbers.")
+
+    def test_styles_too_large_for_a_tree_whose_end_of_an_alternate_content_is_written_in_a_comment_give_no_format(self, streamed,
+                                                                                                                 monkeypatch):
+        """The list of the choice was read where a comment before the alternate content held a closing tag."""
+        monkeypatch.setattr(spreadsheet, "_MAX_STYLE_ENTRIES", 1)
+        of_the_choice = f'<cellXfs count="3">{_GENERAL}{_TWO_DECIMALS}{_DATE}</cellXfs>'
+        of_the_fallback = f'<cellXfs count="3">{_GENERAL}{_DATE}{_TWO_DECIMALS}</cellXfs>'
+        wrapped = "<!--</mc:AlternateContent>-->" + _wrapped((_UNKNOWN, of_the_choice), fallback=of_the_fallback)
+        data = _xlsx_with_styles(_GENERAL, damage=(f'<cellXfs count="3">{_GENERAL}</cellXfs>', wrapped))
+
+        shown, warnings = _second_and_third(data)
+
+        assert shown == ["45000", "45001"]
+        assert warnings[0].endswith("so dates and amounts may appear as numbers.")
+
+    @pytest.mark.parametrize("codec", ["utf-16", "utf-16-be"])
+    def test_styles_too_large_for_a_tree_in_another_encoding_are_searched_for_the_word_as_they_are_read(self, streamed, monkeypatch, codec):
+        """The bytes of a part in UTF-16 do not show the word; it is looked for in the text the patterns read."""
+        monkeypatch.setattr(spreadsheet, "_MAX_STYLE_ENTRIES", 1)
+        wrapped = _GENERAL + _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE) + _TWO_DECIMALS
+
+        shown, warnings = _second_and_third(_xlsx_with_styles(wrapped, codec=codec))
+        plain = _second_and_third(_xlsx_with_styles(_GENERAL + _DATE + _TWO_DECIMALS, codec=codec))
+
+        assert shown == ["45000", "45001"]
+        assert len(warnings) == 1 and warnings[0].endswith("so dates and amounts may appear as numbers.")
+        assert plain == (["2023-03-15", "45001.00"], [self._LARGE])
+
+    @pytest.mark.parametrize("of_the_choice", ['<cellXfs count="0"/>', '<cellXfs count="0"></cellXfs>', "<cellXfs><ext/></cellXfs>"])
+    def test_styles_too_large_for_a_tree_say_so_where_the_first_list_of_cell_formats_holds_none(self, streamed, monkeypatch, of_the_choice):
+        """The list of the choice, which Excel does not take: no format was read and the warning said they were."""
+        monkeypatch.setattr(spreadsheet, "_MAX_STYLE_ENTRIES", 1)
+        of_the_fallback = f'<cellXfs count="3">{_GENERAL}{_DATE}{_TWO_DECIMALS}</cellXfs>'
+        wrapped = _wrapped((_UNKNOWN, of_the_choice), fallback=of_the_fallback)
+        data = _xlsx_with_styles(_GENERAL, damage=(f'<cellXfs count="3">{_GENERAL}</cellXfs>', wrapped))
+
+        shown, warnings = _second_and_third(data)
+
+        assert shown == ["45000", "45001"]
+        assert len(warnings) == 1 and warnings[0].endswith("so dates and amounts may appear as numbers.")
+
+    def test_styles_too_large_for_a_tree_are_searched_to_their_end_for_the_word(self, streamed, monkeypatch):
+        monkeypatch.setattr(spreadsheet, "_MAX_STYLE_ENTRIES", 1)
+        far = _GENERAL + _DATE + _TWO_DECIMALS + "<!--" + "." * 2_000_000 + "AlternateContent-->"
+
+        shown, warnings = _second_and_third(_xlsx_with_styles(far))
+
+        assert shown == ["45000", "45001"]
+        assert warnings[0].endswith("so dates and amounts may appear as numbers.")
+
+    def test_styles_too_large_for_a_tree_give_no_format_under_a_wrapper_far_into_the_list(self, streamed, monkeypatch):
+        monkeypatch.setattr(spreadsheet, "_MAX_STYLE_ENTRIES", 1)
+        formats = _GENERAL + _DATE + _TWO_DECIMALS + _GENERAL * 40 + _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE)
+
+        shown, warnings = _second_and_third(_xlsx_with_styles(formats))
+
+        assert shown == ["45000", "45001"]
+        assert warnings[0].endswith("so dates and amounts may appear as numbers.")
+
+    def test_styles_too_large_for_a_tree_know_alternate_content_under_any_prefix(self, streamed, monkeypatch):
+        """The prefix is the document's to choose, in any letters; read whole, the same styles give the date and the amount."""
+        formats = _GENERAL + _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE).replace("mc:", "\u00e9:") + _TWO_DECIMALS
+        data = _xlsx_with_styles(formats, bound=f'xmlns:\u00e9="{_MC}"')
+        whole = _second_and_third(data)
+        monkeypatch.setattr(spreadsheet, "_MAX_STYLE_ENTRIES", 1)
+
+        shown, warnings = _second_and_third(data)
+
+        assert whole == (["2023-03-15", "45001.00"], [])
+        assert shown == ["45000", "45001"]
+        assert warnings[0].endswith("so dates and amounts may appear as numbers.")
+
+    def test_styles_too_large_for_a_tree_give_no_format_under_a_wrapped_number_format(self, streamed, monkeypatch):
+        """The first number format of an id was kept, which is the one of the choice: `45000.0` for a date."""
+        monkeypatch.setattr(spreadsheet, "_MAX_STYLE_ENTRIES", 1)
+        number_formats = _wrapped((_UNKNOWN, '<numFmt numFmtId="164" formatCode="0.0"/>'),
+                                  fallback='<numFmt numFmtId="164" formatCode="yyyy-mm-dd"/>')
+
+        shown, warnings = _second_and_third(_xlsx_with_styles(_GENERAL + _cell_format(164) + _TWO_DECIMALS, number_formats=number_formats))
+
+        assert shown == ["45000", "45001"]
+        assert warnings[0].endswith("so dates and amounts may appear as numbers.")
+
+    def test_styles_too_large_for_a_tree_give_no_format_where_the_whole_list_is_wrapped(self, streamed, monkeypatch):
+        """The list of the choice was read, which Excel does not take: the date had two decimals."""
+        monkeypatch.setattr(spreadsheet, "_MAX_STYLE_ENTRIES", 1)
+        of_the_choice = f'<cellXfs count="3">{_GENERAL}{_TWO_DECIMALS}{_DATE}</cellXfs>'
+        of_the_fallback = f'<cellXfs count="3">{_GENERAL}{_DATE}{_TWO_DECIMALS}</cellXfs>'
+        wrapped = _wrapped((_UNKNOWN, of_the_choice), fallback=of_the_fallback)
+        data = _xlsx_with_styles(_GENERAL, damage=(f'<cellXfs count="3">{_GENERAL}</cellXfs>', wrapped))
+
+        shown, warnings = _second_and_third(data)
+
+        assert shown == ["45000", "45001"]
+        assert warnings[0].endswith("so dates and amounts may appear as numbers.")
+
+    @pytest.mark.parametrize("codec", ["utf-16", "utf-16-be", "utf-32", "utf-32-be"])
+    def test_styles_written_in_another_encoding_are_read_the_same(self, streamed, codec):
+        formats = _GENERAL + _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE) + _TWO_DECIMALS
+
+        assert _second_and_third(_xlsx_with_styles(formats, codec=codec)) == (["2023-03-15", "45001.00"], [])
+
+    def test_fallback_written_before_the_choice_that_is_taken_is_not_the_entry(self, streamed):
+        fallback_first = (f'<mc:AlternateContent xmlns:mc="{_MC}"><mc:Fallback>{_TWO_DECIMALS}</mc:Fallback>'
+                          f"<mc:Choice {_X14}>{_DATE}</mc:Choice></mc:AlternateContent>")
+
+        assert _second_and_third(_xlsx_with_styles(_GENERAL + fallback_first + _TWO_DECIMALS)) == (["2023-03-15", "45001.00"], [])
+
+    def test_alternate_content_three_deep_is_settled(self, streamed):
+        entry = _DATE
+        for _ in range(3):
+            entry = _alternate((_UNKNOWN, _TWO_DECIMALS), fallback=entry)
+        formats = _GENERAL + entry.replace("<mc:AlternateContent>", f'<mc:AlternateContent xmlns:mc="{_MC}">', 1) + _TWO_DECIMALS
+
+        assert _second_and_third(_xlsx_with_styles(formats)) == (["2023-03-15", "45001.00"], [])
+
+    def test_list_of_the_fallback_is_the_list_where_the_whole_list_is_wrapped(self, streamed):
+        """The rule is the same around a list as around an entry of it: Excel shows the date and the amount of the
+        fallback's list of cell formats, and strikes the cell the fallback's list of fonts strikes."""
+        of_the_choice = f'<cellXfs count="3">{_GENERAL}{_TWO_DECIMALS}{_DATE}</cellXfs>'
+        of_the_fallback = f'<cellXfs count="3">{_GENERAL}{_DATE}{_TWO_DECIMALS}</cellXfs>'
+        wrapped = _wrapped((_UNKNOWN, of_the_choice), fallback=of_the_fallback)
+        data = _xlsx_with_styles(_GENERAL, damage=(f'<cellXfs count="3">{_GENERAL}</cellXfs>', wrapped))
+
+        assert _second_and_third(data) == (["2023-03-15", "45001.00"], [])
+
+    def test_fonts_of_the_fallback_are_the_fonts_where_their_whole_list_is_wrapped(self, streamed):
+        of_the_choice = f'<fonts count="3">{_PLAIN_FONT}{_PLAIN_FONT}{_STRUCK_FONT}</fonts>'
+        of_the_fallback = f'<fonts count="3">{_PLAIN_FONT}{_STRUCK_FONT}{_PLAIN_FONT}</fonts>'
+        wrapped = _wrapped((_UNKNOWN, of_the_choice), fallback=of_the_fallback)
+        formats = _cell_format(0, 0) + _cell_format(0, 1) + _cell_format(0, 2)
+        data = _xlsx_with_styles(formats, fonts=_PLAIN_FONT, damage=(f'<fonts count="3">{_PLAIN_FONT}</fonts>', wrapped))
+
+        assert _second_and_third(data) == (["~~45000~~", "45001"], [])
+
+    @pytest.mark.parametrize("prefix", ["", "x", "a0"])
+    def test_entry_is_written_as_it_was(self, prefix):
+        """What a choice holds is written as text here: the characters that text cannot hold as they are, attributes and
+        elements of other namespaces (one prefix is that of the list itself), text and what follows a child, a comment and
+        a processing instruction, an alternate content inside the entry. A comment between the entries of the branch is
+        not one of them."""
+        lead, bound = (f"{prefix}:", f'xmlns:{prefix}="http://mirage.invalid/main"') if prefix else ("", 'xmlns="http://mirage.invalid/main"')
+        inner = _alternate((_UNKNOWN, "<n:gone/>"), fallback="<n:kept/>")
+        entry = (f'<{lead}font xmlns:n="http://mirage.invalid/n" xml:space="preserve" n:code="a &amp; &lt;b&gt; &quot;c&quot; &#10;d&#9;e" '
+                 f'plain="\'">one &amp; &lt;two&gt;<n:child n:x="1" xmlns:o="http://mirage.invalid/o" o:y="2"><{lead}back/></n:child>tail'
+                 f'{inner}<!-- inside --><?keep this?><bare xmlns=""><deep/><m:main xmlns:m="http://mirage.invalid/main"><m:under/></m:main></bare><xml:odd xml:lang="en"><{lead}under/></xml:odd><{lead}last>text &amp; more</{lead}last></{lead}font>')
+        fallback = f"{entry}<!-- between --><{lead}font/>"
+        part = (f'<{lead}styleSheet {bound} xmlns:mc="{_MC}"><{lead}fonts>{_alternate((_UNKNOWN, f"<{lead}font/>"), fallback=fallback)}'
+                f"</{lead}fonts></{lead}styleSheet>").encode()
+
+        written = etree.fromstring(styles_excel_takes(part))
+        expected = etree.fromstring(f'<{lead}styleSheet {bound} xmlns:mc="{_MC}"><{lead}fonts>{entry.replace(inner, "<n:kept/>")}'
+                                    f"<{lead}font/></{lead}fonts></{lead}styleSheet>")
+
+        def seen(element: etree._Element) -> tuple:
+            if not isinstance(element.tag, str):
+                return (element.tag, element.text)
+            return (element.tag, sorted(element.items()), element.text, [(seen(child), child.tail) for child in element])
+
+        assert seen(written) == seen(expected)
+
+    @staticmethod
+    def _seen(element: etree._Element) -> tuple:
+        """An element as a reader sees it: names with their namespaces, attributes, text, and the same of what it holds."""
+        if not isinstance(element.tag, str):
+            return (element.tag, getattr(element, "target", None), element.text)
+        return (element.tag, sorted(element.items()), element.text,
+                [(TestXlsxStylesAlternateContent._seen(child), child.tail) for child in element])
+
+    @pytest.mark.parametrize("kind", ["elements", "attributes", "prefix of the list", "namespaces bound on the entries"])
+    def test_styles_written_again_do_not_grow_with_the_names_of_their_namespaces(self, kind):
+        """A namespace is bound once, on the root, however many elements and attributes name it, and an entry is not
+        written under the prefix of its list when that is long. Each element of another namespace than the one above it
+        was written with a declaration of its own: 40,000 of them under a name of 20,000 letters, in a workbook of
+        2.4 KB, were 800 MB of text, 4.0 s and 4.1 GB."""
+        long = "u" * 250  # a namespace of more than 256 bytes is not written at all
+        main = "http://mirage.invalid/main"
+        if kind == "elements":
+            entries, inside, around = f'<xf>{"<p:a/>" * 400}</xf>', "", f'xmlns:p="urn:{long}"'
+        elif kind == "attributes":
+            entries, inside, around = '<xf p:k="1"/>' * 400, "", f'xmlns:p="urn:{long}"'
+        elif kind == "prefix of the list":
+            long = "u" * 2000
+            entries, inside, around = "<x:xf/>" * 400, f"{long}:", f'xmlns:x="{main}" xmlns:{long}="{main}"'
+        else:
+            entries, inside, around = f'<xf xmlns:p="urn:{long}"><p:a p:k="1"/></xf>' * 4 + "<xf/>" * 400, "", ""
+        part = (f'<styleSheet xmlns="{main}" xmlns:mc="{_MC}" {around}><{inside}cellXfs>'
+                f'{_alternate((_UNKNOWN, "<xf/>"), fallback=entries)}</{inside}cellXfs></styleSheet>')
+        plain = part.replace(_alternate((_UNKNOWN, "<xf/>"), fallback=entries), entries)
+
+        written = styles_excel_takes(part.encode())
+
+        assert self._seen(etree.fromstring(written)) == self._seen(etree.fromstring(plain))
+        assert len(written) < 4 * len(part)  # 30 times the part for elements before, and with the length of the name
+
+    def test_name_of_a_namespace_is_written_as_an_attribute_holds_it(self):
+        """The namespaces of what is written are bound in text, on the root: `&` in a name is written as text writes it."""
+        entry = ('<font xmlns:n="urn:a?b=1&amp;c=\'2\'" xmlns:o="urn:o&amp;o" o:code="1"><n:child/><n:other o:x="2"/>'
+                 '<third xmlns="urn:d&amp;d"><inner/></third></font>')
+        part = f'<styleSheet xmlns:mc="{_MC}"><fonts>{_alternate((_UNKNOWN, "<font/>"), fallback=entry)}</fonts></styleSheet>'
+
+        written = etree.fromstring(styles_excel_takes(part.encode()))
+
+        assert self._seen(written) == self._seen(etree.fromstring(f'<styleSheet xmlns:mc="{_MC}"><fonts>{entry}</fonts></styleSheet>'))
+        assert written[0][0][0].tag == "{urn:a?b=1&c='2'}child"
+
+    def test_characters_that_text_cannot_hold_are_written_as_references(self):
+        """`]]>` is not text as it is, and a carriage return written as it is comes back as a line feed, in an attribute
+        as in text."""
+        entry = '<font name="a&#13;b&#10;c&#9;d">one ]]&gt; two&#13;three<b/>after&#13;]]&gt;</font>'
+        part = f'<styleSheet xmlns:mc="{_MC}"><fonts>{_alternate((_UNKNOWN, "<font/>"), fallback=entry)}</fonts></styleSheet>'
+
+        font = etree.fromstring(styles_excel_takes(part.encode()))[0][0]
+
+        assert (font.get("name"), font.text, font[0].tail) == ("a\rb\nc\td", "one ]]> two\rthree", "after\r]]>")
+
+    def test_instruction_without_text_is_written_without_any(self):
+        entry = "<font><?first?><?second with text?><!----></font>"
+        part = f'<styleSheet xmlns:mc="{_MC}"><fonts>{_alternate((_UNKNOWN, "<font/>"), fallback=entry)}</fonts></styleSheet>'
+
+        font = etree.fromstring(styles_excel_takes(part.encode()))[0][0]
+
+        assert [(child.target, child.text) if child.tag is etree.PI else child.text for child in font] == [
+            ("first", ""), ("second", "with text"), ""]  # as lxml reads `<?first?>` and `<!---->` themselves
+
+    def test_alternate_content_that_binds_namespaces_itself_is_taken_out_with_them(self):
+        """The emptied element that marks the place keeps the namespaces it bound, written in its tag by lxml: the tag is
+        found with them, whatever their names hold, and what the entries need of them is bound on the root."""
+        bound = """xmlns:q="urn:q&amp;'q'" xmlns:r="urn:r'r" xmlns="urn:other" other="a &gt; b" q:more='"' """
+        wrapped = (f'<mc:AlternateContent {bound}><mc:Choice Requires="x99" xmlns:x99="http://mirage.invalid/ns2099"><font/></mc:Choice>'
+                   '<mc:Fallback><font q:a="1"><r:b/></font><font/></mc:Fallback></mc:AlternateContent>')
+        part = f'<s:styleSheet xmlns:s="urn:main" xmlns:mc="{_MC}"><s:fonts><s:font/>{wrapped}tail{wrapped}</s:fonts></s:styleSheet>'
+
+        written = styles_excel_takes(part.encode())
+        fonts = etree.fromstring(written)[0]
+
+        assert [child.tag for child in fonts] == ["{urn:main}font"] + ["{urn:other}font"] * 4
+        assert [child.tail for child in fonts] == [None, None, "tail", None, None]
+        assert (fonts[1].items(), fonts[1][0].tag) == ([("{urn:q&'q'}a", "1")], "{urn:r'r}b")
+        assert b"AlternateContent" not in written
+
+    def test_text_around_the_entries_of_a_branch_is_left_out_and_the_text_after_the_alternate_content_stays(self):
+        wrapped = ('<mc:AlternateContent><!-- first -->before<mc:Choice Requires="x99" xmlns:x99="http://mirage.invalid/ns2099"><a/></mc:Choice>between'
+                   "<mc:Fallback>first<b>inside<c/>kept</b>second<d/>third</mc:Fallback>last</mc:AlternateContent>after")
+        part = f'<styleSheet xmlns:mc="{_MC}"><fonts>lead{wrapped}</fonts></styleSheet>'
+
+        written = styles_excel_takes(part.encode())
+
+        assert written.endswith(f'<styleSheet xmlns:mc="{_MC}"><fonts>lead<b>inside<c/>kept</b><d/>after</fonts></styleSheet>'.encode())
+
+    def test_text_and_comments_around_the_entries_of_an_alternate_content_inside_a_branch_are_left_out_too(self):
+        inner = _alternate((_UNKNOWN, "<gone/>"), fallback="<!-- not an entry -->one<c/>two<?nor this?><d/>three")
+        part = f'<styleSheet xmlns:mc="{_MC}"><fonts>{_alternate((_UNKNOWN, "<a/>"), fallback=f"<b/>{inner}<e/>")}</fonts></styleSheet>'
+
+        assert styles_excel_takes(part.encode()).endswith(f'<styleSheet xmlns:mc="{_MC}"><fonts><b/><c/><d/><e/></fonts></styleSheet>'.encode())
+
+    @pytest.mark.parametrize("lead", ["", "x:"])
+    def test_entry_in_the_namespace_of_its_list_is_written_as_it_was(self, lead):
+        """Without a prefix under a list that has none, and under the prefix of the list otherwise, which is bound where
+        the list stands: 900,000 small elements inside one alternate content, each with a namespace declaration of its
+        own, were 63 MB of text and 450 MB to read again."""
+        bound = 'xmlns:x="http://mirage.invalid/main"' if lead else 'xmlns="http://mirage.invalid/main"'
+        entries = f'<{lead}font><{lead}sz val="11"/></{lead}font><{lead}font/>'
+        part = (f'<{lead}styleSheet {bound} xmlns:mc="{_MC}"><{lead}fonts>{_alternate((_UNKNOWN, ""), fallback=entries)}'
+                f"</{lead}fonts></{lead}styleSheet>").encode()
+
+        assert styles_excel_takes(part).endswith(
+            f'<{lead}styleSheet {bound} xmlns:mc="{_MC}"><{lead}fonts>{entries}</{lead}fonts></{lead}styleSheet>'.encode())
+
+    def test_each_alternate_content_of_a_list_is_settled(self, streamed):
+        """One after another, the first with one inside it: none is passed over for standing after one that was taken out."""
+        inner = _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE)
+        formats = _wrapped((_UNKNOWN, _TWO_DECIMALS + _TWO_DECIMALS), fallback=_wrapped((_UNKNOWN, _DATE), fallback=_GENERAL)) \
+            + _wrapped((_UNKNOWN, ""), fallback=inner) + _wrapped((_UNKNOWN, _DATE), fallback=_TWO_DECIMALS) + _wrapped((_UNKNOWN, _GENERAL))
+
+        assert _second_and_third(_xlsx_with_styles(formats)) == (["2023-03-15", "45001.00"], [])
+
+    def test_archive_openpyxl_reads_the_styles_from_is_the_archive_for_everything_else(self):
+        """openpyxl asks it for the styles and nothing else; a later one that asks for more gets what the archive gives."""
+        with zipfile.ZipFile(BytesIO(_xlsx_with_styles(_GENERAL + _DATE + _TWO_DECIMALS))) as archive:
+            assert _openpyxl_reading._StylesExcelTakes(archive).namelist() == archive.namelist()
+
+    def test_entries_too_many_to_hold_as_pieces_are_all_written(self):
+        """The pieces of what is written are joined whenever there are more than 4,096."""
+        entries = "<font/>" * 5000 + "<font>" + '<b val="1"/>' * 5000 + "</font>"
+        part = f'<styleSheet xmlns:mc="{_MC}"><fonts>{_alternate((_UNKNOWN, "<font/>"), fallback=entries)}</fonts></styleSheet>'.encode()
+
+        assert styles_excel_takes(part).endswith(f'<styleSheet xmlns:mc="{_MC}"><fonts>{entries}</fonts></styleSheet>'.encode())
+
+    def test_long_text_and_long_value_are_written_in_their_place_among_the_pieces(self):
+        """A text or a value of more than 4,096 characters is written by itself, with what it needs escaped."""
+        plain, escaped, value = "p" * 5000, "a &amp; b &lt; c ]]&gt; " * 400, "v &quot;&#10;&#9; " * 900
+        closed = "q ]]&gt; " * 800
+        entries = f'<font/><font name="{value}" after="1">{plain}<b/>{escaped}<c>{escaped}</c>{plain}<d>{closed}</d></font><font/>'
+        part = f'<styleSheet xmlns:mc="{_MC}"><fonts>{_alternate((_UNKNOWN, "<font/>"), fallback=entries)}</fonts></styleSheet>'
+
+        written = etree.fromstring(styles_excel_takes(part.encode()))
+
+        assert self._seen(written) == self._seen(etree.fromstring(f'<styleSheet xmlns:mc="{_MC}"><fonts>{entries}</fonts></styleSheet>'))
+
+    @pytest.mark.parametrize("entries", [
+        "<font>" + ("<b>\U0001f600" + "t" * 3999 + "</b>") * 2000 + "</font>",
+        "<font>" + "".join(f'<b val="{number:040}"/>' for number in range(160_000)) + "</font>",
+        "<font>" + "<b/>" * 500_000 + "</font>",
+    ], ids=["texts", "elements side by side", "elements without values"])
+    def test_what_an_entry_holds_is_not_held_many_times_over(self, entries):
+        """The pieces were kept as characters until the end and joined at once: with one emoji among them a character
+        takes four bytes, and 100 MB of text in one alternate content took 1.1 GB more than the part. Here 8,000,000
+        characters in 2,000 texts: 51 MB at once before, of which 32 MB the same text as characters twice; and
+        elements side by side, whose pieces were joined only where an element ends."""
+        part = f'<styleSheet xmlns:mc="{_MC}"><fonts>{_alternate((_UNKNOWN, "<font/>"), fallback=entries)}</fonts></styleSheet>'.encode()
+
+        tracemalloc.start()
+        try:
+            written = styles_excel_takes(part)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+        assert len(written) > 0.9 * len(part)
+        assert peak < 2.5 * len(part)  # what the alternate content holds as bytes, and the part written again
+
+    def test_long_text_is_not_held_as_characters_beside_the_others(self):
+        """It is turned into bytes by itself: among the pieces it was copied twice more as characters, four bytes each
+        with one emoji in it (2,000,000 characters: 26 MB before, 12 MB now, of which 8 MB are the text as lxml gives it)."""
+        entries = "<font><b>\U0001f600" + "t" * 2_000_000 + "</b></font>"
+        part = f'<styleSheet xmlns:mc="{_MC}"><fonts>{_alternate((_UNKNOWN, "<font/>"), fallback=entries)}</fonts></styleSheet>'.encode()
+
+        tracemalloc.start()
+        try:
+            written = styles_excel_takes(part)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+        assert len(written) > len(part) * 0.9
+        assert peak < 9 * len(part)
+
+    def test_what_was_written_is_not_joined_while_the_tree_holds_it(self):
+        entries = f"<font><b>{'t' * 4000}</b></font>" * 1000
+        root = etree.fromstring(f'<fonts xmlns:mc="{_MC}">{_alternate((_UNKNOWN, ""), fallback=entries)}</fonts>')
+        settle_alternate_content(root, alternate_content.UNDERSTOOD_BY_EXCEL)
+
+        tracemalloc.start()
+        try:
+            written = _xlsx_styles._write_shown(root[0], "", (None, ""), _xlsx_styles._Bound("n"))
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+        assert b"".join(written) == entries.encode()
+        assert peak < 1.3 * len(entries)
+
+    def test_values_of_one_element_are_not_held_many_times_over(self):
+        """A start tag may hold 10 MB of values: the pieces are joined between them too (2,000 values of 4,000
+        characters with an emoji were held 12 times over)."""
+        values = " ".join(f'a{number}="\U0001f600{"v" * 3999}"' for number in range(2000))
+        part = (f'<styleSheet xmlns:mc="{_MC}"><fonts>{_alternate((_UNKNOWN, "<font/>"), fallback=f"<font {values}/>")}'
+                "</fonts></styleSheet>").encode()
+
+        tracemalloc.start()
+        try:
+            written = styles_excel_takes(part)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+        assert len(written) > len(part) * 0.9
+        assert peak < 6 * len(part)  # lxml gives the values of an element all at once, as characters: four bytes each here
+
+    def test_entry_as_deep_as_a_part_may_be_is_written(self):
+        """The parser refuses a part deeper than 256 elements. The writing does not call itself for each of them: called
+        where a program has 150 calls left, it raised `RecursionError`, which the reader took for a damaged workbook."""
+        deep = "<e>" * 250 + "</e>" * 250
+        part = f'<styleSheet xmlns:mc="{_MC}"><fonts>{_alternate((_UNKNOWN, "<e/>"), fallback=deep)}</fonts></styleSheet>'.encode()
+
+        def called_under(calls: int) -> bytes:
+            return called_under(calls - 1) if calls else styles_excel_takes(part)
+
+        calls_made = 0
+        frame = sys._getframe()
+        while frame is not None:
+            calls_made, frame = calls_made + 1, frame.f_back
+        written = called_under(sys.getrecursionlimit() - calls_made - 150)
+
+        assert written.endswith(f'<styleSheet xmlns:mc="{_MC}"><fonts>{"<e>" * 249}<e/>{"</e>" * 249}</fonts></styleSheet>'.encode())
+
+    @pytest.mark.parametrize("digest", ["0" * 16, hashlib.sha256(b"").hexdigest()[:16]], ids=["zeros", "of nothing"])
+    def test_name_that_looks_like_a_mark_is_left_alone(self, digest):
+        """The place of each alternate content is marked by a name that the part cannot hold: part of the SHA-256 of
+        itself, not of anything a document can know beforehand."""
+        looks = "m" + digest
+        part = (f'<fonts xmlns:mc="{_MC}" n{digest}=""><{looks}/>{_alternate((_UNKNOWN, "<a/>"), fallback="<b/>")}<{looks} a="1"/></fonts>').encode()
+
+        written = etree.fromstring(styles_excel_takes(part))
+
+        assert [child.tag for child in written] == [looks, "b", looks]
+        assert written.get("n" + digest) == ""
+
+    def test_part_that_holds_its_own_mark_is_left_as_it_is(self, monkeypatch):
+        """None can; were one found, what is written would be put in the wrong places."""
+        class Known:
+            @staticmethod
+            def sha256(data: bytes) -> object:
+                return type("Digest", (), {"hexdigest": staticmethod(lambda: "0" * 64)})
+
+        monkeypatch.setattr(_xlsx_styles, "hashlib", Known)
+        part = f'<fonts xmlns:mc="{_MC}"><m{"0" * 16}/>{_alternate((_UNKNOWN, "<a/>"), fallback="<b/>")}</fonts>'.encode()
+
+        assert styles_excel_takes(part) is part
+
+    def test_prefix_a_list_binds_is_not_one_that_is_bound_on_the_root_for_what_is_written(self):
+        """The prefixes bound on the root begin with part of the SHA-256 of the part: `n0`, bound to something else on the
+        list, would give the first namespace that is written the meaning the list gives it."""
+        entry = '<font xmlns:p="urn:p" xmlns:q="urn:q"><p:a/><q:b/><n0:c/><n1:d/></font>'
+        fonts = '<fonts xmlns:n0="urn:zero" xmlns:n1="urn:one">{}</fonts>'
+        part = f'<styleSheet xmlns:mc="{_MC}">{fonts.format(_alternate((_UNKNOWN, "<font/>"), fallback=entry))}</styleSheet>'
+
+        written = etree.fromstring(styles_excel_takes(part.encode()))
+
+        assert self._seen(written) == self._seen(etree.fromstring(f'<styleSheet xmlns:mc="{_MC}">{fonts.format(entry)}</styleSheet>'))
+
+    @pytest.mark.parametrize(("letters", "kept"), [(16, True), (17, False)])
+    def test_entries_are_written_under_the_prefix_of_their_list_when_it_is_short(self, letters, kept):
+        """A list can stand under one prefix of a namespace and its entries under another: under a prefix of 10,000
+        letters 20,000 entries were written 200 MB long."""
+        long = "p" * letters
+        part = (f'<x:styleSheet xmlns:x="urn:main" xmlns:{long}="urn:main" xmlns:mc="{_MC}"><{long}:fonts>'
+                f'{_alternate((_UNKNOWN, "<x:font/>"), fallback="<x:font/>")}</{long}:fonts></x:styleSheet>').encode()
+
+        written = styles_excel_takes(part)
+
+        assert etree.fromstring(written)[0][0].tag == "{urn:main}font"
+        assert (f"<{long}:font/>".encode() in written) is kept
+
+    def test_styles_whose_root_is_alternate_content_are_left_as_they_are(self, streamed):
+        """openpyxl reads no styles in them, as before, and the cells are read."""
+        data = builder.zip_with(_xlsx_with_styles(_GENERAL + _DATE + _TWO_DECIMALS), edit={
+            "xl/styles.xml": lambda xml: _wrapped((_X14, xml), fallback=xml.replace('numFmtId="14"', 'numFmtId="2"'))})
+
+        assert _second_and_third(data) == (["45000", "45001"], [])
+
+    def test_openpyxl_outside_a_conversion_reads_the_styles_as_it_does(self):
+        """The copy is made only while this module reads: another use of openpyxl in the process sees the part as written."""
+        formats = _GENERAL + _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE) + _TWO_DECIMALS
+        data = _xlsx_with_styles(formats)
+        convert(data, "a.xlsx")
+
+        with pytest.raises(IndexError):  # the third cell format, which openpyxl has not counted
+            openpyxl.load_workbook(BytesIO(data))
+
+    def test_styles_are_not_charged_to_the_budget_of_markup(self, streamed, monkeypatch):
+        """They have a bound of their own, which reduces them and refuses no workbook; openpyxl's tree of them is not
+        charged either. Here the fonts alone are 8,000 tags, under a budget of 3,000."""
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 3000)
+        monkeypatch.setattr(_xml, "_BYTES_PER_TAG", 1 << 40)
+        formats = _GENERAL + _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE) + _TWO_DECIMALS
+
+        assert _second_and_third(_xlsx_with_styles(formats, fonts=_PLAIN_FONT * 2000)) == (["2023-03-15", "45001.00"], [])
+
+    def test_styles_without_alternate_content_go_to_openpyxl_as_they_are(self):
+        """Nearly every workbook; and so does a part that cannot be parsed, or that holds the word and none of it."""
+        plain = b'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="0"/></styleSheet>'
+        broken = b"<styleSheet><mc:AlternateContent></styleSheet>"
+        named = plain.replace(b'<fonts count="0"/>', b'<fonts><font><name val="AlternateContent"/></font></fonts>')
+        wide = plain.decode().encode("utf-16")
+
+        for part in (plain, broken, named, wide):
+            assert styles_excel_takes(part) is part
+
+    @pytest.mark.parametrize(("part", "parsed"), [
+        (b'<?xml version="1.0"?><styleSheet/>', False),
+        (b'\xef\xbb\xbf\n <styleSheet/>', False),
+        ('<?xml version="1.0" encoding="utf-16"?><styleSheet/>'.encode("utf-16-le"), True),
+        ('<?xml version="1.0" encoding="utf-32"?><styleSheet/>'.encode("utf-32-be"), True),
+        ('<?xml version="1.0" encoding="IBM037"?><styleSheet/>'.encode("cp037"), True),
+        (b"", True),
+    ], ids=["ASCII", "UTF-8 with its mark", "UTF-16", "UTF-32", "EBCDIC", "empty"])
+    def test_styles_whose_bytes_cannot_show_the_word_are_parsed_to_know(self, monkeypatch, part, parsed):
+        """The search of the bytes tells only for an encoding that writes the letters of ASCII as they are. What a parser
+        makes of the others is the platform's (EBCDIC is read where libxml2 has the tables), so the part is asked."""
+        asked = []
+        monkeypatch.setattr(_xlsx_styles, "_xml_parser", lambda: asked.append(True) or etree.XMLParser())
+
+        styles_excel_takes(part)
+
+        assert bool(asked) is parsed
+
+    @pytest.mark.parametrize(("declaration", "shown"), [
+        ("", True), ('<?xml version="1.0"?>', True), ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', True),
+        ("<?xml version='1.0' encoding='utf-8'?>", True), ('<?xml version="1.0" encoding="us-ascii"?>', True),
+        ('<?xml version="1.0" encoding="ISO-8859-1"?>', True), ('<?xml version="1.0" encoding="windows-1252"?>', True),
+        ('<?xml version="1.0" encoding="UTF-7"?>', False), ('<?xml version="1.0" encoding="HZ-GB-2312"?>', False),
+        ('<?xml version="1.0" encoding="ISO-2022-JP"?>', False), ('<?xml version="1.0" encoding="ISO-2022-KR"?>', False),
+        ('<?xml version="1.0" encoding="JAVA"?>', False), ('<?xml version="1.0" encoding="EUC-KR"?>', False),
+        ('<?xml version="1.0" encoding="UTF-8"' + " " * 2000 + "?>", False), ('<?xml version="1.0" encoding="UTF-7"', False),
+        (" " * 20, True), ('<?xml version="1.0"?><a encoding="UTF-7"/>', True),
+    ])
+    def test_part_shows_its_letters_only_in_an_encoding_known_to_write_them_as_they_are(self, declaration, shown):
+        """In UTF-7 a letter can be written `+AEE-`, in the ISO-2022 encodings and in HZ after an escape or across a line
+        that is continued, in the encoding libxml2 calls JAVA as `\\u0041`, and libxml2 reads them all: a search of the
+        bytes for a name tells nothing there. The list is of the encodings known to be safe, not of those known not to be."""
+        assert shows_its_letters(f"{declaration}<styleSheet/>".encode()) is shown
+
+    def test_alternate_content_whose_name_the_encoding_writes_another_way_is_settled(self, streamed):
+        """In UTF-7 the word is not among the bytes of the part: the part was passed to openpyxl as it was."""
+        formats = _GENERAL + _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE) + _TWO_DECIMALS
+
+        def in_utf7(xml: str) -> str:
+            body = xml.split("?>", 1)[-1].replace("AlternateContent", "+AEE-lternateContent")
+            assert body.isascii() and "+AEE-" in body and "+" not in body.replace("+AEE-", "")
+            return '<?xml version="1.0" encoding="UTF-7"?>' + body
+
+        data = builder.zip_with(_xlsx_with_styles(formats), edit={"xl/styles.xml": in_utf7})
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            part = archive.read("xl/styles.xml")
+        try:
+            etree.fromstring(part)
+        except etree.XMLSyntaxError:
+            pytest.skip("this build of libxml2 does not read UTF-7")
+
+        assert b"AlternateContent" not in part
+        assert _second_and_third(data) == (["2023-03-15", "45001.00"], [])
+
+
+class TestChildrenShown:
+    """`children_shown`, for a reader that counts the entries of a list by their place."""
+
+    def test_entries_of_the_branch_stand_in_the_place_of_the_wrapper_in_their_order(self):
+        inner = _alternate((_X14, "<b/>"), fallback="<x/>").replace("<mc:Choice", "<!-- a comment --><mc:Choice", 1)
+        wrapped = _alternate((_UNKNOWN, "<x/>"), fallback=f"<b/><!-- a comment --><other/>{inner}")
+        root = etree.fromstring(f'<fonts xmlns:mc="{_MC}"><b/>{wrapped}<other/><b/>{_alternate((_UNKNOWN, "<b/>"))}</fonts>')
+        for number, entry in enumerate(root.iter("b")):
+            entry.set("n", str(number))
+        settle_alternate_content(root, alternate_content.UNDERSTOOD_BY_EXCEL)
+
+        assert [entry.get("n") for entry in children_shown(root, "b")] == ["0", "1", "2", "3"]
+
+    def test_fallback_left_beside_the_choice_that_is_shown_holds_no_entry(self):
+        root = etree.fromstring(f"""<fonts xmlns:mc="{_MC}">{_alternate((_X14, '<b n="choice"/>'), fallback='<b n="fallback"/>')}</fonts>""")
+        settle_alternate_content(root, alternate_content.UNDERSTOOD_BY_EXCEL)
+
+        assert root[0].find(f"{{{_MC}}}Fallback") is not None
+        assert [entry.get("n") for entry in children_shown(root, "b")] == ["choice"]
+
+    def test_fallback_written_before_a_choice_that_is_not_understood_is_what_is_shown(self):
+        root = etree.fromstring(f'''<s xmlns:mc="{_MC}"><mc:AlternateContent><mc:Fallback><b n="fallback"/></mc:Fallback>'''
+                                f'''<mc:Choice {_UNKNOWN}><b n="choice"/></mc:Choice></mc:AlternateContent></s>''')
+        settle_alternate_content(root, alternate_content.UNDERSTOOD_BY_EXCEL)
+
+        assert [entry.get("n") for entry in children_shown(root, "b")] == ["fallback"]
+
+    def test_alternate_content_as_deep_as_a_part_may_be_needs_no_calls(self):
+        inner = '<b n="deep"/>'
+        for _ in range(120):
+            inner = _alternate((_UNKNOWN, ""), fallback=inner + "<b/>")
+        root = etree.fromstring(f'<s xmlns:mc="{_MC}">{inner}</s>')
+        settle_alternate_content(root, alternate_content.UNDERSTOOD_BY_EXCEL)
+        depth, limit = len(inspect.stack(0)), sys.getrecursionlimit()
+
+        sys.setrecursionlimit(depth + 40)
+        try:
+            shown = [entry.get("n") for entry in children_shown(root, "b")]
+        finally:
+            sys.setrecursionlimit(limit)
+
+        assert shown == ["deep"] + [None] * 120
+
+    def test_children_of_several_names_come_in_the_order_they_stand_in(self):
+        root = etree.fromstring(f"""<s xmlns:mc="{_MC}"><a n="0"/><c/>{_alternate((_UNKNOWN, '<a n="x"/>'), fallback='<b n="1"/><c/><a n="2"/>')}<b n="3"/></s>""")
+        settle_alternate_content(root, alternate_content.UNDERSTOOD_BY_EXCEL)
+
+        assert [(entry.tag, entry.get("n")) for entry in children_shown(root, "a", "b")] == [("a", "0"), ("b", "1"), ("a", "2"), ("b", "3")]
+
+
+_CORRUPTED = "Some cell style information is corrupted, so only number and date display formats were kept."
+
+
+class TestXlsxStylesNotWritten:
+    """Styles that cannot be given to openpyxl with their alternate content settled are read with the stylesheet
+    reduced to display formats, which settles the same tree and writes nothing: the formats keep their places, and the
+    warning says that only they were kept. The first version of the writing refused these workbooks, or took minutes."""
+
+    _FORMATS = _GENERAL + _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE) + _TWO_DECIMALS
+
+    @pytest.fixture(params=[False, True], ids=["full-load", "streamed"])
+    def streamed(self, request, monkeypatch):
+        """Both ways a sheet is read: loaded whole, and streamed (a merged-cell cap below zero streams every sheet)."""
+        if request.param:
+            monkeypatch.setattr(spreadsheet, "_MAX_MERGED_CELLS", -1)
+
+    @pytest.mark.parametrize("declared", [
+        ("<styleSheet ", '<!DOCTYPE styleSheet [<!ENTITY e "1">]><styleSheet e="&e;" '),
+        ("<styleSheet ", '<!DOCTYPE other [<!ENTITY e "1">]><styleSheet e="&e;" '),
+        ("<styleSheet ", "<!DOCTYPE styleSheet><styleSheet "),
+        ("<styleSheet ", '<!DOCTYPE styleSheet [<!ATTLIST xf numFmtId CDATA "2">]><styleSheet '),
+    ], ids=["entity", "name that is not the root's", "nothing declared", "default of an attribute"])
+    def test_styles_with_a_document_type(self, streamed, declared):
+        """A part of an Office document may not have one. lxml leaves it out of what it writes when its name is not the
+        root's, and an entity named outside the alternate content then named nothing: the workbook was refused."""
+        assert _second_and_third(_xlsx_with_styles(self._FORMATS, damage=declared)) == (["2023-03-15", "45001.00"], [_CORRUPTED])
+
+    def test_styles_with_a_document_type_and_no_alternate_content_go_to_openpyxl_as_they_are(self, streamed):
+        declared = ("<styleSheet ", '<!DOCTYPE other [<!ENTITY e "AlternateContent">]><styleSheet e="&e;" ')
+
+        assert _second_and_third(_xlsx_with_styles(_GENERAL + _DATE + _TWO_DECIMALS, damage=declared)) == (["2023-03-15", "45001.00"], [])
+
+    @pytest.mark.parametrize("entry", [
+        '<xf numFmtId="14"><p:a xmlns:p="urn:{long}"/></xf>',
+        '<xf numFmtId="14" xmlns:p="urn:{long}" p:k="1"/>',
+    ], ids=["element", "attribute"])
+    def test_namespace_whose_name_is_long(self, streamed, entry):
+        """lxml makes the name of an element anew each time, as long as its namespace is, and a document binds a
+        namespace once and names it as often as it likes: 300,000 elements under a name of 100,000 letters took 9.3 s."""
+        formats = _GENERAL + _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=entry.format(long="u" * 300)) + _TWO_DECIMALS
+
+        assert _second_and_third(_xlsx_with_styles(formats)) == (["2023-03-15", "45001.00"], [_CORRUPTED])
+
+    @pytest.mark.parametrize("bound", [
+        'xmlns:p="urn:{long}"', "xmlns:p='urn:{long}'", 'xmlns = "urn:{long}"', 'xmlns:p\n=\n"urn:{long}"', 'xmlns:\u00e9="urn:{long}"',
+    ], ids=["prefix", "apostrophes", "default", "lines", "prefix outside ASCII"])
+    @pytest.mark.parametrize("where", ["root", "list", "alternate content", "entry", "elsewhere"])
+    @pytest.mark.parametrize("codec", ["utf-8", "utf-16"])
+    def test_namespace_bound_to_a_name_of_more_than_256_bytes_ends_the_writing(self, bound, where, codec):
+        """Wherever it is bound: what is written does not say where a namespace is used."""
+        def part(letters: int) -> bytes:
+            declared = {place: " " + bound.format(long="u" * letters) if place == where else "" for place in
+                        ("root", "list", "alternate content", "entry", "elsewhere")}
+            return (f'<s:styleSheet xmlns:s="urn:main" xmlns:mc="{_MC}"{declared["root"]}><s:other{declared["elsewhere"]}/>'
+                    f'<s:fonts{declared["list"]}><mc:AlternateContent{declared["alternate content"]}><mc:Fallback>'
+                    f'<s:font{declared["entry"]}/></mc:Fallback></mc:AlternateContent></s:fonts></s:styleSheet>').encode(codec)
+
+        assert etree.fromstring(styles_excel_takes(part(252)))[1][0].tag == "{urn:main}font"  # `urn:` and 252 letters
+        with pytest.raises(StylesNotWritten):
+            styles_excel_takes(part(253))
+
+    def test_entries_of_two_lists_are_written_as_each_list_names_its_own(self):
+        """One list in the default namespace and one under a prefix, with the same alternate content in each."""
+        wrapped = _alternate((_UNKNOWN, ""), fallback='<x:e xmlns:x="urn:main"/><y:e xmlns:y="urn:other"/>')
+        part = (f'<styleSheet xmlns="urn:main" xmlns:mc="{_MC}"><fonts>{wrapped}{wrapped}</fonts>'
+                f'<o:fills xmlns:o="urn:other">{wrapped}</o:fills><fonts>{wrapped}</fonts></styleSheet>').encode()
+
+        written = styles_excel_takes(part)
+
+        assert [[entry.tag for entry in entries] for entries in etree.fromstring(written)] == [
+            ["{urn:main}e", "{urn:other}e"] * 2, ["{urn:main}e", "{urn:other}e"], ["{urn:main}e", "{urn:other}e"]]
+        assert written.count(b"<e/>") == 3 and written.count(b"<o:e/>") == 1
+
+    def test_long_name_of_an_element_is_written_as_often_as_the_part_writes_it(self):
+        """Only the name of a namespace is written once and used many times: the name of an element is in the part
+        each time."""
+        long = "u" * 5000
+        entry = f'<{long} {long}="1"/>'
+        part = f'<styleSheet xmlns:mc="{_MC}"><fonts>{_alternate((_UNKNOWN, "<a/>"), fallback=entry)}</fonts></styleSheet>'.encode()
+
+        assert etree.fromstring(styles_excel_takes(part))[0][0].items() == [(long, "1")]
+
+    @pytest.mark.parametrize("inside", [True, False], ids=["in the alternate content", "outside it"])
+    def test_copy_the_parser_of_openpyxl_refuses(self, streamed, inside):
+        """libxml2 reads no start tag of more than 10,000,000 bytes: a value of 1,700,000 `"`, written between
+        apostrophes in the part, is 10,200,000 bytes when each is written `&quot;`, by this writer and by lxml alike."""
+        value = "'" + '"' * 1_700_000 + "'"
+        named = value if inside else '"Calibri"'
+        fonts = _PLAIN_FONT + _wrapped((_UNKNOWN, _PLAIN_FONT), fallback=f"<font><name val={named}/></font>") + _PLAIN_FONT
+        data = _xlsx_with_styles(_GENERAL + _DATE + _TWO_DECIMALS, fonts=fonts,
+                                 damage=None if inside else ("<styleSheet ", f"<styleSheet odd={value} "))
+
+        assert _second_and_third(data) == (["2023-03-15", "45001.00"], [_CORRUPTED])
+
+    @pytest.mark.parametrize("bound", [f'xmlns:long="urn:{"u" * 300}"', "odd='" + '"' * 1_700_000 + "'"],
+                             ids=["told before it is written", "copy the parser refuses"])
+    def test_styles_not_written_are_not_charged_to_the_budget_of_markup(self, streamed, monkeypatch, bound):
+        """openpyxl read them before, whatever they held, and the stylesheet reduced to display formats reads them in its
+        place now: charged, a workbook of 86 KB with 499,000 alternate contents in such styles, which was converted, was
+        refused as too much markup. Here the fonts alone are 8,000 tags, under a budget of 3,000."""
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 3000)
+        monkeypatch.setattr(_xml, "_BYTES_PER_TAG", 1 << 40)
+        data = _xlsx_with_styles(self._FORMATS, fonts=_PLAIN_FONT * 2000, bound=bound)
+
+        assert _second_and_third(data) == (["2023-03-15", "45001.00"], [_CORRUPTED])
+
+    _REJECTED = _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE.replace("<xf ", '<xf hancom="1" '))
+
+    @pytest.mark.parametrize("entry", [_DATE.replace("<xf ", '<xf hancom="1" '), _DATE.replace("/>", "><to_tree/></xf>")],
+                             ids=["attribute it does not know", "element named as a method of its class"])
+    def test_entry_openpyxl_rejects_that_it_passed_over_before(self, streamed, entry):
+        """Inside alternate content openpyxl never read it, so the workbook was converted; its error can be of any class."""
+        formats = _GENERAL + _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=entry) + _TWO_DECIMALS
+
+        assert _second_and_third(_xlsx_with_styles(formats)) == (["2023-03-15", "45001.00"], [_CORRUPTED])
+
+    @pytest.mark.parametrize("wrapped", [None, _REJECTED], ids=["not written", "copy openpyxl rejects"])
+    def test_another_defect_of_the_workbook_is_repaired_beside_styles_not_written(self, streamed, wrapped):
+        """Each was repaired in a copy of the workbook as it came, so of two only one was, and the workbook was refused."""
+        formats = self._FORMATS if wrapped is None else _GENERAL + wrapped + _TWO_DECIMALS
+        data = _xlsx_with_styles(formats, damage=("<styleSheet ", "<!DOCTYPE styleSheet><styleSheet ") if wrapped is None else None)
+        data = builder.zip_with(data, edit={"xl/workbook.xml": lambda xml: re.sub(r'tabRatio="[^"]*"', 'tabRatio="wide"', xml)})
+
+        assert _second_and_third(data) == (["2023-03-15", "45001.00"], [_CORRUPTED])
+
+    @pytest.mark.parametrize("wrapped", [None, _REJECTED], ids=["not written", "copy openpyxl rejects"])
+    def test_workbook_is_read_once_when_its_styles_are_reduced(self, streamed, wrapped, monkeypatch):
+        """Reading it again charged its parts to the budget of markup a second time."""
+        opened = []
+        load = spreadsheet._load_workbook
+        monkeypatch.setattr(spreadsheet, "_load_workbook", lambda *args, **options: opened.append(1) or load(*args, **options))
+        formats = self._FORMATS if wrapped is None else _GENERAL + wrapped + _TWO_DECIMALS
+        data = _xlsx_with_styles(formats, damage=("<styleSheet ", "<!DOCTYPE styleSheet><styleSheet ") if wrapped is None else None)
+
+        assert _second_and_third(data)[1] == [_CORRUPTED]
+        assert len(opened) == 1
+
+    @pytest.mark.parametrize("wrapped", [True, False])
+    @pytest.mark.parametrize("too_large", [True, False])
+    @pytest.mark.parametrize("number", [2**31 - 1, 2**31, 10**300])
+    def test_number_format_openpyxl_cannot_hold(self, streamed, monkeypatch, wrapped, too_large, number):
+        """It holds the number in 32 bits: the workbook was refused, for a format no cell has when it stood in alternate
+        content that openpyxl passed over."""
+        if too_large:
+            monkeypatch.setattr(spreadsheet, "_MAX_STYLE_ENTRIES", 1)
+        last = _cell_format(number)
+        data = _xlsx_with_styles(_GENERAL + _DATE + _TWO_DECIMALS + (_wrapped((_UNKNOWN, ""), fallback=last) if wrapped else last))
+
+        shown, warnings = _second_and_third(data)
+
+        assert shown == (["45000", "45001"] if wrapped and too_large else ["2023-03-15", "45001.00"])
+        assert any("Dates and amounts" in warning or "dates and amounts" in warning for warning in warnings) == (
+            number > 2**31 - 1 or wrapped and too_large)
+
+    @pytest.mark.parametrize("wrapped", [True, False])
+    @pytest.mark.parametrize("change", [
+        lambda part: part.replace(SHEET_MAIN_NS, "http://purl.oclc.org/ooxml/spreadsheetml/main"),
+        lambda part: part.replace(f' xmlns="{SHEET_MAIN_NS}"', ""),
+        lambda part: part.replace(_DATE, _DATE.replace("<xf ", '<x:xf xmlns:x="urn:x" ', 1).replace("</xf>", "</x:xf>")),
+        lambda part: part.replace("<cellXfs", f"<cellXfs>{_TWO_DECIMALS * 3}</cellXfs><cellXfs", 1),
+        lambda part: part.replace("<cellXfs", "<numFmts><numFmt numFmtId='14' formatCode='0.0'/></numFmts><numFmts/><cellXfs", 1),
+    ], ids=["strict", "no namespace", "entry of another namespace", "two lists of cell formats", "two lists of number formats"])
+    def test_reduced_styles_are_read_as_openpyxl_reads_them(self, wrapped, change):
+        entries = _GENERAL + (_wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE) if wrapped else _DATE) + _TWO_DECIMALS
+        part = change(f'<styleSheet xmlns="{SHEET_MAIN_NS}" xmlns:mc="{_MC}"><cellXfs>{entries}</cellXfs></styleSheet>')
+
+        reduced, lost = _xlsx_styles.display_formats_only(etree.fromstring(part))
+
+        assert re.findall(r'<xf numFmtId="(\d+)" applyNumberFormat', reduced.decode()) == ["0", "14", "2"]
+        assert "formatCode" not in reduced.decode()
+        assert not lost
+
+    @pytest.mark.parametrize(("named", "lost"), [("", False), (' numFmtId="x"', True), (f' numFmtId="{2**31}"', True)],
+                             ids=["none", "not a number", "too large"])
+    def test_reduced_cell_format_without_a_number_format_keeps_its_place(self, named, lost):
+        """It is General. Nothing is lost where it names none."""
+        part = f'<styleSheet xmlns="{SHEET_MAIN_NS}"><cellXfs>{_GENERAL}<xf{named}/>{_DATE}</cellXfs></styleSheet>'
+
+        reduced, said = _xlsx_styles.display_formats_only(etree.fromstring(part))
+
+        assert re.findall(r'<xf numFmtId="(\d+)" applyNumberFormat', reduced.decode()) == ["0", "0", "14"]
+        assert said is lost
+
+    def test_display_format_lost_where_the_styles_are_reduced_is_said(self, streamed):
+        """A date whose number format has no code."""
+        date = _DATE.replace('"14"', '"170"')
+        formats = _GENERAL + _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=date) + _TWO_DECIMALS
+        data = _xlsx_with_styles(formats, number_formats='<numFmt numFmtId="170"/>',
+                                 damage=("<styleSheet ", "<!DOCTYPE styleSheet><styleSheet "))
+
+        assert _second_and_third(data) == (["45000", "45001.00"], [
+            "Some cell style information is corrupted, so some display formats could not be read. "
+            "Dates and amounts may appear as numbers."])
+
+    def test_memory_that_runs_out_is_not_taken_for_a_copy_that_cannot_be_read(self, monkeypatch):
+        def out_of_memory(archive: object, workbook: object) -> None:
+            archive.read("xl/styles.xml")
+            if not archive.reduced:
+                raise MemoryError
+
+        monkeypatch.setattr(_openpyxl_reading, "_apply_stylesheet", out_of_memory)
+
+        with pytest.raises(DocumentTooLargeError):
+            convert(_xlsx_with_styles(self._FORMATS), "a.xlsx")
+
+    def test_styles_openpyxl_rejects_are_charged_to_the_budget_of_markup_as_before(self, streamed, monkeypatch):
+        monkeypatch.setattr(_xml, "_FEWEST_TAGS", 3000)
+        monkeypatch.setattr(_xml, "_BYTES_PER_TAG", 1 << 40)
+        data = _xlsx_with_styles(_GENERAL + _DATE + _TWO_DECIMALS, fonts=_PLAIN_FONT * 2000,
+                                 damage=("<cellStyle ", '<cellStyle ZMIENNA_contentFontsCount="1" '))
+
+        with pytest.raises(DocumentTooLargeError):
+            convert(data, "a.xlsx")
+
+    def test_styles_that_do_not_parse_are_refused_as_before(self, streamed):
+        data = builder.zip_with(_xlsx_with_styles(self._FORMATS), edit={"xl/styles.xml": lambda xml: xml.replace("</styleSheet>", "<open></styleSheet>")})
+
+        with pytest.raises(CorruptedDocumentError, match="Could not parse the XLSX document"):
+            convert(data, "a.xlsx")
+
+
 class TestChildrenTheParagraphWalkReadsWhereTheyStand:
     """`_docx_runs._CHARACTERS` names the children `_ParagraphReader.character` reads, and any other child is told from them
     at once: one missing from it would be walked into and lost without a word."""
@@ -1324,6 +2338,116 @@ class TestTimeOfSettling:
         assert len(body[0][0]) == 1
         # lxml's `remove` of a fallback that still held its children took 0.08 s and 1.25 s
         assert self._settling(large) < 8 * self._settling(small) + 0.02
+
+    def test_time_of_the_styles_does_not_follow_the_prefixes_bound_around_them(self):
+        """Nothing is moved: lxml searched, for every entry it put in its place, the declarations around that place, and
+        250 prefixes of 1,000 letters bound on the root and again on the list made 2,000 entries take 15.8 s."""
+        def part(prefixes: int) -> bytes:
+            names = [f"{'p' * 1000}{number}" for number in range(prefixes)]
+            on_root = " ".join(f'xmlns:{name}="http://mirage.invalid/shadowed"' for name in names)
+            on_list = " ".join(f'xmlns:{name}="http://mirage.invalid/{number}"' for number, name in enumerate(names))
+            entry = _cell_format(0).replace("<xf ", '<xf q:a="1" ')
+            wrapped = _alternate((_UNKNOWN, _TWO_DECIMALS), fallback=entry) * 2000
+            return (f'<styleSheet xmlns="http://mirage.invalid/main" xmlns:mc="{_MC}" xmlns:q="http://mirage.invalid/shadowed" {on_root}>'
+                    f"<cellXfs {on_list}>{wrapped}</cellXfs></styleSheet>").encode()
+
+        plain, bound = part(0), part(250)
+
+        assert len(etree.fromstring(styles_excel_takes(bound))[0]) == 2000
+        # 0.016 s and 0.017 s
+        assert fastest(lambda: styles_excel_takes(bound)) < 3 * fastest(lambda: styles_excel_takes(plain)) + allowed(0.05)
+
+    def test_time_of_the_styles_follows_what_an_alternate_content_holds_and_not_its_square(self):
+        def part(elements: int) -> bytes:
+            shown = _alternate((_UNKNOWN, ""), fallback="<e><f/></e>" * elements)
+            return f'<styleSheet xmlns="http://mirage.invalid/main" xmlns:mc="{_MC}"><extLst>{shown}</extLst></styleSheet>'.encode()
+
+        small, large = part(25_000), part(100_000)
+
+        # lxml's `remove` of an alternate content that still held 120,000 cell formats took 6.6 s, emptied first 0.04 s
+        assert fastest(lambda: styles_excel_takes(large)) < 8 * fastest(lambda: styles_excel_takes(small)) + allowed(0.02)
+
+    def test_time_of_the_styles_does_not_follow_the_alternate_content_inside_another(self):
+        """lxml empties an element in the square of what it holds once something inside it is held: 120 alternate contents
+        around 900,000 elements took 100 s when each of them was kept in a list, 0.6 s when only the outermost is."""
+        def part(around: int) -> bytes:
+            inner = "<e/>" * 200_000
+            for _ in range(around):
+                inner = _alternate((_UNKNOWN, ""), fallback=inner)
+            return f'<styleSheet xmlns="http://mirage.invalid/main" xmlns:mc="{_MC}"><extLst>{inner}</extLst></styleSheet>'.encode()
+
+        one, many = part(1), part(40)
+
+        assert len(etree.fromstring(styles_excel_takes(many))[0]) == 200_000
+        # 0.14 s both; 4.8 s for the second
+        assert fastest(lambda: styles_excel_takes(many)) < 3 * fastest(lambda: styles_excel_takes(one)) + allowed(0.05)
+
+    def test_time_of_the_styles_does_not_follow_the_name_of_the_element_above_an_alternate_content(self):
+        """The name stands in the part once, and lxml makes it anew each time it is asked: once for all the element holds."""
+        def part(letters: int) -> bytes:
+            above = "u" * letters  # the parser reads no name longer than 50,000
+            wrapped = "<mc:AlternateContent><mc:Choice><e/></mc:Choice></mc:AlternateContent>" * 50_000
+            return f'<styleSheet xmlns="http://mirage.invalid/main" xmlns:mc="{_MC}"><{above}>{wrapped}</{above}></styleSheet>'.encode()
+
+        short, long = part(10), part(45_000)
+
+        assert len(etree.fromstring(styles_excel_takes(long))[0]) == 50_000
+        # 0.167 s and 0.174 s; 0.708 s for the second
+        assert fastest(lambda: styles_excel_takes(long)) < 2 * fastest(lambda: styles_excel_takes(short)) + allowed(0.05)
+
+    @pytest.mark.parametrize("by_turns", [True, False])
+    def test_time_of_the_styles_does_not_follow_the_names_of_several_elements_above(self, by_turns):
+        """An alternate content under one element and the next under another, and the first again; and many under a second
+        element with a long name."""
+        def part(letters: int) -> bytes:
+            above, inside = "u" * letters, "<mc:AlternateContent><mc:Choice/></mc:AlternateContent>"
+            held = f"{inside}<q>{inside}</q>" * 20_000 if by_turns else f"{inside}<v{above}>{inside * 40_000}</v{above}>"
+            return (f'<styleSheet xmlns="http://mirage.invalid/main" xmlns:mc="{_MC}"><{above}>{held}</{above}></styleSheet>').encode()
+
+        short, long = part(10), part(45_000)
+
+        # 0.131 s and 0.126 s; 0.466 s for the second
+        assert fastest(lambda: styles_excel_takes(long)) < 2 * fastest(lambda: styles_excel_takes(short)) + allowed(0.05)
+
+    def test_time_of_settling_does_not_follow_the_names_of_what_stands_beside_the_branches(self):
+        """A program looks at the branches alone; a namespace is bound once and named as often as a document likes."""
+        def settling(letters: int) -> float:
+            def settled() -> None:
+                settle_alternate_content(roots.pop(), alternate_content.UNDERSTOOD_BY_EXCEL)
+
+            beside = "<p:other/>" * 20_000
+            part = (f'<s xmlns:mc="{_MC}" xmlns:p="urn:{"u" * letters}"><fonts><mc:AlternateContent><mc:Choice {_UNKNOWN}/>'
+                    f"{beside}<mc:Fallback/></mc:AlternateContent></fonts></s>")
+            roots = [etree.fromstring(part) for _ in range(8)]
+            return fastest(settled)
+
+        # 1.5 ms and 1.5 ms; 0.157 s for the second
+        assert settling(100_000) < 3 * settling(10) + allowed(0.02)
+
+    def test_time_of_the_children_shown_does_not_follow_the_names_of_the_others(self):
+        """The children that are not asked for are passed over without their names being made: each is as long as its
+        namespace, which a document binds once."""
+        def passing(letters: int) -> float:
+            root = etree.fromstring(f'<fonts xmlns:mc="{_MC}" xmlns:p="urn:{"u" * letters}">{"<p:other/>" * 20_000}<b/>'
+                                    f'{_alternate((_UNKNOWN, "<b/>"), fallback="<b/><b/>")}</fonts>')
+            settle_alternate_content(root, alternate_content.UNDERSTOOD_BY_EXCEL)
+            assert len(list(children_shown(root, "b"))) == 3
+            return fastest(lambda: list(children_shown(root, "b")))
+
+        # 0.4 ms and 0.4 ms; 0.9 s for the second when each child was asked its name
+        assert passing(100_000) < 3 * passing(10) + allowed(0.02)
+
+    def test_time_of_the_children_shown_does_not_follow_their_names(self):
+        """Nor are those that are asked for, in any namespace, named to tell them from an alternate content."""
+        def finding(letters: int) -> float:
+            root = etree.fromstring(f'<fonts xmlns:mc="{_MC}" xmlns:p="urn:{"u" * letters}">{"<p:b/>" * 20_000}'
+                                    f'{_alternate((_UNKNOWN, "<b/>"), fallback="<b/><b/>")}</fonts>')
+            settle_alternate_content(root, alternate_content.UNDERSTOOD_BY_EXCEL)
+            assert len(list(children_shown(root, "{*}b"))) == 20_002
+            return fastest(lambda: list(children_shown(root, "{*}b")))
+
+        # 1.9 ms and 1.8 ms; 0.165 s for the second when each was asked its name
+        assert finding(100_000) < 3 * finding(10) + allowed(0.02)
 
     @pytest.mark.parametrize("shown_first", [False, True])
     def test_branch_that_is_not_shown_costs_no_more_for_being_large(self, shown_first):

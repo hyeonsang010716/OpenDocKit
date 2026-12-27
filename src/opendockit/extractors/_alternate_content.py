@@ -1,5 +1,7 @@
 """The branch of an `mc:AlternateContent` that is read (ECMA-376 Part 3, Markup Compatibility and Extensibility)."""
 
+from collections.abc import Iterator
+
 from lxml import etree
 
 from opendockit.exceptions import DocumentTooLargeError
@@ -133,6 +135,33 @@ def _understood(required: str, namespaces: dict, understood: frozenset[str]) -> 
     return all(namespaces[prefix] in understood for prefix in required.split() if prefix in namespaces)
 
 
+def children_shown(parent: etree._Element, *tags: str) -> Iterator[etree._Element]:
+    """The children of these names under `parent`, a settled part, with those the choice of an `mc:AlternateContent` holds
+    in the place of the element: for a reader that counts entries by their place (the cell formats of a stylesheet).
+
+    lxml is asked for the names, which it matches without making the name of any child: a name is as long as its
+    namespace, and 900,000 children under one of 100,000 letters took 21 s to be passed over (0.2 s now). For the same
+    reason a child is not asked whether it is an alternate content: a second search holds the next one (Pinned by:
+    test_office_alternate_content.py::TestTimeOfSettling::test_time_of_the_children_shown_does_not_follow_the_names_of_the_others)."""
+    # One search for each alternate content that is open: a call for each would need as many calls left as they are deep
+    def search(held_by: etree._Element) -> list:
+        alternates = held_by.iterchildren(ALTERNATE_CONTENT)
+        return [held_by.iterchildren(ALTERNATE_CONTENT, *tags), alternates, next(alternates, None)]
+
+    searches = [search(parent)]
+    while searches:
+        children, alternates, alternate = searches[-1]
+        child = next(children, None)
+        if child is None:
+            searches.pop()
+        elif child is not alternate:
+            yield child
+        else:
+            searches[-1][2] = next(alternates, None)
+            if (choice := next(child.iterchildren(CHOICE), None)) is not None:
+                searches.append(search(choice))
+
+
 def branches_read(alternate: etree._Element) -> tuple[etree._Element, ...]:
     """The branches of a settled `mc:AlternateContent` in the order a reader tries them: its choice, then the fallback
     kept beside it, wherever each stands in the element. The fallback is for the reader that can make nothing of what the
@@ -156,10 +185,12 @@ def _leave_shown(alternate: etree._Element, shown: etree._Element | None, choice
     fallback in the place of its element cost a search through the namespaces bound above for every element moved, 22 s
     in a document of 659 KB that binds 128,000 (Pinned by: test_office_alternate_content.py::TestTimeOfSettling)."""
     if choices > (shown is not None):
-        branch = alternate[0]
+        # Looked for by name, which lxml matches without making it: the name of anything else that stands there is as long
+        # as its namespace (100,000 elements of one of 100,000 letters took 0.8 s)
+        branch = next(alternate.iterchildren(CHOICE), None)
         while branch is not None:
-            following = branch.getnext()
-            if branch.tag == CHOICE and branch is not shown:
+            following = next(branch.itersiblings(CHOICE), None)
+            if branch is not shown:
                 branch.clear()
                 alternate.remove(branch)
             branch = following

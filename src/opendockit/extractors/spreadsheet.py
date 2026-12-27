@@ -39,7 +39,6 @@ from opendockit.extractors._openpyxl_reading import (
     SharedFormula,
     _CellPicture,
     _CellReading,
-    _is_number,
     _SheetSource,
 )
 from opendockit.extractors._package import (
@@ -89,6 +88,7 @@ from opendockit.extractors._xlsx_parts import (
     _xlsx_comments,
     _xlsx_people,
 )
+from opendockit.extractors._xlsx_styles import display_formats_only, is_format_id, is_number, number_formats_stylesheet
 from opendockit.extractors._xml import look_at_parts_once, markup_within
 from opendockit.models import ConvertOptions, Extraction, name_in_warning, quiet_warnings
 
@@ -248,6 +248,8 @@ def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:  # noqa: 
         if workbook is None:
             raise CorruptedDocumentError("The XLSX document structure could not be read.") from exc
 
+    if reading.styles_reduced:  # where they are applied, for what stands in their alternate content
+        styles_reduced, formats_lost = True, formats_lost or reading.formats_lost
     extraction = Extraction()
     if repeated:
         extraction.warnings.append("The workbook points to the same sheet more than once, so it was read only once.")
@@ -480,44 +482,15 @@ _STYLES_PATH = "xl/styles.xml"  # openpyxl reads only this path, without followi
 
 
 def _with_number_formats_only(data: bytes) -> tuple[bytes, bool] | None:
-    """A copy whose styles part is replaced by a minimal stylesheet keeping only display formats (numFmts and each cell format's
-    numFmtId), and whether any display format was unreadable and dropped (such cells get the General format, so dates come out as
-    serial numbers — the warning differs). None when it cannot be replaced.
-
-    Cells point to a position in the cell-format list with `s="n"`, so the number and order of cell formats are kept. Without
-    display formats dates come out as serial numbers and amounts as raw values, so the styles are not discarded entirely. The dxf
-    entries that conditional formatting points to by position are also kept in number, as empty ones. Fonts, fills and borders are
-    dropped (superscript/subscript applied to a whole cell disappears with them).
-    """
+    """A copy whose styles part is reduced to display formats (`display_formats_only`), and whether any display format was
+    unreadable and dropped. None when it cannot be replaced."""
     with zipfile.ZipFile(BytesIO(data)) as archive:
         try:
             root = parse_tree(archive.read(_STYLES_PATH))
         except (KeyError, etree.XMLSyntaxError):
             return None
-
-        main = f"{{{_SPREADSHEET_MAIN}}}"
-        # Formats whose id is not a number are dropped, and cell formats pointing to such an id become General (0) — carried over
-        # as is, they would be rejected again.
-        number_formats = root.findall(f"{main}numFmts/{main}numFmt")
-        cell_xfs = root.findall(f"{main}cellXfs/{main}xf")
-        lost = (any(not _is_number(fmt.get("numFmtId")) or not fmt.get("formatCode") for fmt in number_formats)
-                or any(xf.get("numFmtId") is not None and not _is_number(xf.get("numFmtId")) for xf in cell_xfs))
-        formats = [(fmt.get("numFmtId"), fmt.get("formatCode", "")) for fmt in number_formats if _is_number(fmt.get("numFmtId"))]
-        cell_formats = [xf.get("numFmtId") if _is_number(xf.get("numFmtId")) else "0" for xf in cell_xfs]
-        styles = _number_formats_stylesheet(formats, cell_formats, len(root.findall(f"{main}dxfs/{main}dxf")))
+    styles, lost = display_formats_only(root)
     return _with_styles(data, styles), lost
-
-
-def _number_formats_stylesheet(formats: list[tuple[str, str]], cell_formats: list[str], differential: int) -> bytes:
-    """A minimal stylesheet: the display formats (id, format code), one cell format per entry of `cell_formats` (its numFmtId) and
-    `differential` empty dxf entries."""
-    number_formats = "".join(f'<numFmt numFmtId="{number}" formatCode="{html.escape(code)}"/>' for number, code in formats)
-    cell_xfs = "".join(f'<xf numFmtId="{number}" applyNumberFormat="1"/>' for number in cell_formats) or '<xf numFmtId="0"/>'
-    return (f'<styleSheet xmlns="{_SPREADSHEET_MAIN}"><numFmts>{number_formats}</numFmts><fonts><font/></fonts>'
-            '<fills><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
-            '<borders><border/></borders><cellStyleXfs><xf numFmtId="0"/></cellStyleXfs>'
-            f'<cellXfs>{cell_xfs}</cellXfs><cellStyles><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
-            f"<dxfs>{'<dxf/>' * differential}</dxfs></styleSheet>").encode()
 
 
 def _with_styles(data: bytes, styles: bytes) -> bytes:
@@ -635,16 +608,22 @@ def _with_bounded_number_formats(data: bytes) -> tuple[bytes, bool]:
     codec = _styles_codec(xml[:256])
     if codec:
         xml = xml.decode(codec, errors="replace").encode()
+    # Deliberate: styles that hold the word `AlternateContent`, wherever it stands, give no cell a display format. An
+    # alternate content among the cell formats or the number formats, or around their list, holds one for each of its
+    # branches, and which of them counts cannot be told without a tree; telling a tag from the word by pattern was
+    # tried, and a closing tag written in a comment made the list of the wrong branch be read with no warning
+    # (Pinned by: test_office_alternate_content.py::TestXlsxStylesAlternateContent)
+    unplaced = b"AlternateContent" in xml
     cell_formats: list[str] = []
-    lost = False
+    lost = unplaced  # also where the first list of cell formats, that of a branch, holds none
     section = _style_section(xml, b"cellXfs")
     for attributes in _style_tags(xml, b"xf", *section) if section else ():
         if len(cell_formats) == _MAX_CELL_FORMATS:
             lost = True
             break
         number = attributes.get(b"numFmtId")
-        lost = lost or (number is not None and not _is_number(number))
-        cell_formats.append(str(int(number)) if _is_number(number) else "0")
+        lost = lost or (number is not None and not is_format_id(number))
+        cell_formats.append(str(int(number)) if is_format_id(number) and not unplaced else "0")
     used = set(cell_formats)
     formats: dict[str, str] = {}
     section = _style_section(xml, b"numFmts")
@@ -652,12 +631,12 @@ def _with_bounded_number_formats(data: bytes) -> tuple[bytes, bool]:
     # here (Excel allows about 250 of its own)
     for attributes in islice(_style_tags(xml, b"numFmt", *section), _MAX_CELL_FORMATS) if section else ():
         number = attributes.get(b"numFmtId")
-        number = str(int(number)) if _is_number(number) else None
+        number = str(int(number)) if is_number(number) else None
         if number in used and number not in formats and attributes.get(b"formatCode"):
             formats[number] = attributes[b"formatCode"]
     section = _style_section(xml, b"dxfs")
     differential = sum(1 for _ in islice(_style_tags(xml, b"dxf", *section), _MAX_CELL_FORMATS)) if section else 0
-    return _with_styles(data, _number_formats_stylesheet(list(formats.items()), cell_formats, differential)), lost
+    return _with_styles(data, number_formats_stylesheet(list(formats.items()), cell_formats, differential)), lost
 
 
 def _repaired_copies(data: bytes) -> Iterator[tuple[bytes, bool, bool]]:
