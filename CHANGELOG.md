@@ -50,6 +50,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   content, and a text box inside alternate content inside a branch, are read where PowerPoint shows them; they were left out,
   and so was a picture as Office for Mac writes it, without a warning. A fallback beside a choice that is empty, which
   PowerPoint does not show, is not read.
+- XLSX: fonts, number formats and cell formats written inside alternate content, as Hancom Office writes some of them, are
+  counted in their place, by the branch Excel takes. Every cell format after a wrapped one was taken for the one before it,
+  so a date came out as `45000.00` and the amount beside it without its decimals; a wrapped number format was not found, and
+  a cell struck through by a wrapped font was not marked. No warning said so. Styles too large to be read whole (more than
+  131,072 entries or 1,000,000 elements) give no cell a display format when the word `AlternateContent` stands anywhere
+  in them, and say so in a warning. Styles with alternate content that also have a document type, bind a namespace to a
+  name of more than 256 bytes, or hold there an entry openpyxl rejects, keep their number and date
+  display formats only, with the warning that says so.
 - PDF read without its pictures (`decode_images` or `extract_images` off, `--no-images`, the Dify plugin, Open WebUI, LightRAG): a
   scan whose pages hold only a stamp or a file number as text has a warning that names those pages (`needs_ocr`). It came out as
   that number alone, with nothing to say that the pages were not read.
