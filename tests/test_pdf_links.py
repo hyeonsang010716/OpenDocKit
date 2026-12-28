@@ -54,14 +54,6 @@ class TestLinks:
 
         assert convert(data, "a.pdf").sections[0].text == _LINE
 
-    def test_a_link_over_two_lines_is_written_on_each(self):
-        """A link is closed at a line break and opened again after it, as every reader writes it (`_inline`)."""
-        lines = [(100, "The figures are in the annual"), (113.5, "report of the board for the year.")]
-        data = _page(lines, [(0, "annual", "https://example.org/a"), (1, "report", "https://example.org/a")])
-
-        assert ("in the [annual](https://example.org/a)\n[report](https://example.org/a) of the board"
-                in convert(data, "a.pdf").sections[0].text)
-
     def test_brackets_in_the_text_of_a_link_do_not_open_another(self):
         line = "Read [the report](https://evil.example) here."
         text = convert(_page([(100, line)], [(0, "[the report](https://evil.example)", "https://example.org/r")]), "a.pdf")
@@ -85,6 +77,80 @@ class TestLinks:
 
         assert text == ("Download the [report](https://example.org/files/annual-report.pdf) or follow us on "
                         "[GitHub](https://github.com/acme) today.")
+
+
+class TestLinksOverLines:
+    """A link the page broke over lines is one link: the break inside it is a space. Everything else keeps its lines."""
+
+    def test_a_link_over_two_lines_is_written_once(self):
+        lines = [(100, "The figures are in the annual"), (113.5, "report of the board for the year.")]
+        data = _page(lines, [(0, "annual", "https://example.org/a"), (1, "report", "https://example.org/a")])
+
+        assert convert(data, "a.pdf").sections[0].text == (
+            "The figures are in the [annual report](https://example.org/a) of the board for the year.")
+
+    def test_each_entry_of_a_linked_list_of_references_is_one_link(self):
+        entries = [["Kelly, J.K., 1997. A test of neutrality based on associations. Genetics", "146 (3), 1197-1206."],
+                   ["Kim, S.Y., Pritchard, J.K., 2007. Adaptive evolution of conserved", "noncoding elements in mammals and in the genomes of other animals", "alive today. PLoS Genetics 3 (9), e147."]]
+        lines, links = [], []
+        for number, entry in enumerate(entries):
+            for text in entry:
+                links.append((len(lines), text, f"https://example.org/ref{number}"))
+                lines.append((100 + 13.5 * len(lines), text))
+        text = convert(_page(lines, links), "a.pdf").sections[0].text
+
+        assert text.split() == " ".join(f"[{' '.join(entry)}](https://example.org/ref{number})"
+                                        for number, entry in enumerate(entries)).split()
+        assert "\n[Kim, S.Y." in text  # the next entry begins on a line of its own
+
+    def test_links_to_two_addresses_stay_on_their_lines(self):
+        lines = [(100, "The figures are in the annual"), (113.5, "report of the board for the year.")]
+        data = _page(lines, [(0, "annual", "https://example.org/a"), (1, "report", "https://example.org/b")])
+
+        assert "in the [annual](https://example.org/a)\n[report](https://example.org/b) of" in convert(data, "a.pdf").sections[0].text
+
+    @pytest.mark.parametrize(("first", "second"), [("the annual", "report"), ("annual report", "board")])
+    def test_text_between_the_links_keeps_them_apart(self, first, second):
+        """The link ends before the end of its line, or the next begins after the start of its own."""
+        lines = [(100, "The figures are in the annual report now"), (113.5, "and the report of the board for the whole year.")]
+        text = convert(_page(lines, [(0, first, "https://example.org/a"), (1, second, "https://example.org/a")]), "a.pdf").sections[0].text
+
+        assert f"[{first}](https://example.org/a)" in text
+        assert f"[{second}](https://example.org/a)" in text
+        assert "now\nand" in text
+
+    def test_a_break_that_ends_a_paragraph_stays(self):
+        """The first line stops where the next word had room: the writer ended it (`_ends_its_paragraph`)."""
+        lines = [(100, "Read the report."), (113.5, "The board has published the figures of the whole year in it."),
+                 (127, "They are the first since the new rules came into force this May.")]
+        links = [(index, text, "https://example.org/a") for index, (_, text) in enumerate(lines)]
+        text = convert(_page(lines, links), "a.pdf").sections[0].text
+
+        assert text.startswith("[Read the report.](https://example.org/a)\n\n[The board")
+
+    @pytest.mark.parametrize("mark", ["2.", "3)", "-", "+", "1.2", "2.1.", "(2)", "[2]", "b)", "(b)", "iv)"])
+    def test_an_item_of_a_list_stays_on_its_line(self, mark):
+        lines = [(100, "1. The report of the board for the whole year"), (113.5, f"{mark} The figures of the board for the year")]
+        links = [(index, text, "https://example.org/a") for index, (_, text) in enumerate(lines)]
+        text = convert(_page(lines, links), "a.pdf").sections[0].text
+
+        assert len([line for line in text.split("\n") if "](https://example.org/a)" in line]) == 2
+
+    @pytest.mark.parametrize(("start", "apart"), [("\u2460 ", True), ("\uac00. ", True), ("(\uac00) ", True), ("\u203b ", True), ("\u25a1 ", True),
+                                                  ("J. ", False), ("146 (3), ", False), ("2.5-fold ", False), ("-based ", False), ("\u2013 ", False)])
+    def test_what_begins_an_item(self, start, apart):
+        """An initial, a volume and a number inside a sentence begin the wrapped lines of a list of references."""
+        from opendockit.extractors._inline import resolve_inline
+        from opendockit.extractors._pdf_links import _mark_links
+        from opendockit.extractors._pdf_model import _Line
+
+        texts = ["the first line of the link", f"{start}the second"]
+        lines = [_Line(top=12 * index, bottom=12 * index + 10, x0=0, x1=100, text=text, size=10, links=((text, "https://e.org/x", 0),))
+                 for index, text in enumerate(texts)]
+        written = resolve_inline(_mark_links("\n".join(texts), lines), emphasis=False)
+
+        assert written.count("](https://e.org/x)") == (2 if apart else 1)
+        assert ("\n" in written) == apart
 
 
 class TestPlaces:

@@ -5,11 +5,11 @@
    "documents": 60
   },
   "nid": {
-   "mean": 0.9701,
+   "mean": 0.9702,
    "documents": 60
   },
   "nid_s": {
-   "mean": 0.9781,
+   "mean": 0.9782,
    "documents": 60
   },
   "teds": {
@@ -21,7 +21,7 @@
    "documents": 60
   },
   "mhs": {
-   "mean": 0.8877,
+   "mean": 0.8878,
    "documents": 56
   },
   "mhs_s": {
@@ -29,11 +29,11 @@
    "documents": 56
   },
   "words": {
-   "mean": 0.9905,
+   "mean": 0.9906,
    "documents": 60
   },
   "paras": {
-   "mean": 0.9323,
+   "mean": 0.9335,
    "documents": 60
   }
  },
@@ -806,15 +806,15 @@
    "paras_asked": 6
   },
   "156790050": {
-   "overall": 0.9822,
-   "nid": 0.9659,
-   "nid_s": 0.9649,
+   "overall": 0.9856,
+   "nid": 0.9724,
+   "nid_s": 0.9716,
    "teds": 1.0,
    "teds_s": 1.0,
-   "mhs": 0.9807,
+   "mhs": 0.9845,
    "mhs_s": 1.0,
-   "words": 0.9932,
-   "paras": 0.8,
+   "words": 0.999,
+   "paras": 0.84,
    "paras_held": 25,
    "paras_asked": 25
   }
@@ -879,6 +879,6 @@
   "156790042": "2e9ddcf9de2e",
   "156790043": "2e9ddcf9de2e",
   "156790049": "a6ba3d729930",
-  "156790050": "0d213731b49a"
+  "156790050": "1cdaae6d2cb5"
  }
 }
