@@ -153,6 +153,8 @@ def _extract_xls(data: bytes, options: ConvertOptions) -> Extraction:
         room = chars_left(extraction, options)
         rows = _collect_rows((_xls_row(book, sheet, row_index, blank, options.max_sheet_cols, offset, not_finite, struck_fonts)
                               for row_index in range(sheet.nrows)), options, sheet.name, extraction)
+        forms.hidden.count(sheet.name, rows, [row for row, stated in sheet.rowinfo_map.items() if stated.hidden],
+                           [(column - offset, column - offset + 1) for column, stated in sheet.colinfo_map.items() if stated.hidden])
         across = _fill_xls_merges(sheet, rows, extraction.warnings, options.max_sheet_cols, offset)
         drawn = (_xls_drawing_blocks(drawings[sheet_index], sheet.name, extraction, options)
                  if drawings and sheet_index < len(drawings) and not extraction.exceeded else [])
@@ -166,6 +168,7 @@ def _extract_xls(data: bytes, options: ConvertOptions) -> Extraction:
             break
         _look_for_a_grid(forms, book, sheet, rows, blank, offset, drawn)
     forms.settle()
+    forms.hidden.warn()
     if not_finite:
         extraction.warnings.append(f"{len(not_finite):,} number cell value(s) that are not finite numbers were left blank.")
 
@@ -322,6 +325,7 @@ def _look_for_a_grid(forms: _GridForms, book: xlrd.book.Book, sheet: xlrd.sheet.
         struck_fonts = _xls_struck_fonts(book)
         whole = _collect_rows((_xls_row(book, sheet, row_index, blank, width, offset, not_finite, struck_fonts)
                                for row_index in range(sheet.nrows)), options, sheet.name, scratch)
+        forms.hidden.count_whole(sheet.name, whole)
         if not_finite:
             raise ValueError   # a number past the limit may be left blank without a word: the sheet stays cut
         return whole, _fill_xls_merges(sheet, whole, scratch.warnings, width, offset)

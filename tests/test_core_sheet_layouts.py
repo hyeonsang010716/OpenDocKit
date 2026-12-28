@@ -249,9 +249,11 @@ class TestFormsOnAGrid:
         assert not extraction.warnings
 
     def test_xls_sheet_of_ordinary_or_hidden_columns_is_cut_as_before(self):
-        for extraction in (self._xls(2048), self._xls(0, hidden=True)):
+        cut = "Sheet 'Sheet1': columns beyond column 100 were excluded."
+        hidden = "0 hidden row(s) and 2 hidden column(s) were converted like the visible ones, in 1 sheet(s): 'Sheet1'."
+        for extraction, warnings in ((self._xls(2048), [cut]), (self._xls(0, hidden=True), [cut, hidden])):
             assert "丙" not in extraction.sections[0].text
-            assert extraction.warnings == ["Sheet 'Sheet1': columns beyond column 100 were excluded."]
+            assert extraction.warnings == warnings
 
     def test_note_far_to_the_right_of_an_ordinary_table_changes_nothing(self):
         """Read whole, the title became the header row of the table, and the real header a row of data."""

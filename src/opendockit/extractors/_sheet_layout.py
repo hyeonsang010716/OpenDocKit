@@ -4,7 +4,7 @@ header rows, and the comments of the cells.
 """
 
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from itertools import islice, zip_longest
 import re
@@ -161,6 +161,70 @@ def _collect_rows(rows: object, options: ConvertOptions, sheet_name: str, extrac
     return collected
 
 
+# Sheets the warning of `_HiddenCells` names; the others are counted.
+_HIDDEN_SHEETS_NAMED = 10
+
+
+class _HiddenCells:
+    """How many of the rows and columns converted are hidden in the program that made the workbook (XLSX, XLS, Excel 2003 XML,
+    ODS), for one warning.
+
+    Deliberate: hidden rows and columns are converted like the others, since a filter or a closed outline hides what a reader may
+    ask for, and the warning is what tells their values from those a person sees. Only those with a value are counted, before
+    merged cells are repeated into them. The workbook has one warning and not one a sheet: a result lists 200 warnings of a
+    reader, and 200 filtered sheets pushed out what was said of damaged and cut ones
+    (Pinned by: test_spreadsheet_hidden_rows.py)."""
+
+    __slots__ = ("_counts", "_extraction", "_hidden", "_whole")
+
+    def __init__(self, extraction: Extraction) -> None:
+        self._extraction = extraction
+        self._hidden: tuple[Iterable[int], list[tuple[int, int]]] = ((), [])   # of the sheet being read
+        self._counts: dict[int, tuple[str, int, int]] = {}   # index of the section → name of the sheet, rows, columns
+        self._whole: dict[int, tuple[str, int, int]] = {}   # the same for a form read again with every column (`_GridForms`)
+
+    def count(self, name: str, rows: list[list[str]], hidden_rows: Iterable[int], hidden_columns: list[tuple[int, int]]) -> None:
+        """Count those of the sheet that is appended next. `hidden_rows` are indexes into `rows`, `hidden_columns` ranges of columns
+        (0-based, the end not in it)."""
+        self._hidden = hidden_rows, hidden_columns
+        self._counts[len(self._extraction.sections)] = (name, *_hidden_with_a_value(rows, hidden_rows, hidden_columns))
+
+    def count_whole(self, name: str, rows: list[list[str]]) -> None:
+        """Count those of the sheet appended last again, of its rows with every column."""
+        self._whole[len(self._extraction.sections) - 1] = (name, *_hidden_with_a_value(rows, *self._hidden))
+
+    def take_whole(self, section: int) -> None:
+        """The text with every column took the place of that section."""
+        self._counts[section] = self._whole.get(section, self._counts.get(section, ("", 0, 0)))
+
+    def warn(self) -> None:
+        found = [counted for counted in self._counts.values() if counted[1] or counted[2]]
+        if not found:
+            return
+        names = ", ".join(f"'{name_in_warning(name)}'" for name, _, _ in found[:_HIDDEN_SHEETS_NAMED])
+        if len(found) > _HIDDEN_SHEETS_NAMED:
+            names += f" and {len(found) - _HIDDEN_SHEETS_NAMED:,} more"
+        self._extraction.warnings.append(
+            f"{sum(rows for _, rows, _ in found):,} hidden row(s) and {sum(columns for _, _, columns in found):,} hidden column(s) were "
+            f"converted like the visible ones, in {len(found):,} sheet(s): {names}.")
+
+
+def _hidden_with_a_value(rows: list[list[str]], hidden_rows: Iterable[int], hidden_columns: list[tuple[int, int]]) -> tuple[int, int]:
+    held = sum(1 for index in hidden_rows if index < len(rows) and any(rows[index]))
+    if not hidden_columns:
+        return held, 0
+    width = max(map(len, rows), default=0)
+    hidden: set[int] = set()
+    reach = 0   # ranges may overlap: a column is gone through once, however many of them hold it
+    for first, end in sorted(hidden_columns):
+        hidden.update(range(max(first, reach), min(end, width)))
+        reach = max(reach, end)
+    columns: set[int] = set()
+    for row in rows if hidden else ():
+        columns.update(column for column, value in enumerate(row) if value and column in hidden)
+    return held, len(columns)
+
+
 def _cell_length(value: str) -> int:
     """`solid_length` of the text of a cell. A line of nothing but quote marks counts: a cell is written in a table row or as a
     paragraph of its own, and neither drops such a line. Not counted, a CSV of 200,000 rows of `>` under a wide header was read
@@ -245,10 +309,11 @@ class _GridForms:
     whole, its title became the header row and two tables became one
     (Pinned by: test_core_sheet_layouts.py::TestFormsOnAGrid)."""
 
-    __slots__ = ("_extraction", "_found", "_options", "_room")
+    __slots__ = ("_extraction", "_found", "_options", "_room", "hidden")
 
     def __init__(self, extraction: Extraction, options: ConvertOptions) -> None:
         self._extraction, self._options = extraction, options
+        self.hidden = _HiddenCells(extraction)   # counted again for a text that takes the place of a cut one
         self._room = None if options.max_chars is None else options.max_chars // 2   # characters the texts found may still take
         self._found: list[tuple[int, str]] = []   # (index of the section, its text with every column)
 
@@ -293,6 +358,7 @@ class _GridForms:
             if excluded not in warnings or names.count(names[index]) > 1 or (allowed is not None and longer > allowed // 2):
                 continue
             sections[index].text, length = text, longer
+            self.hidden.take_whole(index)
             warnings.remove(excluded)
 
 

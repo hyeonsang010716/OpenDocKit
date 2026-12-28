@@ -54,7 +54,7 @@ from opendockit.extractors._properties import moment
 # dependency direction, like DOCX altChunk → html (docs/decisions/odf.md.
 # Pinned by: test_odf.py::TestSpreadsheet::test_two_tables_on_one_sheet_are_split_like_xlsx).
 from opendockit.extractors._sheet_format import format_cell
-from opendockit.extractors._sheet_layout import _append_sheet, _collect_rows, _warn_once
+from opendockit.extractors._sheet_layout import _append_sheet, _collect_rows, _HiddenCells, _warn_once
 from opendockit.extractors._symbols import SYMBOL_GLYPHS, has_other_meanings, symbol_font_text
 from opendockit.extractors._xml import charge_markup, thread_parser
 from opendockit.markdown import CellHeading, TableGrid, join_blocks, merged_copy, render_table, solid_length
@@ -106,6 +106,8 @@ _STYLE_NAME, _PARENT_STYLE, _FAMILY = f"{{{_STYLE}}}name", f"{{{_STYLE}}}parent-
 # Wrappers around table rows (header rows, row groups of an outline). Rows are read through them in document order.
 _ROW_GROUPS = frozenset(f"{{{_TABLE}}}{name}" for name in ("table-header-rows", "table-rows", "table-row-group"))
 _COLUMN = f"{{{_TABLE}}}table-column"
+_VISIBILITY = f"{{{_TABLE}}}visibility"
+_NOT_SHOWN = frozenset(("collapse", "filter"))   # a row or column hidden by hand or in a closed group, and a row a filter leaves out
 _COLUMN_GROUPS = frozenset(f"{{{_TABLE}}}{name}" for name in ("table-header-columns", "table-columns", "table-column-group"))
 # Wrappers around body blocks: sections and the generated indexes (a table of contents keeps its entries as paragraphs inside
 # `text:index-body`). Their `…-source` children are the index settings, not content, and are not descended into.
@@ -800,28 +802,36 @@ def _date_cells_of(table: etree._Element) -> frozenset[etree._Element] | None:
     return frozenset(cells) if len(cells) <= _MAX_DATE_CELLS else None
 
 
-def _column_cell_styles(table: etree._Element) -> tuple[list[int], list[str | None]]:
-    """The default cell style of the columns of a sheet, as (first column of each run, its style): LibreOffice writes the style
-    of a cell only where it differs from that of its column, so a column formatted as dates holds date cells without a style.
-    The columns stand in the table, in header columns or in groups (walked without recursion); a run past the last one has none."""
-    starts: list[int] = []
-    names: list[str | None] = []
+def _sheet_columns(table: etree._Element) -> Iterator[tuple[int, int, etree._Element]]:
+    """The `table:table-column` elements of a sheet, each with its first column and the end of its run (0-based, the end not in
+    it). They stand in the table, in header columns or in groups (walked without recursion), before the rows."""
     column = 0
     stack = [iter(table)]
     while stack:
         for node in stack[-1]:
             tag = node.tag
             if tag == _COLUMN:
-                starts.append(column)
-                names.append(node.get(_DEFAULT_CELL_STYLE))
-                column = min(column + _repeat(node, _COLS_REPEATED), _FAR)
+                end = min(column + _repeat(node, _COLS_REPEATED), _FAR)
+                yield column, end, node
+                column = end
             elif tag in _COLUMN_GROUPS and len(stack) < _MAX_DEPTH:
                 stack.append(iter(node))
                 break
             elif tag == _ROW or tag in _ROW_GROUPS:
-                return starts, names   # the columns stand before the rows
+                return
         else:
             stack.pop()
+
+
+def _column_cell_styles(table: etree._Element) -> tuple[list[int], list[str | None]]:
+    """The default cell style of the columns of a sheet, as (first column of each run, its style): LibreOffice writes the style
+    of a cell only where it differs from that of its column, so a column formatted as dates holds date cells without a style.
+    A run past the last one has none."""
+    starts: list[int] = []
+    names: list[str | None] = []
+    for first, _, column in _sheet_columns(table):
+        starts.append(first)
+        names.append(column.get(_DEFAULT_CELL_STYLE))
     return starts, names
 
 
@@ -880,6 +890,7 @@ class _Renderer:
         self._repeat_cells = _REPEAT_CELLS
         self._sheet_cells = _REPEAT_SHEET_CELLS
         self._column_styles: tuple[list[int], list[str | None]] = ([], [])   # of the sheet being read (`_column_cell_styles`)
+        self.first_column = 0   # of the sheet being read: its leading empty columns, dropped from the rows
         self._date_cells: frozenset[etree._Element] | None = frozenset()     # of the sheet being read (`_date_cells_of`)
         self.dates_written = False   # the document has a date format and its content names a date cell (`_DATE_CELL_MARK`)
         self._objects: dict[str, etree._Element | None] = {}   # embedded sub-documents by folder name, parsed once
@@ -1579,11 +1590,12 @@ class _Renderer:
     # ---- Spreadsheet ---------------------------------------------------------------------------------------------
 
     def sheet_rows(self, table: etree._Element, name: str,
-                   across: dict[int, list[tuple[int, int, str]]]) -> Iterator[tuple[str, ...]]:
+                   across: dict[int, list[tuple[int, int, str]]], hidden: list[int]) -> Iterator[tuple[str, ...]]:
         """Rows of a sheet as the spreadsheet helpers take them (`_collect_rows`): one tuple of displayed cell text per row, `()`
         for a gap of empty rows. Works like `xml_spreadsheet._xml_sheet_rows`: a vertical merge is repeated in the rows below that have
         content, and a horizontal merge in a row that has text to its left is reported in `across` (index of the yielded row →
-        (first column, end column, value)) to be filled after the tables are split.
+        (first column, end column, value)) to be filled after the tables are split. The yielded rows that are hidden are
+        reported in `hidden`.
 
         Repeats cost nothing unless they hold text: `number-columns-repeated` on empty cells and `number-rows-repeated` on empty
         rows only move the position (every LibreOffice sheet ends with a million-row repeat), a cell with text is repeated up to the
@@ -1596,7 +1608,7 @@ class _Renderer:
         self._date_cells = _date_cells_of(table) if self.dates_written else frozenset()
         dated = self._date_cells is None or bool(self._date_cells)
         sheet_cell = self._sheet_cell_of_a_dated_sheet if dated else self._sheet_cell
-        offset = _first_used_column(table)   # leading empty columns: dropped from the rows and not counted against the limit
+        offset = self.first_column = _first_used_column(table)   # leading empty columns: dropped from the rows and not counted against the limit
         merged_down: dict[int, tuple[str, int, int]] = {}   # column → (value, last sheet row, last column spanned horizontally)
         row_number = yielded = 0
         gap = cut = False
@@ -1659,6 +1671,8 @@ class _Renderer:
                 yield ()
                 yielded += 1
                 gap = False
+            if row.get(_VISIBILITY) in _NOT_SHOWN and min(values) < limit:
+                hidden.extend(range(yielded, yielded + copies))
             for copy in range(copies):
                 filled, row_spans = dict(values), list(spans)
                 for merged_column, (text, last_row, last) in list(merged_down.items()):
@@ -1921,6 +1935,7 @@ def _extract_text(renderer: _Renderer, body: etree._Element, styles_root: etree.
 
 
 def _extract_sheets(renderer: _Renderer, body: etree._Element, extraction: Extraction, options: ConvertOptions) -> None:
+    hidden_cells = _HiddenCells(extraction)
     for index, table in enumerate(body.iterchildren(_TABLE_ELEMENT), start=1):
         name = table.get(f"{{{_TABLE}}}name") or f"Sheet{index}"
         if table.get(f"{{{_TABLE}}}style-name") in renderer.styles.hidden_tables and not options.include_hidden_sheets:
@@ -1928,12 +1943,17 @@ def _extract_sheets(renderer: _Renderer, body: etree._Element, extraction: Extra
             continue
         spans: dict[int, list[tuple[int, int, str]]] = {}
         room = chars_left(extraction, options)
-        rows = _collect_rows(renderer.sheet_rows(table, name, spans), options, name, extraction)
+        hidden: list[int] = []
+        rows = _collect_rows(renderer.sheet_rows(table, name, spans, hidden), options, name, extraction)
+        hidden_cells.count(name, rows, hidden, [
+            (first - renderer.first_column, end - renderer.first_column) for first, end, column in _sheet_columns(table)
+            if column.get(_VISIBILITY) in _NOT_SHOWN])
         across = {id(rows[row]): found for row, found in spans.items() if row < len(rows)}
         drawn = renderer.sheet_objects(table)
         _append_sheet(extraction, name, rows, [] if extraction.exceeded else drawn, across, room, options)
         if extraction.exceeded:
             break
+    hidden_cells.warn()
     extraction.metadata["sheet_count"] = str(len(extraction.sections))
 
 

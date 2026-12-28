@@ -169,6 +169,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   other workbooks are not read at all, so that a damaged one no longer refuses the workbook.
 - XLSX: threaded comments that state no id, or one another comment has, are each read; they were read as replies to one
   another, or lost.
+- XLSX, XLS, Excel 2003 XML and ODS: a warning says how many hidden rows and columns were converted like the visible ones, and in
+  which sheets (new code `hidden_included`). The text is the same as before.
 
 ## [0.4.5] - 2026-12-20
 
