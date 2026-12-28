@@ -85,6 +85,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   authors of a shorter last row were read as the heads of the two columns of the page: the fifth author stood after the whole
   first column. Where a line of the authors cannot be placed, the table stays as it was. A picture at the head of the right
   column under the authors stays over its caption: it was written right under them, before the whole left column.
+- PDF: the names over groups of columns of a table without a grid ('2010' over 'Number' and 'Percent') are written over their
+  columns, as in the tables with a grid, with the lines of names under them. They were paragraphs above the table, or were
+  joined to each name under them ('2010 Number').
 - PDF: a table with a rule above and under its header keeps the header where its names stand close together or over groups of
   columns. The names came out as paragraphs above the table, some as headings, and the first row of values as its header.
 - PDF: a table with vertical rules and no rule between its rows, as TeX sets most tables with vertical rules, has its rows. All

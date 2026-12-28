@@ -53,11 +53,12 @@ class TestHeaderBetweenRules:
 
         assert "| Method | Accuracy | Seconds of run | Memory used |\n| --- | --- | --- | --- |\n| Alpha | 0.81 | 12.5 | 3.1 |" in text
 
-    def test_a_name_over_a_group_of_columns_is_written_before_each(self):
+    def test_a_name_over_a_group_of_columns_is_written_over_them(self):
         text = _table([[(230, "Validation split")], [(60, "Method"), (200, "Score"), (270, "Time"), (340, "Size")]],
                       short=((1, 195, 300),))
 
-        assert "| Method | Validation split Score | Validation split Time | Size |" in text
+        assert ('<tr><th rowspan="2">Method</th><th colspan="2">Validation split</th><th rowspan="2">Size</th></tr>\n'
+                "<tr><td>Score</td><td>Time</td></tr>\n<tr><td>Alpha</td><td>0.81</td><td>12.5</td><td>3.1</td></tr>") in text
 
     def test_text_that_is_no_header_stays_a_paragraph(self):
         sentence = "These numbers were taken from the runs that are described in the section before"

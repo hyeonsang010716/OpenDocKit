@@ -219,9 +219,13 @@ def _spanned_text(table: _Table) -> str:
     table whose two-level header was merged into one row (`unmerged_header`) is written from the two rows as they were
     found, while its top row is still the one merged and it is not continued from the previous page: '문의 1월 | 문의 2월'
     stood for a header the other formats write with '문의' over the two columns of '1월' and '2월', and the merged row
-    stays its Markdown (Pinned by: test_pdf_table_spans.py::TestTwoLevelHeaders). Known accepted gaps: those tables,
-    and borderless tables, keep the place of a merged cell's text in the column its middle falls in."""
+    stays its Markdown (Pinned by: test_pdf_table_spans.py::TestTwoLevelHeaders). The header of a table without a grid
+    that names groups of columns is written the same way (`_pdf_group_headers`). Known accepted gaps: those ruled tables,
+    and the rows under the header of a borderless table, keep the place of a merged cell's text in the column its middle
+    falls in."""
     rows, bands = table.rows, table.bands
+    # a table without a grid whose header was read with its groups (`_pdf_group_headers`): no boxes to hold the spans to
+    free = bool(table.unmerged_header) and not table.cells
     if not table.merges or table.from_the_right or not rows:
         return table.text
     if table.unmerged_header:
@@ -232,7 +236,7 @@ def _spanned_text(table: _Table) -> str:
     width = len(rows[0]) if table.stated else len(table.spans)
     if any(len(row) != width for row in rows):
         return table.text
-    if not table.stated and (len(bands) != len(rows) or not all(math.isfinite(edge) for band in bands for edge in band)):
+    if not free and not table.stated and (len(bands) != len(rows) or not all(math.isfinite(edge) for band in bands for edge in band)):
         return table.text
     starts: dict[tuple[int, int], tuple[int, int]] = {}
     covered: set[tuple[int, int]] = set()
@@ -255,7 +259,9 @@ def _spanned_text(table: _Table) -> str:
         for column, text in enumerate(cells):
             if (row, column) not in covered:
                 row_span, column_span = starts.get((row, column), (1, 1))
-                grid.place(row, column, text or "", row_span=row_span, col_span=column_span)
+                # the lines of a cell of a table without a grid were joined with <br>, which the grid would write as text
+                text = (text or "").replace("<br>", "\n") if free else text or ""
+                grid.place(row, column, text, row_span=row_span, col_span=column_span)
     html = grid.spanning_html(titles=(1 if _merged_title(rows, table.merges) else 0) if table.continued else None)
     return html if html is not None and not grid.omitted_rows() else table.text
 

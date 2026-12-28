@@ -15,6 +15,7 @@ from statistics import median
 from opendockit._compat import sum
 from opendockit.extractors._pdf_banded_tables import _REGION_MAX_HEIGHT_RATIO, _RULES_MAX, _rule_groups
 from opendockit.extractors._pdf_drawings import _FIGURE_NAME, _are_labels_of_a_figure
+from opendockit.extractors._pdf_group_headers import _put_group_headers_on_top
 from opendockit.extractors._pdf_header_bands import _header_cells, _put_on_top
 from opendockit.extractors._pdf_model import _LONE_BULLET, _Line, _Page, _Table
 from opendockit.extractors._pdf_paragraphs import _LEADER_RUN
@@ -413,8 +414,9 @@ def _table_of(page: _Page, left: float, right: float, tops: list[float],
     if table is not None and over:
         band = [line for row in over for line in row]
         rows_of_their_own = len(over) >= _HEADER_ROWS_MAX and all(_pieces_of(row[0])[0][0] < table.spans[0][1] for row in over)
-        header = None if rows_of_their_own else _header_cells(page, table, band, False)
-        if header is not None:
+        if not rows_of_their_own and _put_group_headers_on_top(page, table, over):
+            pass  # written with the names of its groups over their columns
+        elif not rows_of_their_own and (header := _header_cells(page, table, band, False)) is not None:
             _put_on_top(table, header, band, False)
         elif len(over) == 1 and _is_one_piece(over[0]):
             lines = lines[1:]
