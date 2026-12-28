@@ -161,6 +161,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - DOCX, PPTX, XLSX, HWPX, OpenDocument, EPUB and XML spreadsheets: a small file whose XML binds a namespace to a very long name
   no longer holds a conversion for half a minute or more. A name of more than 1,024 bytes in a part that is read refuses the
   document (`DocumentTooLargeError`); the longest in 4,900 real documents is 83.
+- EPUB and PPTX: a small file built around what it costs to take elements out of alternate content (`epub:switch`,
+  `mc:AlternateContent`), to leave out a drawing in ink or to join the text between removed elements no longer holds a
+  conversion for many seconds: it is read in proportion to its size, or refused as too much markup.
 
 ## [0.4.5] - 2026-12-20
 

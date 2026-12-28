@@ -30,6 +30,7 @@ from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError, UnsupportedFormatError
 from opendockit.extractors._codecs import portable_codec
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_script, resolve_scripts
+from opendockit.extractors._moves import take_out
 from opendockit.extractors._notation import chars_left
 from opendockit.extractors._openpyxl_reading import (
     _RAW_OUT_OF_RANGE_SERIALS,
@@ -470,7 +471,7 @@ def _without_repeated_sheets(data: bytes) -> tuple[bytes, bool]:
             return data, False
 
         for sheet in repeated:
-            sheet.getparent().remove(sheet)
+            take_out(sheet)
         workbook = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
         buffer = BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as copy:

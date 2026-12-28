@@ -29,7 +29,7 @@ from pptx.shapes.shapetree import SlideShapeFactory
 from pptx.table import _Row
 
 from opendockit._compat import sum
-from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError, UnsupportedFormatError
+from opendockit.exceptions import CorruptedDocumentError, UnsupportedFormatError
 from opendockit.extractors._alternate_content import UNDERSTOOD_BY_POWERPOINT, branches_read, settle_alternate_content
 from opendockit.extractors._charts import related_loader, render_chart, render_chartex, render_smartart
 from opendockit.extractors._converted import (
@@ -54,6 +54,7 @@ from opendockit.extractors._inline import (
     resolve_strikes,
 )
 from opendockit.extractors._lists import HAND_TYPED_BULLET, MAX_LEVEL, cell_level_mark, format_number, list_item_prefix, start_number
+from opendockit.extractors._moves import Moves, take_out
 from opendockit.extractors._mtef import charged, is_equation, ole_equation_latex
 from opendockit.extractors._notation import (
     OLE_PLACEHOLDER,
@@ -74,7 +75,7 @@ from opendockit.extractors._package import (
     related_part,
 )
 from opendockit.extractors._symbols import SYMBOL_GLYPHS, symbol_font_text
-from opendockit.extractors._xml import TOO_MUCH_MARKUP, refusing_long_namespaces
+from opendockit.extractors._xml import refusing_long_namespaces
 from opendockit.markdown import TableGrid, clean_characters, escape_block_marks, solid_length
 from opendockit.models import ConvertOptions, Extraction, Section, SectionKind
 
@@ -328,9 +329,6 @@ _SLOTS = {f"{{{_PRESENTATION}}}txBody": f"{{{_DRAWING}}}p", f"{{{_DRAWING}}}txBo
           f"{{{_DRAWING}}}tbl": f"{{{_DRAWING}}}tr", f"{{{_DRAWING}}}tr": f"{{{_DRAWING}}}tc",
           f"{{{_PRESENTATION}}}sp": f"{{{_PRESENTATION}}}txBody", f"{{{_DRAWING}}}tc": f"{{{_DRAWING}}}txBody",
           f"{{{_DRAWING}}}graphicData": f"{{{_DRAWING}}}tbl", f"{{{_PRESENTATION}}}pic": f"{{{_PRESENTATION}}}blipFill"}
-# The most namespace declarations there may be around alternate content out of which something is moved
-# (`_unwrap_alternate_content`)
-_MOST_PREFIXES_AROUND_A_MOVE = 512
 _ALTERNATE_CONTENT = f"{{{_MARKUP_COMPATIBILITY}}}AlternateContent"
 
 
@@ -354,14 +352,12 @@ def _unwrap_alternate_content(tree: object, part: object, bound: int = 0) -> Non
     read (Pinned by: test_office_alternate_content.py::TestPptxWrappedParagraphsRowsAndCells, TestPptxSlots). A wrapper
     whose choice holds nothing looked for there is left where it is: in a frame it holds an embedded object, read from there.
 
-    Deliberate: a slide with more than `_MOST_PREFIXES_AROUND_A_MOVE` namespace declarations around alternate content
-    (`bound`, from the settling) out of which something is moved is too much markup, and the document is not converted. For
-    every element it moves, and for every prefix that element binds itself, lxml searches the declarations around the new
-    place: 20,000 wrapped shapes on a slide binding 80,000 prefixes took 9.1 s, 20,000 wrapped paragraphs under 200,000
-    prefixes would take 16.5 s. The root of a real slide binds 14 at most, which counts 42; a slide with nothing to move
-    is converted whatever it binds (Pinned by: test_office_alternate_content.py::TestPptxPrefixesAroundAMove).
+    What is moved is charged for the namespace declarations around it (`bound`, from the settling;
+    `_moves.Moves`).
     """
-    for alternate in list(tree.iter(_ALTERNATE_CONTENT)):
+    alternates = list(tree.iter(_ALTERNATE_CONTENT))
+    moves = Moves(tree, bound) if alternates else None
+    for alternate in alternates:
         parent = alternate.getparent()
         if parent is None:
             continue
@@ -373,19 +369,16 @@ def _unwrap_alternate_content(tree: object, part: object, bound: int = 0) -> Non
                 continue
         else:
             continue
-        if shown and bound > _MOST_PREFIXES_AROUND_A_MOVE:
-            raise DocumentTooLargeError(TOO_MUCH_MARKUP)
         # The shapes are moved in front of the wrapper, which is then removed. Finding its position with `parent.index` and
         # inserting there walked the sibling list for every wrapper: 40,000 wrapped shapes took 19.6 s against 3.5 s unwrapped
         # (Pinned by: test_office_scaling_and_note_order.py::TestPptxManyShapesWrappedInAlternateContent).
         for element in shown:
+            moves.charge(element)
             alternate.addprevious(element)
-        # Emptied before it is removed: lxml takes an element out in time that grows with the square of what its children
-        # hold, so a wrapper whose branch that is not read held 200,000 shapes took 5.1 s to remove
+        # A wrapper whose branch that is not read held 200,000 shapes took 5.1 s to remove as it stood
         # (Pinned by: test_office_scaling_and_note_order.py::TestPptxManyShapesWrappedInAlternateContent::
         # test_wrapper_is_removed_in_linear_time_whatever_its_other_branch_holds).
-        alternate.clear()
-        parent.remove(alternate)
+        take_out(alternate)
 
 
 def _shown_shapes(alternate: object, part: object) -> list[object]:
@@ -562,7 +555,7 @@ def _drop_unreadable_shapes(tree: object) -> int:
     """
     ink = list(tree.iter(f"{{{_PRESENTATION}}}contentPart"))
     for element in ink:
-        element.getparent().remove(element)
+        take_out(element)
 
     for placeholder in tree.iter(f"{{{_PRESENTATION}}}ph"):
         if "type" in placeholder.attrib and placeholder.get("type") not in _PLACEHOLDER_TYPES:
@@ -580,7 +573,7 @@ def _drop_clock_fields(tree: object) -> None:
     if not drops_clock_fields():
         return
     for element in [element for element in tree.iter(f"{{{_DRAWING}}}fld") if is_clock_text_field(element.get("type"))]:
-        element.getparent().remove(element)
+        take_out(element)
 
 
 def _drop_placeholder_words(tree: object, words: frozenset[str]) -> None:
@@ -598,7 +591,7 @@ def _drop_placeholder_words(tree: object, words: frozenset[str]) -> None:
             boxes.append((shape, word))
     if any(word == DATE_PLACEHOLDER for _, word in boxes):
         for shape, _ in boxes:
-            shape.getparent().remove(shape)
+            take_out(shape)
 
 
 def _title_shape(slide: object) -> object | None:

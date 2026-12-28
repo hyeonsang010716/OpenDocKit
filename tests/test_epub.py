@@ -13,7 +13,7 @@ import pytest
 from opendockit import ConvertOptions, CorruptedDocumentError, DocumentFormat, EncryptedDocumentError, SectionKind, convert
 from opendockit.extractors import epub
 from tests import builder
-from tests.timing import Fastest
+from tests.timing import Fastest, allowed, fastest
 
 
 _CONTAINER = ('<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
@@ -232,6 +232,31 @@ class TestChapterMarkup:
                 "<epub:default>원주율 곱하기 <span>r</span>의 제곱</epub:default></epub:switch> 이다.</p>")
 
         assert convert(_epub({"ch1.xhtml": _page(body)}), "book.epub").text == expected
+
+    def test_text_between_removed_elements_stays_in_its_place(self):
+        body = "<p>a<style/>b<style/>c<i>d</i><style/>e<style/>f<b><style/>g</b>h<style/></p>"
+
+        assert convert(_epub({"ch1.xhtml": _page(body)}), "a.epub").text == "abcdefgh"
+
+    def test_text_of_switches_and_the_text_after_them_keep_their_order(self):
+        """Also where the text before one is the first of an element, and before the next the text after that element."""
+        def switch(text: str) -> str:
+            return f"<epub:switch><epub:default>{text}</epub:default></epub:switch>"
+
+        body = f"<p>1{switch('2')}3{switch('4')}5<span>{switch('6')}7<i>8</i></span>{switch('9')}0</p>"
+
+        assert convert(_epub({"ch1.xhtml": _page(body)}), "a.epub").text == "1234567890"
+
+    def test_body_inside_a_script_is_not_the_body(self):
+        page = _page("seen").replace("<head>", "<head><script><body>x</body></script>")
+
+        assert convert(_epub({"ch1.xhtml": page}), "a.epub").text == "seen"
+
+    @pytest.mark.timing
+    def test_text_between_many_removed_elements_is_joined_once(self):
+        data = _epub({"ch1.xhtml": _page("<p>" + "a" * 5_000_000 + "<style/>b" * 10_000 + "</p>")})
+
+        assert fastest(lambda: convert(data, "a.epub"), runs=1) < allowed(2.0)   # 47 s
 
     @pytest.mark.timing
     def test_many_content_switches_take_linear_time(self) -> None:

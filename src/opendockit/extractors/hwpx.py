@@ -44,6 +44,7 @@ from opendockit.extractors._hangul import (
 )
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_script, mark_strike
 from opendockit.extractors._lists import BulletNesting, Numbering, NumberLevel, format_number
+from opendockit.extractors._moves import take_out
 from opendockit.extractors._notation import (
     TableBudget,
     chars_left,
@@ -1239,7 +1240,7 @@ def _drop_deletions_of(paragraph: etree._Element) -> None:
             name = _local(node)
             if name != "t":
                 if open_ids and (name not in _KEPT_IN_A_DELETION or any(_local(child) in _NOTES for child in node)):
-                    run.remove(node)
+                    take_out(node)
                 continue
             if open_ids:
                 node.text = None
@@ -1251,7 +1252,7 @@ def _drop_deletions_of(paragraph: etree._Element) -> None:
                 elif name == "deleteEnd":
                     open_ids.discard(mark.get("Id"))
                 elif open_ids:
-                    node.remove(mark)  # a tab or a line break of the deleted text; what follows it goes with it
+                    take_out(mark)  # a tab or a line break of the deleted text; what follows it goes with it
                     place += 1
                     continue
                 place += 1
