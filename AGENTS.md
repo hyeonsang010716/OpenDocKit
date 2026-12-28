@@ -55,8 +55,7 @@ document that justifies it.
   fell on neither half of either set and rose on one (mean F1 or TEDS, precision, and the group headers in place), and
   each falling document of a dev card was read and its cause written in the decision row. The fresh round (tags, not
   audited), `paras`, the text metrics (`nid`, `nid_s`, `words`), recall, parity, damage and encodings have no band:
-  nothing
-  there may fall.
+  nothing there may fall.
   A change to where a paragraph of a PDF ends is judged by `paras` on the same cards and on the fresh round
   (`evals/README.md`): no mean may fall, and its holdout half is run, not read.
   A change to how DOCX, ODT, RTF, HTML or EPUB write headings, lists or tables is run against their twins the same way.
