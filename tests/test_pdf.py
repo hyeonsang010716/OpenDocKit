@@ -1895,6 +1895,89 @@ class TestProseInThreeColumns:
         assert _label_value_rows(small, 595.0) == []  # the same rows reach no group without being marked as prose either
 
 
+class TestProseInTheColumnsOfANewspaper:
+    """The columns of a newspaper page do not stand at one even pitch: a picture takes the place of one, and a caption, a
+    box or a small heading stands in another. The lines beside each other were a table read across the columns."""
+
+    @staticmethod
+    def _page(columns: list[tuple[float, list[str]]], pitch: float = 11.0) -> str:
+        def draw(pdf, index):
+            for left, lines in columns:
+                pdf.setFont("Helvetica", 9)
+                for number, line in enumerate(lines):
+                    if line:
+                        pdf.drawString(left, 770 - number * pitch, line)
+
+        return convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+    @staticmethod
+    def _lines(number: int, width: float = 118) -> list[str]:
+        from reportlab.lib.utils import simpleSplit
+
+        return simpleSplit(" ".join([_PROSE[number]] * 3), "Helvetica", 9, width)[:20]
+
+    def test_a_picture_in_the_place_of_a_column(self):
+        text = self._page([(40.0, self._lines(0)), (170.0, self._lines(1)), (430.0, self._lines(2))])
+
+        flowed = " ".join(text.split())
+        assert "| --- |" not in text
+        assert all(_PROSE[number] in flowed for number in range(3))
+
+    def test_a_box_that_reaches_over_two_columns(self):
+        """Its lines start inside one column and end in the next: no indented lines of the first."""
+        lines = [self._lines(number) for number in range(3)]
+        lines[1], lines[2] = lines[1][:14], lines[2][:14]
+        box = [""] * 15 + ["The five best books of the year", "Normal people by the sea shore", "The monster made of ice and snow"]
+        text = self._page([(40.0, lines[0]), (170.0, lines[1]), (300.0, lines[2]), (235.0, box)])
+
+        assert "| --- |" not in text
+        assert _PROSE[0] in " ".join(text.split())
+
+    @pytest.mark.parametrize("pitch", [11, 12])
+    def test_a_timetable_with_an_hour_at_each_row_is_a_table(self, pitch):
+        """Its days are as wide as each other and hold four pieces of five; the hours follow each other as lines do."""
+        rows = [("8:00", "Maths with Mr Lee", "Art with Ms Hill", "Music in Hall B", "Chess club for all"),
+                ("9:00", "French with Ms Roy", "Games on the field", "Science in Lab 2", "Maths with Mr Lee"),
+                ("10:00", "Drama with Mr Fox", "Maths with Mr Lee", "History with Mr Day", "Choir with Ms May"),
+                ("11:00", "Lunch in the hall", "Lunch in the hall", "Lunch in the hall", "Lunch in the hall"),
+                ("12:00", "Science in Lab 2", "French with Ms Roy", "Craft with Ms Ash", "Games on the field"),
+                ("13:00", "Choir with Ms May", "History with Mr Day", "Drama with Mr Fox", "Art with Ms Hill")]
+        text = convert(_phrase_table(rows, (60, 105, 215, 325, 435), pitch), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "| 11:00 | Lunch in the hall | Lunch in the hall |" in text
+
+    def test_the_place_of_a_column(self):
+        from opendockit.extractors._pdf_aligned_tables import _evenly_set
+        from opendockit.extractors._pdf_model import _Line
+
+        name = _Line(top=0, bottom=10, x0=300, x1=350, text="Remarks", size=10.0)
+        widths = [120.0] * 3
+
+        assert _evenly_set([40, 170, 300], widths, [name])
+        assert _evenly_set([40, 170, 430], widths, [])
+        assert not _evenly_set([40, 170, 430], widths, [name])  # an empty column under its name
+        assert not _evenly_set([40, 170, 370], widths, [])
+
+    def test_a_narrow_column_beside_wide_ones_is_a_table(self):
+        """The numbers of a list of risks stand in no column of sentences."""
+        from opendockit.extractors._pdf_aligned_tables import _columns_of_one_layout
+        from opendockit.extractors._pdf_model import _Line
+
+        def column(left: float, width: float, count: int, pitch: float = 12.0) -> list[_Line]:
+            return [_Line(top=number * pitch, bottom=number * pitch + 10, x0=left, x1=left + width, text="a line of prose", size=10.0)
+                    for number in range(count)]
+
+        wide = [column(left, 120, 12) for left in (72, 202, 332)]
+        beside, inside = column(40, 14, 3, pitch=48), column(222, 60, 3, pitch=48)
+
+        assert _columns_of_one_layout([beside, *wide], 39) == [beside, *wide]
+        assert _columns_of_one_layout([column(20, 40, 3), *wide], 39) == wide  # the lines of a box beside the columns
+        assert _columns_of_one_layout([*wide[:2], inside, wide[2]], 39) == wide
+        assert _columns_of_one_layout([column(20, 40, 12), *wide, column(462, 120, 12)], 60)[0][0].x0 == 20  # a name at each row
+        many = column(222, 60, 10)
+        assert _columns_of_one_layout([*wide[:2], many, wide[2]], 46) == [*wide[:2], many, wide[2]]
+
+
 @pytest.mark.timing
 def test_prose_columns_take_linear_time_in_label_value_rows():
     """`TestProseInThreeColumns::test_many_lines_of_prose_columns_start_no_label_value_rows`, timed: four times the rows take

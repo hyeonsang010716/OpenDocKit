@@ -690,6 +690,10 @@ _PROSE_COLUMN_EDGE = 4.0  # pieces whose left edges are this close start the sam
 # Columns of prose are set as one layout: their left edges lie at the same pitch (within `_PROSE_COLUMN_EDGE`) and their
 # widest lines differ by at most this share of the widest.
 _PROSE_WIDTH_SPREAD = 0.15
+# The columns of one layout hold at least this share of the pieces; what else stands in them (a caption, a box, the title of a
+# notice) is left out of the tests (`_columns_of_one_layout`).
+_PROSE_LAYOUT_SHARE = 0.8
+_PROSE_BLOCK_GAP = 0.6  # of the height of a line: the most space between two lines that follow each other
 # A gap in a column wider than this many times its median line pitch is a break: between two rows or two paragraphs.
 _PROSE_BREAK_RATIO = 1.25
 
@@ -815,7 +819,8 @@ def _reads_as_prose_columns(run: list[list[_Line]], order: dict[int, int], lines
     side, which the body flow reads column by column once the table is dropped: no piece is a value (`_is_value_piece`); in
     every column (pieces whose left edges lie within `_PROSE_COLUMN_EDGE` of each other, two pieces or more, but for a group
     lying inside another, `_prose_column_groups`) most pieces hold
-    three words or more and fill most of the width of the column's widest piece; the columns stand at the same pitch and are
+    three words or more and fill most of the width of the column's widest piece; the columns stand at the same pitch, or at
+    whole multiples of it where one between them holds a picture, and are
     as wide as each other (`_PROSE_WIDTH_SPREAD`); and in the reading order of the page (`order`, the position of each line in
     `page.lines`) at least half of the pieces are followed by the next piece of their own column, as pdfminer reads the lines
     of a column of text as one box; and the run does not break in rows: fewer than half of the breaks of its columns (gaps
@@ -880,10 +885,54 @@ def _prose_column_groups(pieces: list[_Line]) -> list[list[_Line]]:
             if number not in host or len(columns[host[number]]) <= nested[host[number]]]
 
 
+def _columns_of_one_layout(columns: list[list[_Line]], count: int) -> list[list[_Line]]:
+    """The columns as wide as each other (`_PROSE_WIDTH_SPREAD`) that hold the most pieces, when they hold nearly all the
+    `count` pieces of the run and every other group starts inside one of them, or is lines that follow each other, fewer
+    than half those of the longest column or at least half as wide: a caption, a box or a heading that stands in the
+    columns of a newspaper page or beside them. Otherwise all the columns: a narrow column with a piece at each row beside
+    wide ones (the numbers of a list of risks, the hours of a timetable) is a column of a table
+    (Pinned by: test_pdf.py::TestProseInTheColumnsOfANewspaper)."""
+    spans = [(min(line.x0 for line in column), max(line.x1 for line in column)) for column in columns]
+    widths = [right - left for left, right in spans]
+
+    def alike(width: float) -> list[int]:
+        return [number for number, other in enumerate(widths) if width * (1 - _PROSE_WIDTH_SPREAD) <= other <= width]
+
+    kept = max((alike(width) for width in widths), key=lambda numbers: sum(len(columns[number]) for number in numbers), default=[])
+    if sum(len(columns[number]) for number in kept) < _PROSE_LAYOUT_SHARE * count:
+        return columns
+
+    longest = max((len(columns[number]) for number in kept), default=0)
+    narrowest = min((widths[number] for number in kept), default=0.0)
+
+    def is_a_block(number: int) -> bool:
+        lines = sorted(columns[number], key=lambda line: line.top)
+        follow = all(below.top - above.bottom <= above.height * _PROSE_BLOCK_GAP for above, below in pairwise(lines))
+        return follow and (len(lines) * 2 < longest or widths[number] * 2 >= narrowest)
+
+    apart = all(any(spans[number][0] < left < spans[number][1] for number in kept) or is_a_block(other)
+                for other, (left, _) in enumerate(spans) if other not in kept)
+    return [columns[number] for number in kept] if apart else columns
+
+
+def _evenly_set(lefts: list[float], widths: list[float], pieces: list[_Line]) -> bool:
+    """Whether columns stand at one pitch, or at whole multiples of it where the place of a column holds no piece of the run
+    (`pieces`): a picture stands there. A place with a piece in it, the name over an empty column, is a column of a table
+    (Pinned by: test_pdf.py::TestProseInTheColumnsOfANewspaper)."""
+    pitches = [right - left for left, right in pairwise(lefts)]
+    pitch = min(pitches)
+    if any(abs(other - round(other / pitch) * pitch) > _PROSE_COLUMN_EDGE for other in pitches):
+        return False
+    vacant = [(left + width, right) for (left, right), width in zip(pairwise(lefts), widths, strict=False)
+              if right - left > pitch * 1.5]
+    return not any(left < line.x0 and line.x1 < right for left, right in vacant for line in pieces)
+
+
 def _columns_read_as_prose(run: list[list[_Line]], columns: list[list[_Line]], order: dict[int, int],
                            lines: list[_Line]) -> bool:
     """The tests of `_reads_as_prose_columns` on one way of gathering the columns of `run`."""
     pieces = [line for row in run for line in row]
+    columns = _columns_of_one_layout(columns, len(pieces))
     if len(columns) < _TABLE_MIN_COLUMNS:
         return False
     for column in columns:
@@ -893,9 +942,8 @@ def _columns_read_as_prose(run: list[list[_Line]], columns: list[list[_Line]], o
         if min(wordy, filled) < _PROSE_SHARE * len(column):
             return False
     lefts = [min(line.x0 for line in column) for column in columns]
-    pitches = [right - left for left, right in pairwise(lefts)]
     widths = [max(line.x1 for line in column) - left for left, column in zip(lefts, columns, strict=True)]
-    if max(pitches) - min(pitches) > _PROSE_COLUMN_EDGE or max(widths) - min(widths) > _PROSE_WIDTH_SPREAD * max(widths):
+    if not _evenly_set(lefts, widths, pieces) or max(widths) - min(widths) > _PROSE_WIDTH_SPREAD * max(widths):
         return False
     column_of = {id(line): number for number, column in enumerate(columns) for line in column}
     in_order = [line for line in sorted(pieces, key=lambda line: order.get(id(line), -1)) if id(line) in column_of]
