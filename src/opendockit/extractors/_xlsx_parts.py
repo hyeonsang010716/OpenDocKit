@@ -18,7 +18,7 @@ from openpyxl.utils.cell import coordinate_to_tuple
 from opendockit._compat import sum
 from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors._alternate_content import UNDERSTOOD_BY_EXCEL, branches_read, settle_alternate_content
-from opendockit.extractors._charts import package_loader, render_chart, render_chartex, render_smartart
+from opendockit.extractors._charts import package_text_boxes, render_chart, render_chartex, render_smartart
 from opendockit.extractors._notation import chars_left
 from opendockit.extractors._openpyxl_reading import _READING, _CellPicture
 from opendockit.extractors._package import decimal_int, named_part, parse_part, parse_tree
@@ -574,8 +574,9 @@ def _chart_text(archive: zipfile.ZipFile, names: set[str], kind: str, path: str,
         # test_spreadsheet_cell_values_and_controls.py::TestSmartArtOnASheet)
         return render_smartart(root)
     if _CHART_RENDERERS[kind] is render_chart:
-        rendered = render_chart(root, load_related=package_loader(lambda name: archive.read(name) if name in names else None,
-                                                                  path), room=room, warnings=warnings)
+        text_boxes = package_text_boxes(lambda name: archive.read(name) if name in names else None, path,
+                                        lambda target, read: _once_per_part(("text boxes", target), read))
+        rendered = render_chart(root, text_boxes=text_boxes, room=room, warnings=warnings)
     else:
         rendered = _CHART_RENDERERS[kind](root, room=room, warnings=warnings)
     parts = rendered.split("\n\n")
