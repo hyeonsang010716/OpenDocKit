@@ -7,7 +7,9 @@ from dataclasses import dataclass, field
 from functools import cache
 import re
 
+import docx.opc.part as _docx_part
 from docx.opc.part import Part, PartFactory
+import docx.opc.pkgreader as _docx_package_reader
 from docx.parts.document import DocumentPart
 from lxml import etree
 
@@ -33,6 +35,7 @@ from opendockit.extractors._notation import (
 from opendockit.extractors._omml import render_omml
 from opendockit.extractors._package import decimal_int, measure_int, parse_part
 from opendockit.extractors._symbols import SYMBOL_GLYPHS, symbol_character, symbol_font_text
+from opendockit.extractors._xml import refusing_long_namespaces
 
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -102,6 +105,9 @@ def _select_part_class(content_type: str, reltype: str) -> type[Part] | None:
 
 
 PartFactory.part_class_selector = _select_part_class
+# The parts of the package, and its relationships and content types (Pinned by: test_long_namespaces.py)
+_docx_part.parse_xml = refusing_long_namespaces(_docx_part.parse_xml)
+_docx_package_reader.parse_xml = refusing_long_namespaces(_docx_package_reader.parse_xml)
 
 
 @cache

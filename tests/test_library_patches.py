@@ -23,10 +23,12 @@ import sys
 _SCRIPT = Path(__file__).with_name("library_patches.py")
 
 # The fingerprints of the library code each patch was checked against: the versions of uv.lock (pdfminer.six 20260107,
-# pdfplumber 0.11.11, openpyxl 3.1.5, python-docx 1.2.0, xlrd 2.0.2) and the lowest ones pyproject.toml allows, which a
-# job of CI runs (pdfminer.six 20251230, pdfplumber 0.11.9, openpyxl 3.1.4, python-docx 1.1.0, xlrd 2.0.1).
+# pdfplumber 0.11.11, openpyxl 3.1.5, python-docx 1.2.0, python-pptx 1.0.2, xlrd 2.0.2) and the lowest ones pyproject.toml allows, which a
+# job of CI runs (pdfminer.six 20251230, pdfplumber 0.11.9, openpyxl 3.1.4, python-docx 1.1.0, python-pptx 1.0.0, xlrd 2.0.1).
 CHECKED = {
     "docx.opc.part:PartFactory.part_class_selector": {"6d1a86ffbfcb9dbe"},
+    "docx.opc.part:parse_xml": {"332796af61274b18", "f7fad36e3ffa4237"},
+    "docx.opc.pkgreader:parse_xml": {"f6b0ffee1c7ca2b1"},
     "openpyxl.packaging.manifest:fromstring": {"f9fde9d896ba502c"},
     "openpyxl.packaging.relationship:fromstring": {"96b8bd4e418bf5cc"},
     "openpyxl.reader.drawings:fromstring": {"b583326888f90238"},
@@ -102,6 +104,7 @@ CHECKED = {
     "pdfplumber.page:PDFPageAggregatorWithMarkedContent.render_image": {"8037cd4f7f4e73ee"},
     "pdfplumber.page:Page.process_object": {"543c148b143bdd1a"},
     "pdfplumber.utils.geometry:sum": {"743646e83475564a"},
+    "pptx.opc.package:parse_xml": {"c722dddccee29084"},
     "xlrd.book:evaluate_name_formula": {"0cc3602739f41c12", "7dba179633f85dda"},
     "xlrd.sheet:Sheet.handle_note": {"0f789820b485a6e5"},
 }

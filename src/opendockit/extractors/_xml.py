@@ -1,10 +1,11 @@
 """XML parsers of lxml, one for each thread, and a string dictionary of its own for each thread that converts."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 import re
 import threading
+from xml.parsers.expat import ExpatError, ParserCreate
 import zlib
 
 from lxml import etree
@@ -64,6 +65,15 @@ _BYTES_PER_TAG = 512
 # each `<` (HWPX the most: 810,000 in the largest) and next to no `&`.
 _OTHERS_PER_TAG = 4
 TOO_MUCH_MARKUP = "The document has too much markup to convert."
+# The longest name, in bytes, a namespace may have in a part a tree is built of (`refuse_long_namespaces`). The longest in
+# 68,000 parts of 4,900 real documents is 83
+LONGEST_NAMESPACE = 1024
+NAMESPACE_TOO_LONG = "The document has an XML namespace whose name is too long to convert."
+# A declaration that may bind a longer one, as a part writes it. Names of prefixes and white space are looked at only so
+# far, so that no match is longer than `_DECLARATION_BYTES`: what is read in pieces keeps that much of the piece before
+_DECLARES_LONG = re.compile(rb"""xmlns(?::[^\s=:<>"'&/]{256}|(?::[^\s=:<>"'&/]{0,255})?(?:\s{64}|\s{0,63}=(?:\s{64}|"""
+                            rb"""\s{0,63}(?:"[^"]{%d}|'[^']{%d}))))""" % (LONGEST_NAMESPACE + 1, LONGEST_NAMESPACE + 1))
+_DECLARATION_BYTES = 1536
 # What is left of the conversion's budgets (tags, attributes and references), whether the document was counted whole
 # before it was opened, and what was left before that count (`recount_whole`)
 _markup_left: ContextVar[list | None] = ContextVar("markup_left", default=None)
@@ -81,7 +91,15 @@ _PLAIN_ENCODING = re.compile(
     rb"koi8-(?:ru?|u)|iso-2022-(?:jp(?:-[12])?|kr|cn)|hz(?:-gb-2312)?",
     re.IGNORECASE)
 _STATED_ENCODING = re.compile(rb"""encoding\s*=\s*["']\s*([^"'\s]*)""")
+# Those of them whose characters may hold a quote, `=` or `<` as one of their bytes (`_hides_names`). UTF-16 and UTF-32 too
+# when only stated: libxml2 reads a declaration written in ASCII and what follows it in the encoding stated
+_HIDING_ENCODING = re.compile(rb"utf-?(?:16|32)|ucs|iso-10646|iso-2022|hz|johab|(?:cp|ms)1361", re.IGNORECASE)
 _EBCDIC_START = b"\x4c\x6f\xa7\x94"  # `<?xm` in EBCDIC, which libxml2 looks for
+# The start of almost every part: UTF-8, stated or not, and an element with no document type before it. Its bytes show the
+# names of its namespaces, which one look tells (small documents took 3 to 5 % longer with `_hides_names` and
+# `_declares_a_type` asked for each of their parts)
+_SHOWS_ITS_NAMES = re.compile(
+    rb"""(?:\xef\xbb\xbf)?(?:<\?xml version=["']1\.0["'] encoding=["'](?:UTF|utf)-8["'](?: standalone=["'](?:yes|no)["'])?\?>\s*)?<[A-Za-z]""")
 _BLANK = b"\xef\xbb\xbf\xff\xfe\x00 \t\r\n"  # byte order marks, the zeros of UTF-16 and UTF-32, white space
 # Where the XML declaration of a part is looked for. White space is allowed inside one, as much as its writer likes: a
 # declaration that does not end in here is taken for one that hides its encoding.
@@ -137,7 +155,10 @@ def charge_markup(data: bytes | str, *, counted_whole: bool = False) -> None:
     `DocumentTooLargeError` when one is spent. A part in an encoding that hides them (`is_plain`) costs its size. Nothing
     outside a conversion. Nothing either for a document counted whole before it was opened
     (`_package.charge_package_markup`), unless `counted_whole` says this is content that count could not see: text
-    decoded out of a part, as the HTML of a MIME-encoded `afchunk.mht` is."""
+    decoded out of a part, as the HTML of a MIME-encoded `afchunk.mht` is. A part whose namespaces have names too long
+    to be read is refused here too, counted before or not (`refuse_long_namespaces`)."""
+    if not counted_whole and not isinstance(data, str):
+        refuse_long_namespaces(data)
     left = _markup_left.get()
     if left is None or bool(left[_COUNTED_WHOLE]) != counted_whole:
         return
@@ -158,6 +179,138 @@ def charge_markup(data: bytes | str, *, counted_whole: bool = False) -> None:
         looked_at[1] -= others
         if looked_at[0] < 0 or looked_at[1] < 0:
             raise DocumentTooLargeError(TOO_MUCH_MARKUP)
+
+
+class _LongNamespaceError(ValueError):
+    """A namespace whose name is over `LONGEST_NAMESPACE` was declared (`_DeclaredNames`)."""
+
+
+class _DeclaredNames:
+    """Target of a parser that keeps nothing and stops at the first namespace whose name is too long."""
+
+    def start_ns(self, prefix: str | None, name: str | None) -> None:
+        name = name or ""   # None from expat where a default namespace is taken back
+        if len(name) > LONGEST_NAMESPACE or len(name.encode("utf-8", "replace")) > LONGEST_NAMESPACE:
+            raise _LongNamespaceError
+
+    def close(self) -> None:
+        return None
+
+
+def binds_a_long_namespace(pieces: Iterable[bytes]) -> bool:
+    """Whether a part, given in pieces, binds a namespace to a name over `LONGEST_NAMESPACE`: the parsers are asked, so in
+    any encoding, and with the entities and default attributes the part declares put in. No tree is built. libxml2 reads on
+    after what is not well-formed, as one of the readers does. expat, which openpyxl reads sheets and strings with, is asked
+    too: it reads what libxml2 stops at (a comment of ten million letters, a name of 50,000, a code page of Python's)."""
+    names = _DeclaredNames()
+    parser = etree.XMLParser(target=names, resolve_entities=False, no_network=True, recover=True)
+    expat = ParserCreate(namespace_separator=" ")
+    expat.StartNamespaceDeclHandler = names.start_ns
+    asked = [(parser.feed, parser.close), (expat.Parse, lambda: expat.Parse(b"", True))]
+    try:
+        for piece in pieces:
+            asked = [one for one in asked if _still_reads(one[0], piece)]
+            if not asked:
+                break
+        for _, close in asked:
+            _still_reads(close)
+    except _LongNamespaceError:
+        return True
+    return False
+
+
+def _still_reads(step: Callable[..., object], *arguments: object) -> bool:
+    """Whether a parser goes on after this step. What it cannot read, its reader finds out itself."""
+    try:
+        step(*arguments)
+    except _LongNamespaceError:
+        raise
+    except (etree.LxmlError, ExpatError, LookupError, ValueError):
+        return False
+    return True
+
+
+def _declares_a_type(head: bytes) -> bool:
+    """Whether a part has a document type declaration, or `head` ends before that shows."""
+    at = head.find(b"<")
+    while at >= 0:
+        if head.startswith(b"<?", at):
+            at = head.find(b"?>", at)
+        elif head.startswith(b"<!--", at):
+            at = head.find(b"-->", at + 4)
+        else:
+            rest = head[at:at + len(b"<!DOCTYPE")]
+            return b"<!DOCTYPE".startswith(rest) or b"<!--".startswith(rest)
+        at = head.find(b"<", at) if at >= 0 else at
+    return True
+
+
+def _hides_names(head: bytes) -> bool:
+    """Whether the encoding of a part that starts with `head` hides where the value of an attribute ends: UTF-16 and
+    UTF-32, one outside `_PLAIN_ENCODING`, and those with a quote or an equals sign inside a character (ISO-2022, HZ, Johab)."""
+    if b"\x00" in head or not is_plain(head):
+        return True
+    start = head.lstrip(_BLANK)
+    stated = _STATED_ENCODING.search(start, 0, start.find(b"?>")) if start.startswith(b"<?xml") else None
+    return stated is not None and _HIDING_ENCODING.match(stated.group(1)) is not None
+
+
+def hides_its_namespaces(head: bytes) -> bool:
+    """Whether the bytes of a part that starts with `head` need not show how long the names of its namespaces are: its
+    encoding hides them, or it has a document type, which may declare them."""
+    if _SHOWS_ITS_NAMES.match(head):
+        return False
+    head = bytes(head[:HEAD_BYTES])
+    return _hides_names(head) or _declares_a_type(head)
+
+
+def may_declare_long(piece: bytes, before: bytes = b"") -> bool:
+    """Whether a part in a plain encoding may declare a namespace with a long name in `piece`, or across its start, where
+    `before` is the end of what stands before it (`end_of_piece`). Text that quotes such a declaration looks the same."""
+    return _DECLARES_LONG.search(before + piece if before else piece) is not None
+
+
+def end_of_piece(piece: bytes, before: bytes = b"") -> bytes:
+    """What `may_declare_long` needs of a piece, and of the end of what stands before it, to look across its end."""
+    return piece[-_DECLARATION_BYTES:] if len(piece) >= _DECLARATION_BYTES else (before + piece)[-_DECLARATION_BYTES:]
+
+
+def refuse_long_namespaces(data: bytes) -> None:
+    """`DocumentTooLargeError` when a part that is about to be parsed binds a namespace to a name of more than
+    `LONGEST_NAMESPACE` bytes. Nothing outside a conversion.
+
+    lxml writes out the name of the namespace every time it is asked the name of an element or an attribute, and a part
+    states it once: 100,000 elements in a namespace of a million letters, an ODT of 2.7 KB, took 27 s and a DOCX of 39 KB
+    32 s, and the budget of markup allows ten times the elements. The bytes are searched first, at 0.2 to 0.4 ms a megabyte,
+    and the parser is asked only where they show a long name or may hide one (`hides_its_namespaces`; a document type
+    that declares neither an entity nor a default attribute hides none)
+    (Pinned by: test_long_namespaces.py)."""
+    if _markup_left.get() is None:
+        return
+    shows = _SHOWS_ITS_NAMES.match(data) is not None
+    if shows and len(data) <= LONGEST_NAMESPACE:
+        return
+    if not may_declare_long(data):
+        if shows:
+            return
+        head = bytes(data[:HEAD_BYTES])
+        if not _hides_names(head) and not (_declares_a_type(head) and (b"<!ENTITY" in data or b"<!ATTLIST" in data)):
+            return
+    if binds_a_long_namespace((data,)):
+        raise DocumentTooLargeError(NAMESPACE_TOO_LONG)
+
+
+def refusing_long_namespaces(parse: Callable[..., object]) -> Callable[..., object]:
+    """`parse`, a library's function that builds the tree of a part, with `refuse_long_namespaces` before it. For
+    python-docx and python-pptx, which parse the parts of a package while they open it: they are counted from the archive
+    (`_package.charge_package_markup`), and a package under a megabyte is not read for it, so that the names are looked at
+    where the bytes are read anyway."""
+    def parse_part(data: object, *args: object, **kwargs: object) -> object:
+        if isinstance(data, bytes):
+            refuse_long_namespaces(data)
+        return parse(data, *args, **kwargs)
+
+    return parse_part
 
 
 def _markup_of(data: bytes) -> tuple[int, int]:
@@ -186,6 +339,7 @@ def charge_kept_markup(data: bytes) -> None:
     """Take a part from the conversion's budgets every time it is parsed, whatever `look_at_parts_once` set: for the
     parts a library builds objects of and keeps (openpyxl: the relationships, comments and drawings of every sheet
     that names them, once for each)."""
+    refuse_long_namespaces(data)
     left = _markup_left.get()
     if left is not None and not left[_COUNTED_WHOLE]:
         spend_markup(*_markup_of(data))

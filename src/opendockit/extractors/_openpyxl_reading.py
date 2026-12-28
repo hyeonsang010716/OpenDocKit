@@ -42,7 +42,17 @@ from opendockit.extractors._codecs import lent_by_windows
 from opendockit.extractors._package import _xml_parser, named_part, parse_tree
 from opendockit.extractors._sheet_format import _format_within_length, _is_date_number_format, _is_elapsed_format
 from opendockit.extractors._xlsx_styles import StylesNotWritten, display_formats_only, is_number, styles_excel_takes
-from opendockit.extractors._xml import TOO_MUCH_MARKUP, charge_kept_markup, markup_left
+from opendockit.extractors._xml import (
+    NAMESPACE_TOO_LONG,
+    TOO_MUCH_MARKUP,
+    binds_a_long_namespace,
+    charge_kept_markup,
+    end_of_piece,
+    hides_its_namespaces,
+    markup_left,
+    may_declare_long,
+    refuse_long_namespaces,
+)
 
 
 # When the value of a date-formatted cell is outside the date range (9999-12-31), openpyxl turns it into a '#VALUE!' error cell and
@@ -314,9 +324,9 @@ def _tolerant_string_table(original: Callable[..., list], rich: bool) -> Callabl
         table = None  # the root `<sst>`: strings already read are removed from it, so the parsed tree does not grow with the table
         # One string, or what stands between two, is a tree like a row of a sheet: 25 million runs in one `<si>`, a
         # 4 KB file, passed 3 GB (Pinned by: test_xlsx_markup_budget.py::TestStretchOfTheSharedStrings)
-        room = _READING.get().markup_room
-        bounded = _SheetSource(source, None, room) if room is not None else None
-        for event, node in _openpyxl_iterparse(_WithoutEntities(bounded or source), events=("start", "end")):
+        source = part_source(source)
+        bounded = source if isinstance(source, _SheetSource) else None
+        for event, node in _openpyxl_iterparse(_WithoutEntities(source), events=("start", "end")):
             if event == "start":
                 table = node if table is None else table
                 continue
@@ -356,6 +366,7 @@ class _StylesExcelTakes:
 
     def read(self, name: str) -> bytes:
         data = self._archive.read(name)
+        refuse_long_namespaces(data)
         if not self.reduced:
             try:
                 taken = styles_excel_takes(data)
@@ -675,7 +686,48 @@ class _WithoutEntities:
         return chunk
 
 
-class _SheetSource:
+_ASKED_READ = 1 << 16   # bytes of a part read at a time to ask about its namespaces (`_PartSource._look_at_names`)
+
+
+class _PartSource:
+    """A streamed part as its readers read it, refused when it binds a namespace to a name too long, as
+    `_xml.refuse_long_namespaces` refuses one read whole (Pinned by: test_long_namespaces.py::TestSheets)."""
+
+    __slots__ = ("_source", "_names_known", "_end")
+
+    def __init__(self, source: object) -> None:
+        self._source = source
+        self._names_known = False   # that every name was found short enough
+        self._end = None            # of the read before, for a declaration that goes on in the next
+
+    def read(self, size: int = -1) -> bytes:
+        chunk = self._source.read(size)
+        if not self._names_known:
+            self._look_at_names(chunk)
+        return chunk
+
+    def _look_at_names(self, chunk: bytes) -> None:
+        """Where what is read may bind such a name, or cannot show it, a parser that builds nothing is given the part from
+        its start, once: the text of a cell may quote a declaration."""
+        before = self._end or b""
+        if may_declare_long(chunk, before) or (self._end is None and hides_its_namespaces(chunk)):
+            place = self._source.tell()
+            self._source.seek(0)
+            if binds_a_long_namespace(iter(lambda: self._source.read(_ASKED_READ), b"")):
+                raise DocumentTooLargeError(NAMESPACE_TOO_LONG)
+            self._source.seek(place)
+            self._names_known = True
+        self._end = end_of_piece(chunk, before)
+
+    def seek(self, *args: object) -> object:
+        self._end = None
+        return self._source.seek(*args)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._source, name)
+
+
+class _SheetSource(_PartSource):
     """The part of a sheet as its readers read it, refusing the workbook when one stretch of it that no reader lets go of
     holds more markup than the conversion's whole budget (`_xml.markup_budget`).
 
@@ -693,11 +745,11 @@ class _SheetSource:
     longest rest 50,009
     (Pinned by: test_xlsx_markup_budget.py::TestStretchOfASheet)."""
 
-    __slots__ = ("_source", "_parser", "_room", "_least", "_tags", "_others", "_pending", "_bytes", "_last", "_row",
+    __slots__ = ("_parser", "_room", "_least", "_tags", "_others", "_pending", "_bytes", "_last", "_row",
                  "by_row_number", "frozen")
 
     def __init__(self, source: object, parser: object, room: tuple[int, int]) -> None:
-        self._source = source
+        super().__init__(source)
         self._parser = parser
         self._room = room
         self._least = min(room)
@@ -713,7 +765,7 @@ class _SheetSource:
         self.frozen = False
 
     def read(self, size: int = -1) -> bytes:
-        chunk = self._source.read(size)
+        chunk = super().read(size)
         if self.by_row_number and not self.frozen and self._parser.row_counter != self._row:
             # Rows of the read before this one have been let go of. What that read held after the last of them has
             # not: all of it is kept, so the count runs high by one read and never low. Forgotten with the rows, a
@@ -776,17 +828,19 @@ class _SheetSource:
 
     def seek(self, *args: object) -> object:
         self._start()
-        return self._source.seek(*args)
+        return super().seek(*args)
 
-    def __getattr__(self, name: str) -> object:
-        return getattr(self._source, name)
+
+def part_source(source: object, parser: object = None) -> _PartSource:
+    """The source to read a part of the workbook being read from."""
+    room = _READING.get().markup_room
+    return _PartSource(source) if room is None else _SheetSource(source, parser, room)
 
 
 def _bounded(parser: object) -> None:
-    """Put `_SheetSource` around the part `parser` reads, inside a conversion with a budget of markup."""
-    room = _READING.get().markup_room
-    if room is not None and not isinstance(parser.source, _SheetSource):
-        parser.source = _SheetSource(parser.source, parser, room)
+    """Put `_SheetSource` around the part `parser` reads, or `_PartSource` where the workbook is too small to count."""
+    if not isinstance(parser.source, _PartSource):
+        parser.source = part_source(parser.source, parser)
 
 
 def _parse_cells_and_merges(parser: object) -> Iterator[tuple[int, list]]:
