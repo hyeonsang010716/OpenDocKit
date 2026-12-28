@@ -11,6 +11,7 @@ import zipfile
 from lxml import etree
 import openpyxl
 from openpyxl.xml.constants import SHEET_MAIN_NS
+from openpyxl.xml.functions import fromstring as openpyxl_fromstring
 import pytest
 
 from opendockit import ConvertOptions, convert
@@ -1657,15 +1658,17 @@ class TestXlsxStylesAlternateContent:
         assert len(written) < 4 * len(part)  # 30 times the part for elements before, and with the length of the name
 
     def test_name_of_a_namespace_is_written_as_an_attribute_holds_it(self):
-        """The namespaces of what is written are bound in text, on the root: `&` in a name is written as text writes it."""
+        """The namespaces of what is written are bound in text, on the root: `&` in a name is written as text writes it.
+        The name is the one the parser of the converter reads: before 2.14 libxml2 leaves it `&#38;` there."""
         entry = ('<font xmlns:n="urn:a?b=1&amp;c=\'2\'" xmlns:o="urn:o&amp;o" o:code="1"><n:child/><n:other o:x="2"/>'
                  '<third xmlns="urn:d&amp;d"><inner/></third></font>')
         part = f'<styleSheet xmlns:mc="{_MC}"><fonts>{_alternate((_UNKNOWN, "<font/>"), fallback=entry)}</fonts></styleSheet>'
 
         written = etree.fromstring(styles_excel_takes(part.encode()))
 
-        assert self._seen(written) == self._seen(etree.fromstring(f'<styleSheet xmlns:mc="{_MC}"><fonts>{entry}</fonts></styleSheet>'))
-        assert written[0][0][0].tag == "{urn:a?b=1&c='2'}child"
+        assert self._seen(written) == self._seen(etree.fromstring(
+            f'<styleSheet xmlns:mc="{_MC}"><fonts>{entry}</fonts></styleSheet>', parser=_xlsx_styles._xml_parser()))
+        assert written[0][0][0].tag.replace("&#38;", "&") == "{urn:a?b=1&c='2'}child"
 
     def test_characters_that_text_cannot_hold_are_written_as_references(self):
         """`]]>` is not text as it is, and a carriage return written as it is comes back as a line feed, in an attribute
@@ -1699,7 +1702,8 @@ class TestXlsxStylesAlternateContent:
 
         assert [child.tag for child in fonts] == ["{urn:main}font"] + ["{urn:other}font"] * 4
         assert [child.tail for child in fonts] == [None, None, "tail", None, None]
-        assert (fonts[1].items(), fonts[1][0].tag) == ([("{urn:q&'q'}a", "1")], "{urn:r'r}b")
+        [(name, value)] = fonts[1].items()  # before 2.14 libxml2 leaves the `&` of the name a reference
+        assert (name.replace("&#38;", "&"), value, fonts[1][0].tag) == ("{urn:q&'q'}a", "1", "{urn:r'r}b")
         assert b"AlternateContent" not in written
 
     def test_text_around_the_entries_of_a_branch_is_left_out_and_the_text_after_the_alternate_content_stays(self):
@@ -2039,6 +2043,15 @@ class TestChildrenShown:
 _CORRUPTED = "Some cell style information is corrupted, so only number and date display formats were kept."
 
 
+def _reads_a_tag_of_ten_million_bytes() -> bool:
+    """Whether the parser openpyxl reads a part with does: it depends on the libxml2 that lxml was built with."""
+    try:
+        openpyxl_fromstring(b'<a b="' + b"&quot;" * 1_700_000 + b'"/>')
+    except etree.XMLSyntaxError:
+        return False
+    return True
+
+
 class TestXlsxStylesNotWritten:
     """Styles that cannot be given to openpyxl with their alternate content settled are read with the stylesheet
     reduced to display formats, which settles the same tree and writes nothing: the formats keep their places, and the
@@ -2121,28 +2134,29 @@ class TestXlsxStylesNotWritten:
     @pytest.mark.parametrize("inside", [True, False], ids=["in the alternate content", "outside it"])
     def test_copy_the_parser_of_openpyxl_refuses(self, streamed, inside):
         """libxml2 reads no start tag of more than 10,000,000 bytes: a value of 1,700,000 `"`, written between
-        apostrophes in the part, is 10,200,000 bytes when each is written `&quot;`, by this writer and by lxml alike."""
+        apostrophes in the part, is 10,200,000 bytes when each is written `&quot;`, by this writer and by lxml alike.
+        (The libxml2 of the Windows wheels of lxml reads it, and then nothing is lost.)"""
         value = "'" + '"' * 1_700_000 + "'"
         named = value if inside else '"Calibri"'
         fonts = _PLAIN_FONT + _wrapped((_UNKNOWN, _PLAIN_FONT), fallback=f"<font><name val={named}/></font>") + _PLAIN_FONT
         data = _xlsx_with_styles(_GENERAL + _DATE + _TWO_DECIMALS, fonts=fonts,
                                  damage=None if inside else ("<styleSheet ", f"<styleSheet odd={value} "))
 
-        assert _second_and_third(data) == (["2023-03-15", "45001.00"], [_CORRUPTED])
+        assert _second_and_third(data) == (["2023-03-15", "45001.00"], [] if _reads_a_tag_of_ten_million_bytes() else [_CORRUPTED])
 
-    @pytest.mark.parametrize("bound", [f'xmlns:long="urn:{"u" * 300}"', "odd='" + '"' * 1_700_000 + "'"],
-                             ids=["told before it is written", "copy the parser refuses"])
-    def test_styles_not_written_are_not_charged_to_the_budget_of_markup(self, streamed, monkeypatch, bound):
+    _REJECTED = _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE.replace("<xf ", '<xf hancom="1" '))
+
+    @pytest.mark.parametrize(("bound", "last"), [(f'xmlns:long="urn:{"u" * 300}"', ""), ("", _REJECTED)],
+                             ids=["told before it is written", "copy openpyxl rejects"])
+    def test_styles_not_written_are_not_charged_to_the_budget_of_markup(self, streamed, monkeypatch, bound, last):
         """openpyxl read them before, whatever they held, and the stylesheet reduced to display formats reads them in its
         place now: charged, a workbook of 86 KB with 499,000 alternate contents in such styles, which was converted, was
         refused as too much markup. Here the fonts alone are 8,000 tags, under a budget of 3,000."""
         monkeypatch.setattr(_xml, "_FEWEST_TAGS", 3000)
         monkeypatch.setattr(_xml, "_BYTES_PER_TAG", 1 << 40)
-        data = _xlsx_with_styles(self._FORMATS, fonts=_PLAIN_FONT * 2000, bound=bound)
+        data = _xlsx_with_styles(self._FORMATS + last, fonts=_PLAIN_FONT * 2000, bound=bound)
 
         assert _second_and_third(data) == (["2023-03-15", "45001.00"], [_CORRUPTED])
-
-    _REJECTED = _wrapped((_UNKNOWN, _TWO_DECIMALS), fallback=_DATE.replace("<xf ", '<xf hancom="1" '))
 
     @pytest.mark.parametrize("entry", [_DATE.replace("<xf ", '<xf hancom="1" '), _DATE.replace("/>", "><to_tree/></xf>")],
                              ids=["attribute it does not know", "element named as a method of its class"])
