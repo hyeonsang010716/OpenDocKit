@@ -628,6 +628,46 @@ class TestTableGridLimits:
         assert full.startswith("<table>") == horizontal and grid.render() == full
 
 
+class TestNameOfAGroupIsNoTitle:
+    """The only cell of a top row is the name of some of the columns when it is merged over two or more of them, begins after
+    the first and they have cells of their own under it: it stays in the table."""
+
+    @staticmethod
+    def _table(col: int, span: int, below: list[str]) -> str:
+        grid = TableGrid()
+        grid.place(0, col, "2024", col_span=span)
+        for index, text in enumerate(below):
+            grid.place(1, index, text)
+            grid.place(2, index, f"v{index}")
+        return grid.render()
+
+    def test_the_name_of_the_last_columns_stays_over_them(self):
+        assert self._table(1, 3, ["Item", "Q1", "Q2", "Q3"]) == (
+            '<table>\n<tr><th></th><th colspan="3">2024</th></tr>\n'
+            "<tr><td>Item</td><td>Q1</td><td>Q2</td><td>Q3</td></tr>\n"
+            "<tr><td>v0</td><td>v1</td><td>v2</td><td>v3</td></tr>\n</table>")
+
+    def test_a_cell_from_the_first_column_is_a_title(self):
+        assert self._table(0, 3, ["Item", "Q1", "Q2", "Q3"]).startswith("2024\n\n| Item | Q1 |")
+
+    def test_a_cell_over_one_column_is_a_title(self):
+        assert self._table(2, 1, ["Item", "Q1", "Q2", "Q3"]).startswith("2024\n\n| Item | Q1 |")
+
+    def test_a_cell_under_it_that_reaches_past_it_makes_it_a_title(self):
+        grid = TableGrid()
+        grid.place(0, 1, "Head office", col_span=3)
+        grid.place(1, 0, "Seoul", col_span=2)
+        grid.place(1, 2, "Busan")
+        grid.place(1, 3, "Jeju")
+        for col, text in enumerate(["a", "b", "c", "d"]):
+            grid.place(2, col, text)
+
+        assert grid.render().startswith("Head office\n\n<table>")
+
+    def test_a_cell_over_one_name_is_a_title(self):
+        assert self._table(1, 3, ["Item", "Q1", "", ""]).startswith("2024\n\n")
+
+
 class TestMergedTableAsHtml:
     """A Markdown table cannot draw a horizontal merge, so the value stayed in the first cell only and the rest scattered as
     empty cells (in '| 합계 | | 4개 과제 |' there is no telling whether the empty cell is the period). Only tables left with a
