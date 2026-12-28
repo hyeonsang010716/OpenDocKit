@@ -23,6 +23,7 @@ from opendockit.extractors._xml import (
     _BLANK,
     _EBCDIC_START,
     HEAD_BYTES,
+    LONGEST_NAMESPACE,
     charge_markup,
     is_plain,
     markup_left,
@@ -451,8 +452,6 @@ class _Link:
 
 # What one namespace declaration changed: its prefix, its links (`_Link`), and the links of the binding of that prefix it hid
 _Declared = tuple[str | None, list[_Link], list[_Link]]
-# Longest namespace name a part is renamed with (`_TransitionalWriter.start`); real ones are under a hundred characters
-_LONGEST_NAMESPACE = 1024
 # How many times its part the renamed copy of a part may be (`_TransitionalWriter`)
 _GROWTH = 4
 # Characters gathered before they are encoded into the copy (`_TransitionalWriter`)
@@ -560,7 +559,7 @@ class _TransitionalWriter:
         undo: list[_Declared] = []
         declarations = []
         for prefix, namespace in nsmap.items():
-            if len(namespace) > _LONGEST_NAMESPACE:
+            if len(namespace) > LONGEST_NAMESPACE:
                 # The parser hands each name over with its namespace written out: a part of 30,000 elements in a namespace of
                 # 1 MB, a ZIP of 1.4 KB, took 10 s (3.5 s for the parser alone), so such a part is copied as written
                 # (Pinned by: test_office_revisions_and_numbering.py::TestStrictCopyInLinearTime::test_long_namespace_name)

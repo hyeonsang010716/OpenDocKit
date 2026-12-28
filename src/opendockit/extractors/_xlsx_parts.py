@@ -26,7 +26,15 @@ from opendockit.extractors._sheet_layout import (
     _CellComment,
     _SheetRows,
 )
-from opendockit.extractors._xml import HEAD_BYTES, charge_markup, chart_fits, is_plain, looked_at_fits, thread_parser
+from opendockit.extractors._xml import (
+    HEAD_BYTES,
+    charge_markup,
+    chart_fits,
+    is_plain,
+    looked_at_fits,
+    refuse_long_namespaces,
+    thread_parser,
+)
 from opendockit.markdown import solid_length
 from opendockit.models import ConvertOptions, Extraction
 
@@ -335,8 +343,10 @@ def _vml_root(xml: bytes) -> etree._Element | None:
     garbage bytes) — check boxes are an extra, so the document is not rejected because of them
     (Pinned by: test_spreadsheet_damaged_parts.py::TestDamagedFormControlDrawing)."""
     charge_markup(xml)
+    written = _VML_VOID_TAG.sub(rb"<\1\2/>", _plain_text_boxes(xml))
+    refuse_long_namespaces(written)  # a value that held tags until they were taken out
     try:
-        return etree.fromstring(_VML_VOID_TAG.sub(rb"<\1\2/>", _plain_text_boxes(xml)), parser=_vml_parser())
+        return etree.fromstring(written, parser=_vml_parser())
     except etree.XMLSyntaxError:
         return None
 

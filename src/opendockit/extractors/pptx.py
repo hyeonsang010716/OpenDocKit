@@ -17,9 +17,9 @@ from lxml import etree
 from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.exc import InvalidXmlError, PackageNotFoundError
 from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+import pptx.opc.package as _pptx_package
 from pptx.opc.package import PartFactory, _PackageLoader
 from pptx.opc.packuri import PACKAGE_URI, PackURI
-from pptx.oxml import parse_xml
 from pptx.package import Package
 from pptx.parts.presentation import PresentationPart
 from pptx.parts.slide import NotesSlidePart, SlideLayoutPart, SlideMasterPart
@@ -74,7 +74,7 @@ from opendockit.extractors._package import (
     related_part,
 )
 from opendockit.extractors._symbols import SYMBOL_GLYPHS, symbol_font_text
-from opendockit.extractors._xml import TOO_MUCH_MARKUP
+from opendockit.extractors._xml import TOO_MUCH_MARKUP, refusing_long_namespaces
 from opendockit.markdown import TableGrid, clean_characters, escape_block_marks, solid_length
 from opendockit.models import ConvertOptions, Extraction, Section, SectionKind
 
@@ -179,6 +179,10 @@ def _reject_strict(data: bytes) -> None:
                                      "Please save the file again in PowerPoint as 'PowerPoint Presentation (.pptx)'.")
 
 
+# Every part of a deck is parsed by that module: slides, relationships, content types (Pinned by: test_long_namespaces.py)
+_pptx_package.parse_xml = refusing_long_namespaces(_pptx_package.parse_xml)
+
+
 class _DecodingLoader(_PackageLoader):
     """python-pptx's package loader, reading a percent-encoded relationship target as the part it names. A target is a URI, so
     `im%61ge1.png` stands for `image1.png` (OPC). The library looks a target up as written and leaves a part it does not find out
@@ -199,7 +203,7 @@ class _DecodingLoader(_PackageLoader):
         if partname in self._found_in_another_case and partname.rels_uri not in self._package_reader:
             member = self._member_in_another_case(partname.rels_uri)
             if member is not None:
-                relationships = parse_xml(self._package_reader[PackURI(member)])
+                relationships = _pptx_package.parse_xml(self._package_reader[PackURI(member)])
         if relationships is None:
             relationships = super()._xml_rels_for(partname)
         base = partname.baseURI

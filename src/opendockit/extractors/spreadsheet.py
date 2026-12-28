@@ -27,7 +27,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
 from opendockit._compat import sum
-from opendockit.exceptions import CorruptedDocumentError, UnsupportedFormatError
+from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError, UnsupportedFormatError
 from opendockit.extractors._codecs import portable_codec
 from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_script, resolve_scripts
 from opendockit.extractors._notation import chars_left
@@ -40,6 +40,7 @@ from opendockit.extractors._openpyxl_reading import (
     _CellPicture,
     _CellReading,
     _SheetSource,
+    part_source,
 )
 from opendockit.extractors._package import (
     ZIP_MEMBER_ERRORS,
@@ -239,7 +240,7 @@ def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:  # noqa: 
         for copy, styles_reduced, formats_lost in _repaired_copies(data):
             try:
                 workbook = _load_workbook(BytesIO(copy), read_only=read_only, data_only=not formulas_only, rich_text=True)
-            except MemoryError:
+            except (MemoryError, DocumentTooLargeError):
                 raise  # keep the cause so the server can report 'document too large' (docs/server.md, resource limits)
             except Exception:  # noqa: BLE001 — any failure means: try the next repaired copy
                 continue
@@ -816,11 +817,11 @@ def _sheet_cells(source: object) -> Iterator[etree._Element]:
     # (16 million empty rows after a formula took 2 GB, 25 million other elements more than 3 GB): a stretch of it
     # may hold what a stretch of the sheet may when its rows are read (`_SheetSource`)
     # (Pinned by: test_xlsx_markup_budget.py::TestSheetLookedAtForItsFormulas)
-    reading = _READING.get()
-    room = reading.markup_room if reading is not None else None
-    bounded = _SheetSource(source, None, room) if room is not None else None
+    if _READING.get() is not None:
+        source = part_source(source)
+    bounded = source if isinstance(source, _SheetSource) else None
     cleared = None   # the parent of the last cell, when nothing above it was left to take off
-    for _, element in etree.iterparse(bounded or source, tag=("{*}c", "{*}row"), resolve_entities=False, no_network=True):
+    for _, element in etree.iterparse(source, tag=("{*}c", "{*}row"), resolve_entities=False, no_network=True):
         is_cell = element.tag[-1] == "c"   # of the two names asked for, the one that ends so
         if is_cell:
             yield element

@@ -158,6 +158,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   coefficient "n choose k" read `(\frac{n}{k})` and is `\binom{n}{k}`, as in Office equations.
 - ODF: the formulas and charts of a document saved by Word, Excel or PowerPoint are read. They were lost without a warning:
   Office ends the name of an object's folder with a slash. The numbers of such a chart are read from their stored values.
+- DOCX, PPTX, XLSX, HWPX, OpenDocument, EPUB and XML spreadsheets: a small file whose XML binds a namespace to a very long name
+  no longer holds a conversion for half a minute or more. A name of more than 1,024 bytes in a part that is read refuses the
+  document (`DocumentTooLargeError`); the longest in 4,900 real documents is 83.
 
 ## [0.4.5] - 2026-12-20
 

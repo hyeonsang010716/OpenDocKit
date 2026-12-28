@@ -24,6 +24,7 @@ from opendockit.extractors._sheet_format import (
     format_cell,
 )
 from opendockit.extractors._sheet_layout import _append_sheet, _CellComment, _collect_rows, _comment_block, _level_marked, _SheetRows
+from opendockit.extractors._xml import refuse_long_namespaces
 from opendockit.models import ConvertOptions, Extraction, name_in_warning
 
 
@@ -120,15 +121,18 @@ def _parse_xml_spreadsheet(data: bytes) -> tuple[etree._Element, str | None]:
     test_korean_encodings_that_xml_parsers_reject_are_decoded). When decoded here, the encoding name is returned as well (for the
     replacement-character warning).
     """
+    written = data.removeprefix(b"\xef\xbb\xbf").lstrip(b" \t\r\n")
+    refuse_long_namespaces(written)
     try:
-        return etree.fromstring(data.removeprefix(b"\xef\xbb\xbf").lstrip(b" \t\r\n"), _xml_parser()), None
+        return etree.fromstring(written, _xml_parser()), None
     except (etree.XMLSyntaxError, LookupError, ValueError):
         pass
 
     text, encoding = decode_text(data)
     try:
-        root = etree.fromstring(_XML_DECLARATION.sub("", text.lstrip("\ufeff"), count=1).encode("utf-8"), _xml_parser())
-        return root, encoding
+        written = _XML_DECLARATION.sub("", text.lstrip("\ufeff"), count=1).encode("utf-8")
+        refuse_long_namespaces(written)
+        return etree.fromstring(written, _xml_parser()), encoding
     except (etree.XMLSyntaxError, ValueError) as exc:
         raise CorruptedDocumentError("The XML spreadsheet structure could not be read.") from exc
 

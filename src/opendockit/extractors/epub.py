@@ -27,7 +27,7 @@ from opendockit.extractors._encoding import decode_text, decoding_warning
 from opendockit.extractors._html_base import ensure_html_fits
 from opendockit.extractors._package import parse_part
 from opendockit.extractors._properties import moment
-from opendockit.extractors._xml import charge_markup, markup_left, spend_markup, thread_parser
+from opendockit.extractors._xml import charge_markup, markup_left, refuse_long_namespaces, spend_markup, thread_parser
 from opendockit.extractors.html import extract_html
 from opendockit.markdown import solid_length
 from opendockit.models import ConvertOptions, Extraction, Section, SectionKind, renumber_image_markers
@@ -489,8 +489,11 @@ def _parse_chapter(data: bytes, warnings: list[str]) -> etree._Element | None:
     for `&nbsp;` without a DTD or an unclosed `<p>`). None when even that gives nothing."""
     before = markup_left()
     charge_markup(data)
+    written = _named_characters_in_attributes_as_numbers(data)
+    if written is not data:   # a name of characters written `&hearts;` is empty until then
+        refuse_long_namespaces(written)
     try:
-        return etree.fromstring(_named_characters_in_attributes_as_numbers(data), parser=_chapter_parser())
+        return etree.fromstring(written, parser=_chapter_parser())
     except etree.XMLSyntaxError:
         pass
     match = _DECLARED_CHARSET.search(data[:_CHARSET_PRESCAN_BYTES])
