@@ -30,8 +30,10 @@ jobs:
   test:
     # The timing tests run one at a time and take most of the job: 20 minutes was nearly used up (about 15 in November 2026),
     # and 40 left 7 to spare on Windows once they measured against the same runner (21.5 minutes for them alone), less
-    # than a slow LibreOffice install on Ubuntu has taken (18 to 22 minutes)
-    timeout-minutes: 50
+    # than a slow LibreOffice install on Ubuntu has taken (18 to 22 minutes). 50 was used up in December 2026: Windows on
+    # Python 3.11 took 12 minutes for the parallel tests and 35 for the timing tests, and two runs of main and one of a pull
+    # request were cancelled there with every test passed. A test that hangs is ended by its own time limit, not by this one.
+    timeout-minutes: 65
     name: test (py${{ matrix.python }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
