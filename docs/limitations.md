@@ -207,7 +207,7 @@ This page lists what OpenDocKit does not restore, restores only approximately, o
 
 ### Sheet content
 
-- **Hyperlink addresses** are not included. Hidden rows and columns are included without distinction. Text of text boxes and shapes, and pictures, are appended after the table in the order they are placed (for XLS, in the order written in the file). On an XLSX sheet with two or more pictures, each picture is preceded by its cell and the first text of that row (`(cell B2: 제품명)`); XLS pictures and text boxes have no cell indication.
+- **Hyperlink addresses** are not included. Hidden rows and columns are included like the visible ones; a warning says how many hold a value, and in which sheets (`hidden_included`). Text of text boxes and shapes, and pictures, are appended after the table in the order they are placed (for XLS, in the order written in the file). On an XLSX sheet with two or more pictures, each picture is preceded by its cell and the first text of that row (`(cell B2: 제품명)`); XLS pictures and text boxes have no cell indication.
 - **Cell comments** are added at the end of the sheet as `> Comment(author, cell E5, on "first text of that row"): text` lines (replies of Excel 365 threaded comments as `> Reply(…)`).
 - **Several tables on one sheet** are split only when the first row after a blank row looks like a header: text only, with a column that has numbers below it — and either preceded by a title line, or with a different column count, or identical to the previous table's header.
   - Consecutive text-only tables are merged into one table.

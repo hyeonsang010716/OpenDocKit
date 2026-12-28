@@ -35,16 +35,19 @@ from opendockit.extractors._notation import chars_left
 from opendockit.extractors._openpyxl_reading import (
     _RAW_OUT_OF_RANGE_SERIALS,
     _READING,
+    _TRUE,
     JoinedRuns,
     MovedFormula,
     SharedFormula,
     _CellPicture,
     _CellReading,
     _SheetSource,
+    hidden_row_numbers,
     part_source,
 )
 from opendockit.extractors._package import (
     ZIP_MEMBER_ERRORS,
+    decimal_int,
     main_part_types,
     members_named_as_referenced,
     named_part,
@@ -317,6 +320,8 @@ def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:  # noqa: 
                 room = chars_left(extraction, options)
                 numbers: list[int] = []  # which row of the sheet each row in rows is (for filling merges)
                 rows = _collect_rows(_noting_numbers(cells, numbers), options, sheet.title, extraction)
+                forms.hidden.count(sheet.title, rows, _hidden_rows(sheet, numbers, reading, read_only),
+                                   _hidden_columns(archive, path, offset))
                 across: _Across = {}
                 if not read_only:
                     across = _fill_merges(sheet, rows, numbers, options.max_sheet_cols, offset)
@@ -334,6 +339,7 @@ def _extract_xlsx(data: bytes, options: ConvertOptions) -> Extraction:  # noqa: 
                 if not read_only and path not in unresolved:
                     _look_for_a_grid(forms, archive, path, sheet, rows, offset, drawn)
         forms.settle()
+        forms.hidden.warn()
     finally:
         reading.picture_text = None
         workbook.close()
@@ -379,6 +385,7 @@ def _look_for_a_grid(forms: _GridForms, archive: zipfile.ZipFile, path: str, she
         numbers: list[int] = []
         cells = _noting_numbers(_loaded_rows(sheet, options.max_sheet_cols, offset), numbers)
         whole = _collect_rows(cells, options, sheet.title, scratch)
+        forms.hidden.count_whole(sheet.title, whole)
         across = _fill_merges(sheet, whole, numbers, options.max_sheet_cols, offset)
         return _with_blank_gaps(whole, numbers), across
 
@@ -418,6 +425,39 @@ def _column_widths(archive: zipfile.ZipFile, path: str) -> Callable[[int], float
     return width_of
 
 
+def _hidden_rows(sheet: object, numbers: list[int], reading: _CellReading, streamed: bool) -> list[int]:
+    """Which of the rows read from a sheet, whose numbers are `numbers`, are hidden (`_HiddenCells`)."""
+    if streamed:
+        hidden = hidden_row_numbers(reading.row_attributes)
+        reading.row_attributes = {}   # those of 300,000 rows with a height took 40 MB while the sheet was drawn
+    else:
+        hidden = reading.hidden_rows.get(id(sheet))
+    return [index for index, number in enumerate(numbers) if number in hidden] if hidden else []
+
+
+_ROWS_START = re.compile(rb"s\0?h\0?e\0?e\0?t\0?D\0?a\0?t\0?a")   # `<sheetData>`, also in UTF-16
+_HIDDEN_STATED = re.compile(rb"h\0?i\0?d\0?d\0?e\0?n")
+
+
+def _hidden_columns(archive: zipfile.ZipFile, path: str, offset: int) -> list[tuple[int, int]]:
+    """The hidden columns of a sheet, counted from the first that is read (`_HiddenCells`), from the start of its part, where they
+    stand before the rows. A column whose numbers cannot be read is passed over."""
+    try:
+        with archive.open(path) as part:
+            head = part.read(_COLUMNS_HEAD_BYTES)
+        if (rows := _ROWS_START.search(head)) is not None:
+            head = head[:rows.start()]
+        if _HIDDEN_STATED.search(head) is None:
+            return []
+        parser = etree.XMLPullParser(events=("start",), tag="{*}col", resolve_entities=False, no_network=True)
+        parser.feed(head)
+        found = [element for _, element in parser.read_events() if element.get("hidden", "").lower() in _TRUE]
+    except (KeyError, *ZIP_MEMBER_ERRORS, etree.XMLSyntaxError):
+        return []
+    ranges = ((decimal_int(element.get("min"), 0), decimal_int(element.get("max"), 0)) for element in found)
+    return [(first - 1 - offset, last - offset) for first, last in ranges if first and last]
+
+
 def _load_workbook(source: BytesIO, **options: bool) -> openpyxl.Workbook:
     """openpyxl load. The UserWarning etc. that openpyxl emits for a workbook without a default style (made by Apache POI) is
     suppressed by `extract_xlsx` while reading — openpyxl uses a default style instead, so the conversion is unaffected. The cell
@@ -426,6 +466,7 @@ def _load_workbook(source: BytesIO, **options: bool) -> openpyxl.Workbook:
     if reading is not None:
         reading.malformed = reading.unread_rich = 0
         reading.unread_sheets.clear()
+        reading.hidden_rows.clear()   # by the `id` of a sheet, which a sheet of this reading may have again
         reading.cell_styles.clear()  # a repaired copy may carry other formats under the same ids
         reading.styles_by_id.clear()
     # The links to other workbooks, with the cells of those that Excel keeps in them, are not read: nothing here uses them.

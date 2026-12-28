@@ -23,7 +23,7 @@ from opendockit.extractors._sheet_format import (
     _shows_date,
     format_cell,
 )
-from opendockit.extractors._sheet_layout import _append_sheet, _CellComment, _collect_rows, _comment_block, _level_marked, _SheetRows
+from opendockit.extractors._sheet_layout import _append_sheet, _CellComment, _collect_rows, _comment_block, _HiddenCells, _level_marked, _SheetRows
 from opendockit.extractors._xml import refuse_long_namespaces
 from opendockit.models import ConvertOptions, Extraction, name_in_warning
 
@@ -45,6 +45,7 @@ def extract_xml_spreadsheet(data: bytes, options: ConvertOptions) -> Extraction:
     if warning:
         extraction.warnings.append(warning)
     invalid: set[str] = set()  # names of position/merge attributes that are not integers (one warning for the whole document)
+    hidden_cells = _HiddenCells(extraction)
     not_finite: list[str] = []  # number cells whose value is not a finite number (`1E+400`, `NaN`), kept as written
     for index, worksheet in enumerate(root.iter(f"{{{_SS}}}Worksheet"), start=1):
         name = _ss(worksheet, "Name") or f"Sheet{index}"
@@ -58,10 +59,12 @@ def extract_xml_spreadsheet(data: bytes, options: ConvertOptions) -> Extraction:
         spans: dict[int, list[tuple[int, int, str]]] = {}  # index of the yielded row → horizontal merges (`_fill_across`)
         comments: list[_CellComment] = []
         commented: dict[int, list[str]] = {}  # sheet row number → its cells, for the rows that hold a comment
+        hidden: tuple[list[int], list[tuple[int, int]]] = ([], [])
         cells = _xml_sheet_rows(table, formats, options.max_sheet_cols, formulas if unresolved else None, invalid,
-                                indents, spans, not_finite, comments, commented) if table is not None else iter(())
+                                indents, spans, not_finite, comments, commented, hidden) if table is not None else iter(())
         room = chars_left(extraction, options)
         rows = _collect_rows(cells, options, name, extraction)
+        hidden_cells.count(name, rows, *hidden)
         across = {id(rows[index]): found for index, found in spans.items() if index < len(rows)}
         if formulas:
             extraction.warnings.append(f"Sheet '{name_in_warning(name)}': {len(formulas):,} formula(s) with no stored result were copied as written "
@@ -72,6 +75,7 @@ def extract_xml_spreadsheet(data: bytes, options: ConvertOptions) -> Extraction:
         _append_sheet(extraction, name, rows, drawn, across, room, options)
         if extraction.exceeded:
             break
+    hidden_cells.warn()
     if not_finite:
         extraction.warnings.append(f"{len(not_finite):,} number cell value(s) that are not finite numbers were copied as the text "
                                    "written in the file.")
@@ -275,7 +279,8 @@ def _xml_sheet_rows(table: etree._Element, formats: dict[str | None, str | None]
                     indents: dict[str | None, int] | None = None,
                     across: dict[int, list[tuple[int, int, str]]] | None = None,
                     not_finite: list[str] | None = None, comments: list[_CellComment] | None = None,
-                    commented: dict[int, list[str]] | None = None) -> Iterator[tuple[str, ...]]:
+                    commented: dict[int, list[str]] | None = None,
+                    hidden: tuple[list[int], list[tuple[int, int]]] | None = None) -> Iterator[tuple[str, ...]]:
     """Turn `<Row>`/`<Cell>` into rows. `ss:Index` is a skipped position (1-based); `MergeAcross` is repeated over the spanned cells
     only in rows that have text to the left (a title row keeps it in the first cell only — `_repeat_merge`), and `MergeDown` is
     repeated in the rows below.
@@ -295,6 +300,8 @@ def _xml_sheet_rows(table: etree._Element, formats: dict[str | None, str | None]
     index of the emitted row (0-based) → [(column, end column, value)] (`_repeat_merge`).
     When `comments` is given, the cell comments (`<Comment ss:Author>`) are collected there with their sheet row and column, and
     the cells of each row holding one in `commented` (sheet row number → cells), for the comment lines (`_comment_block`).
+    When `hidden` is given, the emitted rows with values of their own that are hidden, and the hidden columns, are collected there
+    (`_HiddenCells`).
     """
     invalid = set() if invalid is None else invalid
     column_styles: dict[int, str] = {}
@@ -306,6 +313,8 @@ def _xml_sheet_rows(table: etree._Element, formats: dict[str | None, str | None]
         if _ss(column_element, "StyleID"):
             for styled in range(column, min(column + span, max_cols) + 1):
                 column_styles[styled] = _ss(column_element, "StyleID")
+        if hidden is not None and _ss(column_element, "Hidden") in ("1", "true"):
+            hidden[1].append((column - 1, column + span))
         column += span
 
     merged_down: dict[int, tuple[str, int, int]] = {}  # column within the column limit → (value, last row, last column spanned horizontally)
@@ -355,6 +364,8 @@ def _xml_sheet_rows(table: etree._Element, formats: dict[str | None, str | None]
                 values.setdefault(max_cols + 1, text)
             column += merge_across
 
+        if values and min(values) <= max_cols and hidden is not None and _ss(row, "Hidden") in ("1", "true"):
+            hidden[0].append(yielded)
         for merged_column, (text, last_row, last) in list(merged_down.items()):
             if last_row < row_number:
                 del merged_down[merged_column]

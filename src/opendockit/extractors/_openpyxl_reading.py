@@ -104,6 +104,8 @@ class _CellReading:
     unread_rich: int = 0  # in-cell picture / data-type cells whose value was not found (blank instead of the error value)
     picture_text: Callable[[_CellPicture], str] | None = None
     row_numbers: list[int] | None = None  # row numbers of the streamed sheet being read, in the order read (`_streamed_rows`)
+    row_attributes: dict[str, dict[str, str]] = field(default_factory=dict)  # of the streamed sheet being read: row number → attributes
+    hidden_rows: dict[int, set[int]] = field(default_factory=dict)  # `id` of a fully loaded sheet → its hidden rows, where it has any
     part_results: dict[tuple[str, ...], object] = field(default_factory=dict)  # what a part gave, kept for this workbook (`_once_per_part`)
     sheet_parts: dict[int, str] = field(default_factory=dict)  # `id` of a sheet object → path of its part (`_sheets_noting_parts`)
     # the conversion's budget of markup as it stood when the workbook was opened: what one stretch of a sheet may hold (`_SheetSource`)
@@ -492,6 +494,27 @@ def _consecutive(parsed: tuple[int, list]) -> tuple[int, list]:
     return len(reading.row_numbers), cells
 
 
+_TRUE = frozenset(("1", "true", "t"))   # as openpyxl reads a true value
+
+
+def hidden_row_numbers(attributes: dict[str, dict[str, str]]) -> set[int]:
+    """The rows that are hidden, of the attributes openpyxl's parser keeps of rows (row number → attributes): by hand, by a
+    filter or in a closed outline, which Excel writes the same."""
+    return {int(number) for number, stated in attributes.items() if "hidden" in stated and stated["hidden"].lower() in _TRUE}
+
+
+def _row_dimensions_noting_hidden_rows(original: Callable[..., None]) -> Callable[..., None]:
+    """The settings of rows are left out as in `_skipped_while_reading`, except that a row is hidden (`_HiddenCells`)."""
+    def bind(reader: object) -> None:
+        reading = _READING.get()
+        if reading is None:
+            original(reader)
+        elif found := hidden_row_numbers(reader.parser.row_dimensions):
+            reading.hidden_rows[id(reader.ws)] = found
+
+    return bind
+
+
 def _skipped_while_reading(original: Callable[..., object]) -> Callable[..., object]:
     """Row and column settings such as row height and column width are not used by the conversion. They are not interpreted while
     this module is reading — a single `<col min="0">` or `<row ht="abc">` used to reject the whole document
@@ -628,7 +651,7 @@ _openpyxl_sheet_reader.WorkSheetParser.parse_column_dimensions = _skipped_while_
     _openpyxl_sheet_reader.WorkSheetParser.parse_column_dimensions)
 _openpyxl_sheet_reader.WorksheetReader.bind_col_dimensions = _skipped_while_reading(
     _openpyxl_sheet_reader.WorksheetReader.bind_col_dimensions)
-_openpyxl_sheet_reader.WorksheetReader.bind_row_dimensions = _skipped_while_reading(
+_openpyxl_sheet_reader.WorksheetReader.bind_row_dimensions = _row_dimensions_noting_hidden_rows(
     _openpyxl_sheet_reader.WorksheetReader.bind_row_dimensions)
 _openpyxl_excel_reader.apply_stylesheet = _apply_stylesheet_noting_styles
 _openpyxl_excel_reader.read_string_table = _tolerant_string_table(_openpyxl_excel_reader.read_string_table, rich=False)
@@ -855,6 +878,8 @@ def _parse_cells_and_merges(parser: object) -> Iterator[tuple[int, list]]:
         yield from _parse_sheet(parser)
         return
 
+    if reading.streamed:
+        reading.row_attributes = parser.row_dimensions   # filled in as the rows are read
     _bounded(parser)
     bounded = isinstance(parser.source, _SheetSource)
     given = 0

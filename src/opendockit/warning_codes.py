@@ -38,6 +38,8 @@ WARNING_CODES: dict[str, str] = {
                              "imported chunks, videos, charts of XLS, pages of an EPUB that are not text, a web page's body inside a frame).",
     "attachments_not_read": "Attachments of a mail or a PDF were not read; the sentence names them.",
     "hidden_content": "Hidden content was left out (hidden sheets, `include_hidden_sheets`).",
+    "hidden_included": "Rows or columns that are hidden in the workbook (a filter, a closed outline) were converted like the "
+                       "visible ones: the text holds values a person does not see when opening it.",
     "images_not_read": "Pictures could not be read or were not extracted and stay as placeholders.",
     "images_not_described": "The vision model call failed for some pictures, which stay as placeholders: "
                             "`describe_images` may be asked again.",
@@ -191,6 +193,8 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
                              r"separately\.)? ?(?:\d+ Outlook-only attachment\(s\) \(winmail\.dat\) cannot be read\. "
                              r"Attachments or formatted body text inside may be missing\.)?"),
     ("hidden_content", r"Hidden sheet '.*' was excluded\."),
+    ("hidden_included", r"[\d,]+ hidden row\(s\) and [\d,]+ hidden column\(s\) were converted like the visible ones, in [\d,]+ "
+                        r"sheet\(s\): .*\."),
     ("images_not_read", r"\d+ image\(s\) (?:are in an unreadable format \(WMF/EMF vectors, etc\.\) or corrupted|are "
                         r"too large \(.*\)|were too large to process in the memory available) and were left as "
                         r"placeholder text\."),

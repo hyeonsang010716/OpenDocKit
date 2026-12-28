@@ -211,6 +211,7 @@ warning is about are in its sentence only. In the `--json` output the pages are 
 | `objects_not_converted` | Embedded objects or content of a kind that is not converted were left out (OLE objects, imported chunks, videos, charts of XLS, pages of an EPUB that are not text, a web page's body inside a frame). |
 | `attachments_not_read` | Attachments of a mail or a PDF were not read; the sentence names them. |
 | `hidden_content` | Hidden content was left out (hidden sheets, `include_hidden_sheets`). |
+| `hidden_included` | Rows or columns that are hidden in the workbook (a filter, a closed outline) were converted like the visible ones: the text holds values a person does not see when opening it. |
 | `images_not_read` | Pictures could not be read or were not extracted and stay as placeholders. |
 | `pages_not_refined` | The vision model gave no answer about the tables or headings of some pages, or these could not be drawn: they are as the rules read them, and `refine_pages` may be asked again. |
 | `heading_levels_missing` | The vision model chose the headings and gave no levels for some: those it found stand at level 2, and `refine_pages` may be asked again. |
