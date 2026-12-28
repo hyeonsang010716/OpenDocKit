@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 import codecs
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -428,7 +428,10 @@ def _load_workbook(source: BytesIO, **options: bool) -> openpyxl.Workbook:
         reading.unread_sheets.clear()
         reading.cell_styles.clear()  # a repaired copy may carry other formats under the same ids
         reading.styles_by_id.clear()
-    workbook = openpyxl.load_workbook(source, **options)
+    # The links to other workbooks, with the cells of those that Excel keeps in them, are not read: nothing here uses them.
+    # openpyxl builds each part once for every reference to it: 3,000 references to one of 20,000 cells, a workbook of
+    # 4 KB, took 280 s (Pinned by: test_audit_spreadsheet.py::TestPartsReferencedManyTimes)
+    workbook = openpyxl.load_workbook(source, keep_links=False, **options)
     if reading is not None:
         reading.struck_fonts = frozenset(index for index, font in enumerate(workbook._fonts) if font.strike)
         reading.struck_styles = frozenset(index for index, style in enumerate(workbook._cell_styles)
@@ -1466,7 +1469,8 @@ def _pivot_cache_bytes(archive: zipfile.ZipFile) -> int:
     """
     names = set(archive.namelist())
     sizes = {info.filename: info.file_size for info in archive.infolist()}
-    total = 0
-    for definition in _related(archive, names, _workbook_path(archive, names), kind=_PIVOT_CACHE_DEFINITION).values():
-        total += sizes.get(definition, 0) + sum(sizes.get(part, 0) for part in _related(archive, names, definition).values())
-    return total
+    # Each is looked at once and counted for every relationship that names it: 4,000 names of one with 4,000 relationships, a
+    # workbook of 27 KB, took 14 s (Pinned by: test_audit_spreadsheet.py::TestPartsReferencedManyTimes)
+    named = Counter(_related(archive, names, _workbook_path(archive, names), kind=_PIVOT_CACHE_DEFINITION).values())
+    return sum(times * (sizes.get(definition, 0) + sum(sizes.get(part, 0) for part in _related(archive, names, definition).values()))
+               for definition, times in named.items())

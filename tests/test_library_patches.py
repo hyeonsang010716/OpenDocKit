@@ -45,7 +45,6 @@ CHECKED = {
     "openpyxl.reader.workbook:fromstring": {"c608c9f23318cf57"},
     "openpyxl.reader.workbook:get_dependents": {"97d435b8070b3f9e"},
     "openpyxl.styles.cell_style:CellStyleList.__getitem__": {"f281944eee2a1878"},
-    "openpyxl.workbook.external_link.external:fromstring": {"9cfbe166a6447b6c"},
     "openpyxl.worksheet._read_only:ReadOnlyWorksheet._get_size": {"f05ea43c6358b529"},
     "openpyxl.worksheet._reader:WorkSheetParser.parse": {"57124edf5037fea0"},
     "openpyxl.worksheet._reader:WorkSheetParser.parse_cell": {"c5026156eea6d602"},

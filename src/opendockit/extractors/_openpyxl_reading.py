@@ -30,7 +30,6 @@ from openpyxl.styles.cell_style import CellStyleList
 from openpyxl.styles.numbers import BUILTIN_FORMATS, BUILTIN_FORMATS_MAX_SIZE
 from openpyxl.utils.cell import column_index_from_string, coordinate_to_tuple, range_boundaries
 from openpyxl.utils.datetime import from_excel, from_ISO8601
-from openpyxl.workbook.external_link import external as _openpyxl_external_link
 from openpyxl.worksheet import _reader as _openpyxl_sheet_reader
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 from openpyxl.worksheet.merge import MergeCell, MergeCells
@@ -1352,7 +1351,7 @@ def _size_unless_reading(sheet: ReadOnlyWorksheet) -> None:
 
 
 # openpyxl builds a tree of each of these parts whole: the content types, the core properties, the workbook and its
-# relationships, the relationships of a sheet, an external link; and would of the comments, drawings and charts it is
+# relationships, the relationships of a sheet; and would of the comments, drawings and charts it is
 # kept from while this module reads (`_RELATIONS_LEFT_UNREAD`). Each is charged to the conversion's budget
 # of markup before it is parsed, where it is parsed, whatever the package calls the part: a workbook of 106 KB with one
 # such part of 100 MB of empty elements passed 3 GB. Not the stylesheet, which has a bound of its own that reduces it
@@ -1367,8 +1366,7 @@ def _charged(original: Callable[..., object]) -> Callable[..., object]:
     return fromstring
 
 
-for _module in (_openpyxl_excel_reader, _openpyxl_workbook_reader, _openpyxl_drawings_reader, _openpyxl_external_link,
-                _openpyxl_relationship, _openpyxl_manifest):
+for _module in (_openpyxl_excel_reader, _openpyxl_workbook_reader, _openpyxl_drawings_reader, _openpyxl_relationship, _openpyxl_manifest):
     _module.fromstring = _charged(_module.fromstring)
 ReadOnlyWorksheet._get_size = _size_unless_reading
 _openpyxl_excel_reader.ExcelReader.read_properties = _properties_or_title
