@@ -63,6 +63,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   that number alone, with nothing to say that the pages were not read.
 - PDF: a picture on a page turned by `/Rotate`, whose visible area does not lie in the middle of the sheet, is cut out where it
   is shown. It was cut out beside its place, and a scan on such a page with a few characters of text was not seen to be one.
+- PDF: a link that runs over the end of a line of text is written once. It was closed and opened again at each line, so a list of
+  references whose entries are links had the address in the middle of every sentence, once a line.
 - PDF: the rules of a paper made with dvips and Ghostscript are read. Such a page paints every rule as a picture of one pixel
   stretched to its length, and none was seen: tables with rules came out without their grid or their header, and the notes under
   the rule at the foot of a page as text with `^1` in front.

@@ -354,15 +354,33 @@ def _shows_its_address(text: str, url: str) -> bool:
 
 # The hyphens a line may end in (`_pdf_paragraphs._HYPHENS`)
 _LINE_HYPHENS = ("-", "\u2010")
+# One line break and the spaces around it: what stands between two lines of one paragraph (a blank line ends one)
+_WRAP = re.compile(r"[ \t]*\n[ \t]*")
+# What an item of a list begins with: a bullet, a number ('2.', '1.2', '(2)', '[2]'), a letter or a small Roman
+# number in brackets ('b)', '(iv)'), a Korean letter ('\uac00.'), a number in a circle. Not a letter and a full stop: lines of a
+# list of references begin with initials ('J. Smith'); not a dash, which a sentence goes on after
+_ITEM_START = re.compile(
+    r"(?:[-*+\u00b7\u2022\u203b\u25a0-\u25ff\u2713\u2714\u27a2]|\d{1,3}(?:\.\d{1,3})*[.)]|\d{1,3}(?:\.\d{1,3})+"
+    r"|\((?:\d{1,3}|[A-Za-z]|[ivxIVX]{1,4}|[\uac00-\ud7a3])\)|(?:[A-Za-z]|[ivxIVX]{1,4}|[\uac00-\ud7a3])\)|[\uac00-\ud7a3]\.|\[\d{1,3}\])\s"
+    r"|[\u2460-\u24ff\u2776-\u2793]")
 
 
 def _mark_links(text: str, lines: list[_Line]) -> str:
     """`text` (a paragraph written from `lines`) with the text of each link of the lines between the marks of a link
     (`LINK_OPEN` … `link_close`). Each line's text is found after the one before it and its links at their places in it;
     a link whose line or text is not found there is left out. The document's own characters that make the marks are taken
-    out first, so its text cannot open a link."""
+    out first, so its text cannot open a link.
+
+    A link that runs over the end of a line is one link: where the text up to a line break and the text after it have one
+    address, a space is written for the break, and `resolve_inline` makes one link of the two. The page broke the line,
+    not the writer; closed and opened again at each line, an entry of a list of references was cut by its address once a
+    line. A break found to end a paragraph is a blank line here and stays (`_pdf_paragraphs._ends_its_paragraph`), and so
+    does one before what begins as an item of a list (`_ITEM_START`). Known accepted gap: lines the writer broke that
+    fill the width as wrapped ones do (verse, an address of mail, a menu) become one line inside their link (Pinned by:
+    test_pdf_links.py::TestLinksOverLines)."""
     text = _MARK_CHARACTERS.sub("", text)
     pieces, position = [], 0
+    address = None  # of the link written last
     for line in lines:
         if not line.links:
             continue
@@ -382,8 +400,12 @@ def _mark_links(text: str, lines: list[_Line]) -> str:
                 linked = linked[:-1]  # the link ran to the end of the line, hyphen and all
             if where < cursor or not linked or text[where:where + len(linked)] != linked:
                 continue
-            pieces.append(text[position:where] if position <= where else "")
+            between = text[position:where] if position <= where else ""
+            if url == address and _WRAP.fullmatch(between) and not _ITEM_START.match(text, where):
+                between = " "
+            pieces.append(between)
             pieces.append(f"{LINK_OPEN}{linked}{link_close(url)}")
             position = cursor = where + len(linked)
+            address = url
     pieces.append(text[position:])
     return "".join(pieces)
