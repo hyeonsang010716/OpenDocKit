@@ -303,6 +303,9 @@ class TestTableInParts:
         assert self._joined(lambda upper, lower: setattr(lower, "spans", ((80, 120), (130, 170), (180, 220)))) == 2
         assert self._joined(lambda upper, lower: setattr(lower, "formula", True)) == 2
         assert self._joined(lambda upper, lower: setattr(upper, "merges", ((0, 0, 1, 2),))) == 2
+        # the names of groups over the columns of a table without a grid stay over them when rows follow
+        assert self._joined(lambda upper, lower: (setattr(upper, "merges", ((0, 1, 1, 2),)),
+                                                  setattr(upper, "unmerged_header", (("", "g x", "g y"), ("", "g", ""), ("", "x", "y"))))) == 1
         assert self._joined(lines=[_Line(144, 150, 80, 120, "between", 6)]) == 2
         assert self._joined(lines=[_Line(144, 150, 400, 440, "beside", 6)]) == 1
         assert self._joined(lambda upper, lower: lower.rows[0].__setitem__(slice(1, 3), upper.rows[0][1:])) == 2   # '2024 | 2023' again

@@ -51,6 +51,7 @@ src/opendockit/
     ├── _pdf_figures.py # picture areas, clips, tiled backgrounds, pdfium rendering, scanned pages
     ├── _pdf_table_filters.py # glyph outlines, highlights and tiled rows that look like the rules or text of a table
     ├── _pdf_ruled_tables.py # tables drawn with rules: which found tables are real, inner tables, column sections
+    ├── _pdf_group_headers.py # the names over groups of columns of a table without a grid, and the names under them left above it
     ├── _pdf_header_bands.py # the header of a table without a grid read from between its top rule and the rule under it
     ├── _pdf_broken_rules.py # rows of a ruled table read from the breaks of its vertical rules
     ├── _pdf_shaded_tables.py # tables marked by shading, with or without rules

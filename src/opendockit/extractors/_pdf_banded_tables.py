@@ -122,8 +122,11 @@ def _are_one_table(page: _Page, upper: _Table, lower: _Table, groups: list[tuple
     if not -_SAME_RULE_GAP <= gap <= max(upper.bottom - upper.top, lower.bottom - lower.top):
         return False
     if (len(upper.spans) != len(lower.spans) or not (upper.lines or lower.lines)
-            or any(table.formula or table.merges or table.cell_lines for table in (upper, lower))):
-        return False  # `cell_lines`: a picture stands in a cell, and is placed by the boxes of the cells
+            or any(table.formula or table.cell_lines for table in (upper, lower))
+            or lower.merges or (upper.merges and (upper.cells or not upper.unmerged_header))):
+        # `cell_lines`: a picture stands in a cell, and is placed by the boxes of the cells. The merged cells of a table
+        # without a grid are those of its header (`_pdf_group_headers`) and stay where they are when rows follow.
+        return False
     if gap > _PART_GAP_MAX * median(line.height for row in (*upper.lines[-1:], *lower.lines[:1]) for line in row):
         return False
     if not _same_columns(upper.spans, lower.spans) or _begins_again(upper.rows, lower.rows):

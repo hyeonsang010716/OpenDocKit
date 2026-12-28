@@ -593,17 +593,18 @@ class TestItsHeader:
     """The rows over the first rule inside the table are its header (`_pdf_header_bands._header_cells`)."""
 
     def test_the_name_of_a_group_of_columns(self):
-        """A name over a short rule stands over the columns that rule runs over, and is said with each of their names."""
+        """A name over a short rule stands over the columns that rule runs over, and is written over them."""
         rows = [[None, (150, "North"), None, (250, "South")], ["Month", "Rain", "Sun", "Rain", "Sun"],
                 [(78, "The first half of the year, as it was measured")], ["May", "61", "204", "51", "184"],
                 ["June", "48", "231", "38", "201"], [(78, "The second half of the year, as it was measured")],
                 ["July", "55", "240", "45", "210"], ["August", "50", "250", "40", "220"]]
         text = _convert(lambda canvas: _table(canvas, rows, xs=(78, 130, 180, 230, 280), right=320, rules=(0, 2, -1),
                                               short=((0, 126, 200), (0, 226, 300))))
-        assert _tables(text) == [
-            "| Month | North Rain | North Sun | South Rain | South Sun |\n| --- | --- | --- | --- | --- |\n"
-            "| The first half of the year, as it was measured | | | | |\n| May | 61 | 204 | 51 | 184 |\n| June | 48 | 231 | 38 | 201 |\n"
-            "| The second half of the year, as it was measured | | | | |\n| July | 55 | 240 | 45 | 210 |\n| August | 50 | 250 | 40 | 220 |"]
+        assert ('<tr><th rowspan="2">Month</th><th colspan="2">North</th><th colspan="2">South</th></tr>\n'
+                "<tr><td>Rain</td><td>Sun</td><td>Rain</td><td>Sun</td></tr>\n"
+                "<tr><td>The first half of the year, as it was measured</td><td></td><td></td><td></td><td></td></tr>\n"
+                "<tr><td>May</td><td>61</td><td>204</td><td>51</td><td>184</td></tr>\n") in text
+        assert text.count("<table>") == 1 and "<td>August</td><td>50</td>" in text
 
     @pytest.mark.parametrize("over", [[["2019", "12", "31"], ["2020", "3", "45"]], [["Year", "Rain", "Sun"]]])
     def test_rows_over_the_first_rule(self, over):

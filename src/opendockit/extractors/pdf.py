@@ -127,6 +127,7 @@ from opendockit.extractors._pdf_forms import (
     _values_in_place,
 )
 from opendockit.extractors._pdf_glyph_repair import _Glyphs, _pdfium_glyphs, _repair_replacement_chars
+from opendockit.extractors._pdf_group_headers import _join_group_headers
 from opendockit.extractors._pdf_gutter_tables import _extract_gutter_tables
 from opendockit.extractors._pdf_header_bands import _join_headers_between_rules, _may_be_a_header
 from opendockit.extractors._pdf_links import _attach_links
@@ -856,10 +857,12 @@ def _find_tables(page: _Page) -> None:
     _extract_gutter_tables(page)
     _extract_aligned_tables(page)
     _join_parts_between_rules(page)
+    _join_group_headers(page)
     _join_headers_between_rules(page)
     _extract_banded_tables(page)
     _extract_record_tables(page)
     _extract_price_lists(page)
+    _join_group_headers(page)  # over the tables the last searches found
 
 
 def _find_tables_around_named_ones(page: _Page, named: _Named) -> None:
@@ -885,6 +888,7 @@ def _find_tables_around_named_ones(page: _Page, named: _Named) -> None:
     page.tables.extend(table for table, _ in read)
     # the rows a writer shades at the end of a table are a table with rules of their own: they join the one read
     _join_parts_between_rules(page, {id(table) for table, _ in read})
+    _join_group_headers(page)
     _from_the_left(page.tables, {id(table) for table, _ in read})
 
 
