@@ -29,6 +29,7 @@ from opendockit.extractors._inline import (
     resolve_scripts,
     resolve_strikes,
 )
+from opendockit.extractors._moves import take_out
 from opendockit.extractors._notation import (
     format_dutmal,
 )
@@ -761,7 +762,7 @@ def _keep_filled_placeholders(root: etree._Element, placeholders: dict[str, str]
             continue
         text = "".join("".join(node.text or "" for node in content.iter(_w("t"))).split())
         if text and text != guide:
-            flag.getparent().remove(flag)
+            take_out(flag)
 
 
 @dataclass

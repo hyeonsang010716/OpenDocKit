@@ -20,6 +20,7 @@ from opendockit.extractors import _alternate_content as alternate_content
 from opendockit.extractors import _openpyxl_reading, _xlsx_styles, _xml, spreadsheet
 from opendockit.extractors._alternate_content import _UNDERSTOOD, children_shown, settle_alternate_content
 from opendockit.extractors._xlsx_styles import StylesNotWritten, shows_its_letters, styles_excel_takes
+from opendockit.extractors._xml import spend_markup
 from tests import builder
 from tests.test_office import (
     _OLE_FRAME,
@@ -1005,8 +1006,7 @@ class TestBranchesRead:
 class TestPptxPrefixesAroundAMove:
     """For every element put in the place of its wrapper lxml searches the namespace declarations around that place: 20,000
     wrapped shapes on a slide that binds 80,000 prefixes took 9.1 s, and wrapped paragraphs, which were not read, would
-    have taken as long. A slide with more than 512 around alternate content out of which something is moved is too much
-    markup."""
+    have taken as long. What is moved is charged for them (`_moves.Moves`, test_moves.py)."""
 
     @staticmethod
     def _bound(prefixes: int, letter: str = "n") -> str:
@@ -1037,35 +1037,17 @@ class TestPptxPrefixesAroundAMove:
     @pytest.mark.parametrize("wrapped", [
         _wrapped((_UNKNOWN, _raw_shape("choice")), fallback=_raw_shape("fallback")),
         _body_shape(_a_p("first") + _wrapped((_UNKNOWN, _a_p("choice")), fallback=_a_p("fallback")))], ids=["shape", "paragraph"])
-    def test_slide_with_more_than_512_declarations_around_a_wrapper_to_unwrap_is_too_much_markup(self, wrapped, monkeypatch):
+    def test_what_is_moved_is_charged_for_the_declarations_the_settling_tells(self, wrapped, monkeypatch):
         from opendockit.extractors import pptx
 
-        told = []
-        settle = pptx.settle_alternate_content
+        told, charged = [], []
+        settle, moves = pptx.settle_alternate_content, pptx.Moves
         monkeypatch.setattr(pptx, "settle_alternate_content", lambda *arguments: told.append(settle(*arguments)) or told[-1])
+        monkeypatch.setattr(pptx, "Moves", lambda tree, around: charged.append(around) or moves(tree, around))
 
-        def deck(around: int) -> bytes:
-            """A slide for which the settling tells this number: 100 prefixes on its root, the rest on the wrapper."""
-            more = wrapped.replace("<mc:AlternateContent ", f"<mc:AlternateContent {self._bound(around - without, 'm')} ", 1)
-            return self._deck(100, more if around > without else wrapped)
-
-        without = 0
-        convert(deck(0), "a.pptx")
-        without = told[-1]
-
-        assert "fallback" in convert(deck(512), "a.pptx").text
-        assert told[-1] == 512
-        with pytest.raises(DocumentTooLargeError, match="^The document has too much markup to convert.$"):
-            convert(deck(513), "a.pptx")
-        assert told[-1] == 513
-
-    def test_declarations_of_the_root_are_counted_for_each_element_above_the_shapes(self):
-        """`p:cSld` and `p:spTree` may declare each prefix of the slide again, and lxml searches those too."""
-        wrapped = _wrapped((_UNKNOWN, _raw_shape("choice")), fallback=_raw_shape("fallback"))
-
-        assert "fallback" in convert(self._deck(160, wrapped), "a.pptx").text
-        with pytest.raises(DocumentTooLargeError):
-            convert(self._deck(172, wrapped), "a.pptx")
+        assert "fallback" in convert(self._deck(1_030, wrapped), "a.pptx").text
+        assert charged == told[:1]
+        assert told[0] > 3 * 1_030   # the root, and `p:cSld` and `p:spTree`, which may declare each again
 
     @pytest.mark.parametrize("nothing_to_move", [
         _wrapped((_UNKNOWN, _raw_shape("hidden"))),
@@ -1080,7 +1062,7 @@ class TestPptxPrefixesAroundAMove:
         assert "seen" in text
         assert "hidden" not in text
 
-    def test_notes_page_binding_more_than_the_limit_around_a_wrapper_to_unwrap_is_too_much_markup(self):
+    def test_what_is_moved_on_a_notes_page_is_charged(self, monkeypatch):
         from pptx import Presentation
 
         presentation = Presentation()
@@ -1098,6 +1080,8 @@ class TestPptxPrefixesAroundAMove:
             "ppt/notesSlides/notesSlide1.xml": lambda xml: xml.replace("<p:notes ", f"<p:notes {bound} ", 1)})
 
         assert "1,200" in convert(buffer.getvalue(), "a.pptx").text
+        assert "1,200" in convert(data, "a.pptx").text
+        monkeypatch.setattr("opendockit.extractors._moves.Moves.charge", lambda moves, element: spend_markup(moves._around << 20, 0))
         with pytest.raises(DocumentTooLargeError):
             convert(data, "a.pptx")
 

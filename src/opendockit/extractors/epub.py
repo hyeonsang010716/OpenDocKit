@@ -25,6 +25,7 @@ from lxml import etree
 from opendockit.exceptions import CorruptedDocumentError, EncryptedDocumentError
 from opendockit.extractors._encoding import decode_text, decoding_warning
 from opendockit.extractors._html_base import ensure_html_fits
+from opendockit.extractors._moves import Moves, declared_around, take_out
 from opendockit.extractors._package import parse_part
 from opendockit.extractors._properties import moment
 from opendockit.extractors._xml import charge_markup, markup_left, refuse_long_namespaces, spend_markup, thread_parser
@@ -353,7 +354,6 @@ class _Book:
             return None
         _choose_switch_branches(root)
         elements = list(root.iter(etree.Element))
-        body = None
         pictures: list[tuple[etree._Element, str]] = []
         raw: list[etree._Element] = []
         numbers: list[etree._Element] = []
@@ -363,8 +363,6 @@ class _Book:
                 element.tag = name
             if name in _UNREAD_TAGS:
                 raw.append(element)
-            elif name == "body" and body is None:
-                body = element
             elif _is_page_number(element):
                 numbers.append(element)
             elif name == "aside":
@@ -376,15 +374,18 @@ class _Book:
                 source = self._existing(posixpath.dirname(path), element.get("src"))
                 if source:
                     pictures.append((element, source))
+        joined = _JoinedText()
         for element in raw:
-            _remove_keeping_tail(element)
+            _remove_keeping_tail(element, joined)
+        joined.put()
         for element in numbers:
             _empty(element)
+        body = next(root.iter("body"), None)   # not one inside what was removed
         if body is None:
             body = root
             for element in elements:
                 if element.tag == "head" and element.getparent() is not None:
-                    element.getparent().remove(element)
+                    take_out(element)
 
         if not _has_text(body):
             # A page without any text: the cover (its only pictures are the cover picture, or the package names the page as
@@ -455,7 +456,7 @@ def _empty(element: etree._Element) -> None:
     moved. White space around its text stays as one space, for words that only it parted."""
     text = "".join(element.itertext())
     for child in list(element):
-        element.remove(child)
+        take_out(child)
     element.text = " " if text != text.strip() else None
 
 
@@ -541,12 +542,47 @@ def _is_cut_by_depth(root: etree._Element) -> bool:
     return False
 
 
+class _JoinedText:
+    """What is put onto the text before an element that is taken out: the text after it, which lxml keeps with it. Pieces
+    for one place are joined once, when the next is for another or none is left (`put`): with each added to the text as
+    it was found, 10,000 empty `<style/>` after five million letters took 47 s
+    (Pinned by: test_epub.py::TestChapterMarkup::test_text_between_many_removed_elements_is_joined_once).
+
+    The elements come in the order of the document. The text before one is then that of an element looked at already, which
+    is not looked at again."""
+
+    def __init__(self) -> None:
+        self.pieces: list[str] = []
+        self._place: etree._Element | None = None
+        self._after = False   # whether it is the text after `_place`, or else its first
+
+    def go_to_before(self, element: etree._Element) -> None:
+        previous = element.getprevious()
+        after = previous is not None
+        place = previous if after else element.getparent()
+        if place is not self._place or after != self._after:
+            self.put()
+            self._place, self._after = place, after
+
+    def put(self) -> None:
+        text = "".join(self.pieces)
+        self.pieces.clear()
+        if text and self._after:
+            self._place.tail = (self._place.tail or "") + text
+        elif text:
+            self._place.text = (self._place.text or "") + text
+
+
 def _choose_switch_branches(root: etree._Element) -> None:
     """Put in place of each `<epub:switch>` the one branch a reading system shows: the first `<epub:case>` whose
     `required-namespace` is markup read here (`_READ_NAMESPACES`, MathML), otherwise the `<epub:default>`. With the namespaces
     taken off, both branches came out one after the other, the formula and its text fallback (`$πr^2$pi times r squared`)
     (Pinned by: test_epub.py::TestChapterMarkup::test_only_one_branch_of_a_content_switch_is_read)."""
-    for switch in list(root.iter(*_SWITCH_NAMES["switch"])):
+    switches = list(root.iter(*_SWITCH_NAMES["switch"]))
+    if not switches:
+        return
+    moves, joined = Moves(root, declared_around(root, *_SWITCH_NAMES["switch"])), _JoinedText()
+    for switch in switches:
         if switch.getparent() is None:
             continue
         branches = [child for child in switch if isinstance(child.tag, str)]
@@ -554,44 +590,38 @@ def _choose_switch_branches(root: etree._Element) -> None:
                        and branch.get("required-namespace", "").strip() in _READ_NAMESPACES), None)
         if chosen is None:
             chosen = next((branch for branch in branches if branch.tag in _SWITCH_NAMES["default"]), None)
-        _put_in_place(switch, chosen)
+        _put_in_place(switch, chosen, moves, joined)
+    joined.put()
 
 
-def _put_in_place(element: etree._Element, content: etree._Element | None) -> None:
+def _put_in_place(element: etree._Element, content: etree._Element | None, moves: Moves, joined: _JoinedText) -> None:
     """Put the text and the children of `content` (or nothing) in place of `element`, leaving the text that follows `element`
     (its tail) where it is. The children go in next to `element` and the text onto its neighbour: looking up its position in
     the parent for every switch made a chapter of 20,000 switches take 2.9 s
     (Pinned by: test_epub.py::TestChapterMarkup::test_many_content_switches_take_linear_time)."""
-    parent = element.getparent()
-    previous = element.getprevious()
+    joined.go_to_before(element)
     children = list(content) if content is not None else []
     text = (content.text or "") if content is not None else ""
     tail = element.tail or ""
     element.tail = None
     for child in children:
+        moves.charge(child)
         element.addprevious(child)
-    parent.remove(element)
+    take_out(element)
     if children:
         children[-1].tail = (children[-1].tail or "") + tail
         tail = ""
-    if previous is not None:
-        previous.tail = (previous.tail or "") + text + tail
-    else:
-        parent.text = (parent.text or "") + text + tail
+    joined.pieces += (text, tail)
 
 
-def _remove_keeping_tail(element: etree._Element) -> None:
+def _remove_keeping_tail(element: etree._Element, joined: _JoinedText) -> None:
     """Take `element` out of its parent, leaving the text that follows it (its tail) in place."""
-    parent = element.getparent()
-    if parent is None:
+    if element.getparent() is None:
         return
     if element.tail:
-        previous = element.getprevious()
-        if previous is not None:
-            previous.tail = (previous.tail or "") + element.tail
-        else:
-            parent.text = (parent.text or "") + element.tail
-    parent.remove(element)
+        joined.go_to_before(element)
+        joined.pieces.append(element.tail)
+    take_out(element)
 
 
 def _has_text(body: etree._Element) -> bool:

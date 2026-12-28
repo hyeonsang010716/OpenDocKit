@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from lxml import etree
 
 from opendockit.exceptions import DocumentTooLargeError
+from opendockit.extractors._moves import _MOST_BOUND_IN_A_ROW
 from opendockit.extractors._xml import TOO_MUCH_MARKUP
 
 
@@ -121,9 +122,6 @@ UNDERSTOOD_BY_WORD = _UNDERSTOOD
 UNDERSTOOD_BY_POWERPOINT = (_UNDERSTOOD - _NOT_POWERPOINT) | _NOT_WORD | {_OFFICE + "drawing/2021/livefeed"}
 UNDERSTOOD_BY_EXCEL = (_UNDERSTOOD - {_VML}) | _NOT_WORD
 
-# The most prefixes that may be bound one after the other, with no alternate content and no end of an element between
-# them, inside a child of the root that holds alternate content (`_settle_under`). The root Word writes binds 37.
-_MOST_BOUND_IN_A_ROW = 1024
 # The most answers kept for the prefixes as they are bound (`_settle_under`): a document of 300,000 different `Requires`
 # held them all, 19 MB
 _MOST_ANSWERS = 256

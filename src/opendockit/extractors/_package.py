@@ -18,6 +18,7 @@ from lxml import etree
 
 from opendockit._compat import sum
 from opendockit.extractors import zipfile_decompresses
+from opendockit.extractors._moves import take_out
 from opendockit.extractors._properties import last_change
 from opendockit.extractors._xml import (
     _BLANK,
@@ -851,7 +852,7 @@ def repair_package(data: bytes, *, in_another_case: bool = True) -> tuple[bytes,
                 if relationship.tag != f"{{{_PACKAGE_RELATIONSHIPS}}}Relationship":
                     continue
                 if any(relationship.get(attribute) is None for attribute in ("Id", "Type", "Target")):
-                    root.remove(relationship)
+                    take_out(relationship)
                     incomplete += 1
                     changed = True
                     continue
@@ -879,7 +880,7 @@ def repair_package(data: bytes, *, in_another_case: bool = True) -> tuple[bytes,
                     rewritten_targets += 1
                     changed = True
                     continue
-                root.remove(relationship)
+                take_out(relationship)
                 dropped.add(target)
                 changed = True
             if changed:
