@@ -164,6 +164,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - EPUB and PPTX: a small file built around what it costs to take elements out of alternate content (`epub:switch`,
   `mc:AlternateContent`), to leave out a drawing in ink or to join the text between removed elements no longer holds a
   conversion for many seconds: it is read in proportion to its size, or refused as too much markup.
+- XLSX: a small workbook that names one part thousands of times (a drawing, comments and their authors, form controls, a
+  pivot cache, the link to another workbook) no longer holds a conversion for minutes: each part is read once. The links to
+  other workbooks are not read at all, so that a damaged one no longer refuses the workbook.
+- XLSX: threaded comments that state no id, or one another comment has, are each read; they were read as replies to one
+  another, or lost.
 
 ## [0.4.5] - 2026-12-20
 

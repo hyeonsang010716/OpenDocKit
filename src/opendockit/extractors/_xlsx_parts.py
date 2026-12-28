@@ -4,7 +4,8 @@ relationships that lead to them.
 """
 
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
 import html
 import posixpath
 import re
@@ -15,6 +16,7 @@ from lxml import etree
 from openpyxl.utils.cell import coordinate_to_tuple
 
 from opendockit._compat import sum
+from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors._alternate_content import UNDERSTOOD_BY_EXCEL, branches_read, settle_alternate_content
 from opendockit.extractors._charts import package_loader, render_chart, render_chartex, render_smartart
 from opendockit.extractors._notation import chars_left
@@ -28,11 +30,14 @@ from opendockit.extractors._sheet_layout import (
 )
 from opendockit.extractors._xml import (
     HEAD_BYTES,
+    TOO_MUCH_MARKUP,
     charge_markup,
     chart_fits,
     is_plain,
     looked_at_fits,
+    markup_left,
     refuse_long_namespaces,
+    spend_markup,
     thread_parser,
 )
 from opendockit.markdown import solid_length
@@ -116,12 +121,14 @@ def _drawing_blocks(archive: zipfile.ZipFile, names: set[str], sheet_path: str, 
     """
     # (position, text, picture/chart relationship id, its relationships)
     items: list[tuple[tuple[int, int] | None, str, str, dict[str, str]]] = []
-    for drawing in _part_relations(archive, names, sheet_path, kind="/drawing").values():
-        if drawing not in names:
-            continue
+    for drawing in _parts_named(archive, names, sheet_path, "/drawing"):
         # One drawing named by many sheets is read once: 300 sheets naming one of a million elements, a 180 KB file,
         # took 97 s (Pinned by: test_audit_spreadsheet.py::TestPartsReferencedManyTimes)
-        items.extend(_once_per_part(("drawing", drawing), lambda drawing=drawing: _items_of_drawing(archive, names, drawing)))
+        drawn = _shared(("drawing", drawing), lambda drawing=drawing: _items_of_drawing(archive, names, drawing, options),
+                        lambda drawn: _weight(len(drawn), (text for _, text, _, _ in drawn)))
+        if drawn is None:
+            raise DocumentTooLargeError(TOO_MUCH_MARKUP)
+        items.extend(drawn)
     items.extend((position, text, "", {}) for position, text in _form_controls(archive, names, sheet_path, extraction.warnings))
 
     # Picture path → number of times placed on the sheet. Recounting the list for every picture took time quadratic in the number
@@ -136,9 +143,14 @@ def _drawing_blocks(archive: zipfile.ZipFile, names: set[str], sheet_path: str, 
         if embed.startswith(_CHART_REFERENCE):
             kind, _, target = embed.removeprefix(_CHART_REFERENCE).partition("\0")
             path = media.get(target, "")
-            text = _once_per_part(("chart", kind, path),
-                                  lambda kind=kind, path=path: _chart_text(archive, names, kind, path, chars_left(extraction, options),
-                                                                            extraction.warnings))
+            text = _shared(("chart", kind, path),
+                           lambda kind=kind, path=path: _chart_text(archive, names, kind, path, chars_left(extraction, options),
+                                                                     extraction.warnings),
+                           lambda text: _weight(1, (text,)))
+            if text is None:
+                if _CHART_TOO_LARGE not in extraction.warnings:
+                    extraction.warnings.append(_CHART_TOO_LARGE)
+                continue
 
         # Pictures and charts whose target part is missing are left out and reported. openpyxl does not follow drawing
         # relationships while reading (`_RELATIONS_LEFT_UNREAD`, Pinned by: test_spreadsheet.py::TestMissingPartRelationships)
@@ -171,8 +183,8 @@ def _xlsx_people(archive: zipfile.ZipFile, names: set[str]) -> dict[str, str]:
     of sheets (3,200 sheets: 8.9 seconds; Pinned by:
     test_office_round43.py::TestManySheets::test_workbook_relationships_are_not_read_again_for_every_sheet)."""
     people = {}
-    for path in _related(archive, names, _workbook_path(archive, names), kind="/person").values():
-        root = parse_part(archive.read(path)) if path in names else None
+    for path in _parts_named(archive, names, _workbook_path(archive, names), "/person"):
+        root = parse_part(archive.read(path))
         for person in root.iter(f"{{{_THREADED_COMMENTS}}}person") if root is not None else ():
             people[person.get("id", "")] = person.get("displayName", "")
     return people
@@ -187,59 +199,90 @@ def _xlsx_comments(archive: zipfile.ZipFile, names: set[str], sheet_path: str,
     part) — comments used to be dropped without a warning (Pinned by: test_office_round44.py::TestBrokenCommentPart). A part
     with more markup than the conversion has left to look at (`_xml.looked_at_fits`) is left out too, and reported through
     the third value."""
+    # Each part is read once for all sheets that name it (Pinned by: test_audit_spreadsheet.py::TestPartsReferencedManyTimes)
+    unread = _CommentPart(left_out=True)
+    threaded = [_shared(("threads", path), lambda path=path: _threads_of(archive, path, people), _CommentPart.weight) or unread
+                for path in _parts_named(archive, names, sheet_path, "/threadedComment")]
+    legacy = [_shared(("comments", path), lambda path=path: _notes_of(archive, path), _CommentPart.weight) or unread
+              for path in _parts_named(archive, names, sheet_path, "/comments")]
+
+    found = [comment for part in threaded for comment in part.comments]
+    threaded_cells = {cell for part in threaded for cell in part.cells}
+    # Copies on cells that have a threaded comment are left out
+    found.extend(comment for part in legacy for comment in part.comments if comment[:2] not in threaded_cells)
+    parts = threaded + legacy
+    return found, any(part.damaged for part in parts), any(part.left_out for part in parts)
+
+
+@dataclass
+class _CommentPart:
+    """What a part of cell comments gave: nothing where it cannot be read or holds too much markup."""
+
+    comments: list[_CellComment] = field(default_factory=list)
+    cells: set[tuple[int, int]] = field(default_factory=set)   # that have a threaded comment
+    damaged: bool = False
+    left_out: bool = False
+
+    def weight(self) -> int:
+        replies = [reply for comment in self.comments for reply in comment[4]]
+        return _weight(len(self.comments) + len(self.cells) + len(replies),
+                       (text for author, text in [comment[2:4] for comment in self.comments] + replies for text in (author, text)))
+
+
+def _comment_tree(archive: zipfile.ZipFile, path: str, part: _CommentPart) -> etree._Element | None:
+    data = archive.read(path)
+    if not looked_at_fits(data):
+        part.left_out = True
+        return None
+    root = parse_part(data)
+    part.damaged = root is None
+    return root
+
+
+def _threads_of(archive: zipfile.ZipFile, path: str, people: dict[str, str]) -> _CommentPart:
+    """The threaded comments of a part. One with a parent is a reply to that comment."""
+    part = _CommentPart()
+    root = _comment_tree(archive, path, part)
+    threads: dict[str, _CellComment] = {}   # by id, to find what a reply answers; two may state one id, or none
     found: list[_CellComment] = []
-    threaded_cells: set[tuple[int, int]] = set()
-    damaged = left_out = False
-
-    def tree_of(path: str) -> etree._Element | None:
-        nonlocal damaged, left_out
-        if path not in names:
-            return None
-        data = archive.read(path)
-        if not looked_at_fits(data):
-            left_out = True
-            return None
-        root = parse_part(data)
-        damaged = damaged or root is None
-        return root
-
-    # Threaded comments: one with a parent is a reply to that comment
-    for path in _part_relations(archive, names, sheet_path, kind="/threadedComment").values():
-        root = tree_of(path)
-        threads: dict[str, _CellComment] = {}
-        for comment in root.iter(f"{{{_THREADED_COMMENTS}}}threadedComment") if root is not None else ():
-            cell = _cell_address(comment.get("ref", ""))
-            text = comment.findtext(f"{{{_THREADED_COMMENTS}}}text") or ""
-            author = people.get(comment.get("personId", ""), "")
-            parent = threads.get(comment.get("parentId") or "")
-            if parent is not None:
-                parent[4].append((author, text))
-            elif cell is not None:
-                threads[comment.get("id", "")] = (*cell, author, text, [])
-                threaded_cells.add(cell)
-        found.extend(threads.values())
-
-    # Legacy comments. Copies on cells that have a threaded comment are left out
-    for path in _part_relations(archive, names, sheet_path, kind="/comments").values():
-        root = tree_of(path)
-        if root is None:
-            continue
-        authors = [" ".join("".join(author.itertext()).split()) for author in root.iter(f"{{{_SPREADSHEET_MAIN}}}author")]
-        for comment in root.iter(f"{{{_SPREADSHEET_MAIN}}}comment"):
-            cell = _cell_address(comment.get("ref", ""))
-            author_id = decimal_int(comment.get("authorId", ""), -1)
-            author = authors[author_id] if 0 <= author_id < len(authors) else ""
-            if cell is None or cell in threaded_cells or author.startswith("tc="):
-                continue
-            body = comment.find(f"{{{_SPREADSHEET_MAIN}}}text")
-            # The reading of a run (rPh: the kana of Japanese text) is not text of the comment, as in a cell; it was written after
-            # the word (`東京トウキョウ`) (Pinned by:
-            # test_spreadsheet_notes_pictures_and_times.py::TestXlsxCellComments::test_phonetic_reading_of_a_comment_is_left_out).
-            text = "".join(node.text or "" for node in body.iter(f"{{{_SPREADSHEET_MAIN}}}t")
-                           if node.getparent().tag != _PHONETIC_RUN) if body is not None else ""
+    for comment in root.iter(f"{{{_THREADED_COMMENTS}}}threadedComment") if root is not None else ():
+        cell = _cell_address(comment.get("ref", ""))
+        text = comment.findtext(f"{{{_THREADED_COMMENTS}}}text") or ""
+        author = people.get(comment.get("personId", ""), "")
+        parent = threads.get(comment.get("parentId") or "")
+        if parent is not None:
+            parent[4].append((author, text))
+        elif cell is not None:
             found.append((*cell, author, text, []))
+            part.cells.add(cell)
+            if comment.get("id"):
+                threads[comment.get("id")] = found[-1]
+    part.comments = [comment for comment in found if comment[3].strip()]   # one without text is not written
+    return part
 
-    return found, damaged, left_out
+
+def _notes_of(archive: zipfile.ZipFile, path: str) -> _CommentPart:
+    """The legacy comments of a part, but for the copies of threaded ones that name themselves so (author `tc={id}`)."""
+    part = _CommentPart()
+    root = _comment_tree(archive, path, part)
+    if root is None:
+        return part
+    authors = [" ".join("".join(author.itertext()).split()) for author in root.iter(f"{{{_SPREADSHEET_MAIN}}}author")]
+    for comment in root.iter(f"{{{_SPREADSHEET_MAIN}}}comment"):
+        cell = _cell_address(comment.get("ref", ""))
+        author_id = decimal_int(comment.get("authorId", ""), -1)
+        author = authors[author_id] if 0 <= author_id < len(authors) else ""
+        if cell is None or author.startswith("tc="):
+            continue
+        body = comment.find(f"{{{_SPREADSHEET_MAIN}}}text")
+        # The reading of a run (rPh: the kana of Japanese text) is not text of the comment, as in a cell; it was written after
+        # the word (`東京トウキョウ`) (Pinned by:
+        # test_spreadsheet_notes_pictures_and_times.py::TestXlsxCellComments::test_phonetic_reading_of_a_comment_is_left_out).
+        text = "".join(node.text or "" for node in body.iter(f"{{{_SPREADSHEET_MAIN}}}t")
+                       if node.getparent().tag != _PHONETIC_RUN) if body is not None else ""
+        if text.strip():
+            part.comments.append((*cell, author, text, []))
+    return part
 
 
 def _cell_address(reference: str) -> tuple[int, int] | None:
@@ -300,34 +343,46 @@ def _form_controls(archive: zipfile.ZipFile, names: set[str], sheet_path: str,
     left out with a warning, as a damaged one is without
     (Pinned by: test_xlsx_markup_budget.py::TestPartsLeftOutWhenTheyDoNotFit).
     """
-    controls: list[tuple[tuple[int, int], str]] = []
     checked_shapes = _checked_control_shapes(archive, names, sheet_path)
-    for vml in _part_relations(archive, names, sheet_path, kind="/vmlDrawing").values():
-        if vml not in names:
-            continue
-        xml = archive.read(vml)
-        head = xml[:HEAD_BYTES]
-        if is_plain(head) and b"\x00" not in head and not _FORM_CONTROL_NAMED.search(xml):
-            # It cannot name a control, so there is nothing to read: the drawing of the comments, three times their markup,
-            # took the allowance they would have fitted (50,000 comments written by openpyxl were left out)
-            continue
-        if not looked_at_fits(xml):
+    controls: list[tuple[tuple[int, int], str]] = []
+    for vml in _parts_named(archive, names, sheet_path, "/vmlDrawing"):
+        # Read once for all sheets that name it (Pinned by: test_audit_spreadsheet.py::TestPartsReferencedManyTimes)
+        found = _shared(("controls", vml), lambda vml=vml: _controls_of(archive, vml),
+                        lambda found: _weight(len(found or ()), (label for _, label, _, _ in found or ())))
+        if found is None:
             if warnings is not None and _FORM_CONTROLS_TOO_LARGE not in warnings:
                 warnings.append(_FORM_CONTROLS_TOO_LARGE)
             continue
-        root = _vml_root(xml)
-        for shape in root.iter(f"{{{_VML}}}shape") if root is not None else ():
-            data = shape.find(f"{{{_VML_EXCEL}}}ClientData")
-            if data is None or (data.get("ObjectType") or "").lower() not in _FORM_CONTROL_TYPES:
-                continue
-            box = shape.find(f"{{{_VML}}}textbox")
-            label = " ".join("".join(box.itertext()).split()) if box is not None else ""
-            number = next((match.group(1) for name in (f"{{{_VML_OFFICE}}}spid", "id")
-                           if (match := _VML_SHAPE_NUMBER.search(shape.get(name) or ""))), None)
-            checked = (data.findtext(f"{{{_VML_EXCEL}}}Checked") or "").strip() == "1" or number in checked_shapes
-            anchor = [part.strip() for part in (data.findtext(f"{{{_VML_EXCEL}}}Anchor") or "").split(",")]
-            position = (decimal_int(anchor[2], 0), decimal_int(anchor[0], 0)) if len(anchor) > 2 else (0, 0)
-            controls.append((position, f"{_CHECKED if checked else _UNCHECKED} {label}".strip()))
+        controls.extend((position, f"{_CHECKED if checked or number in checked_shapes else _UNCHECKED} {label}".strip())
+                        for position, label, number, checked in found)
+    return controls
+
+
+def _controls_of(archive: zipfile.ZipFile, vml: str) -> list[tuple[tuple[int, int], str, str | None, bool]] | None:
+    """The check boxes and option buttons of a VML drawing: (where placed, label, shape number, whether it says checked).
+    None when it holds more markup than is left to look at."""
+    xml = archive.read(vml)
+    head = xml[:HEAD_BYTES]
+    if is_plain(head) and b"\x00" not in head and not _FORM_CONTROL_NAMED.search(xml):
+        # It cannot name a control, so there is nothing to read: the drawing of the comments, three times their markup,
+        # took the allowance they would have fitted (50,000 comments written by openpyxl were left out)
+        return []
+    if not looked_at_fits(xml):
+        return None
+    root = _vml_root(xml)
+    controls = []
+    for shape in root.iter(f"{{{_VML}}}shape") if root is not None else ():
+        data = shape.find(f"{{{_VML_EXCEL}}}ClientData")
+        if data is None or (data.get("ObjectType") or "").lower() not in _FORM_CONTROL_TYPES:
+            continue
+        box = shape.find(f"{{{_VML}}}textbox")
+        label = " ".join("".join(box.itertext()).split()) if box is not None else ""
+        number = next((match.group(1) for name in (f"{{{_VML_OFFICE}}}spid", "id")
+                       if (match := _VML_SHAPE_NUMBER.search(shape.get(name) or ""))), None)
+        checked = (data.findtext(f"{{{_VML_EXCEL}}}Checked") or "").strip() == "1"
+        anchor = [part.strip() for part in (data.findtext(f"{{{_VML_EXCEL}}}Anchor") or "").split(",")]
+        position = (decimal_int(anchor[2], 0), decimal_int(anchor[0], 0)) if len(anchor) > 2 else (0, 0)
+        controls.append((position, label, number, checked))
     return controls
 
 
@@ -399,8 +454,8 @@ def _checked_control_shapes(archive: zipfile.ZipFile, names: set[str], sheet_pat
     return checked
 
 
-def _items_of_drawing(archive: zipfile.ZipFile, names: set[str],
-                      drawing: str) -> tuple[tuple[tuple[int, int] | None, str, str, dict[str, str]], ...]:
+def _items_of_drawing(archive: zipfile.ZipFile, names: set[str], drawing: str,
+                      options: ConvertOptions) -> tuple[tuple[tuple[int, int] | None, str, str, dict[str, str]], ...]:
     """What `_drawing_items` gives for a drawing part, each with the part's relationships. Nothing for a part that does
     not parse: openpyxl cannot read it either."""
     try:
@@ -411,7 +466,18 @@ def _items_of_drawing(archive: zipfile.ZipFile, names: set[str],
     # Of alternate content the branch Excel shows is left to read. A drawing that holds none, as nearly all, has its text
     # read as it always was (Pinned by: test_office_alternate_content.py::TestXlsxDrawingAlternateContent)
     text_of = _text_body if settle_alternate_content(root, UNDERSTOOD_BY_EXCEL) else _plain_text_body
-    return tuple((position, text, embed, media) for position, text, embed in _drawing_items(root, None, text_of))
+    items = []
+    detached = False
+    for position, text, embed in _drawing_items(root, None, text_of):
+        if not text and not embed.startswith(_CHART_REFERENCE) and media.get(embed) not in names:
+            # A picture whose part is missing shows nothing, and one is enough to say so
+            if detached or not embed:
+                continue
+            detached = True
+        elif not text and not options.extract_images and not embed.startswith(_CHART_REFERENCE):
+            continue
+        items.append((position, text, embed, media))
+    return tuple(items)
 
 
 def _once_per_part(key: tuple[str, ...], read: Callable[[], T]) -> T:
@@ -425,6 +491,26 @@ def _once_per_part(key: tuple[str, ...], read: Callable[[], T]) -> T:
     if key not in reading.part_results:
         reading.part_results[key] = read()
     return reading.part_results[key]
+
+
+def _shared(key: tuple[str, ...], read: Callable[[], T], weight: Callable[[T], int]) -> T | None:
+    """`_once_per_part` for what is gone through or written once more wherever the part is named: from the second time on,
+    its `weight` (entries, and characters by the 16: `_weight`) is taken from the budget of markup. None when that does
+    not hold it any more. 400 sheets that name one drawing of 200,000 pictures, a workbook of 300 KB, place 80 million,
+    and a text box of a million characters that show nothing, which the limit on characters does not count, took 24 MB for
+    each sheet (Pinned by: test_audit_spreadsheet.py::TestPartsReferencedManyTimes)."""
+    reading = _READING.get()
+    if reading is not None and key in reading.part_results:
+        tags = _once_per_part(("weight", *key), lambda: weight(reading.part_results[key]))
+        left = markup_left()
+        if left is not None and tags > left[0]:
+            return None
+        spend_markup(tags, 0)
+    return _once_per_part(key, read)
+
+
+def _weight(entries: int, texts: Iterable[str]) -> int:
+    return entries + (sum(len(text) for text in texts) >> 4)
 
 
 def _drawing_items(element: etree._Element, position: tuple[int, int] | None,
@@ -658,6 +744,10 @@ def _picture_reference_bytes(archive: zipfile.ZipFile) -> int:
     sheets = {name for name in names if name.startswith("xl/worksheets/") and name.endswith(".xml")}
     sheets |= {path for path in _related(archive, names, _workbook_path(archive, names)).values() if path.endswith(".xml")}
 
+    # A part is looked through once, however many relationships name it, and what it embeds is counted for each: 5,000
+    # that name one drawing of 200,000 elements, a workbook of 21 KB, took 17 minutes
+    # (Pinned by: test_audit_spreadsheet.py::TestPartsReferencedManyTimes)
+    counted: dict[str, int] = {}
     total = 0
     for sheet in sheets & names:
         # Parts the workbook points to that are not sheets are looked at too, and openpyxl never reads their relationships: ones
@@ -665,26 +755,33 @@ def _picture_reference_bytes(archive: zipfile.ZipFile) -> int:
         for part in _part_relations(archive, names, sheet).values():
             if part == sheet or part not in names or not part.endswith(".xml"):
                 continue
-            media = _part_relations(archive, names, part)
-            if not media:
-                # nothing it embeds can be a picture: the records of a pivot cache, a million tags in a real workbook,
-                # were parsed here to find none (Pinned by: test_xlsx_markup_budget.py::TestPartsNoTreeIsBuiltOf)
-                continue
-            data = archive.read(part)
-            if b"embed" not in data and b"\x00" not in data[:64] and is_plain(data[:HEAD_BYTES]):
-                # It embeds nothing: a pivot table has relationships, to its cache, and 560,000 row items, and was
-                # parsed here to find no picture. The name of the attribute is looked for in the bytes, which show it
-                # unless the part is UTF-16 or UTF-32 (a zero byte at its start) or states an encoding that hides
-                # letters (UTF-7); then it is parsed as before
-                # (Pinned by: test_xlsx_markup_budget.py::TestPartsLookedAtAndDropped)
-                continue
-            try:
-                root = parse_tree(data)
-            except etree.XMLSyntaxError:
-                continue  # openpyxl cannot read it either
-            total += sum(sizes.get(media.get(element.get(_EMBED), ""), 0) for element in root.iter()
-                         if element.get(_EMBED) is not None)
+            if part not in counted:
+                counted[part] = _embedded_bytes(archive, names, part, sizes)
+            total += counted[part]
     return total
+
+
+def _embedded_bytes(archive: zipfile.ZipFile, names: set[str], part: str, sizes: dict[str, int]) -> int:
+    """The uncompressed sizes of the pictures a part embeds, each added as often as it is embedded."""
+    media = _part_relations(archive, names, part)
+    if not media:
+        # nothing it embeds can be a picture: the records of a pivot cache, a million tags in a real workbook,
+        # were parsed here to find none (Pinned by: test_xlsx_markup_budget.py::TestPartsNoTreeIsBuiltOf)
+        return 0
+    data = archive.read(part)
+    if b"embed" not in data and b"\x00" not in data[:64] and is_plain(data[:HEAD_BYTES]):
+        # It embeds nothing: a pivot table has relationships, to its cache, and 560,000 row items, and was
+        # parsed here to find no picture. The name of the attribute is looked for in the bytes, which show it
+        # unless the part is UTF-16 or UTF-32 (a zero byte at its start) or states an encoding that hides
+        # letters (UTF-7); then it is parsed as before
+        # (Pinned by: test_xlsx_markup_budget.py::TestPartsLookedAtAndDropped)
+        return 0
+    try:
+        root = parse_tree(data)
+    except etree.XMLSyntaxError:
+        return 0  # openpyxl cannot read it either
+    return sum(sizes.get(media.get(element.get(_EMBED), ""), 0) for element in root.iter()
+               if element.get(_EMBED) is not None)
 
 
 def _related(archive: zipfile.ZipFile, names: set[str], source: str, kind: str | None = None) -> dict[str, str]:
@@ -723,6 +820,12 @@ def _part_relations(archive: zipfile.ZipFile, names: set[str], part: str, kind: 
         return _related(archive, names, part, kind)
     except etree.XMLSyntaxError:
         return {}
+
+
+def _parts_named(archive: zipfile.ZipFile, names: set[str], sheet_path: str, kind: str) -> list[str]:
+    """The parts of a kind a sheet names that the workbook has, each once: a sheet has its drawing and its comments once
+    however many relationships name them (Pinned by: test_audit_spreadsheet.py::TestPartsReferencedManyTimes)."""
+    return [path for path in dict.fromkeys(_part_relations(archive, names, sheet_path, kind).values()) if path in names]
 
 
 def _relations_damaged(archive: zipfile.ZipFile, names: set[str], part: str) -> bool:

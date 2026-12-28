@@ -14,7 +14,7 @@ from openpyxl.comments import Comment
 import pytest
 
 from opendockit import convert
-from opendockit.exceptions import CorruptedDocumentError
+from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError
 from opendockit.extractors import _sheet_layout, _xlsx_parts, csv_text, odf, spreadsheet, xls, xml_spreadsheet
 from opendockit.extractors._sheet_format import format_cell
 from opendockit.markdown import render_table
@@ -620,6 +620,11 @@ class TestDamagedRichValueRelationships:
         assert result.images == []
 
 
+_RELATIONS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_DRAWING_OF_BLIPS = (f'<d:wsDr xmlns:d="{_xlsx_parts._DRAWING}" xmlns:a="{_xlsx_parts._DRAWING_MAIN}" xmlns:r="{_RELATIONS}">'
+                     "{}</d:wsDr>")
+
+
 class TestPartsReferencedManyTimes:
     """A part was read and parsed again for every reference to it: 1,000 `<control>` elements pointing at one 2 MB control
     properties part (a 7 KB file) took 2.2 s, and the same for a chart placed many times."""
@@ -670,9 +675,9 @@ class TestPartsReferencedManyTimes:
         read: list[str] = []
         items_of_drawing = _xlsx_parts._items_of_drawing
 
-        def noting(archive, names, drawing):
+        def noting(archive, names, drawing, options):
             read.append(drawing)
-            return items_of_drawing(archive, names, drawing)
+            return items_of_drawing(archive, names, drawing, options)
 
         monkeypatch.setattr(_xlsx_parts, "_items_of_drawing", noting)
 
@@ -680,6 +685,185 @@ class TestPartsReferencedManyTimes:
 
         assert result.text.count("[Chart] Chart 0") == 3, first
         assert read == ["xl/drawings/drawing1.xml"]
+
+    @staticmethod
+    def _naming(kind: str, body: str, *, times: int = 1, sheets: int = 1, more: dict[str, bytes] | None = None) -> bytes:
+        """A workbook each of whose sheets names one part `times` times."""
+        workbook = openpyxl.Workbook()
+        workbook.active["A1"] = "seen"
+        for _ in range(sheets - 1):
+            workbook.create_sheet()
+        buffer = BytesIO()
+        workbook.save(buffer)
+        relations = ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(
+            f'<Relationship Id="r{number}" Type="{_RELATIONS}/{kind}" Target="/xl/part.xml"/>' for number in range(times))
+            + "</Relationships>")
+        return builder.zip_with(buffer.getvalue(), add={
+            **{f"xl/worksheets/_rels/sheet{number}.xml.rels": relations for number in range(1, sheets + 1)},
+            "xl/part.xml": body, **(more or {})})
+
+    _PICTURE = {"xl/_rels/part.xml.rels": (
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f'<Relationship Id="p" Type="{_RELATIONS}/image" Target="/xl/media/a.png"/></Relationships>'),
+        "xl/media/a.png": builder.png_bytes()}
+    _COMMENTS = ('<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>Kim</author></authors>'
+                 '<commentList><comment ref="A1" authorId="0"><text><t>why</t></text></comment></commentList></comments>')
+    _THREADS = ('<ThreadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments">'
+                '<threadedComment ref="A1" id="1"><text>why</text></threadedComment></ThreadedComments>')
+    _CONTROLS = ('<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:x="urn:schemas-microsoft-com:office:excel"><v:shape>'
+                 '<v:textbox>why</v:textbox><x:ClientData ObjectType="Radio"/></v:shape></xml>')
+    _DRAWN = (f'<d:wsDr xmlns:d="{_xlsx_parts._DRAWING}" xmlns:a="{_xlsx_parts._DRAWING_MAIN}"><d:oneCellAnchor><d:sp><d:txBody>'
+              "<a:p><a:r><a:t>why</a:t></a:r></a:p></d:txBody></d:sp></d:oneCellAnchor></d:wsDr>")
+
+    @pytest.mark.parametrize(("kind", "body"), [
+        ("comments", _COMMENTS), ("threadedComment", _THREADS), ("vmlDrawing", _CONTROLS), ("drawing", _DRAWN)])
+    def test_part_is_read_once_and_shown_once_for_each_sheet(self, kind, body, monkeypatch):
+        """300 names of a VML drawing of 20 MB of blanks, a workbook of 27 KB, took 55 s."""
+        read: list[str] = []
+        original = zipfile.ZipFile.read
+        monkeypatch.setattr(zipfile.ZipFile, "read", lambda archive, name, *rest: (
+            read.append(getattr(name, "filename", name)) or original(archive, name, *rest)))
+
+        result = convert(self._naming(kind, body, times=20, sheets=3), "a.xlsx")
+
+        assert result.text.count("why") == 3
+        # the drawing also for the size of its pictures, before the workbook is opened
+        assert read.count("xl/part.xml") == 1
+
+    def test_pictures_named_by_many_relationships_are_counted_for_each(self, monkeypatch):
+        """5,000 that name one drawing of 200,000 elements, a workbook of 21 KB, took 17 minutes. What openpyxl would
+        decompress for them is still the sum over all."""
+        parsed = []
+        parse_tree = _xlsx_parts.parse_tree
+        body = _DRAWING_OF_BLIPS.format("<a:blip r:embed='p'/>" * 3)
+        data = self._naming("drawing", body, times=40, more=self._PICTURE)
+        monkeypatch.setattr(_xlsx_parts, "parse_tree", lambda part: parsed.append(part) or parse_tree(part))
+
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            assert _xlsx_parts._picture_reference_bytes(archive) == 40 * 3 * len(builder.png_bytes())
+
+        assert sum(1 for part in parsed if b"blip" in part) == 1
+
+    def test_links_to_other_workbooks_are_not_read(self):
+        """3,000 references to one link, a workbook of 4 KB, took 280 s. One that cannot be read refused the workbook."""
+        data = builder.zip_with(self._naming("comments", self._COMMENTS), edit={
+            "xl/workbook.xml": lambda xml: xml.replace("</sheets>", '</sheets><externalReferences>'
+                                                       + '<externalReference r:id="rIdLink"/>' * 3 + "</externalReferences>").replace(
+                "<workbook ", f'<workbook xmlns:r="{_RELATIONS}" ', 1),
+            "xl/_rels/workbook.xml.rels": lambda xml: xml.replace("</Relationships>", (
+                f'<Relationship Id="rIdLink" Type="{_RELATIONS}/externalLink" Target="externalLinks/externalLink1.xml"/>'
+                "</Relationships>"))}, add={"xl/externalLinks/externalLink1.xml": "not XML"})
+
+        assert "seen" in convert(data, "a.xlsx").text
+
+    def test_pictures_of_a_part_many_sheets_share_are_counted_for_each(self):
+        body = _DRAWING_OF_BLIPS.format("<a:blip r:embed='p'/>" * 60_000)
+
+        assert convert(self._naming("drawing", body, sheets=3, more=self._PICTURE), "a.xlsx").text.startswith("## Sheet: Sheet")
+        shared = self._naming("drawing", body, sheets=20, more=self._PICTURE)
+        with pytest.raises(DocumentTooLargeError):
+            convert(shared, "a.xlsx")
+        assert "seen" in convert(shared, "a.xlsx", ConvertOptions(extract_images=False)).text   # none of them is gone through
+
+    @pytest.mark.parametrize(("kind", "body", "warning"), [
+        ("comments", _COMMENTS, "The cell comments of sheet 'Sheet2' were left out"),
+        ("threadedComment", _THREADS, "The cell comments of sheet 'Sheet2' were left out"),
+        ("vmlDrawing", _CONTROLS, "The form controls of a sheet were left out")])
+    def test_text_that_is_not_counted_is_taken_for_each_sheet(self, kind, body, warning, monkeypatch):
+        """A character without width counts nothing toward the limit on characters, and every sheet had a copy: 24 MB for
+        each sheet that shares a text of 1.5 million."""
+        monkeypatch.setattr(_xlsx_parts, "markup_left", lambda: (6_250, 0))   # 100,000 characters by the 16
+        body = body.replace("why", "w" + "\u200b" * 100_000 + "y")
+
+        result = convert(self._naming(kind, body, sheets=4), "a.xlsx")
+
+        assert result.text.count("wy") == 1
+        assert any(found.startswith(warning) for found in result.warnings)
+
+    def test_replies_are_taken_for_each_sheet(self):
+        part = _xlsx_parts._CommentPart([(1, 1, "a", "b" * 40, [("", "")] * 100)], {(1, 1)})
+
+        assert part.weight() == 1 + 1 + 100 + (41 >> 4)
+
+    def test_chart_with_long_text_placed_many_times(self, monkeypatch):
+        chart = ('<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+                 f'xmlns:a="{_xlsx_parts._DRAWING_MAIN}"><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>w' + "\u200b" * 100_000
+                 + "y</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea/></c:chart></c:chartSpace>")
+        placed = '<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="p"/>' * 6
+        data = self._naming("drawing", _DRAWING_OF_BLIPS.format(placed), more={
+            "xl/_rels/part.xml.rels": self._PICTURE["xl/_rels/part.xml.rels"].replace("/image", "/chart").replace("a.png", "c.xml"),
+            "xl/media/c.xml": chart})
+
+        monkeypatch.setattr(_xlsx_parts, "markup_left", lambda: (6_250, 0))
+
+        result = convert(data, "a.xlsx")
+
+        assert result.text.count("wy") == 1
+        assert _xlsx_parts._CHART_TOO_LARGE in result.warnings
+
+    def test_authors_named_by_many_relationships_are_read_once(self, parsed):
+        """1,000 names of a part of 100,000 persons, a workbook of 9 KB, took 21 s."""
+        persons = ('<personList xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments">'
+                   '<person id="k" displayName="Kim"/></personList>')
+        data = builder.zip_with(self._naming("threadedComment", self._THREADS.replace(' id="1"', ' id="1" personId="k"')), edit={
+            "xl/_rels/workbook.xml.rels": lambda xml: xml.replace("</Relationships>", "".join(
+                f'<Relationship Id="k{number}" Type="http://schemas.microsoft.com/office/2017/10/relationships/person" '
+                'Target="/xl/persons.xml"/>' for number in range(50)) + "</Relationships>")}, add={"xl/persons.xml": persons})
+
+        assert "Kim" in convert(data, "a.xlsx").text
+        assert parsed.count(len(persons)) == 1
+
+    def test_pivot_cache_named_by_many_relationships_is_counted_for_each(self, monkeypatch):
+        related = []
+        original = spreadsheet._related
+        monkeypatch.setattr(spreadsheet, "_related", lambda archive, names, part, kind=None: (
+            related.append(part) or original(archive, names, part, kind)))
+        data = builder.zip_with(self._naming("comments", self._COMMENTS), edit={
+            "xl/_rels/workbook.xml.rels": lambda xml: xml.replace("</Relationships>", "".join(
+                f'<Relationship Id="k{number}" Type="{_RELATIONS}/pivotCacheDefinition" Target="/xl/cache.xml"/>'
+                for number in range(50)) + "</Relationships>")}, add={
+            "xl/cache.xml": "<a/>", "xl/records.xml": "<abcdef/>", "xl/_rels/cache.xml.rels":
+                self._PICTURE["xl/_rels/part.xml.rels"].replace("/xl/media/a.png", "/xl/records.xml")})
+
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            assert spreadsheet._pivot_cache_bytes(archive) == 50 * (len("<a/>") + len("<abcdef/>"))
+
+        assert related.count("xl/cache.xml") == 1
+
+    def test_note_on_a_cell_with_a_threaded_comment_is_its_copy(self):
+        """Also where its author does not say so (`tc=`)."""
+        note = self._COMMENTS.replace("why", "copy").replace("</commentList>", (
+            '<comment ref="B2" authorId="0"><text><t>other</t></text></comment></commentList>'))
+        data = builder.zip_with(self._naming("threadedComment", self._THREADS), edit={
+            "xl/worksheets/_rels/sheet1.xml.rels": lambda xml: xml.replace("</Relationships>", (
+                f'<Relationship Id="n" Type="{_RELATIONS}/comments" Target="/xl/notes.xml"/></Relationships>'))},
+            add={"xl/notes.xml": note})
+
+        text = convert(data, "a.xlsx").text
+
+        assert "why" in text
+        assert "other" in text
+        assert "copy" not in text
+
+    @pytest.mark.parametrize("same", ["", ' id="1"'], ids=["no id", "one id"])
+    def test_comments_without_an_id_of_their_own_are_all_read(self, same):
+        """Each comment after one without an id was read as a reply to it, and of two with one id the first was lost."""
+        body = self._THREADS.replace(' id="1"', same).replace("</ThreadedComments>", (
+            f'<threadedComment ref="B2"{same}><text>second</text></threadedComment></ThreadedComments>'))
+
+        text = convert(self._naming("threadedComment", body), "a.xlsx").text
+
+        assert "cell A1, on \"seen\"): why" in text
+        assert "cell B2): second" in text
+
+    def test_picture_whose_part_is_missing_is_reported_once_and_kept_once(self):
+        body = _DRAWING_OF_BLIPS.format("<a:blip r:embed=''/>" + "<a:blip r:embed='gone'/>" * 50)
+        data = self._naming("drawing", body, more=self._PICTURE)
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            items = _xlsx_parts._items_of_drawing(archive, set(archive.namelist()), "xl/part.xml", ConvertOptions())
+
+        assert [embed for _, _, embed, _ in items] == ["gone"]
+        assert convert(data, "a.xlsx").warnings.count(_xlsx_parts._DETACHED_PARTS_WARNING) == 1
 
     def test_chart_placed_many_times_is_parsed_once(self, parsed):
         workbook = openpyxl.Workbook()

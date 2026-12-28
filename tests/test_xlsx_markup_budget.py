@@ -895,7 +895,7 @@ class TestEveryPartOpenpyxlBuildsIsCharged:
     """openpyxl parses with the `fromstring` of each of its modules: each is charged (`_openpyxl_reading._charged`)."""
 
     @pytest.mark.parametrize("module", ["_openpyxl_excel_reader", "_openpyxl_workbook_reader", "_openpyxl_drawings_reader",
-                                        "_openpyxl_external_link", "_openpyxl_relationship", "_openpyxl_manifest"])
+                                        "_openpyxl_relationship", "_openpyxl_manifest"])
     def test_parse_of_each_module_is_charged(self, module):
         parse = getattr(_openpyxl_reading, module).fromstring
         token = _openpyxl_reading._READING.set(_openpyxl_reading._CellReading())
