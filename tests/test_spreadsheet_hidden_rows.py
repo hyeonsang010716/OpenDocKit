@@ -83,7 +83,10 @@ def test_hidden_rows_and_columns_are_kept_and_named(data, name):
     (_xlsx((), ()), "a.xlsx"), (_xls((), ()), "a.xls"), (_xml("", ""), "a.xls"), (_ods("", ""), "a.ods"),
     (_xlsx((9,), ("H",)), "a.xlsx"), (_xls((9,), (7,)), "a.xls"), (_xml('ss:Hidden="0"', '<Column ss:Index="8" ss:Hidden="1"/>'), "a.xls"),
     (_ods('table:visibility="visible"', '<table:table-column table:number-columns-repeated="7"/>'
-          '<table:table-column table:visibility="collapse"/>'), "a.ods")])
+          '<table:table-column table:visibility="collapse"/>'), "a.ods")],
+    # An XLSX holds the second it was written in: with pytest 8.3, the oldest allowed, its bytes are the name of the test, and
+    # parallel workers that built it in two different seconds did not agree on the names (the run ended before its first test).
+    ids=[f"{kind}-{hidden}" for hidden in ("nothing-hidden", "hidden-without-a-value") for kind in ("xlsx", "xls", "xml", "ods")])
 def test_nothing_is_said_where_nothing_with_a_value_is_hidden(data, name):
     assert _hidden(convert(data, name)) == []
 
