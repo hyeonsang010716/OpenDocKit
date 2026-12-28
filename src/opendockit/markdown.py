@@ -1595,6 +1595,8 @@ class TableGrid:
         while ((titled is None or len(titles) < titled) and not inline and not headless and len(kept_cols) >= 2
                and len(titles) < len(kept_rows) - 1 and len(titles) not in spanning
                and not any(_EMBED.search(rows[kept_rows[len(titles)]][col]) for col in kept_cols)):
+            if _names_a_group(len(titles), starts, filled, kept_rows, kept_cols):
+                break
             row = kept_rows[len(titles)]
             title = _title_of([_clean_cell(rows[row][col]) for col in kept_cols if filled[row][col]], len(kept_cols),
                               [_clean_cell(rows[row][col]) for col in kept_cols] if len(kept_cols) == 2 else [],
@@ -1673,6 +1675,24 @@ class TableGrid:
             taken |= area
             starts[row_at[row], col_at[col]] = (text, len(spanned_rows), len(spanned_cols))
         return starts, taken
+
+
+def _names_a_group(row: int, starts: dict[tuple[int, int], tuple[str, int, int]], filled: list[list[bool]],
+                   kept_rows: list[int], kept_cols: list[int]) -> bool:
+    """Whether the only cell with text of a top row is the name of some of the columns and not the title of the table: it is
+    merged over two columns or more, begins after the first one, and two or more of the columns under it have a cell of
+    their own in the next row, none of which reaches past it (the boxes of a chart of an organisation drawn as a table
+    do). Taken for a title it became a paragraph above the table, and the columns under '2024' and those beside it could
+    not be told apart (Pinned by: test_markdown.py::TestNameOfAGroupIsNoTitle)."""
+    named = [col for col in range(len(kept_cols)) if filled[kept_rows[row]][kept_cols[col]]]
+    if len(named) != 1 or named[0] == 0 or (row, named[0]) not in starts:
+        return False
+    first, end = named[0], named[0] + starts[row, named[0]][2]
+    below = filled[kept_rows[row + 1]]
+    if end - first < 2 or sum(below[kept_cols[col]] for col in range(first, end)) < 2:
+        return False
+    under = ((col, col + starts[row + 1, col][2]) for col in range(len(kept_cols)) if (row + 1, col) in starts)
+    return not any(left < edge < right for left, right in under for edge in (first, end))
 
 
 def _filled_columns(filled: list[list[bool]], kept_rows: list[int]) -> list[int]:
