@@ -32,7 +32,7 @@ a document whose value is gone counting as 0; the mean fell by at most 0.01; and
 change of the mean, over 2,000 seeded resamplings of the documents, reaches zero. A fall that many documents share is
 outside however small it is: its interval lies below zero. The comparison names the documents that fell and the
 interval either way. A fall inside the band still ends the run with status 1 unless `--noise-band` is given, and it is
-given only when the neutral truth of that structure (below, `evals.truths`: mean F1 or TEDS, and precision) fell on
+given only when the neutral truth of that structure (below, `evals.truths`: mean F1 or TEDS, precision, and the group headers in place) fell on
 neither half of either set and rose on one, and each falling document of a dev card was read and its cause written in the decision row (AGENTS.md);
 the documents of a holdout card are not read. The fresh round (its tags were not audited), `paras` (paragraphs have
 no neutral truth), the text metrics (`nid`, `nid_s`, `words`) and the recall, parity, damage and encodings cards have
@@ -335,7 +335,12 @@ tagged documents in the truths): its gate stands as it is.
 `evals.truths` scores headings by precision, recall and the mean F1 over the documents with a heading (headings
 written in a document the truth has none in are wrong ones, and make it worse), and tables by
 TEDS over the clear tables (0 for one not written) and the precision of the tables written (a table matching no table
-of either judgement is false). `--against` scores the tree before a change beside it and counts the documents that got
+of either judgement is false). It also counts the **group headers in place**: the names the truth writes over several
+columns of a clear table, with names of their own under them ('2010' over 'Number' and 'Percent'), that the written table has
+over those columns and no others — as a cell with a span, in one of its columns in a pipe table, or in the names themselves
+('2010 Number'). TEDS hardly sees one that is lost: a table whose groups are written as paragraphs around it, and whose
+columns then read 'Number, Percent, Number, Percent', costs it a few cells of a hundred, and nobody can tell its columns
+apart. On main at 4d57c027: web 31 of 62 (dev) and 124 of 135 (holdout), Korean 130 of 149 and 77 of 82. `--against` scores the tree before a change beside it and counts the documents that got
 better or worse; it names them for the dev half only. Until 2026-12-23 it did not read the words of a heading
 between '<' and '>' ('<붙임1>', '< 요 약 >') and did not count such a heading at all; with them the Korean mean F1 is 0.810 (dev)
 and 0.741 (holdout) where it was 0.812 and 0.738, so a number written before that day is compared with one scored again. The sets and their PDFs are kept with the other corpora (the

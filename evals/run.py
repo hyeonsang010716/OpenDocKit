@@ -13,7 +13,7 @@ the documents under it change.
 
 A fall of a structure metric (`BAND_METRICS`) that is small, made by few documents and not systematic is named as inside
 the noise band (`noise_band`); it fails the run all the same unless `--noise-band` is given, which says that the other
-conditions of AGENTS.md hold: the neutral truths (`evals.truths`: mean F1 or TEDS, and precision) fell on neither half of either set and rose on one,
+conditions of AGENTS.md hold: the neutral truths (`evals.truths`: mean F1 or TEDS, precision, and the group headers in place) fell on neither half of either set and rose on one,
 and each falling document of a dev card was read and its cause written in the decision row. Text metrics (`nid`,
 `nid_s`, `words`) and `paras` have no band, and the fresh round is not passed by it.
 """

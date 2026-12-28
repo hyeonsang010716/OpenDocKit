@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from evals.truths import heading_card, main, score_headings, score_tables, table_card
+from evals.truths import _moved, group_headers, groups_in_place, heading_card, main, score_headings, score_tables, table_card
 
 
 def _truth(*entries: tuple[str, str], unlisted: tuple[str, ...] = ()) -> dict:
@@ -79,6 +79,66 @@ def test_a_written_table_that_is_no_table_of_the_truth_is_false_and_an_open_one_
     opened = {"clear": False, "html": "<table><tr><td>보도시점</td></tr></table>", "words": ["보도시점", "2026.", "11.", "20."]}
     scored = score_tables([_TABLE, opened], markdown)
     assert (scored["counted"], scored["false"]) == (1, 0)
+
+
+_GROUPED = ('<table><tr><th rowspan="2">Domain</th><th colspan="2">All items</th><th colspan="2">New items</th></tr>'
+            "<tr><th>Number</th><th>Percent</th><th>Number</th><th>Percent</th></tr>"
+            "<tr><th>Total</th><td>135</td><td>100</td><td>60</td><td>99</td></tr></table>")
+
+
+def _kept(*rows: str) -> tuple[int, int]:
+    """The groups in place of a pipe table of these rows, the first the header."""
+    truth = {"clear": True, "html": _GROUPED, "words": "domain all items new number percent total 135 100 60 99".split()}
+    lines = [rows[0], "| " + " | ".join("---" for _ in rows[0].strip("|").split("|")) + " |", *rows[1:]]
+    scored = score_tables([truth], "\n".join(lines) + "\n")
+    return scored["groups_kept"], scored["groups"]
+
+
+_NAMES, _VALUES = "| Domain | Number | Percent | Number | Percent |", "| Total | 135 | 100 | 60 | 99 |"
+
+
+def test_the_names_over_several_columns_of_a_table_are_its_group_headers() -> None:
+    groups, width = group_headers(_GROUPED)
+    assert (width, [(text, list(columns)) for text, columns, _ in groups]) == (5, [("allitems", [1, 2]), ("newitems", [3, 4])])
+
+
+@pytest.mark.parametrize("html", [
+    '<table><tr><th colspan="2">Title</th></tr><tr><th>A</th><th>B</th></tr></table>',  # over the whole table: a title
+    '<table><tr><th colspan="2">Time</th><th>What</th></tr><tr><td>14:00</td><td>2</td><td>Opening</td></tr></table>',
+])
+def test_a_title_and_the_name_of_a_column_drawn_as_two_are_no_groups(html: str) -> None:
+    assert group_headers(html)[0] == []
+
+
+def test_a_group_header_is_in_place_over_its_columns_whatever_the_notation() -> None:
+    assert groups_in_place(_GROUPED, _GROUPED) == (2, 2)
+    assert _kept("| | All items | | New items | |", _NAMES, _VALUES) == (2, 2)
+    assert _kept("| Domain | All items Number | All items Percent | New items Number | New items Percent |", _VALUES) == (2, 2)
+
+
+def test_a_group_header_outside_the_table_or_over_other_columns_is_not_in_place() -> None:
+    assert _kept(_NAMES, _VALUES) == (0, 2)
+    assert _kept("| All items | | | New items | |", _NAMES, _VALUES) == (1, 2)
+    assert groups_in_place(_GROUPED, "") == (0, 2)
+
+
+def test_a_group_header_over_too_many_columns_is_not_in_place() -> None:
+    wide = _GROUPED.replace('<th rowspan="2">Domain</th><th colspan="2">', '<th colspan="3">').replace("<tr><th>Number", "<tr><th>Domain</th><th>Number", 1)
+    assert groups_in_place(_GROUPED, wide) == (1, 2)
+
+
+def test_with_other_columns_a_group_header_is_placed_by_the_names_under_it() -> None:
+    truth = _GROUPED.replace("<th>Number</th><th>Percent</th></tr>", "<th>Count</th><th>Share</th></tr>")  # of the second group
+    names = "<tr><td>Domain</td><td></td><td>Number</td><td>Percent</td><td>Count</td><td>Share</td></tr>"
+    row = "<tr><td></td><td></td><td>All items</td><td></td><td>{}</td><td>{}</td></tr>"
+    assert groups_in_place(truth, "<table>" + row.format("New items", "") + names + "</table>") == (2, 2)
+    assert groups_in_place(truth, "<table>" + row.replace("<td></td><td></td>", "<td>New items</td><td></td>", 1).format("", "")
+                           + names + "</table>") == (1, 2)
+
+
+def test_a_document_that_loses_a_group_header_is_worse_whatever_its_teds(tmp_path: Path) -> None:
+    before = {"documents": {"d1": (0.5, 0, 2), "d2": (0.5, 0, 1)}}
+    assert _moved("tables", before, {"documents": {"d1": (0.6, 0, 1), "d2": (0.5, 0, 2)}}) == (["d2"], ["d1"])
 
 
 def _set(tmp_path: Path) -> Path:
