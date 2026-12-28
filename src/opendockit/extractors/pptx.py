@@ -31,7 +31,7 @@ from pptx.table import _Row
 from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, UnsupportedFormatError
 from opendockit.extractors._alternate_content import UNDERSTOOD_BY_POWERPOINT, branches_read, settle_alternate_content
-from opendockit.extractors._charts import related_loader, render_chart, render_chartex, render_smartart
+from opendockit.extractors._charts import related_text_boxes, render_chart, render_chartex, render_smartart
 from opendockit.extractors._converted import (
     DATE_PLACEHOLDER,
     NOTES_PLACEHOLDER_WORDS,
@@ -973,7 +973,7 @@ def _render_shape(shape: object, options: ConvertOptions, extraction: Extraction
             return []
         # The value rows stop once their text passes the characters the output can still take (`room`; Pinned by:
         # test_office_table_char_limit.py::TestChartValuesPastTheLimit::test_pptx_chart_stops_at_the_limit).
-        rendered = (render_chart(chart, load_related=related_loader(chart_part), room=written.room(extraction, options),
+        rendered = (render_chart(chart, text_boxes=related_text_boxes(chart_part), room=written.room(extraction, options),
                                  warnings=extraction.warnings) if chart is not None else "")
         chart_part._converter_chart_title = rendered.split("\n", 1)[0]
         return [rendered] if chart is not None else []

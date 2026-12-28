@@ -4,7 +4,7 @@ new charts (chartex), and text of shapes pasted into DOCX. Only a:t was joined, 
 from lxml import etree
 
 from opendockit import convert
-from opendockit.extractors._charts import render_chart, render_chartex, render_smartart
+from opendockit.extractors._charts import render_chart, render_chartex, render_smartart, text_box_lines
 from tests import builder
 from tests.test_office import (
     _CHART_NS,
@@ -60,7 +60,7 @@ class TestLineBreaksInsideDrawingParagraphs:
             "</c:chartSpace>", '<c:userShapes xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
                                'r:id="rIdU1"/></c:chartSpace>')
 
-        text = render_chart(etree.fromstring(chart.encode()), load_related=lambda _: shapes.encode())
+        text = render_chart(etree.fromstring(chart.encode()), text_boxes=lambda _: text_box_lines(shapes.encode()))
 
         assert text.startswith("[Chart] 매출\n2023\n1,500\n\n")
 

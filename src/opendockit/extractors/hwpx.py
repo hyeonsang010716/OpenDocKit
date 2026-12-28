@@ -18,7 +18,7 @@ from lxml import etree
 
 from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, EncryptedDocumentError
-from opendockit.extractors._charts import embedded_table, package_loader, render_chart
+from opendockit.extractors._charts import embedded_table, package_text_boxes, render_chart
 from opendockit.extractors._equation import render_equation
 from opendockit.extractors._hancom_symbols import framed_number, hancom_symbols
 from opendockit.extractors._hangul import (
@@ -277,6 +277,7 @@ class HwpxRenderer:
         self._bullets = [BulletNesting()]
         self._load_part = load_part
         self._charts: dict[str, str] = {}  # chart part name → the `[Chart] title` line later references to it give (`_render_chart`)
+        self._chart_text_boxes: dict[str, list[str]] = {}  # chart drawing part name → the lines of its text boxes (`_text_boxes_once`)
         # Number counters: (kind, numbering id). Outline numbers and paragraph numbers are counted separately. The outline numbering id
         # is set by the section properties (secPr).
         self._numberings: dict[tuple[str, str], Numbering] = {}
@@ -607,9 +608,16 @@ class HwpxRenderer:
         # test_hwpx_header_chart_is_not_cut_by_the_characters_of_the_body).
         own = self._note_depth or any(grid is None for grid in self._grids)
         room = chars_left(Extraction() if own else self._extraction, self._options)
-        rendered = render_chart(root, table, package_loader(self._load_part, name), room, self._extraction.warnings)
+        text_boxes = package_text_boxes(self._load_part, name, self._text_boxes_once)
+        rendered = render_chart(root, table, text_boxes, room, self._extraction.warnings)
         self._charts[name] = rendered.split("\n", 1)[0]
         return rendered
+
+    def _text_boxes_once(self, target: str, read: Callable[[], list[str]]) -> list[str]:
+        """Lines of the text boxes in a chart drawing part, read once however many charts name it (`package_text_boxes`)."""
+        if target not in self._chart_text_boxes:
+            self._chart_text_boxes[target] = read()
+        return self._chart_text_boxes[target]
 
     def _paragraph_head(self, paragraph: etree._Element) -> tuple[str, int]:
         """Paragraph head of the paragraph shape (hh:heading) → (number "1." / "가." or bullet "-", level). ("", 0) if the definition is

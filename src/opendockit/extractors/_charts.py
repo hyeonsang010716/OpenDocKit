@@ -80,13 +80,14 @@ _RELATIONSHIP_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relat
 # ---- Charts ------------------------------------------------------------------------------------------------------
 
 def render_chart(chart_space: etree._Element, table: Callable[[list[list[str]]], str] = render_table,
-                 load_related: Callable[[str], bytes | None] | None = None, room: int | None = None,
+                 text_boxes: Callable[[str], list[str]] | None = None, room: int | None = None,
                  warnings: list[str] | None = None) -> str:
     """`c:chartSpace` → "[Chart] title" + axis title line + lines of the text boxes inside the chart + value table. `table` turns the
-    value table's rows into text (`embedded_table` inside a table cell). `load_related` maps a relationship id of the chart part to
-    that part's bytes (None if missing or unreadable). `room` is the number of characters the output can still take before it is
-    over the character limit (None: no limit); the value rows stop once their cell text passes it (`_value_rows`). Rows left out
-    because the value table holds too many empty cells are reported in `warnings` (`_MAX_EMPTY_VALUE_CELLS`).
+    value table's rows into text (`embedded_table` inside a table cell). `text_boxes` maps a relationship id of the chart part to
+    the lines of the text boxes in that part (none if missing or unreadable). `room` is the number of characters the output can
+    still take before it is over the character limit (None: no limit); the value rows stop once their cell text passes it
+    (`_value_rows`). Rows left out because the value table holds too many empty cells are reported in `warnings`
+    (`_MAX_EMPTY_VALUE_CELLS`).
 
     Category-axis charts (bar, line, pie …) merge every chart in the plot area (the bars + lines of a combo chart) into one row per
     category. Scatter and bubble charts have no categories, so each series puts its X/Y(/size) value pairs in rows
@@ -120,7 +121,7 @@ def render_chart(chart_space: etree._Element, table: Callable[[list[list[str]]],
     xy_series = [series for _, series in sorted(xy_series, key=lambda item: item[0])]
 
     head = "\n".join(line for line in (f"[Chart] {title}".strip(), _axis_titles(plot_area),
-                                       *_user_shape_lines(chart_space, load_related)) if line)
+                                       *_user_shape_lines(chart_space, text_boxes)) if line)
     tables = [_category_table([series for _, series, _ in category_series], table,
                               _is_flagged(chart_space.find(f"{{{_C}}}date1904")), _date_axis_format(plot_area),
                               [shown for _, _, shown in category_series], room, warnings),
@@ -128,46 +129,61 @@ def render_chart(chart_space: etree._Element, table: Callable[[list[list[str]]],
     return "\n\n".join(part for part in (head, *tables) if part)
 
 
-def related_loader(part: object) -> Callable[[str], bytes | None]:
-    """Relationship id of a python-docx / python-pptx part → bytes of the target part (`load_related` of `render_chart`). None for
-    broken or external relationships."""
-    def load(relationship: str) -> bytes | None:
+def related_text_boxes(part: object) -> Callable[[str], list[str]]:
+    """Relationship id of a python-docx / python-pptx part → lines of the text boxes in the target part (`text_boxes` of
+    `render_chart`). No lines for broken or external relationships.
+
+    The lines are kept on the target part and go away with it: a part that many charts name is read once. It was parsed
+    again for every chart, so 400 charts on one part of 480,000 empty elements, a 281 KB document, took 12 s (deliberate.
+    Pinned by: test_office_chart_units_and_ole.py::TestTextBoxesSharedByCharts)."""
+    def lines(relationship: str) -> list[str]:
         try:
-            return getattr(part.rels[relationship].target_part, "blob", None)
+            target = part.rels[relationship].target_part
+            data = getattr(target, "blob", None)
         except (KeyError, ValueError, AttributeError):
-            return None
+            return []
+        if "_converter_text_boxes" not in target.__dict__:
+            target._converter_text_boxes = text_box_lines(data)
+        return target._converter_text_boxes
 
-    return load
+    return lines
 
 
-def package_loader(load_part: Callable[[str], bytes | None], name: str) -> Callable[[str], bytes | None]:
-    """Relationship id of the archive part `name` (`<folder>/_rels/<name>.rels`) → bytes of the target part (`load_related` for HWPX
-    charts). `load_part` maps a name inside the archive to bytes. None if the relationships part is missing or broken, or the
-    relationship is external."""
-    def load(relationship: str) -> bytes | None:
+def package_text_boxes(load_part: Callable[[str], bytes | None], name: str,
+                       once: Callable[[str, Callable[[], list[str]]], list[str]]) -> Callable[[str], list[str]]:
+    """Relationship id of the archive part `name` (`<folder>/_rels/<name>.rels`) → lines of the text boxes in the target part
+    (`text_boxes` for HWPX and XLSX charts). `load_part` maps a name inside the archive to bytes. No lines if the relationships part
+    is missing or broken, or the relationship is external. `once` gives what was read before for a target of this document, or
+    reads it: a part that many charts name is read once, as in `related_text_boxes` (400 charts on one part of a million empty
+    elements, a 252 KB workbook, took 25 s)."""
+    def lines(relationship: str) -> list[str]:
         data = load_part(_relationships_of(name))
         root = parse_part(data) if data else None
         for element in root.iter(f"{{{_PACKAGE_RELATIONSHIPS}}}Relationship") if root is not None else []:
             if element.get("Id") == relationship and element.get("TargetMode") != "External":
                 target = _resolve_target(posixpath.dirname(name), element.get("Target", ""))
-                return load_part(named_part(target, lambda part: load_part(part) is not None))
-        return None
+                return once(target, lambda: text_box_lines(load_part(named_part(target, lambda part: load_part(part) is not None))))
+        return []
 
-    return load
+    return lines
 
 
-def _user_shape_lines(chart_space: etree._Element, load_related: Callable[[str], bytes | None] | None) -> list[str]:
-    """Paragraph text of the text boxes in the chart drawing part (r:id of c:userShapes). The same text only once. An empty list if
-    the relationship is missing or broken."""
-    reference = chart_space.find(f"{{{_C}}}userShapes")
-    relationship = reference.get(_RELATIONSHIP_ID) if reference is not None else None
-    data = load_related(relationship) if load_related is not None and relationship else None
+def text_box_lines(data: bytes | None) -> list[str]:
+    """Paragraph text of the text boxes in a chart drawing part. The same text only once. An empty list if the part is missing or
+    broken."""
     drawing = parse_part(data) if data else None
     if drawing is None:
         return []
     lines = (line for body in drawing.iter(f"{{{_CHART_DRAWING}}}txBody") for paragraph in body.iter(f"{{{_A}}}p")
              for line in drawing_paragraph_lines(paragraph))
     return list(dict.fromkeys(lines))
+
+
+def _user_shape_lines(chart_space: etree._Element, text_boxes: Callable[[str], list[str]] | None) -> list[str]:
+    """Lines of the text boxes in the chart drawing part (r:id of c:userShapes). An empty list if there is no such reference."""
+    reference = chart_space.find(f"{{{_C}}}userShapes")
+    relationship = reference.get(_RELATIONSHIP_ID) if reference is not None else None
+    return text_boxes(relationship) if text_boxes is not None and relationship else []
 
 
 def embedded_table(outer: TableGrid) -> Callable[[list[list[str]]], str]:

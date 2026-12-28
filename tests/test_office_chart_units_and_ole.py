@@ -1,9 +1,15 @@
 """Units of OOXML charts (text boxes inside the chart, c:userShapes; literal units in the value format) and placeholders for
 DOCX/PPTX OLE objects."""
 
+from io import BytesIO
+import re
+
+import openpyxl
+import openpyxl.chart
 import pytest
 
 from opendockit import ConvertOptions, convert
+from opendockit.extractors import _charts
 from tests import builder
 from tests.test_hwp import _CHART_XML
 from tests.test_office import (
@@ -120,6 +126,89 @@ class TestChartUserShapes:
         text = _convert_chart(_with_user_shapes_reference(_SALES_CHART))
 
         assert text.startswith("[Chart] 지역별 매출\n\n| Category | 2024 |")
+
+
+class TestTextBoxesSharedByCharts:
+    """A part of text boxes was read again for every chart that names it: 400 charts on one part of a million empty elements, a
+    252 KB workbook, took 25 s, and a document of 281 KB 12 s. It is read once a document; every chart still has its lines."""
+
+    _BOXES = {"shared": _user_shapes(["(단위: 억원)"], ["출처: 통계청"]), "own": _user_shapes(["(단위: 대)"])}
+    _HEADS = ["[Chart] 지역별 매출\n(단위: 억원)\n출처: 통계청"] * 3 + ["[Chart] 지역별 매출\n(단위: 대)"]
+
+    @classmethod
+    def _parts(cls, charts: str, boxes: str) -> dict[str, str]:
+        """Four charts in the folder `charts`: three name one part in the folder `boxes`, the last a part of its own."""
+        parts = {f"{boxes}/{name}.xml": xml for name, xml in cls._BOXES.items()}
+        for number in range(1, 5):
+            parts[f"{charts}/chart{number}.xml"] = _with_user_shapes_reference(_SALES_CHART)
+            parts[f"{charts}/_rels/chart{number}.xml.rels"] = _chart_relationships(
+                f"/{boxes}/{'own' if number == 4 else 'shared'}.xml")
+        return parts
+
+    @staticmethod
+    def _references(target: str) -> str:
+        return "".join(f'<Relationship Id="rIdChart{number}" Type="{_RELATIONSHIPS_NS}/chart" '
+                       f'Target="{target}/chart{number}.xml"/>' for number in range(1, 5)) + "</Relationships>"
+
+    @staticmethod
+    def _chart(number: int) -> str:
+        return f'<c:chart xmlns:c="{_CHART_NS}" xmlns:r="{_RELATIONSHIPS_NS}" r:id="rIdChart{number}"/>'
+
+    def _docx(self) -> bytes:
+        body = "".join(f"<w:p><w:r>{_docx_inline(self._chart(number), _CHART_NS)}</w:r></w:p>" for number in range(1, 5))
+        return builder.zip_with(_docx_with_table(), edit={
+            "word/document.xml": lambda xml: xml.replace("<w:sectPr", body + "<w:sectPr", 1),
+            "word/_rels/document.xml.rels": lambda xml: xml.replace("</Relationships>", self._references("charts"))},
+            add=self._parts("word/charts", "word/drawings"))
+
+    def _pptx(self) -> bytes:
+        parts = self._parts("ppt/charts", "ppt/drawings")
+        first = {name: parts.pop(name) for name in ("ppt/charts/chart1.xml", "ppt/charts/_rels/chart1.xml.rels")}
+        kind = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml"  # a chart part only by its content type
+        types = "".join(f'<Override PartName="/ppt/charts/chart{number}.xml" ContentType="{kind}"/>' for number in (2, 3, 4))
+
+        def frames(xml: str) -> str:
+            frame = re.search(r"<p:graphicFrame>.*?</p:graphicFrame>", xml, flags=re.DOTALL).group(0)
+            return xml.replace(frame, "".join(re.sub(r'r:id="[^"]*"', f'r:id="rIdChart{number}"', frame) for number in range(1, 5)))
+
+        return builder.zip_with(_pptx_with_chart(), edit={
+            "ppt/slides/slide1.xml": frames,
+            "ppt/slides/_rels/slide1.xml.rels": lambda xml: xml.replace("</Relationships>", self._references("../charts")),
+            "[Content_Types].xml": lambda xml: xml.replace("</Types>", types + "</Types>"),
+            **{name: lambda _, part=part: part for name, part in first.items()}}, add=parts)
+
+    def _hwpx(self) -> bytes:
+        body = "".join(f'<hp:p><hp:run><hp:chart chartIDRef="Chart/chart{number}.xml"/></hp:run></hp:p>' for number in range(1, 5))
+        return builder.zip_with(builder.hwpx_bytes(body), add=self._parts("Chart", "Chart/boxes"))
+
+    def _xlsx(self) -> bytes:
+        """The charts are on sheets of their own: what is read once is read once for the workbook, not for a sheet."""
+        workbook = openpyxl.Workbook()
+        for number in range(1, 5):
+            sheet = workbook.active if number == 1 else workbook.create_sheet()
+            sheet.append([number])
+            sheet.add_chart(openpyxl.chart.BarChart(), "C3")
+        buffer = BytesIO()
+        workbook.save(buffer)
+        parts = self._parts("xl/charts", "xl/boxes")
+        charts = {name: parts.pop(name) for name in list(parts) if name.startswith("xl/charts/chart")}
+        return builder.zip_with(buffer.getvalue(), edit={name: lambda _, part=part: part for name, part in charts.items()}, add=parts)
+
+    @pytest.mark.parametrize("kind", ["docx", "pptx", "hwpx", "xlsx"])
+    def test_part_named_by_many_charts_is_read_once(self, monkeypatch, kind):
+        read: list[bytes] = []
+        text_box_lines = _charts.text_box_lines
+
+        def noting(data: bytes | None) -> list[str]:
+            read.append(data)
+            return text_box_lines(data)
+
+        monkeypatch.setattr(_charts, "text_box_lines", noting)
+
+        text = convert(getattr(self, f"_{kind}")(), f"a.{kind}").text
+
+        assert re.findall(r"\[Chart\].*?(?=\n\n)", text, flags=re.DOTALL) == self._HEADS
+        assert read == [self._BOXES["shared"].encode(), self._BOXES["own"].encode()]
 
 
 class TestChartValueUnits:

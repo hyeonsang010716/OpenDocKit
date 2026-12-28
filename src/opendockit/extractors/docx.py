@@ -24,7 +24,7 @@ from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, UnsupportedFormatError
 from opendockit.extractors import load
 from opendockit.extractors._alternate_content import settle_alternate_content
-from opendockit.extractors._charts import embedded_table, related_loader, render_chart, render_chartex, render_smartart
+from opendockit.extractors._charts import embedded_table, related_text_boxes, render_chart, render_chartex, render_smartart
 from opendockit.extractors._code_styles import CodeParagraphs, code_style
 from opendockit.extractors._converted import drops_clock_fields, is_clock_field
 from opendockit.extractors._docx_parts import (
@@ -1032,7 +1032,7 @@ class _DocxRenderer:
             return ""
         # Text boxes inside a chart (c:userShapes) are found through the chart part's relationships
         # (Pinned by: test_office_chart_units_and_ole.py::TestChartUserShapes).
-        extra = {"load_related": related_loader(part)} if render is render_chart else {}
+        extra = {"text_boxes": related_text_boxes(part)} if render is render_chart else {}
         # The value rows of a chart stop once their text passes the characters the output can still take (`_room`). A chart in
         # a header, footer or note is checked against its own characters only, as a table there is (`_render_table`) (Pinned by:
         # test_office_table_char_limit.py::TestChartValuesPastTheLimit::test_docx_chart_stops_at_the_limit,

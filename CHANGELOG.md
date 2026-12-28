@@ -171,6 +171,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - XLSX: a small workbook that names one part thousands of times (a drawing, comments and their authors, form controls, a
   pivot cache, the link to another workbook) no longer holds a conversion for minutes: each part is read once. The links to
   other workbooks are not read at all, so that a damaged one no longer refuses the workbook.
+- DOCX, PPTX, XLSX and HWPX: text boxes laid over a chart are read once when many charts name the same part. A 252 KB workbook
+  of 400 such charts took 25 seconds.
 - XLSX: threaded comments that state no id, or one another comment has, are each read; they were read as replies to one
   another, or lost.
 - XLSX, XLS, Excel 2003 XML and ODS: a warning says how many hidden rows and columns were converted like the visible ones, and in
