@@ -1,5 +1,6 @@
 """Columns of a table without a grid that hold nothing but the currency signs of the amounts beside them."""
 
+from itertools import pairwise
 import re
 
 from opendockit.extractors._pdf_model import _Page, _Table
@@ -55,22 +56,25 @@ def _give_signs_back(rows: list[list[str]]) -> set[int]:
     """Give each sign that was read as the end of an amount to the next amount of its row, and return the columns they stood in.
 
     '$ | 80,453 $ | 79,537 $ | 78,186': the sign at the left edge of a column stands nearer to the amount before it. Where a
-    currency is written behind its amount ('207,607 €') the last one of the row has it behind it too, and the first none before."""
+    currency is written behind its amount ('207,607 €') the last one of the row
+    has it behind it too, and the first none before; signs of several currencies in a row stay."""
     columns: set[int] = set()
     for row in rows:
         filled = [column for column in range(1, len(row)) if row[column]]
         amounts = [column for column in filled if not _SIGN.fullmatch(row[column])]
-        behind = [column for column in amounts if _SIGN_BEHIND.fullmatch(row[column])]
-        if not behind or behind[-1] == amounts[-1] or not (_SIGN.fullmatch(row[filled[0]]) or _SIGN.match(row[amounts[0]])):
+        behind = {column: found for column in amounts if (found := _SIGN_BEHIND.fullmatch(row[column]))}
+        if not behind or amounts[-1] in behind:
             continue
-        if any(not _AMOUNT.fullmatch(row[amounts[amounts.index(column) + 1]].rstrip("$\u20ac\u00a3\u00a5\u20a9 ")) for column in behind):
+        before = _SIGN.match(row[filled[0]])
+        after = dict(pairwise(amounts))
+        if before is None or any(found["sign"] != before[0] for found in behind.values()) or not all(
+                _AMOUNT.fullmatch(behind[after[column]]["amount"] if after[column] in behind else row[after[column]]) for column in behind):
             continue
-        for column in reversed(behind):
-            found = _SIGN_BEHIND.fullmatch(row[column])
-            following = amounts[amounts.index(column) + 1]
-            assert found is not None
-            row[column], row[following] = found["amount"].strip(), f"{found['sign']} {row[following]}"
-            columns.add(column)
+        for column, found in behind.items():
+            row[column] = row[column][:found.start("sign")].rstrip()
+        for column, found in behind.items():
+            row[after[column]] = f"{found['sign']} {row[after[column]]}"
+        columns.update(behind)
     return columns
 
 
