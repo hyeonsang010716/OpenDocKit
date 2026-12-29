@@ -14,7 +14,7 @@ from opendockit.extractors._pdf_group_headers import _NOTE, _PAST_THE_SIDE, _RUL
 from opendockit.extractors._pdf_header_bands import _LARGER_THAN_THE_TABLE, _OVER_A_TABLE, _is_over, _joined, _names_of, _Piece, _put_on_top, _text_of
 from opendockit.extractors._pdf_model import _Line, _original_lines_of, _Page, _Table
 from opendockit.extractors._pdf_outline import _SECTION_NUMBER, _squeezed
-from opendockit.extractors._pdf_rows_above import _with_the_rows_above
+from opendockit.extractors._pdf_rows_above import _NOT_MEANINGFUL, _with_the_rows_above
 from opendockit.markdown import render_table
 
 
@@ -162,9 +162,11 @@ def _names_over(page: _Page, table: _Table, stated: Collection[str]) -> tuple[li
 
 
 def _is_a_row_of_the_table(pieces: list[_Piece], columns: list[int | None]) -> bool:
-    """Whether a row over the table has a label and a number, however few ('Closing | 4,071'): it is no line of the names."""
-    return 0 in columns and any(column and _is_amount(_text_of(piece)) and any(map(str.isdigit, _text_of(piece)))
-                                for column, piece in zip(columns, pieces, strict=True))
+    """Whether a row over the table has a label and nothing but amounts, however few ('Closing | 4,071'): it is no line of the names.
+    A text beside the numbers ('Fund | 1 yr | 5 yr | Since launch') or a letter in each of them ('Dose | 5 mg') makes them names."""
+    values = [_text_of(piece) for column, piece in zip(columns, pieces, strict=True) if column]
+    return (0 in columns and all(_is_amount(value) or _NOT_MEANINGFUL.fullmatch(value) for value in values)
+            and any(any(map(str.isdigit, value)) and not any(map(str.isalpha, value)) for value in values))
 
 
 def _covers(names: list[list[_Piece]], columns: list[int | None]) -> bool:

@@ -124,3 +124,25 @@ def test_the_unit_of_thousands_is_a_name():
     """'$(000)' under the years, which the wider forms of amounts are not to take."""
     text = _text([_NAMES, ["", "$(000)", "$(000)", "$(000)"], *_ROWS])
     assert text.startswith("| | 2025 $(000) | 2024 $(000) | 2023 $(000) |\n")
+
+
+@pytest.mark.parametrize("names", [["Fund", "1 yr", "5 yr", "Since launch"], ["Outcome", "5 mg", "Placebo", "Mean change"],
+                                   ["Region", "1Q", "2Q", "First half"], ["Customer", "30 d", "60 d", "More than 60 days"], ["Team", "1st", "2nd", "Final score"]])
+@pytest.mark.parametrize("off", [12, 16])
+def test_names_with_a_number_beside_a_label_stay_names(names: list[str], off: int):
+    """Set in the middle of amounts that end at the right, the last name in two lines: the searches leave them over the table."""
+    buffer = BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=(612, 792))
+    pdf.setFont("Helvetica", 9)
+    *last, lower = names[-1].split()
+    for y, line in ((711, ["", "", "", " ".join(last)]), (700, [*names[:-1], lower])):
+        pdf.drawString(80, y, line[0])
+        for right, name in zip(_RIGHT, line[1:], strict=True):
+            pdf.drawCentredString(right - off, y, name)
+    for line, row in enumerate(_ROWS):
+        pdf.drawString(80, 686 - 13 * line, row[0])
+        for right, amount in zip(_RIGHT, row[1:], strict=True):
+            pdf.drawRightString(right, 686 - 13 * line, amount)
+    pdf.save()
+    text = convert(buffer.getvalue(), "a.pdf", ConvertOptions(page_markers=False)).text
+    assert text.startswith("| " + " | ".join(names) + " |\n")
