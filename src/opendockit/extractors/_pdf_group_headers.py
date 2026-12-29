@@ -115,9 +115,9 @@ def _counts_up(row: list[_Line]) -> bool:
         int(number) for number in numbers] == list(range(int(numbers[0]), int(numbers[0]) + len(numbers)))
 
 
-def _rows_above(page: _Page, table: _Table) -> list[list[_Line]]:
+def _rows_above(page: _Page, table: _Table, wide_last: bool = False) -> list[list[_Line]]:
     """The rows of lines right above the table that may be its header, from the top down: each near the next one, within the
-    sides of the table and no caption."""
+    sides of the table and no caption. With `wide_last` a line may reach past the right side where it begins over the last column."""
     lines = [line for line in page.lines if line.bottom <= table.top + 2 and line.x0 < table.x1 and line.x1 > table.x0]
     size = statistics.median(line.size for row in table.lines for line in row)
     rows: list[list[_Line]] = []
@@ -126,7 +126,7 @@ def _rows_above(page: _Page, table: _Table) -> list[list[_Line]]:
         bottom = max(line.bottom for line in row)
         apart = _RULED_ROW_GAP if any(bottom - 2 <= y <= top + 2 for y, _, _ in page.rules) else _ROW_GAP
         if (len(rows) == _HEADER_ROWS_MAX or top - bottom > row[0].height * apart
-                or any(line.x0 < table.x0 - _PAST_THE_SIDE or line.x1 > table.x1 + _PAST_THE_SIDE or line.code or line.gone
+                or any(_is_past_the_sides(table, line, wide_last) or line.code or line.gone
                        or line.size > size * 1.3 or _OVER_A_TABLE.match(line.text) or _RIGHT_TO_LEFT.search(line.text) for line in row)
                 or any(other is not table and other.top < table.top and other.bottom > row[0].top and other.x0 < table.x1
                        and other.x1 > table.x0 for other in page.tables)):
@@ -134,6 +134,13 @@ def _rows_above(page: _Page, table: _Table) -> list[list[_Line]]:
         rows.append(row)
         top = min(line.top for line in row)
     return rows[::-1]
+
+
+def _is_past_the_sides(table: _Table, line: _Line, wide_last: bool) -> bool:
+    if line.x0 < table.x0 - _PAST_THE_SIDE:
+        return True
+    return line.x1 > table.x1 + _PAST_THE_SIDE and not (
+        wide_last and line.x0 > table.spans[-2][1] and _is_over(table.spans[-1], _whole(line)))
 
 
 def _header_of(page: _Page, table: _Table, above: list[list[_Line]], inside: int) -> tuple[list[_Level], list[_Level]] | None:

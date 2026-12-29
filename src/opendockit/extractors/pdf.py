@@ -34,7 +34,7 @@ text. A vector chart (lines and shapes, not an image) on a page that has charact
 """
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextvars import ContextVar
 import ctypes
 from dataclasses import dataclass, field
@@ -170,6 +170,7 @@ from opendockit.extractors._pdf_named_tables import (
     _named_regions,
     _named_tables,
 )
+from opendockit.extractors._pdf_names_above import _join_names_above
 from opendockit.extractors._pdf_outline import _mark_outline_headings, _outline_titles
 from opendockit.extractors._pdf_paragraphs import (
     _DATES_HEAD_SECTIONS,
@@ -819,10 +820,11 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
         _list_removed_values(page, before)
     _mark_code(pages, {number + 1: {title for _, title, _, _ in entries} for number, entries in outline.items()}, body_size)
     for page in pages:
+        stated = {title for _, title, _, _ in outline.get(page.number - 1, ())}
         if page.listings:
-            _find_order_around_listings(page)
+            _find_order_around_listings(page, stated)
         else:
-            _find_tables_and_order(page)
+            _find_tables_and_order(page, stated)
     _carry_table_headers(pages)
     _link_footnotes(pages)
     _keep_proven_line_ends(pages)
@@ -835,13 +837,17 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
     return untrusted, body_size
 
 
-def _find_tables_and_order(page: _Page) -> None:
-    """The tables of a page that are drawn without a grid, and its lines in the order they are read."""
+def _find_tables_and_order(page: _Page, stated: Collection[str]) -> None:
+    """The tables of a page that are drawn without a grid, and its lines in the order they are read. `stated`: the titles
+    of the outline on the page."""
     named = _named_regions(page)
     if named.regions:
         _find_tables_around_named_ones(page, named)
     else:
         _find_tables(page)
+    # after the regions were looked at: a table the searches found in parts is read whole from its region
+    if _join_names_above(page, stated):
+        _join_group_headers(page)  # over the names, which are in the table now
     _read_tables_from_the_right(page)
     _put_raised_numbers_back(page)
     _join_row_fragments(page)
@@ -892,7 +898,7 @@ def _find_tables_around_named_ones(page: _Page, named: _Named) -> None:
     _from_the_left(page.tables, {id(table) for table, _ in read})
 
 
-def _find_order_around_listings(page: _Page) -> None:
+def _find_order_around_listings(page: _Page, stated: Collection[str]) -> None:
     """`_find_tables_and_order` for a page with listings of code. A listing that does not come through it whole is taken out
     and the page looked at again from its lines as they were read (`_pdf_code._drop_broken_listings`)."""
     tables, prose_lines = list(page.tables), set(page.prose_lines)
@@ -901,7 +907,7 @@ def _find_order_around_listings(page: _Page) -> None:
     written_on = [(item, [(name, getattr(item, name)) for name in item.__slots__])
                   for item in (*page.lines_as_read, *page.lines, *page.tables)]
     for looks in count(1):
-        _find_tables_and_order(page)
+        _find_tables_and_order(page, stated)
         if not _drop_broken_listings(page, looks):
             return
         for item, state in written_on:
