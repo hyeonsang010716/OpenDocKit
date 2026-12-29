@@ -230,6 +230,7 @@ from opendockit.extractors._pdf_tagged_tables import (
     _page_tagged_tables,
     _tagged_tables,
 )
+from opendockit.extractors._pdf_titled_parts import _join_ruled_parts_under_titles
 from opendockit.extractors._pdf_unmapped import _CID, _is_lost_table, _leave_out_lost_pieces, _unmapped_glyphs
 from opendockit.extractors._pdf_vertical import _turned_page
 from opendockit.extractors._properties import moment
@@ -840,6 +841,7 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
 def _find_tables_and_order(page: _Page, stated: Collection[str]) -> None:
     """The tables of a page that are drawn without a grid, and its lines in the order they are read. `stated`: the titles
     of the outline on the page."""
+    _join_ruled_parts_under_titles(page, stated)
     named = _named_regions(page)
     if named.regions:
         _find_tables_around_named_ones(page, named)
