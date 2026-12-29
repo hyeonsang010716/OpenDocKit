@@ -65,6 +65,7 @@ def _text(data: bytes) -> str:
 
 
 _BODY = [list(row) for row in zip(_NAMES, _SCORES, _TIMES, strict=True)]
+_WORDS = [["Alpha", "small", "free"], ["Beta", "large", "paid"], ["Gamma", "large", "free"], ["Delta", "small", "paid"]]
 
 
 class TestRowsBetweenBreaks:
@@ -83,21 +84,21 @@ class TestRowsBetweenBreaks:
 
     def test_rules_in_one_piece_say_nothing_about_rows(self):
         """As many lines in each cell are no rows: forms and tables of text hold such cells everywhere."""
-        text = _text(_table(_BODY, broken=False))
+        text = _text(_table(_WORDS, broken=False))
 
-        assert "| Alpha<br>Beta<br>Gamma<br>Delta | 0.81<br>0.77<br>0.93<br>0.64 |" in text
+        assert "| Alpha<br>Beta<br>Gamma<br>Delta | small<br>large<br>large<br>small |" in text
 
     @pytest.mark.parametrize("whole", [0, 1, 3])
     def test_one_rule_that_goes_on_keeps_the_row_whole(self, whole):
-        text = _text(_table(_BODY, whole_rule=whole))
+        text = _text(_table(_WORDS, whole_rule=whole))
 
         assert "| Alpha |" not in text
-        assert "0.81<br>0.77" in text
+        assert "small<br>large" in text
 
     def test_the_gaps_of_a_dashed_rule_are_no_breaks(self):
-        text = _text(_table(_BODY, gap=2.0))
+        text = _text(_table(_WORDS, gap=2.0))
 
-        assert "| Alpha | 0.81 | 12.5 |" not in text
+        assert "| Alpha | small | free |" not in text
 
     def test_a_break_too_near_the_edge_for_a_line_parts_nothing(self):
         """Some programs draw the first points of the sides of a cell on their own."""
