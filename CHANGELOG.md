@@ -187,6 +187,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Text and tables of documents: quotes, dashes, `œ` and other marks that an earlier program left as control characters (Windows-1252
   read as latin-1: U+0092 for `’`) are written as what they stand for. They were removed without a warning, which joined words
   (`d’Angludet` became `dAngludet`).
+- CSV: a comma file whose records are cut by line breaks inside values keeps the comma of its header. It was split at the `;`
+  of a list in one column, every row one cell or three. A comma followed by a tab (`0.000,<tab>11.000`) is one delimiter: every
+  value kept the comma at its end.
 
 ## [0.4.5] - 2026-12-20
 

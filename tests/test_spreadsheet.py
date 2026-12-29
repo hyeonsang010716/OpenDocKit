@@ -450,6 +450,39 @@ class TestCsvDialect:
 
         assert result.text == "| 이름 | 금액 |\n| --- | --- |\n| 홍길동 | 1,000 |\n| 김철수 | 2,500 |"
 
+    def test_tab_after_every_comma_is_the_space_after_it(self):
+        """Lab software writes `0.000,<tab>11.000`. The tab was taken as the delimiter and every value kept its comma."""
+        data = "0.000,\t11.000,\t9099.100\r\n0.000,\t12.000,\t18045.199\r\n"
+
+        assert convert(data.encode(), "a.csv").text == (
+            "| 0.000 | 11.000 | 9099.100 |\n| --- | --- | --- |\n| 0.000 | 12.000 | 18045.199 |")
+        short = convert((data * 2 + "1.000,\t11.000\r\n").encode(), "a.csv").text
+        assert short.endswith("| 0.000 | 12.000 | 18045.199 |\n| 1.000 | 11.000 | |")
+
+    def test_list_in_a_cell_does_not_split_a_file_of_commas_and_tabs(self):
+        data = "0.1,\tB:3;T:9;,\t5\n0.2,\tB:4;T:8;,\t6\n"
+
+        assert "| 0.1 | B:3;T:9; | 5 |" in convert(data.encode(), "a.csv").text
+
+    def test_sample_cut_between_the_comma_and_the_tab(self):
+        row = "0.000,\t11.000\r\n"
+        data = "1" * (8192 % len(row) + len(row) - 6) + ",\t2\r\n" + row * 1000
+        cut = data.index(",\t", 8150)
+        while data[8191] != ",":
+            data = "1" + data
+        assert cut and data[:8192].endswith(",")
+
+        assert "| 0.000 | 11.000 |" in convert(data.encode(), "a.csv").text
+
+    @pytest.mark.parametrize(("data", "row"), [
+        ("Seoul, Korea\t1\t2\nBusan, Korea\t3\t4\n", "| Seoul, Korea | 1 | 2 |"),
+        ("Kim, Minsu,\t1,200\nLee, Jiwoo,\t3,400\n", "| Kim, Minsu, | 1,200 |"),
+        ('"Kim, A",\t"Seoul, KR"\n"Lee, B",\t"Busan, KR"\n', "Seoul, KR |"),
+        ('"id",\t"city"\n"1",\t"Seoul"\n', "| Seoul |"),
+    ])
+    def test_other_files_with_commas_before_tabs_stay_tab_delimited(self, data, row):
+        assert row in convert(data.encode(), "a.csv").text
+
     def test_apostrophe_inside_a_field_is_not_a_quote_character(self):
         """The Sniffer picked the apostrophes written inside cells such as `'24년` and `'목표'` as the quote character, which
         swallowed delimiters and shifted cells. An apostrophe is the quote character only when every quoted cell is wrapped whole."""
@@ -2550,6 +2583,37 @@ class TestCsvDelimiterOfMostLines:
         result = convert(data.encode(), "a.csv")
 
         assert result.text == expected
+
+    def test_records_cut_by_line_breaks_keep_the_comma_of_the_header(self):
+        """A line break inside a value cuts a record in two, so the comma cell count is uneven. The two `;` in one column of most
+        lines then made `;` the delimiter, and every row of a survey export came out as one cell or three."""
+        data = ("id,batch,note,score,when,who\n1,B:3;T:9;,good,5,Mon,Kim\n2,B:3;T:9;,first line\nsecond line,4,Tue,Lee\n"
+                "3,B:3;T:9;,fine,3,Wed,Park\n")
+
+        text = convert(data.encode(), "a.csv").text
+
+        assert "| id | batch | note | score | when | who |" in text
+        assert "| 1 | B:3;T:9; | good | 5 | Mon | Kim |" in text
+        assert "| 3 | B:3;T:9; | fine | 3 | Wed | Park |" in text
+
+    @pytest.mark.parametrize(("data", "row"), [
+        ("Revenue by region, product, quarter, half, year, 2024\nregion\tQ1\tQ2\nSeoul\t1,234,567\t5,678,901\nBusan\t950\t6,789\n"
+         "Daegu\t1,020\t870\nJeju\t1,234,567\t5,678,901,1\n", "| Seoul | 1,234,567 | 5,678,901 |"),
+        ("Umsatz,Berlin,Januar,2024\nBetrag;Steuer;Saldo\n1,50;0,30;2,50\n3;0,57;4,75\n", "| 1,50 | 0,30 | 2,50 |"),
+        ("a,b,c,d,e,f\nregion|Q1|Q2\nx|1|2,5\ny|3|4\nz|5|6\n", "| x | 1 | 2,5 |"),
+        ("a,b,c,d,e,f\nk;l;m\n1,1,1,1,1,1;2;3\n1,1,1,1,1,1,1,1;2;3\n", "| k | l | m |"),
+        ("1,1,1;2,2,2;3,3,3\n4,4,4;5,5,5;6,6,6\n7,7,7;8,8,8\n", "| 4,4,4 | 5,5,5 | 6,6,6 |"),
+    ], ids=["title-with-spaces", "title-not-twice-as-wide", "title-width-met-once", "wider-line-below", "candidate-in-the-first-line"])
+    def test_a_title_with_commas_is_no_header(self, data, row):
+        assert row in convert(data.encode(), "a.csv").text
+
+    def test_decimal_commas_without_a_header_do_not_make_the_comma_the_delimiter(self):
+        data = "1,5;2,5;3,5\n2,5;3,5;4,5\n1,5;2,5\n"
+
+        text = convert(data.encode(), "a.csv").text
+
+        assert "| 1,5 | 2,5 | 3,5 |" in text
+        assert "| 2,5 | 3,5 | 4,5 |" in text
 
     @pytest.mark.parametrize(("data", "expected"), [
         ("매출 현황\n이름,금액,비고\n홍길동,1000,메모\n김철수,2000,\n",
