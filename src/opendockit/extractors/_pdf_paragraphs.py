@@ -2025,7 +2025,8 @@ def _letters_under_roman_numbers(pages: list[_Page], body_size: float) -> frozen
     return frozenset(letters) if len(romans) >= _ROMAN_SECTIONS_MIN and "I." in romans and "II." in romans else frozenset()
 
 
-def _levels_under_roman_numbers(headings: list[tuple[_Page, _Paragraph, _HeadingKey]], levels: dict[_HeadingKey, int], shift: int) -> None:
+def _levels_under_roman_numbers(headings: list[tuple[_Page, _Paragraph, _HeadingKey | None]], levels: dict[_HeadingKey, int],
+                                shift: int) -> None:
     """In a document of `_letters_under_roman_numbers`, a slanted 'A.' stands one level under 'II.', and a slanted '1)' one
     under 'A.', or under 'II.' where no letter stands between (kept on the page, `_Page.numbered_levels`). The sections
     stand where the outline has them, or where their style does; a heading the outline names keeps its level."""
@@ -2377,7 +2378,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
     styles: list[_Style] = []
     late: set[_HeadingKey] = set()
     slanted: list[tuple[_Page, _Paragraph]] = []
-    lettered: list[tuple[_Page, _Paragraph, _HeadingKey]] = []
+    lettered: list[tuple[_Page, _Paragraph, _HeadingKey | None]] = []
     over_the_break = False
     letters = _letters_under_roman_numbers(pages, body_size)
     # from the page of the first section on: a slanted 'A. Johnson' on the cover is the author
@@ -2421,9 +2422,12 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
             late.update(key for index, key in headings if paragraphs[index] is title)
             headings = [(index, key) for index, key in headings if paragraphs[index] is not title]
         keys.update(key for _, key in headings)
-        slanted += [(page, paragraphs[index]) for index, key in headings if key[1] and _slanted(paragraphs[index])]
-        lettered += [(page, paragraphs[index], key) for index, key in headings if letters]
         kept = dict(headings)
+        # with the titles only the outline makes headings, which have no key
+        titled = [(paragraph, kept.get(index)) for index, paragraph in enumerate(paragraphs) if index in kept or _outline_level(paragraph)]
+        slanted += [(page, paragraph) for paragraph, key in titled
+                    if (key[1] if key else _heading_size(paragraph) <= body_size * _HEADING_SIZE_RATIO) and _slanted(paragraph)]
+        lettered += [(page, paragraph, key) for paragraph, key in titled if letters]
         styles += [_style(kept.get(index), paragraph, number) for index, paragraph in enumerate(paragraphs)
                    if index in kept or _outline_level(paragraph)]
         numbered_titles += [(page, paragraphs[index].lines[0], key, number, _outline_level(paragraphs[index]))

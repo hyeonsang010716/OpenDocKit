@@ -157,6 +157,16 @@ class TestHeadingsTheOutlineDoesNotName:
         assert _headings(heads) == ["# Rivers of the northern plain", "## I. INTRODUCTION", "### A. System Model", "### B. Operators",
                                     "### C. Notation", "## II. END", "## REFERENCES"]
 
+    def test_under_roman_numbers_the_outline_names(self, in_times):
+        """The sections stand where the outline has them, and what it leaves out under them; 'III. END' and 'A. Data' are headings
+        by the outline alone."""
+        heads = [_TITLE, ("I. INTRODUCTION", 10, False, 0), ("II. MODEL", 10, False, 0), ("A. Data", 10.01, False, 1),
+                 ("1) Units", 10.01, False, None), ("B. Operators", 10.01, False, 1), ("C. Notation", 10.01, False, None),
+                 ("III. END", 10, False, 0), ("1) Other Units", 10.01, False, None), ("IV. DISCUSSION", 10, False, 0)]
+
+        assert _headings(heads) == ["# Rivers of the northern plain", "## I. INTRODUCTION", "## II. MODEL", "### A. Data", "#### 1) Units",
+                                    "### B. Operators", "### C. Notation", "## III. END", "### 1) Other Units", "## IV. DISCUSSION"]
+
     def test_a_smaller_size_of_its_own_stands_under_the_sections(self):
         heads = [_TITLE, ("Introduction", 13, True, 0), ("Method", 13, True, 0), ("Funding of the work", 12, True, None)]
 
