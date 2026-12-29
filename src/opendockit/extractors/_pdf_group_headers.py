@@ -28,7 +28,8 @@ _GROUP_WORDS_MAX = 8
 _NAME_MAX = 60
 # A number with what may stand around it, and what stands in the place of one.
 _AMOUNT = re.compile(r"[(+\-\u2212\u00b1<>~]*\s*(?:US\$|[$\u20ac\u00a3\u00a5\u20a9])?\s*\d[\d\s.,]*\)?\s*"
-                     r"(?:%|[$\u20ac\u00a3\u00a5\u20a9]|[A-Za-z\u00b5]{1,3})?\)?[*\u2020\u2021]*|[$\u20ac\u00a3\u00a5\u20a9\-\u2013\u2014]|(?i:n/?a)")
+                     r"(?:%|[$\u20ac\u00a3\u00a5\u20a9]|[A-Za-z\u00b5]{1,3})?\)?[*\u2020\u2021]*|[$\u20ac\u00a3\u00a5\u20a9\-\u2013\u2014]|(?i:n/?a)"
+                     r"|(?:US\$|[$\u20ac\u00a3\u00a5\u20a9])\s*(?:\([\d.,]+\)|[\-\u2013\u2014])|[\-\u2013\u2014]\s*%")
 _AMOUNT_MAX = 30
 # A line that says something about the table: a unit or a remark in brackets, a label with its value, a numbered note or heading.
 _NOTE = re.compile(r"^[(\[\uff08].*[)\]\uff09]$|[:\uff1a]\s*\S|^\(?\d+[.)]\s|^[\uac00-\ud558]\.\s")

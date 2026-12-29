@@ -1,0 +1,88 @@
+"""The first rows of a PDF table without a grid that were left between it and the names of its columns."""
+
+from io import BytesIO
+
+import pytest
+from reportlab.pdfgen import canvas
+
+from opendockit import ConvertOptions, convert
+from opendockit.extractors._pdf_group_headers import _is_amount
+
+
+_RIGHT = (300, 380, 460)
+_NAMES = ["", "2025", "2024", "2023"]
+_ROWS = [["Products", "112,887", "109,633", "108,803"], ["Services", "82,314", "71,050", "60,345"], ["Licences", "1,204", "1,100", "1,050"]]
+_HEADER = "| | 2025 | 2024 | 2023 |\n| --- | --- | --- | --- |\n"
+
+
+def _text(rows: list, indent: int = 0) -> str:
+    """A page with `rows`: a list is one of the table, its amounts set at the right ('$|5' with the sign at the left of the column),
+    a text one over its first column, which begins `indent` before the rows, and a number a gap."""
+    buffer = BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=(612, 792))
+    pdf.setFont("Helvetica", 9)
+    y = 700.0
+    for row in rows:
+        if isinstance(row, int):
+            y -= row
+            continue
+        y -= 13
+        if isinstance(row, str):
+            pdf.drawString(80 - indent, y, row)
+            continue
+        pdf.drawString(80, y, row[0])
+        for right, cell in zip(_RIGHT, row[1:], strict=True):
+            sign, _, amount = cell.rpartition("|")
+            pdf.drawRightString(right, y, amount)
+            pdf.drawString(right - 55, y, sign)
+    pdf.save()
+    return convert(buffer.getvalue(), "a.pdf", ConvertOptions(page_markers=False)).text
+
+
+def test_the_title_the_rows_are_indented_under():
+    assert _text([_NAMES, "Gross margin:", *_ROWS], indent=14).startswith(_HEADER + "| Gross margin: | | | |\n| Products | 112,887 |")
+
+
+def test_a_row_of_values_over_a_title():
+    text = _text([_NAMES, ["Opening balance", "34,071 *", "", "158,452"], "INCOME", *_ROWS], indent=14)
+    assert text.startswith(_HEADER + "| Opening balance | 34,071 * | | 158,452 |\n| INCOME | | | |\n| Products |")
+
+
+def test_the_signs_of_a_row_left_over_the_table_are_in_the_cells_of_their_amounts():
+    text = _text([_NAMES, ["Net income", "$|9,752", "$|4,332", ""], "Adjustments:", *_ROWS], indent=14)
+    assert text.startswith(_HEADER + "| Net income | $ 9,752 | $ 4,332 | |\n| Adjustments: | | | |\n| Products |")
+
+
+def test_several_rows_and_titles():
+    text = _text([_NAMES, "Revenue:", ["Grants", "", "4,332", "2,796"], ["Gifts", "82", "", "60"], "Adjustments:", *_ROWS], indent=14)
+    assert text.startswith(_HEADER + "| Revenue: | | | |\n| Grants | | 4,332 | 2,796 |\n| Gifts | 82 | | 60 |\n| Adjustments: | | | |\n")
+
+
+@pytest.mark.parametrize("over", [
+    ["Gross margin:"],  # no names at all
+    ["The figures are those of the group and of the companies it held in the year.", "Gross margin:"],
+    [_NAMES, 60, "Gross margin:"],  # far away
+    [["", "2025", "", "2023"], "Gross margin:"],  # a column without a name
+])
+def test_without_names_the_rows_stay_where_they_were(over: list):
+    text = _text([*over, *_ROWS], indent=14)
+    assert "Gross margin:\n" in text
+    assert "| Gross margin:" not in text
+    assert "| Products | 112,887 | 109,633 | 108,803 |" in text
+
+
+def test_a_currency_behind_its_amount_is_not_given_to_the_next():
+    text = _text([_NAMES, ["Umsatz", "9.752 \u20ac", "", "2.796 \u20ac"], "Kosten:", *_ROWS], indent=14)
+    assert "\u20ac 2.796" not in text
+
+
+def test_a_table_over_another_keeps_its_rows():
+    text = _text([_NAMES, *_ROWS, 30, "Costs:", *_ROWS], indent=14)
+    assert text.count("| Products | 112,887 | 109,633 | 108,803 |") == 2
+
+
+@pytest.mark.parametrize(("text", "is_amount"), [
+    ("\u2014 %", True), ("-%", True), ("$ (155)", True), ("$(139,265)", True), ("$ \u2014", True), ("\u20ac -", True),
+    ("(a)", False), ("$ (a)", False), ("% change", False), ("$ million", False), ("2024", False)])
+def test_amounts(text: str, is_amount: bool):
+    assert _is_amount(text) is is_amount

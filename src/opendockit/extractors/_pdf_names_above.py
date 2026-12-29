@@ -14,6 +14,7 @@ from opendockit.extractors._pdf_group_headers import _NOTE, _PAST_THE_SIDE, _RUL
 from opendockit.extractors._pdf_header_bands import _LARGER_THAN_THE_TABLE, _OVER_A_TABLE, _is_over, _joined, _names_of, _Piece, _put_on_top, _text_of
 from opendockit.extractors._pdf_model import _Line, _original_lines_of, _Page, _Table
 from opendockit.extractors._pdf_outline import _SECTION_NUMBER, _squeezed
+from opendockit.extractors._pdf_rows_above import _with_the_rows_above
 from opendockit.markdown import render_table
 
 
@@ -63,7 +64,7 @@ def _join_names_above(page: _Page, stated: Collection[str] = ()) -> bool:
     named = False
     for table in page.tables:
         if _begins_with_values(table):
-            found = _names_over(page, table, stated)
+            found = _names_over(page, table, stated) or _names_over_the_rows_above(page, table, stated)
             # Over the days of a week, which step up, stand the names of its days, or in several lines the week before.
             if found is not None and (any(map(str.isalpha, table.rows[0][0])) or not _steps_up(table.rows[0]) or _are_level(found[1])):
                 _put_names(page, table, *found)
@@ -72,6 +73,18 @@ def _join_names_above(page: _Page, stated: Collection[str] = ()) -> bool:
             named = _put_the_upper_lines(page, table, stated) or named
     _join_parts_under_titles(page, stated)
     return named
+
+
+def _names_over_the_rows_above(page: _Page, table: _Table, stated: Collection[str]) -> tuple[list[str], list[_Line], list[_Line]] | None:
+    """`_names_over` for a table whose first rows were left over it, which it gets when they have the names over them."""
+    more = _with_the_rows_above(page, table)
+    found = _names_over(page, more[0], stated) if more else None
+    if more is None or found is None:
+        return None
+    whole, taken = more
+    table.rows, table.lines, table.spans, table.x0, table.top = whole.rows, whole.lines, whole.spans, whole.x0, whole.top
+    _take(page, taken)
+    return found
 
 
 def _is_plain(table: _Table) -> bool:
