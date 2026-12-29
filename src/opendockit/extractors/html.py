@@ -78,7 +78,7 @@ from opendockit.extractors._html_mail import (
     is_mhtml,
     mail_reads_as_html,
 )
-from opendockit.extractors._html_math import _put_math, _put_tex_scripts
+from opendockit.extractors._html_math import _put_math, _put_tex_scripts, _put_typed_formulas, typed_formulas_written, typesets_formulas
 from opendockit.extractors._html_render import _render_nodes, _settle_fences
 from opendockit.extractors._mail import (
     FORWARDED_MAIL_TITLE,
@@ -446,6 +446,7 @@ def _extract_front(text: str, encoding: str, options: ConvertOptions,
     # conversion. A front part that is not returned leaves the budget as it found it
     # (Pinned by: test_core_html.py::TestSpanBudgetOfFrontParts).
     spans = spans_left()
+    typeset = typesets_formulas(text)
     markup = markup_left()  # and from the budgets of markup (`_xml.markup_budget`), for the same reason
 
     while len(text) > size * 2:
@@ -459,7 +460,8 @@ def _extract_front(text: str, encoding: str, options: ConvertOptions,
             return None  # an unclosed select is interpreted differently depending on later markup
         closed = _closed_at_the_end(front) | _closed_after(text, end + 1)
         rows: list[int] | None = None if omitted is None else []
-        extraction = _extract(front, encoding, options, saved_picture, whole=False, closed=closed, images=images, omitted=rows)
+        extraction = _extract(front, encoding, options, saved_picture, whole=False, closed=closed, images=images, omitted=rows,
+                              typeset=typeset)
         counted = _counted(extraction.sections[0].text, options)
         extraction.chars += counted
         if counted > left:
@@ -498,8 +500,9 @@ def _document_title(soup: BeautifulSoup) -> str:
 def _extract(text: str, encoding: str, options: ConvertOptions,
              saved_picture: Callable[[str], bytes | None] | None = None, whole: bool = True,
              closed: frozenset[str] | None = None, images: list[RawImage] | None = None,
-             omitted: list[int] | None = None) -> Extraction:
-    """One HTML document as one section. Pictures are numbered on after `images` (copied, not changed). When `omitted` is
+             omitted: list[int] | None = None, typeset: bool | None = None) -> Extraction:
+    """One HTML document as one section. `typeset` is whether the document `text` is the front part of has its formulas typeset
+    (`typesets_formulas`), None when `text` is all of it. Pictures are numbered on after `images` (copied, not changed). When `omitted` is
     given, the rows left out of tables are added to it instead of being reported here."""
     # For an HTML fragment starting with an XML declaration (`<?xml …?><TABLE>`), bs4 emitted XMLParsedAsHTMLWarning to the
     # caller. This is a document already decided to be read with this parser — XML data goes to text at detection
@@ -519,6 +522,10 @@ def _extract(text: str, encoding: str, options: ConvertOptions,
     _keep_expander_buttons(soup, openers)
     _keep_svg_labels(soup, cut)
     _put_tex_scripts(soup)
+    if typesets_formulas(text) if typeset is None else typeset:
+        _put_typed_formulas(soup)
+        if title:
+            metadata["title"] = typed_formulas_written(title)
     if "skip" in text.lower():   # every link of a page is looked at
         _drop_skip_links(soup)
     base = _base_address(soup)

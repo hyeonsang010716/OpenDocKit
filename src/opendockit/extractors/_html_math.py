@@ -6,7 +6,7 @@ import unicodedata
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 from bs4.element import PageElement, PreformattedString
 
-from opendockit.extractors._html_base import _BLOCK_TAGS, _HEADINGS
+from opendockit.extractors._html_base import _BLOCK_TAGS, _HEADINGS, _Places, _replace
 from opendockit.extractors._html_dom import _decompose_all, _text
 from opendockit.extractors._mathml import MATH_IGNORED, base_child, binomials, has_bar, literal, mathml_structure, text_leaf
 
@@ -102,6 +102,194 @@ def _put_tex_scripts(soup: BeautifulSoup) -> None:
         elif tex:
             target.append(f"${tex}$")
     _decompose_all(framed)
+
+
+# What a page that has its formulas typeset names: MathJax or KaTeX, or one of MathJax 3's components (`tex-mml-chtml.js`), in
+# the address or the id of a script (a saved page can have lost the address) or in an address a script of the page loads, the
+# style sheet of KaTeX, or the settings and calls of either in a script of the page
+_TYPESETTERS = ("mathjax", "katex", "tex-mml-", "tex-chtml", "tex-svg", "rendermathinelement")
+_LOADERS = re.compile(r"<!--.*?(?:-->|\Z)|<script\b([^>]*+)(?:>|\Z)(.*?)(?:</script|\Z)|<link\b([^>]*+)(?:>|\Z)", re.DOTALL)
+_TYPESETTER_NAME = re.compile(r"mathjax|katex|(?<![a-z])tex-(?:mml-|chtml|svg)")
+_TYPESETTER_STYLES = re.compile(r"\bhref\s*=\s*[\"']?[^\"'\s>]*katex[^\"'\s>]*\.css")
+_TYPESETTER_CALL = re.compile(r"\bmathjax\s*=(?!=)|\bmathjax\.hub\b|\brendermathinelement\s*\("
+                              r"|(?:mathjax|katex)[\w./@-]{0,200}\.js\b")
+# What opens a formula, or a backslash with the character it escapes: in `\\[2pt]` the bracket opens nothing
+_TEX_OPENS = re.compile(r"\\begin\{(?P<name>[^{}]*)\}|\$\$|\\(?P<sign>.)", re.DOTALL)
+_CLOSING_MARKS = (",", ".", ";", ":", ")", "!", "?")
+_TEX_TOKEN = re.compile(r"\\.|[{}]", re.DOTALL)
+_TEX_CLOSES = {"\\(": "\\)", "\\[": "\\]"}
+# Openings without an end that are looked at in one stretch of text, each to its end (`_typed_formulas`)
+_UNCLOSED_FORMULAS = 20
+# The elements whose text MathJax and KaTeX leave as it is, and the classes with which a page tells MathJax to
+_NOT_TYPESET = frozenset({"script", "noscript", "style", "textarea", "pre", "code", "math", "annotation", "annotation-xml",
+                          "select", "option"})
+_IGNORE_CLASSES = frozenset({"tex2jax_ignore", "mathjax_ignore"})
+_PROCESS_CLASSES = frozenset({"tex2jax_process", "mathjax_process"})
+
+
+def typesets_formulas(text: str) -> bool:
+    """Whether the page holds `\\(` or `\\[` and loads MathJax or KaTeX, which take what stands between those and `\\)` or
+    `\\]` for a formula (`_put_typed_formulas`). Asked of the whole page: the script is often at its end, which the front part
+    of a large page (`html._extract_front`) does not have."""
+    if "\\(" not in text and "\\[" not in text:
+        return False
+    lowered = text.lower()
+    return any(name in lowered for name in _TYPESETTERS) and any(map(_loads_a_typesetter, _LOADERS.finditer(lowered)))
+
+
+def _loads_a_typesetter(found: re.Match[str]) -> bool:
+    """Whether a script or a link of a page (`_LOADERS`) loads or calls MathJax or KaTeX. Not one that only speaks of them: the
+    address of an article, the headline in its JSON-LD, a script in a comment."""
+    script, code, link = found.groups()
+    if link is not None:
+        return _TYPESETTER_STYLES.search(link) is not None
+    if script is None:
+        return False
+    return _TYPESETTER_NAME.search(script) is not None or ("json" not in script and _TYPESETTER_CALL.search(code) is not None)
+
+
+def _put_typed_formulas(soup: BeautifulSoup) -> None:
+    """Replaces the formulas typed as `\\( … \\)` and `\\[ … \\]` with the same `$LaTeX$` notation as the others, in a page that
+    has them typeset (`typesets_formulas`). In Markdown a backslash before a bracket only escapes it, so a formula was read
+    as text in brackets, its `\\\\` and `\\,` lost too. In a page without such a library the same characters are text (`\\[credits\\]`
+    of a wiki, a regular expression).
+
+    What is a formula is what MathJax 3 takes for one: within one stretch of text, which a `<br>` or a comment does not end and
+    any other element does, up to the first end outside braces, and not in the elements and classes it leaves alone. What
+    stands between `$$` or in an environment (`\\begin{equation}`) is a formula already and is left as it is. Deliberate: an
+    opening followed by another before its end is text, where MathJax reads on to the end; a displayed formula is set apart
+    by spaces, as the page shows it on a line of its own; an empty one shows nothing
+    (Pinned by: test_core_html.py::TestTypedFormulas)."""
+    settled: dict[int, bool] = {}
+    seen: set[int] = set()
+    places: _Places = {}
+    broken: list[PageElement] = []
+    for text in soup.find_all(string=lambda node: "\\(" in node or "\\[" in node):
+        if id(text) in seen or not _is_typeset(text.parent, settled):
+            continue
+        stretch: list[PageElement] = []
+        node: PageElement | None = text
+        while node is not None and (type(node) in (NavigableString, Comment) or (isinstance(node, Tag) and node.name == "br")):
+            stretch.append(node)
+            seen.add(id(node))
+            node = node.next_sibling
+        pieces = ["\n" if isinstance(piece, Tag) else "" if isinstance(piece, Comment) else str(piece) for piece in stretch]
+        formulas = _typed_formulas("".join(pieces))
+        if formulas:
+            _write_formulas(stretch, pieces, formulas, places, broken)
+    _decompose_all(broken)
+
+
+def _write_formulas(stretch: list[PageElement], pieces: list[str], formulas: list[tuple[int, int, str]], places: _Places,
+                    broken: list[PageElement]) -> None:
+    """Puts each formula (start, end, what is written) in the text it starts in, and takes its characters out of that text and
+    the ones after it. The line breaks and comments inside a formula are added to `broken`."""
+    at = 0      # where the piece starts in the stretch
+    current = 0  # the first formula that does not end before it
+    for node, piece in zip(stretch, pieces, strict=True):
+        end = at + len(piece)
+        written: list[str] = []
+        done = at
+        inside = False
+        while current < len(formulas) and formulas[current][0] < end:
+            start, stop, formula = formulas[current]
+            inside = True
+            if start >= at:
+                written += [piece[done - at:start - at], formula]
+            done = min(stop, end)
+            if stop > end:
+                break
+            current += 1
+        if inside and type(node) is not NavigableString:
+            broken.append(node)
+        elif inside:
+            written.append(piece[done - at:])
+            _replace(node, NavigableString("".join(written)), places)
+        at = end
+
+
+def _is_typeset(element: Tag | None, settled: dict[int, bool]) -> bool:
+    """Whether the text of `element` is looked at for formulas. `settled` keeps the answers, so that each element is asked once."""
+    asked: list[int] = []
+    answer = True
+    while element is not None:
+        if id(element) in settled:
+            answer = settled[id(element)]
+            break
+        asked.append(id(element))
+        classes = {str(name) for name in element.get("class") or ()}
+        if element.name in _NOT_TYPESET or classes & _IGNORE_CLASSES:
+            answer = False
+            break
+        if classes & _PROCESS_CLASSES:
+            break
+        element = element.parent
+    settled.update(dict.fromkeys(asked, answer))
+    return answer
+
+
+def typed_formulas_written(text: str) -> str:
+    """`text` with its typed formulas as `$LaTeX$`: the title of a page, which is compared with its first lines."""
+    done = 0
+    written: list[str] = []
+    for start, end, formula in _typed_formulas(text):
+        written += [text[done:start], formula]
+        done = end
+    return " ".join(("".join(written) + text[done:]).split()) if written else text
+
+
+def _typed_formulas(text: str) -> list[tuple[int, int, str]]:
+    """The formulas between `\\(` and `\\)`, `\\[` and `\\]` in `text`: where each starts and ends, and what is written for it."""
+    found: list[tuple[int, int, str]] = []
+    unclosed = index = last = 0
+    after_dollar = False  # whether what is written up to `last` ends with a dollar
+    while unclosed < _UNCLOSED_FORMULAS and (opening := _TEX_OPENS.search(text, index)) is not None:
+        start, index = opening.span()
+        if opening["sign"] is None:   # `$$` or `\begin{…}`: on after its end
+            ends = "$$" if opening["name"] is None else f"\\end{{{opening['name']}}}"
+            end = text.find(ends, index)
+            if end < 0:
+                unclosed += 1
+            else:
+                index = end + len(ends)
+            continue
+        closes = _TEX_CLOSES.get(opening.group())
+        if closes is None:
+            continue
+        end = _formula_end(text, index, closes)
+        if end is None:
+            unclosed += 1
+            continue
+        if not text.startswith(closes, end):
+            index = end  # another opening: this one has no end
+            continue
+        tex = " ".join(_tex_without_comments(text[index:end]).split())
+        after_dollar = after_dollar if start == last else text[start - 1] == "$"
+        index = last = end + len(closes)
+        formula = ""
+        if tex:   # two dollars side by side would be another delimiter
+            display = closes == "\\]"
+            before = " " if display or after_dollar else ""
+            after = " " if text.startswith("$", index) or (display and not text.startswith(_CLOSING_MARKS, index)) else ""
+            formula = f"{before}${tex}${after}"
+            after_dollar = not after
+        found.append((start, index, formula))
+    return found
+
+
+def _formula_end(text: str, index: int, closes: str) -> int | None:
+    """Where the formula whose TeX starts at `index` ends: at `closes` outside braces, or at another opening before it. None
+    when neither comes."""
+    depth = 0
+    for token in _TEX_TOKEN.finditer(text, index):
+        sign = token.group()
+        if sign == "{":
+            depth += 1
+        elif sign == "}":
+            depth -= depth > 0
+        elif not depth and (sign == closes or sign in _TEX_CLOSES):
+            return token.start()
+    return None
 
 
 # What stands only in the head of a page (`_formulas_out_of_the_head`).
