@@ -1140,6 +1140,117 @@ class TestSmallCapitals:
         assert _small_caps_size(chars([("R", 14.0), ("E", 7.0), ("C", 7.0), ("A", 7.0)])) == 0.0  # too far apart
 
 
+class TestTitlesUnderRomanNumbers:
+    """The style of the IEEE: sections 'I. INTRODUCTION' in capitals and subsections 'A. System Model' slanted, all in the size
+    and weight of the text."""
+
+    _SECTIONS = [(60, "I. INTRODUCTION", 10, "Times-Roman"), *_body(80), (150, "II. MODEL", 10, "Times-Roman"), *_body(170),
+                 (240, "III. RESULTS", 10, "Times-Roman"), *_body(260)]
+
+    @staticmethod
+    def _heads(*pages: list) -> list[str]:
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for lines in pages:
+            for y, text, size, font in lines:
+                pdf.setFont(font, size)
+                pdf.drawString(72, 842 - y, text)
+            pdf.showPage()
+        pdf.save()
+        text = convert(buffer.getvalue(), "a.pdf").text
+        return [line for line in text.splitlines() if line.startswith("#")]
+
+    def test_a_letter_with_its_neighbour_on_another_page(self):
+        first = [*self._SECTIONS, (330, "A. System Model", 10, "Times-Italic"), *_body(350)]
+        second = [(60, "B. Measured Values", 10, "Times-Italic"), *_body(80)]
+
+        assert self._heads(first, second) == ["# I. INTRODUCTION", "# II. MODEL", "# III. RESULTS", "## A. System Model", "## B. Measured Values"]
+
+    def test_a_subsection_right_under_its_section(self):
+        page = [*self._SECTIONS, (330, "IV. DISCUSSION", 10, "Times-Roman"), (346, "A. System Model", 10, "Times-Italic"), *_body(362),
+                (430, "B. Measured Values", 10, "Times-Italic"), *_body(446)]
+
+        assert self._heads(page)[3:] == ["# IV. DISCUSSION", "## A. System Model", "## B. Measured Values"]
+
+    def test_a_third_level(self):
+        page = [*self._SECTIONS, (330, "A. System Model", 10, "Times-Italic"), *_body(346), (410, "1) First Part", 10, "Times-Italic"), *_body(426),
+                (490, "B. Measured Values", 10, "Times-Italic"), *_body(506)]
+
+        assert self._heads(page)[3:] == ["## A. System Model", "### 1) First Part", "## B. Measured Values"]
+
+    def test_a_section_measured_by_its_small_capitals(self):
+        page = [(60, "I. INTRODUCTION", 10, "Times-Roman"), *_body(80), (150, "II. RAA BACKGROUND", 8, "Times-Roman"), *_body(170),
+                (240, "III. RESULTS", 10, "Times-Roman"), *_body(260), (330, "A. System Model", 10, "Times-Italic"), *_body(350),
+                (420, "B. Measured Values", 10, "Times-Italic"), *_body(440)]
+
+        assert [head.lstrip("# ") for head in self._heads(page)] == [
+            "I. INTRODUCTION", "II. RAA BACKGROUND", "III. RESULTS", "A. System Model", "B. Measured Values"]
+        assert len({head.split()[0] for head in self._heads(page)[:3]}) == 1
+
+    @pytest.mark.parametrize("sections", [
+        [(60, "I. INTRODUCTION", 10, "Times-Roman"), *_body(80), (150, "II. MODEL", 10, "Times-Roman"), *_body(170)],
+        [(60, "1. INTRODUCTION", 10, "Times-Roman"), *_body(80), (150, "2. MODEL", 10, "Times-Roman"), *_body(170),
+         (240, "3. RESULTS", 10, "Times-Roman"), *_body(260)]])
+    def test_in_other_documents_a_letter_needs_its_neighbour_on_the_page(self, sections: list):
+        """Two Roman numbers or none: 'A. Johnson' and 'B. Smith' on two pages are names."""
+        heads = self._heads([*sections, (330, "A. Johnson", 10, "Times-Italic"), *_body(350)], [(60, "B. Smith", 10, "Times-Italic"), *_body(80)])
+
+        assert not any("Johnson" in head or "Smith" in head for head in heads)
+
+    def test_a_third_level_right_under_a_section(self):
+        """No level is skipped: '1)' under 'II.' with no 'A.' between."""
+        page = [*self._SECTIONS, (330, "1) First Part", 10, "Times-Italic"), *_body(346), (410, "IV. DISCUSSION", 10, "Times-Roman"), *_body(430),
+                (500, "A. System Model", 10, "Times-Italic"), *_body(516), (580, "B. Measured Values", 10, "Times-Italic"), *_body(596)]
+
+        assert self._heads(page)[3:] == ["## 1) First Part", "# IV. DISCUSSION", "## A. System Model", "## B. Measured Values"]
+
+    def test_text_under_a_subsection_that_begins_with_its_indent(self):
+        """Its only line stands an indent in from the title, as the first of a paragraph cut by the foot of the page does."""
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for y, text, size, font in [*self._SECTIONS, (330, "A. System Model", 10, "Times-Italic"), (430, "B. Measured Values", 10, "Times-Italic")]:
+            pdf.setFont(font, size)
+            pdf.drawString(72, 842 - y, text)
+        pdf.setFont("Times-Roman", 10)
+        for y in (346, 446):
+            pdf.drawString(82, 842 - y, _BODY[0])
+        pdf.save()
+        text = convert(buffer.getvalue(), "a.pdf").text
+
+        assert "## A. System Model\n" in text and "## B. Measured Values\n" in text
+
+    @pytest.mark.parametrize("sections", [("II. MODEL", "III. RESULTS", "IV. END"), ("I. Introduction", "II. Model", "III. Results")])
+    def test_sections_without_the_first_or_in_small_letters(self, sections: tuple):
+        """The items of another list, or titles that only look like it: 'A.' alone on its page is no title."""
+        first = [line for place, title in enumerate(sections) for line in [(60 + 90 * place, title, 10, "Times-Roman"), *_body(80 + 90 * place)]]
+        heads = self._heads([*first, (330, "A. System Model", 10, "Times-Italic"), *_body(350)],
+                            [(60, "B. Measured Values", 10, "Times-Italic"), *_body(80)])
+
+        assert not any("System" in head or "Measured" in head for head in heads)
+
+    def test_the_author_on_the_cover(self):
+        cover = [(100, "On the Dynamics of Systems", 18, "Times-Roman"), (160, "A. Johnson", 10, "Times-Italic"), *_body(180)]
+        later = [(60, "B. Measured Values", 10, "Times-Italic"), *_body(80), (150, "C. Other Values", 10, "Times-Italic"), *_body(170)]
+
+        assert not any("Johnson" in head for head in self._heads(cover, self._SECTIONS, later))
+
+    def test_the_author_over_the_first_section(self):
+        """'A. Johnson' beside a subsection 'B.' of a later page."""
+        first = [(60, "A. Johnson", 10, "Times-Italic"), *_body(80), *[(y + 90, *rest) for y, *rest in self._SECTIONS]]
+        second = [(60, "B. Measured Values", 10, "Times-Italic"), *_body(80), (150, "C. Other Values", 10, "Times-Italic"), *_body(170)]
+
+        assert self._heads(first, second)[0] == "# I. INTRODUCTION"
+
+    def test_a_letter_without_a_neighbour_in_the_document(self):
+        heads = self._heads([*self._SECTIONS, (330, "E. Johnson", 10, "Times-Italic"), *_body(350)])
+
+        assert len(heads) == 3
+
+
 class TestNumberedTitlesAtTheBodySize:
     """A paper or report numbers its section titles and sets them at the size and weight of the body ('I. INTRODUCTION',
     'A. Citizens Sourcing and Reporting'): only the number and the shape tell them."""

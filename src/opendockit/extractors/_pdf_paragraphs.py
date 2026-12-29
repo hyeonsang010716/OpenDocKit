@@ -111,7 +111,7 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
     relink_lines(page.lines, page.link_entries)  # lines made after the links were set (`_pdf_links.relink_lines`)
     paragraphs, marked, raised = _paragraphs_with_heads(page, line_gap, body_size, following)
     side_by_side = _side_by_side_lines(page.lines, paragraphs, body_size) if heading_levels else frozenset()
-    numbered = _numbered_headings(paragraphs, body_size) if heading_levels else frozenset()
+    numbered = _numbered_headings(paragraphs, body_size, page.section_letters) if heading_levels else frozenset()
     previous = None
     first_top = min([paragraph.top for paragraph in paragraphs] + [table.top for table in page.tables], default=0.0)
     bars = _attachment_bars(paragraphs, first_top, body_size)
@@ -1852,6 +1852,11 @@ def _bold_body(pages: list[_Page]) -> bool:
 # The number of a section in front of its title: a Roman numeral or a capital letter with '.' or ')', or Arabic numbers
 # with a dot between or after them ('IV.', 'B)', '3.', '2.1', '1.2.3.'), then the title
 _SECTION_TITLE = re.compile(r"^(?:[IVXLC]{1,6}[.)]|[A-Z][.)]|\d{1,2}(?:\.\d{1,2}){1,3}\.?|\d{1,2}[.)])\s+(?P<title>\S.*)$")
+# The Roman numbers of the sections of a paper, so many of them at least, and how small a title in small capitals is measured
+_ROMAN_SECTIONS = frozenset(f"{number}." for number in ("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"))
+_ROMAN_SECTIONS_MIN = 3
+_SMALL_CAPITALS_RATIO = 0.75
+_FIRST_OF_A_SECTION = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 # A title after a section number has this many words at most, and the text under it starts this many times its size
 # below it at most
 _SECTION_TITLE_WORDS = 12
@@ -1999,7 +2004,58 @@ def _raised_heads(paragraphs: list[_Paragraph], body_size: float, last_page: boo
                      if not (last_page and index + 1 == len(paragraphs)))
 
 
-def _numbered_headings(paragraphs: list[_Paragraph], body_size: float) -> frozenset[int]:
+def _letters_under_roman_numbers(pages: list[_Page], body_size: float) -> frozenset[str]:
+    """The letters that number slanted lines of a document whose sections have Roman numbers and titles in capitals: 'I.
+    INTRODUCTION' and 'II.' and one more at least. Nothing in any other document.
+
+    An IEEE paper sets 'A. System Model' in the size and weight of its text, and the letter before or after it is often on
+    another page (Pinned by: test_pdf_headings.py::TestTitlesUnderRomanNumbers)."""
+    romans: set[str] = set()
+    letters: set[str] = set()
+    for page in pages:
+        for line in page.lines:
+            match = _SECTION_TITLE.match(line.text.strip()) if line.text.lstrip()[:1] in _FIRST_OF_A_SECTION else None
+            if not match or not body_size * _SMALL_CAPITALS_RATIO <= line.size <= body_size * _HEADING_SIZE_RATIO:
+                continue
+            mark, title = line.text.split(maxsplit=1)[0], match["title"]
+            if mark in _ROMAN_SECTIONS and title.isupper():
+                romans.add(mark)
+            elif line.italic and mark[1:] == "." and len(title.split()) <= _SECTION_TITLE_WORDS:
+                letters.add(mark[0])
+    return frozenset(letters) if len(romans) >= _ROMAN_SECTIONS_MIN and "I." in romans and "II." in romans else frozenset()
+
+
+def _levels_under_roman_numbers(headings: list[tuple[_Page, _Paragraph, _HeadingKey | None]], levels: dict[_HeadingKey, int],
+                                shift: int) -> None:
+    """In a document of `_letters_under_roman_numbers`, a slanted 'A.' stands one level under 'II.', and a slanted '1)' one
+    under 'A.', or under 'II.' where no letter stands between (kept on the page, `_Page.numbered_levels`). The sections
+    stand where the outline has them, or where their style does; a heading the outline names keeps its level."""
+    tops = Counter((outlined + shift) if (outlined := _outline_level(paragraph)) else levels[key]
+                   for _, paragraph, key in headings if _roman_section(paragraph.lines[0]) and (_outline_level(paragraph) or key in levels))
+    if not tops:
+        return
+    top = tops.most_common(1)[0][0]
+    above = top
+    for page, paragraph, _ in headings:
+        line = paragraph.lines[0]
+        mark = line.text.strip().partition(" ")[0]
+        level = 0
+        if _roman_section(line):
+            level = above = top
+        elif line.italic and len(mark) == 2 and mark[1] == "." and mark[0] in page.section_letters:
+            level = above = top + 1
+        elif line.italic and mark[-1:] == ")" and mark[:-1].isdecimal():
+            level = above + 1
+        if level and not _outline_level(paragraph):
+            page.numbered_levels[id(line)] = min(level, _DEEPEST_LEVEL)
+
+
+def _roman_section(line: _Line) -> bool:
+    mark, _, title = line.text.strip().partition(" ")
+    return mark in _ROMAN_SECTIONS and title.isupper()
+
+
+def _numbered_headings(paragraphs: list[_Paragraph], body_size: float, section_letters: frozenset[str] = frozenset()) -> frozenset[int]:
     """The ids of the one-line paragraphs at about the body size that are numbered section titles: a section number and a
     short title with a capital first, no sentence, no value and no initial before a name, over a body paragraph that is not
     the next item of the same kind of number and does not go on in small letters; the title stands at the body's left edge
@@ -2011,13 +2067,15 @@ def _numbered_headings(paragraphs: list[_Paragraph], body_size: float) -> frozen
     if not body_size:
         return frozenset()
     found = set()
+    ieee = bool(section_letters)
     letters_found: list[tuple[int, str, str]] = []
     for index, paragraph in enumerate(paragraphs):
         if len(paragraph.lines) != 1 or index + 1 >= len(paragraphs):
             continue
         line = paragraph.lines[0]
         match = _SECTION_TITLE.match(line.text.strip())
-        if not match or not body_size * 0.9 <= line.size <= body_size * _HEADING_SIZE_RATIO:
+        roman = ieee and _roman_section(line)
+        if not match or not body_size * (_SMALL_CAPITALS_RATIO if roman else 0.9) <= line.size <= body_size * _HEADING_SIZE_RATIO:
             continue
         title = match.group("title").strip()
         words = title.split()
@@ -2034,6 +2092,9 @@ def _numbered_headings(paragraphs: list[_Paragraph], body_size: float) -> frozen
         after = _SECTION_TITLE.match(first.text.strip())
         if after and _number_kind(line.text) == _number_kind(first.text):
             continue
+        if roman and after and first.italic and first.text.strip()[0] in section_letters and first.top >= line.bottom - 1:
+            found.add(id(paragraph))  # 'II. MODEL' with 'A. Notation' right under it
+            continue
         if len(following.lines) < 2 and first.x1 - first.x0 < (line.x1 - line.x0) * 1.5:
             continue
         # the body is under the title, which stands at its left edge or at its middle: a numbered line set in from the
@@ -2042,7 +2103,9 @@ def _numbered_headings(paragraphs: list[_Paragraph], body_size: float) -> frozen
         if first.top < line.bottom - 1 or line.x1 <= left or line.x0 >= right:
             continue
         centred = abs((line.x0 + line.x1) - (left + right)) / 2 <= line.size
-        if abs(line.x0 - left) > line.size * 0.5 and not centred:
+        # a paragraph of one line, or one that ends at the foot of the column, begins with its indent
+        indented = ieee and line.italic and 0 < left - line.x0 <= line.size * 1.5
+        if abs(line.x0 - left) > line.size * 0.5 and not centred and not indented:
             continue
         # and is set apart from the body by its letters: in capitals, slanted or centred over it. A numbered line in the
         # body's own letters at its left edge is an item of the text (`test_pdf_headings.py::TestBoldHeadings`)
@@ -2058,7 +2121,13 @@ def _numbered_headings(paragraphs: list[_Paragraph], body_size: float) -> frozen
     # A letter is a section number only beside the next or the one before it on the page ('A.' and 'B.'): alone, it is the
     # initial of a name ('A. Johnson' under a title). 'I.' in capitals over a section is the first Roman number.
     marks = {letter for _, letter, _ in letters_found}
+    # In a paper with Roman numbers they stand anywhere in it, but for a name over the first section
+    opening = next((index for index, paragraph in enumerate(paragraphs) if ieee and paragraph.lines[0].text.startswith("I. ")
+                    and _roman_section(paragraph.lines[0])), -1)
+    before = {id(paragraph) for paragraph in paragraphs[:max(opening, 0)]}
     for key, letter, title in letters_found:
+        if key not in before and {chr(ord(letter) - 1), chr(ord(letter) + 1)} & section_letters:
+            continue
         if (chr(ord(letter) - 1) not in marks and chr(ord(letter) + 1) not in marks
                 and not (letter in "IVXLC" and title.isupper())):
             found.discard(key)
@@ -2309,7 +2378,14 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
     styles: list[_Style] = []
     late: set[_HeadingKey] = set()
     slanted: list[tuple[_Page, _Paragraph]] = []
+    lettered: list[tuple[_Page, _Paragraph, _HeadingKey | None]] = []
     over_the_break = False
+    letters = _letters_under_roman_numbers(pages, body_size)
+    # from the page of the first section on: a slanted 'A. Johnson' on the cover is the author
+    first = next((number for number, page in enumerate(pages) if letters and any(
+        line.text.startswith("I. ") and _roman_section(line) for line in page.lines)), 0)
+    for page in pages[first:]:
+        page.section_letters = letters
     for number, page in enumerate(pages):
         if page.simple:
             over_the_break = False
@@ -2320,7 +2396,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
         side_by_side = _side_by_side_lines(page.lines, paragraphs, body_size)
         previous = None
         # a document that sets its body in bold has no headings at the body size: a numbered one would open them to every bold line
-        numbered = _numbered_headings(paragraphs, body_size) if bold_allowed else frozenset()
+        numbered = _numbered_headings(paragraphs, body_size, page.section_letters) if bold_allowed else frozenset()
         found: list[_HeadingKey | None] = []
         for paragraph in paragraphs:
             if _is_heading(paragraph, body_size, side_by_side):
@@ -2346,8 +2422,12 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
             late.update(key for index, key in headings if paragraphs[index] is title)
             headings = [(index, key) for index, key in headings if paragraphs[index] is not title]
         keys.update(key for _, key in headings)
-        slanted += [(page, paragraphs[index]) for index, key in headings if key[1] and _slanted(paragraphs[index])]
         kept = dict(headings)
+        # with the titles only the outline makes headings, which have no key
+        titled = [(paragraph, kept.get(index)) for index, paragraph in enumerate(paragraphs) if index in kept or _outline_level(paragraph)]
+        slanted += [(page, paragraph) for paragraph, key in titled
+                    if (key[1] if key else _heading_size(paragraph) <= body_size * _HEADING_SIZE_RATIO) and _slanted(paragraph)]
+        lettered += [(page, paragraph, key) for paragraph, key in titled if letters]
         styles += [_style(kept.get(index), paragraph, number) for index, paragraph in enumerate(paragraphs)
                    if index in kept or _outline_level(paragraph)]
         numbered_titles += [(page, paragraphs[index].lines[0], key, number, _outline_level(paragraphs[index]))
@@ -2374,6 +2454,8 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
     _levels_by_section_numbers(numbered, ranked, levels, marks)
     if marks:
         _levels_of_slanted_titles(slanted, shift)
+    if letters:
+        _levels_under_roman_numbers(lettered, levels, shift)
     for key in late:
         levels.setdefault(key, 1)
     return levels
