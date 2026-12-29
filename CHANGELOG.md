@@ -89,6 +89,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   authors of a shorter last row were read as the heads of the two columns of the page: the fifth author stood after the whole
   first column. Where a line of the authors cannot be placed, the table stays as it was. A picture at the head of the right
   column under the authors stays over its caption: it was written right under them, before the whole left column.
+- PDF: the sections of a ruled table parted by a title drawn without borders are one table, with the title as a row. Each was a
+  table of its own whose first row of values was the header.
 - PDF: the names of the columns of a table without a grid that stand over it in two lines, or wider than the values under them, are
   its header. They came out as paragraphs, and the first row of values was the header. The parts of a statement under titles of
   their own ('Current liabilities:') are one table with those names.
