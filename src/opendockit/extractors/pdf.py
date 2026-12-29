@@ -215,6 +215,7 @@ from opendockit.extractors._pdf_record_tables import _extract_record_tables
 from opendockit.extractors._pdf_row_joins import _join_leader_entries, _join_row_fragments, _put_raised_numbers_back
 from opendockit.extractors._pdf_ruled_tables import _real_tables, _ruled_table, _TableLookups, _with_headers_above, _with_open_below
 from opendockit.extractors._pdf_shaded_tables import _shade_bands, _thin_rules
+from opendockit.extractors._pdf_sign_columns import _join_sign_columns
 from opendockit.extractors._pdf_table_filters import (
     _straighten_rules,
     _without_chart_bars,
@@ -864,12 +865,14 @@ def _find_tables(page: _Page) -> None:
     _join_ruled_header_lines(page)
     _extract_gutter_tables(page)
     _extract_aligned_tables(page)
+    _join_sign_columns(page)
     _join_parts_between_rules(page)
     _join_group_headers(page)
     _join_headers_between_rules(page)
     _extract_banded_tables(page)
     _extract_record_tables(page)
     _extract_price_lists(page)
+    _join_sign_columns(page)  # of the tables the last searches found
     _join_group_headers(page)  # over the tables the last searches found
 
 
