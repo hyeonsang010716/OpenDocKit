@@ -99,6 +99,19 @@ def test_names_over_their_amounts_stay_under_a_title(title: str):
     assert "| | Personnel costs | Interest income | Trading result | Other results |\n" in text
 
 
+def test_a_group_over_names_that_all_begin_with_small_letters():
+    text = _text([[(346, "Employees")], ["total", "male", "female", "Cost"]])
+    assert "Employees male" not in text
+    assert text.count("Employees") == 1
+
+
+def test_names_found_without_these_rules_are_not_lost_with_a_line_over_a_full_row():
+    """The upper row is read in turn, and the titles over two of its groups speak against it."""
+    names = ["Personnel costs", "Interest income", "Trading result", "Other results"]
+    text = _text([[(352, "Assets"), (492, "Income")], ["Net", "Gross", "Net", "Gross"], names], off=18, lead=12)
+    assert all(name in text.split("| ---")[0].split("\n")[-2] for name in names)
+
+
 def test_groups_of_three_columns_are_not_written_into_the_middle_one():
     from opendockit.extractors._pdf_names_above import _may_name_groups
 

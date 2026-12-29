@@ -117,7 +117,12 @@ def _is_of_values(row: list[str]) -> bool:
 
 def _names_over(page: _Page, table: _Table, stated: Collection[str]) -> tuple[list[str], list[_Line], list[_Line]] | None:
     """The names of the columns in the rows of lines right above the table, the lines they were read from and the titles between
-    them and the table; None unless every column but the first gets one, and each piece stands over one column."""
+    them and the table; None unless every column but the first gets one, and each piece stands over one column. A row may name the
+    columns in turn; what is found without that is not lost when a line over such a row speaks against it."""
+    return _read_names_over(page, table, stated, True) or _read_names_over(page, table, stated, False)
+
+
+def _read_names_over(page: _Page, table: _Table, stated: Collection[str], in_turn: bool) -> tuple[list[str], list[_Line], list[_Line]] | None:
     rows = _rows_above(page, table, wide_last=True)
     titles: list[_Line] = []
     while (len(rows) > 1 and _is_title(table, rows[-1]) and not _ENDS_A_SENTENCE.search(rows[-1][0].text.strip())
@@ -132,7 +137,7 @@ def _names_over(page: _Page, table: _Table, stated: Collection[str]) -> tuple[li
         row = rows[index]
         pieces = [piece for line in row for piece in _pieces_of(table, line)]
         columns = [_column_under(table, piece) for piece in pieces]
-        if None in columns and (found := _columns_in_turn(table, pieces) or _columns_of_the_names_under(names, pieces)):
+        if in_turn and None in columns and (found := _columns_in_turn(table, pieces) or _columns_of_the_names_under(names, pieces)):
             if not loose and all(names[1:]) and not _covers(names, found) and (
                     _may_name_groups(names, found, pieces) or not _goes_on_in_the_names(names, found, pieces, row, band)):
                 break  # the names under it were found without these rules, and stay
@@ -220,12 +225,13 @@ def _is_a_title_of_all(names: list[list[_Piece]], piece: _Piece) -> bool:
 def _may_name_groups(names: list[list[_Piece]], columns: list[int | None], pieces: list[_Piece]) -> bool:
     """Whether one of the texts over some of the names may be that of a group of columns: it is over two names, or over one between
     two that no text is over, or the names without a text say the same twice ('Actual | Budget | Actual | Budget'). One said over
-    every second name ('As a share of') is of these, and one over a name that begins with a small letter is its upper line."""
+    every second name ('As a share of') is of these, and one over a name that alone begins with a small letter is its upper line."""
+    small = [bool(name) and _text_of(name[0])[:1].islower() for name in names]
     texts = {column: _text_of(piece) for column, piece in zip(columns, pieces, strict=True) if column}
     others = [" ".join(map(_text_of, names[column])) for column in range(1, len(names)) if column not in texts]
     return (any(_names_under(names, piece) > 1 for piece in pieces) or len(set(others)) < len(others)
             or any(1 < column < len(names) - 1 and column - 1 not in texts and column + 1 not in texts
-                   and text not in (texts.get(column - 2), texts.get(column + 2)) and not _text_of(names[column][0])[:1].islower()
+                   and text not in (texts.get(column - 2), texts.get(column + 2)) and small[column - 1:column + 2] != [False, True, False]
                    for column, text in texts.items()))
 
 
