@@ -41,6 +41,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- DOCX and PPTX: a long document with much formatting is converted where it was refused as 'too much markup': the tags that end
+  an element no longer count against the limit of about a million. Two public documents of 142 were refused, and convert in 3 s.
 - Tables with merged cells, in every format: the name over the last columns of a table ('2024' over 'Q1', 'Q2' and 'Q3', with the
   corner over the names of the rows left empty) stays over them. It was taken for the title of the table and written above it.
 - DOCX: of alternate content (`mc:AlternateContent`, one content for the programs that know a feature and another for those

@@ -250,15 +250,25 @@ def charge_package_markup(data: bytes) -> None:
 def _member_markup(data: memoryview, info: zipfile.ZipInfo) -> tuple[int, int]:
     """What the member costs the markup budgets (tags; attributes and references): nothing when it does not start as
     markup after its white space, its stated size when its encoding hides them (`_xml.is_plain`). Counted as far as the
-    size its entry states, where zipfile cuts it."""
+    size its entry states, where zipfile cuts it.
+
+    A tag that ends an element, `</`, costs nothing: XML makes no node of it (HTML does of a `</p>`, and imported HTML is
+    charged again where it is parsed). Counted, two public documents that convert in 3 s were refused, a DOCX of 990,788
+    elements and a PPTX of 980,475. In a part with a zero byte they cost what the others do: in big-endian UTF-16 the bytes
+    `</` can start an element whose name begins with U+2F01, and a part made of those would cost nothing. The zeros tell
+    such a part, one beside every `<`; what it states of its encoding, and how it starts, can be written to mislead
+    (Pinned by: test_markup_budget.py::TestTagsThatEndAnElement)."""
     left = info.file_size
     start = b""  # the part from its first byte that is not white space, gathered until it can be judged
     started = False
-    tags = others = 0
+    tags = others = ends = 0
+    zeros = False
+    before = b""  # the last byte of the piece before
     for piece in _member_pieces(data, info):
         if len(piece) > left:
             piece = piece[:left]
         left -= len(piece)
+        zeros = zeros or b"\x00" in piece
         if not started:
             # Judged on `HEAD_BYTES` or the whole part, not on the first piece: a deflate stream can be written to give
             # four bytes first, `<?xm`, which is no declaration yet, and the UTF-7 it goes on to state was not seen
@@ -273,12 +283,16 @@ def _member_markup(data: memoryview, info: zipfile.ZipInfo) -> tuple[int, int]:
             started = True
             piece = start
         tags += piece.count(b"<")
+        ends += piece.count(b"</") + (before == b"<" and piece.startswith(b"/"))
         others += piece.count(b"=") + piece.count(b"&")
+        before = piece[-1:] or before
         if left <= 0:
             break
     if not started and start.startswith((b"<", _EBCDIC_START)):  # a stream that ended before its stated size
-        return (start.count(b"<"), start.count(b"=") + start.count(b"&")) if is_plain(start[:HEAD_BYTES]) else (info.file_size, info.file_size)
-    return tags, others
+        if not is_plain(start[:HEAD_BYTES]):
+            return info.file_size, info.file_size
+        tags, ends, others = start.count(b"<"), start.count(b"</"), start.count(b"=") + start.count(b"&")
+    return tags - (0 if zeros else ends), others
 
 
 def has_password_protected_part(data: bytes) -> bool:
