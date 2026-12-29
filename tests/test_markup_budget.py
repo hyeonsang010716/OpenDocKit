@@ -200,6 +200,67 @@ class TestPackagesCountedBeforeTheyAreOpened:
         assert _package._member_markup(memoryview(data), stated) == (11, 0)  # `<a>` and ten of the thousand
 
 
+class TestTagsThatEndAnElement:
+    """A public DOCX of 990,788 elements, and a PPTX of 980,475, convert in 3 s and were refused for their 1.4 to 1.6 million `<`."""
+
+    @pytest.mark.parametrize(("build", "member", "filename"), _MAIN_PARTS[:2])
+    def test_they_cost_nothing_in_docx_and_pptx(self, build, member, filename):
+        # python-docx's own parts hold 24,000 tags, python-pptx's fewer
+        data = _padded(build(), member, b"<x></x>" * 36_000)
+
+        assert convert(data, filename).text == convert(build(), filename).text
+
+    @pytest.mark.parametrize(("build", "member", "filename"), _MAIN_PARTS[:2])
+    def test_elements_past_the_budget_are_refused(self, build, member, filename):
+        with pytest.raises(DocumentTooLargeError, match=_TOO_MUCH):
+            convert(_padded(build(), member, b"<x></x>" * 66_000), filename)
+
+    @staticmethod
+    def _cost(part: bytes) -> tuple[int, int]:
+        data = _with_part(builder.docx_bytes(), "word/extra.xml", part)
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            return _package._member_markup(memoryview(data), archive.getinfo("word/extra.xml"))
+
+    def test_only_what_opens_is_counted(self):
+        # the two elements, the comment and the CDATA section
+        assert self._cost(b'<a b="1">&lt;<c/><!-- </ --><![CDATA[</]]></a>') == (4, 2)
+
+    @pytest.mark.parametrize("size", [1, 2, 3, 5])
+    def test_a_tag_cut_between_two_pieces_is_counted_the_same(self, monkeypatch, size):
+        part = b"<a>" + b"<b>1</b><c/>" * 1_000 + b"</a>"
+        monkeypatch.setattr(_package, "_member_pieces",
+                            lambda data, info: (part[at:at + size] for at in range(0, len(part), size)))
+
+        assert self._cost(part) == (2_001, 0)
+
+    @pytest.mark.parametrize("ends_early", [False, True])
+    def test_a_part_shorter_than_its_head_is_counted_the_same(self, monkeypatch, ends_early):
+        part = b"<a><b>1</b></a>"
+        if ends_early:
+            monkeypatch.setattr(_package, "_member_pieces", lambda data, info: iter([part[:11]]))
+
+        assert self._cost(part) == (2, 0)
+
+    @pytest.mark.parametrize("encoding", ["utf-16-be", "utf-16-le", "utf-32-be", "utf-32-le"])
+    @pytest.mark.parametrize("mark", ["", "\ufeff"])
+    def test_a_name_that_looks_like_one_in_utf16_is_counted(self, encoding, mark):
+        """`<` and U+2F01 are the bytes 00 3C 2F 01 in UTF-16. The first name is longer than what a part is judged on, so
+        that no zero stands there once the byte order mark is off."""
+        name = "\u2f01"
+        part = (mark + f"<{name * 4_000}>" + f"<{name}/>" * 5_000 + f"</{name * 4_000}>").encode(encoding)
+
+        assert self._cost(part)[0] >= 5_001
+
+    @pytest.mark.parametrize("cut", [-1, None])
+    @pytest.mark.parametrize("times", [100, 5_000])
+    def test_a_zero_anywhere_in_the_part_counts(self, monkeypatch, cut, times):
+        """Also when the last piece has none, and in a part that ends before it is judged."""
+        part = ("<a>" + "<\u2f01/>" * times + "</a>").encode("utf-16-be")
+        monkeypatch.setattr(_package, "_member_pieces", lambda data, info: iter([part[:cut], part[cut:]] if cut else [part[:-1]]))
+
+        assert self._cost(part)[0] >= times + 1
+
+
 class TestEncodingsThatHideTheTag:
     """The markup is counted as bytes. UTF-7 writes `<` as `+ADw-` too, and libxml2 reads it; EBCDIC has it at another byte:
     a part that states an encoding outside the plain ones costs its whole size."""
