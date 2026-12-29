@@ -126,3 +126,88 @@ class TestCellsThatStayWhole:
         """The cells would be many times as many as the lines of text."""
         rows = [["", *row[1:]] for row in _RATES]
         assert len(_rows(_table(_cells(rows), lines=4, widths=(90, 90, 90, *[4] * 40), head=["", "Accident", "Illness"]))) == 2
+
+    @pytest.mark.parametrize("line", [0, 1])
+    def test_one_name_beside_its_count_its_share_and_its_error(self, line: int):
+        texts = [(0, line, "Male"), *((1, at, text) for at, text in enumerate(["120", "24.0", "40.0"])),
+                 *((2, at, text) for at, text in enumerate(["180", "36.0", "60.0"]))]
+        assert len(_rows(_table(texts, lines=3))) == 2
+
+    def test_a_name_of_three_lines_beside_three_values(self):
+        rows = [["Mean systolic pressure", "120", "118"], ["of the patients in both", "130", "125"], ["of the groups", "140", "133"]]
+        assert len(_rows(_table(_cells(rows), lines=3))) == 2
+
+    def test_one_entry_with_several_lines_in_some_cells(self):
+        """A lesson of a timetable: its hours and rooms stand in lines, all else on one."""
+        texts = [(0, 0, "Physics"), (1, 0, "3"), (2, 0, "Irma"), *((column, line, text) for column in (3, 4) for line, text in
+                                                                  enumerate(["15.05-", "15.50", "219 k"]))]
+        assert len(_rows(_table(texts, lines=3, widths=(80,) * 5, head=["Subject", "Hours", "Teacher", "Mon", "Tue"]))) == 2
+
+
+def _with_first_cell_over_two_rows(names: list[str]) -> bytes:
+    """A table whose first cell stands beside two ruled rows of three lines of values each."""
+    from reportlab.pdfgen import canvas
+
+    buffer = BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=(500, 500))
+    pdf.setFont("Helvetica", 10)
+    for y, left in ((440, 40), (426, 40), (380, 150), (334, 40)):
+        pdf.line(left, y, 330, y)
+    for x in (40, 150, 240, 330):
+        pdf.line(x, 440, x, 334)
+    for x, text in zip((45, 155, 245), ("Item", "2023", "2022"), strict=True):
+        pdf.drawString(x, 430, text)
+    for line, name in enumerate(names):
+        pdf.drawString(45, 415 - line * 15, name)
+    for line in range(6):
+        pdf.drawString(155, 415 - line * 15 - (line > 2), str(10 * (line + 1)))
+        pdf.drawString(245, 415 - line * 15 - (line > 2), str(10 * (line + 1) + 1))
+    pdf.save()
+    return buffer.getvalue()
+
+
+class TestCellsBesideTheValues:
+    def test_names_in_a_cell_over_several_ruled_rows_are_not_left_alone(self):
+        text = _text(_with_first_cell_over_two_rows(["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"]))
+        assert "| 10 | 11 |" not in text
+
+    def test_a_group_over_several_ruled_rows_is_written_on_each(self):
+        assert _text(_with_first_cell_over_two_rows(["Seoul"])).count("Seoul") == 6
+
+    def test_a_picture_in_the_row_keeps_it_whole(self):
+        from PIL import Image
+        from reportlab.lib.utils import ImageReader
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(500, 500))
+        pdf.setFont("Helvetica", 10)
+        for y in (440, 426, 366):
+            pdf.line(40, y, 330, y)
+        for x in (40, 150, 240, 330):
+            pdf.line(x, 440, x, 366)
+        for line, texts in enumerate([("Photo", "Size", "Weight"), ("", "100", "1.5"), ("", "200", "2.5"), ("", "300", "3.5")]):
+            for x, text in zip((45, 155, 245), texts, strict=True):
+                pdf.drawString(x, 430 - line * 15, text)
+        pdf.drawImage(ImageReader(Image.new("RGB", (40, 30), "red")), 60, 380, 40, 30)
+        pdf.save()
+        assert "| 100 | 1.5 |" not in _text(buffer.getvalue())
+
+
+def test_a_long_title_is_not_the_end_of_the_name_above():
+    """The longest name of a column leaves no room for the word under it, as a line that wrapped does."""
+    rows = [["Sales", "10", "1"], ["Finance income and gains", "20", "2"], ["Taxation", "", ""], ["Current", "30", "3"], ["Deferred", "40", "4"]]
+    assert "| Finance income and gains | 20 | 2 |" in _rows(_table(_cells(rows), lines=5, widths=(125, 90, 90)))
+
+
+@pytest.mark.timing
+def test_lines_over_one_another_take_linear_time():
+    from opendockit.extractors._pdf_value_rows import _lines
+    from tests.timing import fastest
+
+    def chars(count: int) -> list[dict]:
+        return [{"text": "1", "x0": 10.0 + place, "x1": 11.0 + place, "top": line * 3.2, "bottom": line * 3.2 + 10} for line in range(count)
+                for place in range(3)]
+
+    few, many = chars(500), chars(4000)
+    assert fastest(lambda: _lines(many)) < fastest(lambda: _lines(few)) * 8 * 4
