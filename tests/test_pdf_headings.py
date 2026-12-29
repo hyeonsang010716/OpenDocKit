@@ -1565,15 +1565,23 @@ class TestNeverAHeading:
     truth holds one."""
 
     @pytest.mark.parametrize("line", ["(1) the strength of the claimants' case;", "2. Remote work places;",
-                                      "DE AT LU | Seite 1 von 4", "Annual Report Page 2 of 9"])
+                                      "DE AT LU | Seite 1 von 4", "Annual Report Page 2 of 9", "end", "else", "end for", "End If",
+                                      "22 end", "5: end if", "17: end while", "else if", "endfor", "3:end for", "_{9:} end for"])
     def test_a_large_line_that_no_heading_holds_is_text(self, line):
         text = _text([*_body(80), (140, line, 14, "Times-Roman"), *_body(160)])
 
         assert "#" not in text and line in text
 
-    @pytest.mark.parametrize("line", ["Page Layout Guidelines", "Results; Discussion and Outlook", "Seite an Seite"])
+    @pytest.mark.parametrize("line", ["Page Layout Guidelines", "Results; Discussion and Outlook", "Seite an Seite", "End", "Input", "Output",
+                                      "End User Functions", "4 Else Where", "End of Life", "For Loops", "Ending"])
     def test_a_title_near_those_shapes_is_still_a_heading(self, line):
         assert f"# {line}" in _text([*_body(80), (140, line, 14, "Times-Roman"), *_body(160)])
+
+    def test_such_a_word_does_not_cut_a_row_of_labels(self):
+        """The labels of a flow chart are text because four or more stand in a row (`_label_runs`), with an 'else' among them too."""
+        labels = [(180 + 50 * at, label, 16, "Times-Roman") for at, label in enumerate(["Start", "Read input", "else", "Write output", "Finish"])]
+
+        assert "#" not in _text([*_body(80), *labels, *_body(520)])
 
     def test_a_piece_of_a_formula_is_no_heading_shape(self):
         from opendockit.extractors._pdf_model import _Line, _Paragraph

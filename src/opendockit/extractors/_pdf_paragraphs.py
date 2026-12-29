@@ -1220,6 +1220,11 @@ _TITLE_NEVER_ENDS = ("!", "?", "\u2026", "\u3002", "\u3001", "\uff0c", "\uff01",
 # ('2\U0001d45a', '\U0001d451\U0001d467'; `_formula_piece`); and the number of a page among the number of pages ('DE AT LU | Seite 1 von 4',
 # 'Page 2 of 9'), the header of each page
 _HEADING_NEVER_ENDS = (";", "\uff1b")
+# ... and the end or the other branch of a block of an algorithm, set in bold with or without the number of its line ('end for',
+# '22 end', '5: end if', 'else'). 'Input' and 'Output' are titles too, and 'End' with a capital may be one.
+_KEYWORD_OF_AN_ALGORITHM = re.compile(
+    r"(?:\d{1,3}(?:\s?[:.]\s*|\s+)|_\{\d{1,3}\s?[:.]?\}\s*)?"
+    r"(?:(?i:end\s?(?:if|for|foreach|while|loop|function|procedure|switch|case)|else\s?if)|end|else)\s?[:;.]?")
 _MATH_LETTER = re.compile("[\U0001d400-\U0001d7ff]")
 # ... four of them in a row are a word set in such an alphabet (a title made bold that way), not the symbols of a formula
 _MATH_WORD = re.compile("[\U0001d400-\U0001d7ff]{4}")
@@ -1297,7 +1302,8 @@ def _heading_shaped(paragraph: _Paragraph, body_size: float = 0.0) -> bool:
     does not start with a bullet, and is not a form row with check boxes ('☐ Yes ☑'), a table-of-contents row with a dot
     leader ('2.4. Results … 7') or a line among the entries of a table of contents without leaders
     (`_Line.among_entries`), and holds nothing that no heading holds (a semicolon at its end, a piece of a formula, the
-    number of a page among the number of pages: `_HEADING_NEVER_ENDS`, `_formula_piece`, `_PAGE_OF_PAGES`).
+    number of a page among the number of pages, the end of a block of an algorithm: `_HEADING_NEVER_ENDS`, `_formula_piece`,
+    `_PAGE_OF_PAGES`, `_KEYWORD_OF_AN_ALGORITHM`).
 
     Deliberate: asked for a letter, a year set large over its part of a timeline was no heading any more (Pinned by:
     test_pdf_headings.py::TestHeadingSizes::test_a_large_year_is_a_heading).
@@ -1316,6 +1322,8 @@ def _heading_shaped(paragraph: _Paragraph, body_size: float = 0.0) -> bool:
         return False
     if text.rstrip().endswith(_HEADING_NEVER_ENDS) or _formula_piece(text) or _PAGE_OF_PAGES.search(text):
         return False  # a clause of a list, a piece of a formula, the header of a page (Pinned by: test_pdf_headings.py::TestNeverAHeading)
+    if _KEYWORD_OF_AN_ALGORITHM.fullmatch(text.strip()):
+        return False  # (Pinned by: test_pdf_headings.py::TestNeverAHeading)
     if any(line.among_entries for line in paragraph.lines):
         return False
     if any(line.text.startswith(_SECTION_MARK) for line in paragraph.lines[1:]):
@@ -2111,7 +2119,9 @@ def _label_runs(page: _Page, paragraphs: list[_Paragraph], keys: list[_HeadingKe
     tagged as headings 7 times in 100 (of the lines standing alone, 51 in 100), the rows about one axis 27 times in 100;
     three in a row are a chapter's number, its title and its first section, and stay
     (Pinned by: test_pdf_headings.py::TestRowsOfLabels)."""
-    live = [index for index, paragraph in enumerate(paragraphs) if not all(line.gone for line in paragraph.lines)]
+    # An 'else' among the labels of a flow chart is no heading by its words (`_heading_shaped`) and does not cut their row
+    live = [index for index, paragraph in enumerate(paragraphs) if not all(line.gone for line in paragraph.lines)
+            and not _KEYWORD_OF_AN_ALGORITHM.fullmatch(" ".join(line.text for line in paragraph.lines).strip())]
     blocks = sorted([(table.top, table.x0, table.x1) for table in page.tables]
                     + [(figure[1], figure[0], figure[2]) for figure in page.figures])
     block_tops = [block[0] for block in blocks]
