@@ -55,6 +55,7 @@ src/opendockit/
     ├── _pdf_header_bands.py # the header of a table without a grid read from between its top rule and the rule under it
     ├── _pdf_titled_parts.py # the parts of a ruled table under titles without borders
     ├── _pdf_names_above.py # the names left over a table without a grid that begins with values, and its parts under titles
+    ├── _pdf_rows_above.py # the first rows of such a table that were left between it and its names
     ├── _pdf_broken_rules.py # rows of a ruled table read from the breaks of its vertical rules
     ├── _pdf_value_rows.py # rows of a ruled table that nothing drawn parts, read from its values side by side
     ├── _pdf_sign_columns.py # currency signs of a table without a grid that stand apart from their amounts

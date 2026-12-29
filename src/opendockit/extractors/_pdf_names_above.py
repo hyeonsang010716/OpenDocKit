@@ -14,6 +14,7 @@ from opendockit.extractors._pdf_group_headers import _NOTE, _PAST_THE_SIDE, _RUL
 from opendockit.extractors._pdf_header_bands import _LARGER_THAN_THE_TABLE, _OVER_A_TABLE, _is_over, _joined, _names_of, _Piece, _put_on_top, _text_of
 from opendockit.extractors._pdf_model import _Line, _original_lines_of, _Page, _Table
 from opendockit.extractors._pdf_outline import _SECTION_NUMBER, _squeezed
+from opendockit.extractors._pdf_rows_above import _NOT_MEANINGFUL, _with_the_rows_above
 from opendockit.markdown import render_table
 
 
@@ -63,15 +64,36 @@ def _join_names_above(page: _Page, stated: Collection[str] = ()) -> bool:
     named = False
     for table in page.tables:
         if _begins_with_values(table):
-            found = _names_over(page, table, stated)
-            # Over the days of a week, which step up, stand the names of its days, or in several lines the week before.
-            if found is not None and (any(map(str.isalpha, table.rows[0][0])) or not _steps_up(table.rows[0]) or _are_level(found[1])):
+            found = _names_over(page, table, stated) or _names_over_the_rows_above(page, table, stated)
+            if found is not None and _is_under_names(table.rows[0], found[1]):
                 _put_names(page, table, *found)
                 named = True
         elif _is_plain(table) and not table.merges and _has_names(table) and _is_of_values(table.rows[1]):
             named = _put_the_upper_lines(page, table, stated) or named
     _join_parts_under_titles(page, stated)
     return named
+
+
+def _names_over_the_rows_above(page: _Page, table: _Table, stated: Collection[str]) -> tuple[list[str], list[_Line], list[_Line]] | None:
+    """`_names_over` for a table whose first rows were left over it, which it gets when they have the names over them."""
+    more = _with_the_rows_above(page, table)
+    if more is None:
+        return None
+    whole, taken, titles = more
+    if _are_stated(titles, stated) or not all(_says_of_rows(line.text.strip()) for line in titles):
+        return None
+    found = _names_over(page, whole, stated)
+    if found is None or not _is_under_names(whole.rows[0], found[1]):  # asked before anything is taken from the page
+        return None
+    table.rows, table.lines, table.spans, table.x0, table.top = whole.rows, whole.lines, whole.spans, whole.x0, whole.top
+    _take(page, taken)
+    return found
+
+
+def _is_under_names(row: list[str], band: list[_Line]) -> bool:
+    """Whether the first row is one of values under the names. Over the days of a week, which step up, stand the names of its days,
+    or in several lines the week before."""
+    return any(map(str.isalpha, row[0])) or not _steps_up(row) or _are_level(band)
 
 
 def _is_plain(table: _Table) -> bool:
@@ -107,7 +129,7 @@ def _names_over(page: _Page, table: _Table, stated: Collection[str]) -> tuple[li
         row = rows[index]
         pieces = [piece for line in row for piece in _pieces_of(table, line)]
         columns = [_column_under(table, piece) for piece in pieces]
-        if (None in columns or sum(_is_amount(_text_of(piece)) for piece in pieces) * 2 > len(pieces)
+        if (None in columns or _is_a_row_of_the_table(pieces, columns) or sum(_is_amount(_text_of(piece)) for piece in pieces) * 2 > len(pieces)
                 or not any(columns) and not any(_side_by_side(row, other) for other in rows[max(index - 1, 0):index + 2] if other is not row)):
             break
         if set(columns) == {0} and any(_is_a_heading(_text_of(piece), stated) for piece in pieces):
@@ -137,6 +159,14 @@ def _names_over(page: _Page, table: _Table, stated: Collection[str]) -> tuple[li
     if all(name.startswith("(") and name.endswith(")") for name in header[1:]) or noted and header[-1] in header[1:-1]:
         return None  # the units of names that were not found, or what sets the last column apart from another ('EUR' over a year said twice)
     return (header, band, titles) if all(len(name) <= _NAME_MAX for name in header) else None
+
+
+def _is_a_row_of_the_table(pieces: list[_Piece], columns: list[int | None]) -> bool:
+    """Whether a row over the table has a label and nothing but amounts, however few ('Closing | 4,071'): it is no line of the names.
+    A text beside the numbers ('Fund | 1 yr | 5 yr | Since launch') or a letter in each of them ('Dose | 5 mg') makes them names."""
+    values = [_text_of(piece) for column, piece in zip(columns, pieces, strict=True) if column]
+    return (0 in columns and all(_is_amount(value) or _NOT_MEANINGFUL.fullmatch(value) for value in values)
+            and any(any(map(str.isdigit, value)) and not any(map(str.isalpha, value)) for value in values))
 
 
 def _covers(names: list[list[_Piece]], columns: list[int | None]) -> bool:
