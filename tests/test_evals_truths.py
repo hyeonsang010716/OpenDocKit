@@ -136,6 +136,51 @@ def test_with_other_columns_a_group_header_is_placed_by_the_names_under_it() -> 
                            + names + "</table>") == (1, 2)
 
 
+def test_a_name_on_two_lines_of_a_pipe_cell_is_read_with_its_space() -> None:
+    """`tables_as_html` escapes the `<br>` of a pipe cell, which was read as the letters 'br' ('allbritems')."""
+    assert _kept("| | All<br>items | | New<br/>items | |", _NAMES, _VALUES) == (2, 2)
+
+
+_PRICES = {"clear": True, "words": "item 2023 2024 rice 10 20 total sum 30 40".split(),
+           "html": "<table><tr><th>Item</th><th>FY 2023</th><th>FY 2024</th></tr><tr><th>Rice</th><td>10</td><td>20</td></tr>"
+                   "<tr><th>Total sum</th><td>30</td><td>40</td></tr></table>"}
+_YEARS, _RICE, _SUM = "| Item | FY<br>2023 | FY 2024 |", "| Rice | 10 | 20 |", "| Total<br>sum | 30 | 40 |"
+_RULE = "| --- | --- | --- |"
+
+
+@pytest.mark.parametrize(("lines", "share"), [
+    ((_YEARS, _RULE, _RICE, _SUM), 1.0),
+    (("FY 2023", "", "FY 2024", "", _RICE, _RULE, _SUM), 0.0),  # the first row of values stands where the names belong
+    ((_YEARS, _RULE, _RICE, "", _SUM, _RULE), 0.5),  # a second piece without the names
+    ((_YEARS, _RULE, _RICE, "", _YEARS, _RULE, _SUM), 1.0),
+    (("| Item | FY 2024 | FY 2023 |", _RULE, _RICE, _SUM), 0.0),
+    ((_YEARS, _RULE, "| Rice | 10 20 | |", _SUM), 0.5),  # two values in one cell
+    ((_YEARS, _RULE, _RICE, "| | 30 | 40 |", "| Total sum | | |"), 0.5),
+    (("FY 2023 FY 2024", "Rice 10 20", "Total sum 30 40"), 0.0),
+])
+def test_a_value_is_under_its_names_with_that_of_its_row_beside_and_that_of_its_column_above_it(
+        lines: tuple[str, ...], share: float) -> None:
+    assert score_tables([_PRICES], "\n".join(lines) + "\n")["named"] == [share]
+
+
+def test_a_value_under_merged_names_has_the_nearest_ones() -> None:
+    truth = ('<table><tr><th rowspan="2">Kind</th><th rowspan="2">Year</th><th colspan="2">Sales</th></tr><tr><th>Home</th><th>Abroad</th></tr>'
+             '<tr><th rowspan="2">Steel</th><th>2023</th><td>7</td><td>8</td></tr><tr><th>2024</th><td>9</td><td>6</td></tr></table>')
+    rows = "| Kind | Year | Sales Home | Sales Abroad |\n| --- | --- | --- | --- |\n| Steel | 2023 | 7 | 8 |\n| {} | 9 | 6 |\n"
+    for last, share in (("| 2024", 1.0), ("Steel | 2024", 1.0), ("Steel |", 0.5)):
+        assert score_tables([{"clear": True, "html": truth, "words": ["steel", "kind", "year", "sales"]}], rows.format(last))["named"] == [share]
+
+
+def test_a_table_without_values_under_two_names_is_not_counted() -> None:
+    words = {"clear": True, "html": "<table><tr><th>Name</th><th>Town</th></tr><tr><td>Kim</td><td>Jeju</td></tr></table>", "words": ["kim"]}
+    assert score_tables([words], "")["named"] == []
+
+
+def test_a_document_whose_values_lose_their_names_is_worse_whatever_its_teds() -> None:
+    before = {"documents": {"d1": (0.5, 0, 2, 0.8), "d2": (0.5, 0, 1, 0.1)}}
+    assert _moved("tables", before, {"documents": {"d1": (0.6, 0, 2, 0.7), "d2": (0.5, 0, 1, 0.9)}}) == (["d2"], ["d1"])
+
+
 def test_a_document_that_loses_a_group_header_is_worse_whatever_its_teds(tmp_path: Path) -> None:
     before = {"documents": {"d1": (0.5, 0, 2), "d2": (0.5, 0, 1)}}
     assert _moved("tables", before, {"documents": {"d1": (0.6, 0, 1), "d2": (0.5, 0, 2)}}) == (["d2"], ["d1"])

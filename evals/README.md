@@ -340,7 +340,14 @@ columns of a clear table, with names of their own under them ('2010' over 'Numbe
 over those columns and no others — as a cell with a span, in one of its columns in a pipe table, or in the names themselves
 ('2010 Number'). TEDS hardly sees one that is lost: a table whose groups are written as paragraphs around it, and whose
 columns then read 'Number, Percent, Number, Percent', costs it a few cells of a hundred, and nobody can tell its columns
-apart. On main at 4d57c027: web 31 of 62 (dev) and 124 of 135 (holdout), Korean 130 of 149 and 77 of 82. `--against` scores the tree before a change beside it and counts the documents that got
+apart. On main at 4d57c027: web 31 of 62 (dev) and 124 of 135 (holdout), Korean 130 of 149 and 77 of 82. And it counts the **values under
+their names**: of the cells with a digit in them whose row and column have a name, the share that a written table has with the
+name of the row to the left and the name of the column above, a mean over the tables (the nearest name of each; the groups are
+counted by the line before). A table whose header stands over it as paragraphs begins with a row of values, and one cut in two has names
+for its first part alone: every number is there, TEDS loses a row, and nothing says what a number is. On main at b3d9d29d: web
+0.536 (dev) and 0.678 (holdout), Korean 0.807 and 0.807. Until 2026-12-29 the two lines of a name in a pipe cell were read as one word
+with the letters 'br' between them, by which tables were matched too: the TEDS of the Korean holdout is 0.7096 where it was 0.6947 for
+the same text, so a number written before that day is compared with one scored again. `--against` scores the tree before a change beside it and counts the documents that got
 better or worse; it names them for the dev half only. Until 2026-12-23 it did not read the words of a heading
 between '<' and '>' ('<붙임1>', '< 요 약 >') and did not count such a heading at all; with them the Korean mean F1 is 0.810 (dev)
 and 0.741 (holdout) where it was 0.812 and 0.738, so a number written before that day is compared with one scored again. The sets and their PDFs are kept with the other corpora (the
