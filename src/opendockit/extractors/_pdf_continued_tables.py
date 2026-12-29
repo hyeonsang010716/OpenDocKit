@@ -32,8 +32,11 @@ _YEAR_OR_DATE = re.compile(r"^(?:FY\s?)?(?:19|20)\d{2}(?:년도?|[.\-/]\s?\d{1,2
 # A column number under a period name in a header ('1분기 / (1)'), not a value (`_is_value_piece`).
 _COLUMN_NUMBER = re.compile(r"^\(\d{1,2}\)$")
 
-# A currency sign before an amount.
-_SIGN_BEFORE = re.compile(r"^(?:[A-Z]{1,2})?[$\u20ac\u00a3\u00a5\u20a9]\s*(?=[(\-\u2212\u2013]?\d)")
+# The sign put before its amount with a space (`_pdf_sign_columns`): '$ 82,300' is a value as '82,300' is, or the first row of the
+# next page would be taken for a header of its own. '$50,000 | $100,000', printed as one, may be the names of columns
+# (Pinned by: test_pdf_sign_columns.py).
+_SIGN_BEFORE = re.compile(r"^(?:[A-Z]{1,2})?[$\u20ac\u00a3\u00a5\u20a9] (?=[(\-\u2212\u2013]?\d)")
+_A_SIGN = re.compile(r"(?:[A-Z]{1,2})?[$\u20ac\u00a3\u00a5\u20a9]")
 
 
 def _is_value_piece(text: str) -> bool:
@@ -361,7 +364,7 @@ def _starts_with_own_header(last: _Table, first: _Table, grid: list[list[str]] |
 
     Such a table does not get the previous header, nor, in a column whose top cell has a top border, the text of a merged
     cell left open at the end of the previous page (`_carry_open_cells`)."""
-    rows = first.rows if grid is None else grid
+    rows = first.rows if grid is None else [[_SIGN_BEFORE.sub("", cell) for cell in row] for row in grid[:2]] if first.lines else grid
     split = len(last.open_below) == len(last.spans)
     return (len(rows) > 1 and not split and not _has_value_text(rows[0]) and _has_number_text(rows[1])
             and (grid is not None or rows[0] != last.rows[0]))
@@ -468,8 +471,13 @@ def _regrid(rows: list[list[_Line]], spans: tuple[tuple[float, float], ...]) -> 
             pieces = line.parts if line.parts and len(columns(line.x0, line.x1)) > 1 else ((line.x0, line.x1, line.text),)
             for x0, x1, text in pieces:
                 found = columns(x0, x1)
-                if len(found) != 1 or (cells[found[0]] and line.top - row[0].top <= _TABLE_ROW_TOLERANCE):
+                if len(found) != 1:
                     return None
+                if cells[found[0]] and line.top - row[0].top <= _TABLE_ROW_TOLERANCE:
+                    if not _A_SIGN.fullmatch(cells[found[0]]):
+                        return None
+                    cells[found[0]] += f" {text}"  # the sign of an amount, joined on the page before
+                    continue
                 cells[found[0]] = f"{cells[found[0]]}<br>{text}" if cells[found[0]] else text
         grid.append(cells)
     return grid
@@ -485,18 +493,12 @@ def _same_columns(spans: tuple[tuple[float, float], ...], others: tuple[tuple[fl
                for index, span in enumerate(spans))
 
 
-def _without_sign(cell: str | None) -> str:
-    """The text of a cell without the currency sign before its amount ('$ 82,300'), which is a number as much as '82,300' is:
-    a table whose first row on the next page had signs did not get its header (Pinned by: test_pdf_sign_columns.py)."""
-    return _SIGN_BEFORE.sub("", (cell or "").strip())
-
-
 def _has_number_text(row: list[str]) -> bool:
     """Whether a row of cell text has a cell holding only a numeric value (the cell-text counterpart of `_has_number_cell`)."""
-    return any(_NUMBER_CELL.match(_without_sign(cell)) for cell in row)
+    return any(_NUMBER_CELL.match((cell or "").strip()) for cell in row)
 
 
 def _has_value_text(row: list[str]) -> bool:
     """Whether a row of cell text has a numeric value cell that is not a year or date (`_YEAR_OR_DATE`). Used for the header
     test (`_carry_table_headers`)."""
-    return any(_NUMBER_CELL.match(text) and not _YEAR_OR_DATE.match(text) for text in map(_without_sign, row))
+    return any(_NUMBER_CELL.match(text) and not _YEAR_OR_DATE.match(text) for text in ((cell or "").strip() for cell in row))

@@ -63,26 +63,46 @@ def test_other_currencies(sign: str):
     assert _is_of_signs([["Sales", sign, "1,204"], ["Costs", "", "530"], ["Total", sign, "(674)"]], 1)
 
 
-def test_the_names_are_carried_to_the_next_page():
-    """The pieces of the rows, which the next page is fitted with, are joined as the cells are."""
+def _over_two_pages(names: list[str], first: list[list[str]], second: list[list[str]], again: list[str] | None = None) -> str:
+    """A table over two pages: its names and `first` with rows under it down to the end of the page, then `second`."""
     from reportlab.pdfgen import canvas
 
     buffer = BytesIO()
     pdf = canvas.Canvas(buffer, pagesize=(612, 792))
-    for page in range(2):
+    plain = [["Cost " + chr(65 + line // 26) + chr(65 + line % 26), *(f"{60 + line + 7 * column}.10" for column in range(len(names) - 1))]
+             for line in range(40)]
+    for rows in ([names, *first, *plain], [*([again] if again else []), *second, *plain[:20]]):
         pdf.setFont("Helvetica", 10)
-        rows = [("Item", "2025", "2024")] * (not page) + [(f"Cost {page} {line}", f"{82 + line},300", f"{71 + line},000") for line in range(40)]
         for line, (label, *amounts) in enumerate(rows):
             y = 740 - line * 16
             pdf.drawString(60, y, label)
-            for end, amount in zip((330, 425), amounts, strict=True):
-                pdf.drawRightString(end, y, amount)
-                if line == 1 - page or line == len(rows) - 1:
-                    pdf.drawString(end - 58, y, "$")
+            for column, amount in enumerate(amounts):
+                sign, _, number = amount.rpartition("|")
+                pdf.drawRightString(270 + 100 * column, y, number)
+                pdf.drawString(212 + 100 * column, y, sign)
         pdf.showPage()
     pdf.save()
-    text = _text(buffer.getvalue())
-    assert "| Item | 2025 | 2024 |\n| --- | --- | --- |\n| Cost 1 0 | $ 82,300 | $ 71,000 |" in text
+    return _text(buffer.getvalue()).replace("| --- ", "").replace("|\n|\n", "|\n")
+
+
+_SIGNED, _NOTED = ["Sales", "$|82.30", "$|71.00", "$|60.10"], ["Sales", "$|82.30 to 9", "$|71.00", "$|60.10"]
+
+
+@pytest.mark.parametrize(("first", "second"), [([_SIGNED], [_SIGNED]), ([_SIGNED], [_NOTED]), ([_NOTED], [_SIGNED]), ([], [_SIGNED]),
+                                               ([_SIGNED], [["Sales", "$|82.30*", "$|71.00", "$|N/M"]])])
+def test_the_names_are_carried_to_the_next_page(first: list[list[str]], second: list[list[str]]):
+    """Also where the signs of one of the two pages stay in a column of their own."""
+    text = _over_two_pages(["Item", "2025", "2024", "2023"], first, second)
+    assert text.count("| Item |") == 2
+
+
+def test_amounts_that_name_the_columns_are_names():
+    """The rates of an insurance, by the sum insured."""
+    names = ["Age", "$50,000", "$100,000", "$250,000"]
+    assert _over_two_pages(names, [], []).count("| Age | $50,000 | $100,000 | $250,000 |") == 2
+    text = _over_two_pages(["Band", "Men", "Women", "Both"], [], [], again=names)
+    assert text.count("| Band |") == 1
+    assert text.count("| Age | $50,000 | $100,000 | $250,000 |") == 1
 
 
 def test_names_over_groups_of_columns_stay_over_them():
@@ -141,6 +161,14 @@ def test_a_currency_behind_its_amount_does_not_go_to_the_next_value(last: tuple[
     assert not any(f"\u20ac {value.partition('|')[0]}" in text for value in last)
 
 
+def test_a_currency_behind_the_first_and_the_last_amount_alone():
+    rows = [["Umsatz", "1.204,00|\u20ac", "1.100,00|\u20ac", "104,00"], ["Kosten", "82,00", "71,00", "11,00"], ["Steuer", "10,00", "9,00", "1,00"],
+            ["Miete", "12,00", "11,00", "1,00"], ["Summe", "1.308,00|\u20ac", "1.191,00|\u20ac", "117,00"]]
+    text = _text(_behind(rows))
+    assert "\u20ac 1.100,00" not in text
+    assert "\u20ac 104,00" not in text
+
+
 def test_long_runs_of_spaces_take_no_time():
     from opendockit.extractors._pdf_sign_columns import _behind as behind
 
@@ -158,7 +186,7 @@ class TestLeftAsTheyAre:
         from opendockit.extractors._pdf_sign_columns import _give_signs_back
 
         rows = [list(row)]
-        assert _give_signs_back(rows) == set()
+        assert _give_signs_back(rows) == {}
         assert rows == [row]
 
     @pytest.mark.parametrize("rows", [
