@@ -10,7 +10,7 @@ import statistics
 from opendockit._compat import sum
 from opendockit.extractors._pdf_banded_tables import _append_rows, _has_uprights
 from opendockit.extractors._pdf_continued_tables import _same_columns
-from opendockit.extractors._pdf_group_headers import _NOTE, _PAST_THE_SIDE, _RULE_SLACK, _is_amount, _repeated, _rows_above
+from opendockit.extractors._pdf_group_headers import _NOTE, _PAST_THE_SIDE, _RULE_SLACK, _YEAR_OR_DATE, _is_amount, _repeated, _rows_above
 from opendockit.extractors._pdf_header_bands import _LARGER_THAN_THE_TABLE, _OVER_A_TABLE, _is_over, _joined, _names_of, _Piece, _put_on_top, _text_of
 from opendockit.extractors._pdf_model import _Line, _original_lines_of, _Page, _Table
 from opendockit.extractors._pdf_outline import _SECTION_NUMBER, _squeezed
@@ -24,6 +24,8 @@ _CLOCK_OR_DAY = re.compile(r"\d\s?[ap]\.?m\b|^\d{1,2}\.\s?\d{1,2}\.\s?\d{2,4}$"
 _LINE_GAP = 0.8
 # How far (pt) a side or the middle of a name is from that of its column at most.
 _OFF = 5.0
+# How far (pt) a name is from the column it stands beside at most, in a row that names every column.
+_BESIDE_ITS_COLUMN = 12.0
 # The same of two lines of one name.
 _SAME_PLACE = 2.0
 # Two lines this near (pt) in height are level.
@@ -129,6 +131,8 @@ def _names_over(page: _Page, table: _Table, stated: Collection[str]) -> tuple[li
         row = rows[index]
         pieces = [piece for line in row for piece in _pieces_of(table, line)]
         columns = [_column_under(table, piece) for piece in pieces]
+        if None in columns:
+            columns = _columns_in_turn(table, pieces) or _columns_of_the_names_under(names, pieces) or columns
         if (None in columns or _is_a_row_of_the_table(pieces, columns) or sum(_is_amount(_text_of(piece)) for piece in pieces) * 2 > len(pieces)
                 or not any(columns) and not any(_side_by_side(row, other) for other in rows[max(index - 1, 0):index + 2] if other is not row)):
             break
@@ -143,12 +147,15 @@ def _names_over(page: _Page, table: _Table, stated: Collection[str]) -> tuple[li
                 left_out += row
                 noted = True
                 break
-            if not _goes_on_in_the_names(names, columns, pieces, row, band):
+            if len(pieces) == 1 and _names_under(names, pieces[0]) > 1 or not _goes_on_in_the_names(names, columns, pieces, row, band):
+                if len(pieces) == 1 and _is_a_title_of_all(names, pieces[0]):
+                    left_out += row
+                    break
                 return None  # half a name is worse than none
         for column, piece in zip(columns, pieces, strict=True):
             names[column or 0].insert(0, piece)
         band = [*row, *band]
-    if not all(names[1:]) or _goes_on_above(page, table, band, left_out):
+    if not all(names[1:]) or _goes_on_above(page, table, names, band, left_out):
         return None
     if _are_stated(titles, stated) or any(line.top >= min(name.top for name in band) for line in left_out):
         return None  # a heading beside the names, lower than they begin, would come after the table that has them
@@ -189,6 +196,21 @@ def _goes_on_in_the_names(names: list[list[_Piece]], columns: list[int | None], 
         if min(abs(start - low), abs(start + end - low - high) / 2, abs(end - high) if several else _SAME_PLACE + 1) > _SAME_PLACE:
             return False
     return True
+
+
+def _names_under(names: list[list[_Piece]], piece: _Piece) -> int:
+    return sum(bool(name) and name[0][0][0] < piece[-1][1] and name[0][-1][1] > piece[0][0] for name in names[1:])
+
+
+def _is_a_title_of_all(names: list[list[_Piece]], piece: _Piece) -> bool:
+    """Whether a text over the names is said of all of them, or of all but the first (a total before its parts): it stands in their
+    middle, over three names or more. One with a side of the only name under it is the upper line of that name, unless it is a year."""
+    start, end = piece[0][0], piece[-1][1]
+    if _names_under(names, piece) == 1 and not _YEAR_OR_DATE.match(_text_of(piece)) and any(
+            name and name[0][0][0] < end and name[0][-1][1] > start and min(abs(start - name[0][0][0]), abs(end - name[0][-1][1])) <= _SAME_PLACE
+            for name in names[1:]):
+        return False
+    return any(len(names) - first > 2 and abs(start + end - names[first][0][0][0] - names[-1][0][-1][1]) / 2 <= _OFF for first in (1, 2))
 
 
 def _pieces_of(table: _Table, line: _Line) -> list[_Piece]:
@@ -260,7 +282,39 @@ def _column_under(table: _Table, piece: _Piece) -> int | None:
     return over[0] if inside or min(abs(start - low), abs(end - high), abs(start + end - low - high) / 2) <= _OFF else None
 
 
-def _goes_on_above(page: _Page, table: _Table, band: list[_Line], left_out: list[_Line]) -> bool:
+def _columns_in_turn(table: _Table, pieces: list[_Piece]) -> list[int | None] | None:
+    """The columns of the names of a row that says one for each column but the first, which may have one too: from left to right,
+    each over its column or beside it, and over no other. Names set in the middle of a column wider than its amounts stand
+    further from these than `_column_under` allows for one name alone."""
+    missing = len(table.spans) - len(pieces)
+    if missing not in (0, 1) or [piece[0][0] for piece in pieces] != sorted(piece[0][0] for piece in pieces):
+        return None
+    for column, piece in enumerate(pieces, start=missing):
+        (low, high), start, end = table.spans[column], piece[0][0], piece[-1][1]
+        if any(_is_over(span, piece) for index, span in enumerate(table.spans) if index != column):
+            return None
+        if column and max(low - end, start - high) > _BESIDE_ITS_COLUMN:
+            return None
+    return list(range(missing, len(table.spans)))
+
+
+def _columns_of_the_names_under(names: list[list[_Piece]], pieces: list[_Piece]) -> list[int | None] | None:
+    """The columns of the names right under the pieces, when each has the side or the middle of one of them and is over no other: the
+    title of a group has the middle of the name in its middle, and reaches over those beside it."""
+    columns: list[int | None] = []
+    for piece in pieces:
+        start, end = piece[0][0], piece[-1][1]
+        over = [column for column, under in enumerate(names) if under and under[0][0][0] < end and under[0][-1][1] > start]
+        if len(over) != 1:
+            return None
+        low, high = names[over[0]][0][0][0], names[over[0]][0][-1][1]
+        if min(abs(start - low), abs(end - high), abs(start + end - low - high) / 2) > _SAME_PLACE:
+            return None
+        columns.append(over[0])
+    return columns if len(set(columns)) == len(columns) else None
+
+
+def _goes_on_above(page: _Page, table: _Table, names: list[list[_Piece]], band: list[_Line], left_out: list[_Line]) -> bool:
     """Whether a line that is none of the names stands over them as the upper line of a text does: near, without a rule between,
     and beginning after the first column (one that begins there is a title or a sentence). Several over no column of their own are
     the names of groups of columns, and leave the names under them whole."""
@@ -268,7 +322,9 @@ def _goes_on_above(page: _Page, table: _Table, band: list[_Line], left_out: list
     above = [line for line in page.lines if -line.height * _BESIDE <= top - line.bottom < line.height * _LINE_GAP
              and line.x0 > table.spans[0][1] and line.x0 < table.x1 and id(line) not in taken and not _is_ruled_between(page, [line], top)]
     pieces = [piece for line in above for piece in _pieces_of(table, line)]
-    return bool(pieces) and (len(pieces) < 2 or any(_column_under(table, piece) is not None for piece in pieces))
+    if len(pieces) == 1:
+        return not _is_a_title_of_all(names, pieces[0])
+    return any(_column_under(table, piece) is not None or _columns_of_the_names_under(names, [piece]) for piece in pieces)
 
 
 def _is_ruled_between(page: _Page, lines: list[_Line], below: float) -> bool:
