@@ -84,12 +84,13 @@ _BOLD_BODY_MAX_RATIO = 0.3
 # ('NotoSansCJKkr-DemiLight'), nor inside a word ('Academica').
 # Names that say bold without the word: the faces of journal typesetters end in '.B' or '.BI' ('AdvOT85fe19e1.B',
 # 'AdvTTaf7f9f4f.B'), and the bold EC fonts of TeX are 'SFBX1000', 'SFBI1200', 'SFBL', 'SFSX' and 'SFXC' with their
-# size, as 'CMBX12' is of Computer Modern. Hancom's heavy faces ('H2hdrM', HY헤드라인M) are left out on purpose: Korean
-# releases set the labels of boxes in them, and reading them as bold wrote those as headings (Pinned by:
-# test_pdf_headings.py::TestBoldFontNames).
+# size, as 'CMBX12' is of Computer Modern. Linux Libertine and Biolinum, the fonts of the papers of the ACM, say it by a
+# letter: 'LinBiolinumTB', 'LinLibertineTBI', the half bold 'LinLibertineTZ' (T of Type 1, O of OpenType). Hancom's heavy
+# faces ('H2hdrM', HY헤드라인M) are left out on purpose: Korean releases set the labels of boxes in them, and reading them
+# as bold wrote those as headings (Pinned by: test_pdf_headings.py::TestBoldFontNames).
 _BOLD_FONT = re.compile(r"(?i:bold|black|heavy)|Demi(?!(?i:light))|[-,_ ](?i:demi)(?!(?i:light))"
-                        r"|(?i:[-,]bd\b|[-,]bd[a-z]|-medi\b|-mediita\b|^cmbx|^cmssbx|^cmb\d)"
-                        r"|\.BI?$|^SF(?:BX|BI|BL|SX|XC)\d")
+                        r"|(?i:[-,]bd\b|[-,]bd[a-z]|-medi(?:ital?)?\b|^cmbx|^cmssbx|^cmb\d)"
+                        r"|\.BI?$|^SF(?:BX|BI|BL|SX|XC)\d|^Lin(?:Libertine|Biolinum)[TO]?[BZ][IO]?(?![A-Za-z])")
 # A figure label alone ('Diagram 4', 'Figure 6', 'Table 3.1', '그림 2'), the badge of a caption set in a box (`_is_caption_box`)
 # The number is digits, one capital letter ('Figure A.1') or a Roman number ('Table IV'): a word like 'Tablet', 'Maps' or 'Images' is no label.
 _CAPTION_LABEL = re.compile(r"(?:(?i:fig(?:ure)?\.?|diagram|chart|graph|table|exhibit|photo|image|map)|그림|표|도표|사진|차트)\s*"

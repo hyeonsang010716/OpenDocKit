@@ -345,11 +345,13 @@ class TestBoldFontNames:
         from opendockit.extractors._pdf_model import _BOLD_FONT
 
         for name in ("SFBX1440", "SFBL1000", "SFSX0600", "SFXC1200", "AdvOT6c1def61.B", "AdvOTd0125be5.BI",
-                     "NvryxbAdvTTaf7f9f4f.B"):
+                     "NvryxbAdvTTaf7f9f4f.B", "LinBiolinumTB", "LinBiolinumTBO", "LinLibertineTB", "LinLibertineTBI", "LinLibertineTZ",
+                     "LinLibertineOB", "LinLibertineB", "NimbusRomNo9L-Medi", "NimbusRomNo9L-MediItal"):
             assert _BOLD_FONT.search(name), name
         for name in ("SFRM1000", "SFCC1000", "SFSL1000", "SFTT0900", "SFB", "SFBXRegular", "AdvOT.Bc", "A.Book",
                      "H2hdrM", "H2gtrE", "H2mjrE", "HCRBatang", "LMRoman10-Regular", "SFNS", "SFProText-Regular",
-                     "SFMono-Regular", "CMMIB10"):
+                     "SFMono-Regular", "CMMIB10", "LinLibertineT", "LinLibertineTI", "LinBiolinumO", "LinBiolinumT",
+                     "LinLibertineDisplayO", "LinLibertineMT", "LinLibertineBook", "LibertineMathBMI", "Roboto-Medium", "Kp-Medium"):
             assert not _BOLD_FONT.search(name), name
 
 
