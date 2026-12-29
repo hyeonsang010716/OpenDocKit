@@ -2047,7 +2047,9 @@ def _numbered_headings(paragraphs: list[_Paragraph], body_size: float) -> frozen
         # and is set apart from the body by its letters: in capitals, slanted or centred over it. A numbered line in the
         # body's own letters at its left edge is an item of the text (`test_pdf_headings.py::TestBoldHeadings`)
         letters = [char for char in title if char.isalpha()]
-        if not (line.bold or line.italic or (centred and abs(line.x0 - left) > line.size * 0.5)
+        # a slanted line over slanted text (the statement of a theorem) is not set apart by its slant
+        slanted = line.italic and not all(body.italic for body in following.lines)
+        if not (line.bold or slanted or (centred and abs(line.x0 - left) > line.size * 0.5)
                 or (len(letters) >= 4 and all(char.isupper() for char in letters))):
             continue
         found.add(id(paragraph))
@@ -2306,6 +2308,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
     numbered_lines: list[_NumberedLine] = []
     styles: list[_Style] = []
     late: set[_HeadingKey] = set()
+    slanted: list[tuple[_Page, _Paragraph]] = []
     over_the_break = False
     for number, page in enumerate(pages):
         if page.simple:
@@ -2343,6 +2346,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
             late.update(key for index, key in headings if paragraphs[index] is title)
             headings = [(index, key) for index, key in headings if paragraphs[index] is not title]
         keys.update(key for _, key in headings)
+        slanted += [(page, paragraphs[index]) for index, key in headings if key[1] and _slanted(paragraphs[index])]
         kept = dict(headings)
         styles += [_style(kept.get(index), paragraph, number) for index, paragraph in enumerate(paragraphs)
                    if index in kept or _outline_level(paragraph)]
@@ -2368,6 +2372,8 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> di
     # ('3 Online-Tools' over the outline of a chapter printed alone)
     numbered = [(*title[:4], title[4] and title[4] + shift) for title in numbered_titles if not shift or levels[title[2]] > 1]
     _levels_by_section_numbers(numbered, ranked, levels, marks)
+    if marks:
+        _levels_of_slanted_titles(slanted, shift)
     for key in late:
         levels.setdefault(key, 1)
     return levels
@@ -2383,9 +2389,32 @@ _Style = tuple[_HeadingKey | None, int, float, int]
 def _style(key: _HeadingKey | None, paragraph: _Paragraph, page: int) -> _Style:
     """The heading of `paragraph` for `_levels_beside_the_outline`. Its size is that of its largest line, in the steps
     of `_heading_size` (the size of its key, where it has one); 0 when no line of it has a size that is a number, as a
-    paragraph only the outline makes a heading may be, and such a heading tells nothing about the size of its depth."""
+    paragraph only the outline makes a heading may be, and such a heading tells nothing about the size of its depth.
+
+    Deliberate: a slanted title at the size of the text ('2.1. System Model') has no say in the depth of its key, which it
+    shares with the bold titles of the sections. There are more of them, and 'References', set like the sections and not
+    named by the outline, stood under them (Pinned by:
+    test_pdf_levels_beside_outline.py::TestHeadingsTheOutlineDoesNotName::test_one_set_like_the_sections_over_slanted_subsections)."""
+    if key and key[1] and _outline_level(paragraph) and _slanted(paragraph):
+        key = None
     size = max((line.size for line in paragraph.lines if math.isfinite(line.size)), default=0.0)
     return key, _outline_level(paragraph), round(size * 2) / 2, page
+
+
+def _slanted(paragraph: _Paragraph) -> bool:
+    return all(line.italic and not line.bold for line in paragraph.lines)
+
+
+def _levels_of_slanted_titles(titles: list[tuple[_Page, _Paragraph]], shift: int) -> None:
+    """A slanted title at the size of the text the outline leaves out ('C. Notation' beside 'A.' and 'B.') has the level most
+    slanted titles it names have, not that of the bold ones (kept on its page, `_Page.numbered_levels`)."""
+    named = Counter(level for _, paragraph in titles if (level := _outline_level(paragraph)))
+    if not named:
+        return
+    level = min(min(named, key=lambda depth: (-named[depth], depth)) + shift, _DEEPEST_LEVEL)
+    for page, paragraph in titles:
+        if not _outline_level(paragraph):
+            page.numbered_levels.setdefault(id(paragraph.lines[0]), level)
 
 
 def _levels_beside_the_outline(styles: list[_Style], ranked: list[_HeadingKey],
@@ -2753,8 +2782,9 @@ def _levels_by_section_numbers(titles: list[_NumberedTitle], ranked: list[_Headi
     styled = [(title, style) for title, style in styled if style in large or 2 * named[style] > alike[style]]
     titles = [title for title, _ in styled]
     shallowest: dict[_HeadingKey, int] = {}
-    for (_, _, key, number, outlined), style in styled:
-        if not outlined and style in large:
+    for (_, line, key, number, outlined), style in styled:
+        # beside an outline a slanted title says nothing of the bold ones that share its key (`_style`)
+        if not outlined and style in large and not (marks and line.italic and not line.bold):
             shallowest[key] = min(shallowest.get(key, len(number)), len(number))
     floor = 0
     for key in ranked:
