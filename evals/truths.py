@@ -34,6 +34,8 @@ MARKS = re.compile(r"(\*\*|__|\*|_|`|~~|\\)|!?\[([^\]]*)\]\([^)]*\)")
 FITS = 0.8  # how alike a written heading and a heading of the truth must be to be one
 _WIDEST = 1000  # no span of a table is read as wider or taller than this
 _NAMES_WITHIN = 3  # how many rows under a group header the names of its columns may stand
+_MOST_OF_A_NAME = 0.6  # a name written in part is that name when it has this share of its letters
+_BREAK = re.compile(r"(?:<|&lt;)br\s*/?(?:>|&gt;)", re.IGNORECASE)  # the line break of a cell; in a pipe table `tables_as_html` escapes it
 MATCH = 0.3  # the share of words a written table must share with a table of the truth to be that table
 
 
@@ -125,7 +127,7 @@ def _tables_of(markdown: str) -> list[str]:
 
 
 def _words_of_html(text: str) -> set[str]:
-    return set(BeautifulSoup(text, "html.parser").get_text(" ").lower().split())
+    return set(BeautifulSoup(_BREAK.sub(" ", text), "html.parser").get_text(" ").lower().split())
 
 
 def _overlap(first: set[str], second: set[str]) -> float:
@@ -136,7 +138,7 @@ def _cells_of(table: str) -> tuple[list[tuple[int, range, str, bool]], int]:
     """The cells of a table of HTML with something in them, as (row, columns, squeezed text, whether it is a header), and
     how many columns the table has."""
     out, below, width = [], {}, 0  # below: column -> the row from which it is free again
-    for row, line in enumerate(BeautifulSoup(table, "html.parser").find_all("tr")):
+    for row, line in enumerate(BeautifulSoup(_BREAK.sub(" ", table), "html.parser").find_all("tr")):
         column = 0
         for cell in line.find_all(("td", "th"), recursive=False):
             while below.get(column, 0) > row:
@@ -197,9 +199,78 @@ def groups_in_place(truth: str, written_table: str) -> tuple[int, int]:
     return kept, len(groups)
 
 
+class _Grid:
+    """A table as a reader looks a value up in it: the text at each (row, column), a merged cell at all of its places."""
+
+    def __init__(self, table: str) -> None:
+        self.text: dict[tuple[int, int], str] = {}
+        self.values: list[tuple[int, int, str]] = []  # the cells of one column with a digit in them that are no header
+        self.header_rows = 0
+        self._names: set[tuple[int, int]] = set()
+        below: dict[int, int] = {}
+        rows = BeautifulSoup(_BREAK.sub(" ", table), "html.parser").find_all("tr")
+        for row, line in enumerate(rows):
+            column, named = 0, True
+            for cell in line.find_all(("td", "th"), recursive=False):
+                while below.get(column, 0) > row:
+                    column += 1
+                across, down = (_span(cell.get(name)) for name in ("colspan", "rowspan"))
+                down = min(down, len(rows) - row)
+                text = squeeze(cell.get_text(" "))
+                for place in range(column, column + across):
+                    below[place] = row + down
+                    self.text.update(dict.fromkeys(((at, place) for at in range(row, row + down)), text))
+                    if cell.name == "th" or place == 0:
+                        self._names.update((at, place) for at in range(row, row + down))
+                if text and cell.name != "th":
+                    named = False
+                    if across == 1 and column and any(map(str.isdecimal, text)):
+                        self.values.append((row, column, text))
+                column += across
+            if named and row == self.header_rows:
+                self.header_rows += 1
+        self.header_rows = self.header_rows or 1
+        self.places: dict[str, list[tuple[int, int]]] = {}
+        for place, text in self.text.items():
+            self.places.setdefault(text, []).append(place)
+
+    def names_of(self, row: int, column: int) -> tuple[str, str]:
+        """The name of the row and that of the column nearest to a cell, each empty where the table has none."""
+        lefts = (self.text.get((row, at), "") for at in range(column - 1, -1, -1) if (row, at) in self._names)
+        tops = (self.text.get((at, column), "") for at in range(self.header_rows - 1, -1, -1))
+        return next(filter(None, lefts), ""), next(filter(None, tops), "")
+
+
+def _is_named(name: str, written_name: str) -> bool:
+    """Whether a written cell says a name: it is the name, holds it ('2010 Number') or has most of it (a name over two rows)."""
+    return bool(written_name) and (name == written_name or len(name) > 2 and name in written_name
+                                   or len(written_name) >= max(3, _MOST_OF_A_NAME * len(name)) and written_name in name)
+
+
+def values_under_their_names(truth: str, written_tables: list[_Grid]) -> tuple[int, int]:
+    """(how many values of a table of the truth stand under their names in a written table, how many there are).
+
+    A value is a cell with a digit in it whose row and column both have a name. It is under them when a written table has
+    it with the name of its row to its left and that of its column above it: what a reader needs to say what the number is.
+    A table cut in two keeps the values of both parts only when each part has the names."""
+    grid = _Grid(truth)
+    kept = there = 0
+    for row, column, text in grid.values:
+        row_name, column_name = grid.names_of(row, column) if row >= grid.header_rows else ("", "")
+        if not row_name or not column_name:
+            continue
+        there += 1
+        kept += any(
+            any(_is_named(row_name, own.text.get((at, left), "")) for left in range(place))
+            and any(_is_named(column_name, own.text.get((top, place), "")) for top in range(at))
+            for own in written_tables for at, place in own.places.get(text, ()))
+    return kept, there
+
+
 def score_tables(truth: list[dict], markdown: str) -> dict:
     """TEDS and TEDS-S of each clear table of the truth (0 when no written table is it), the group headers of those tables
-    that are in place and how many there are, and the written tables that are no table of the truth (false). A written
+    that are in place and how many there are, the share of the values of each that stand under
+    their names, and the written tables that are no table of the truth (false). A written
     table that is an open table of the truth is not counted either way."""
     ours = _tables_of(markdown)
     own_words = [_words_of_html(t) for t in ours]
@@ -211,18 +282,22 @@ def score_tables(truth: list[dict], markdown: str) -> dict:
             break
         if i not in taken and j not in taken.values():
             taken[i] = j
-    teds, teds_s, kept, groups = [], [], 0, 0
+    grids = [_Grid(table) for table in ours]
+    teds, teds_s, named, kept, groups = [], [], [], 0, 0
     for i, table in enumerate(truth):
         if table["clear"]:
             in_place, there = groups_in_place(table["html"], ours[taken[i]] if i in taken else "")
             kept, groups = kept + in_place, groups + there
+            under, values = values_under_their_names(table["html"], grids)
+            if values:
+                named.append(under / values)
             score, structure = tables(table["html"], ours[taken[i]]) if i in taken else (0.0, 0.0)
             teds.append(score or 0.0)
             teds_s.append(structure or 0.0)
     matched = set(taken.values())
     open_matched = {taken[i] for i, t in enumerate(truth) if not t["clear"] and i in taken}
     counted = [j for j in range(len(ours)) if j not in open_matched]
-    return {"teds": teds, "teds_s": teds_s, "groups": groups, "groups_kept": kept, "counted": len(counted),
+    return {"teds": teds, "teds_s": teds_s, "groups": groups, "groups_kept": kept, "named": named, "counted": len(counted),
             "false": sum(j not in matched for j in counted)}
 
 
@@ -264,22 +339,26 @@ def heading_card(folder: Path, markdown: Path, half: str) -> dict:
 
 
 def table_card(folder: Path, markdown: Path, half: str) -> dict:
-    """TEDS over the clear tables, their group headers in place, the precision of the written tables, and each document's
-    mean TEDS, false tables and group headers in place."""
+    """TEDS over the clear tables, their group headers in place, the mean share of their values that stand under their names,
+    the precision of the written tables, and each document's mean TEDS, false tables, group headers in place and values
+    under their names."""
+    named: list[float] = []
     teds, teds_s, counted, false, kept, groups = [], [], 0, 0, 0, 0
     per_document = {}
     for ident, truth in _documents(folder, "tables", half):
         scored = score_tables(truth, _markdown(markdown, ident))
         teds += scored["teds"]
         teds_s += scored["teds_s"]
+        named += scored["named"]
         counted += scored["counted"]
         false += scored["false"]
         kept += scored["groups_kept"]
         groups += scored["groups"]
         per_document[ident] = (sum(scored["teds"]) / len(scored["teds"]) if scored["teds"] else None, scored["false"],
-                               scored["groups_kept"])
+                               scored["groups_kept"], sum(scored["named"]) / max(len(scored["named"]), 1))
     return {"teds": sum(teds) / len(teds) if teds else None, "teds_s": sum(teds_s) / len(teds_s) if teds_s else None,
             "tables": len(teds), "groups": groups, "groups_kept": kept, "counted": counted, "false": false,
+            "named": sum(named) / len(named) if named else None, "with_values": len(named),
             "precision": (counted - false) / counted if counted else None, "documents": per_document}
 
 
@@ -290,21 +369,23 @@ def _line(kind: str, card: dict) -> str:
     number = lambda value: "none" if value is None else f"{value:.4f}"  # noqa: E731
     return (f"TEDS {number(card['teds'])} TEDS-S {number(card['teds_s'])} over {card['tables']} clear tables; "
             f"group headers in place {card['groups_kept']} of {card['groups']}; "
+            f"values under their names {number(card['named'])} over {card['with_values']} tables; "
             f"written tables counted {card['counted']}, false {card['false']} (precision {number(card['precision'])})")
 
 
 def _moved(kind: str, before: dict, now: dict) -> tuple[list[str], list[str]]:
     better, worse = [], []
     for ident in sorted(before["documents"].keys() & now["documents"].keys()):
-        # (F1 or TEDS, wrong headings or false tables, for tables the group headers in place): better is one of them better
-        # and none worse
-        (old_score, old_wrong, *old_groups), (new_score, new_wrong, *new_groups) = before["documents"][ident], now["documents"][ident]
+        # (F1 or TEDS, wrong headings or false tables, for tables the group headers in place and the share of the values under
+        # their names): better is one of them better and none worse
+        (old_score, old_wrong, *old_names), (new_score, new_wrong, *new_names) = before["documents"][ident], now["documents"][ident]
         old_score, new_score = old_score or 0.0, new_score or 0.0
         if kind == "headings":  # the F1 decides; where it does not move (or there is none), fewer wrong headings
             up, down = (new_score, -new_wrong) > (old_score, -old_wrong), (new_score, -new_wrong) < (old_score, -old_wrong)
         else:
-            up = new_score > old_score or new_wrong < old_wrong or new_groups > old_groups
-            down = new_score < old_score or new_wrong > old_wrong or new_groups < old_groups
+            names = list(zip(old_names, new_names, strict=True))
+            up = new_score > old_score or new_wrong < old_wrong or any(new > old for old, new in names)
+            down = new_score < old_score or new_wrong > old_wrong or any(new < old for old, new in names)
         (worse if down else better if up else []).append(ident)
     return better, worse
 

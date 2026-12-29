@@ -52,7 +52,7 @@ document that justifies it.
   mean (`overall`, `teds`, `teds_s`, `mhs`, `mhs_s`) on the benchmark, the PDF twins or the Korean cards passes only inside
   the noise band (`evals.run --noise-band`: at most two documents or 2 % fell, none by more than 0.5 and none losing
   text, the mean by at most 0.01, the paired interval reaches zero), and only when the neutral truth of that structure
-  fell on neither half of either set and rose on one (mean F1 or TEDS, precision, and the group headers in place), and
+  fell on neither half of either set and rose on one (mean F1 or TEDS, precision, the group headers in place and the values under their names), and
   each falling document of a dev card was read and its cause written in the decision row. The fresh round (tags, not
   audited), `paras`, the text metrics (`nid`, `nid_s`, `words`), recall, parity, damage and encodings have no band:
   nothing there may fall.
