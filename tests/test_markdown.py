@@ -7,7 +7,7 @@ import unicodedata
 import pytest
 
 from opendockit import convert, markdown
-from opendockit.markdown import TableGrid, clean_text, join_blocks, render_table, solid_length, span_budget
+from opendockit.markdown import TableGrid, clean_line, clean_text, join_blocks, render_table, solid_length, span_budget
 from tests.timing import fastest
 
 
@@ -1480,7 +1480,7 @@ class TestInvisibleAndControlCharacters:
     def test_removes_c1_controls_and_breaks_lines_at_next_line(self, collapse_spaces):
         """C1 controls (U+0080–009F, left by a latin-1 decode) stayed in the text. Next line (U+0085) is a line break, as form
         feed and vertical tab are; Windows-1252 characters such as € and curly quotes are untouched."""
-        text = "합계 100\x85200\x80\x9b31m \u20ac \u201cq\u201d"
+        text = "합계 100\x85200\x81\x9b31m \u20ac \u201cq\u201d"
 
         result = clean_text(text, collapse_spaces=collapse_spaces)
 
@@ -1490,6 +1490,53 @@ class TestInvisibleAndControlCharacters:
         result = render_table([["a", "b"], ["1\x852", "3"]])
 
         assert result == "| a | b |\n| --- | --- |\n| 1<br>2 | 3 |"
+
+
+class TestWindows1252Controls:
+    """A program that reads Windows-1252 as latin-1 and saves UTF-8 leaves U+0092 for an apostrophe. Such code points were
+    removed: `d'Angludet` became `dAngludet`, and quotes, dashes and footnote marks went without a warning."""
+
+    @pytest.mark.parametrize(("text", "expected"), [
+        ("Ch\u00e2teau d\x92Angludet", "Ch\u00e2teau d\u2019Angludet"),
+        ("April \x96 June", "April \u2013 June"),
+        ("\x91No 32\x92 or \x93other\x94 \x97 \x95", "\u2018No 32\u2019 or \u201cother\u201d \u2014 \u2022"),
+        ("\x86 Adjusted estimate", "\u2020 Adjusted estimate"),
+        ("200\x80 and \x805, Acme\x99", "200\u20ac and \u20ac5, Acme\u2122"),
+        ("un roman de m\x9curs, l'\x9cil, \x8cuvre", "un roman de m\u0153urs, l'\u0153il, \u0152uvre"),
+        ("limit (\x9c5.98), \x9c24", "limit (5.98), 24"),  # the pound sign of another code page: no letter there
+        ("\x84Haus\x93, \x82a\x91, 5\x89 b\x87", "\u201eHaus\u201c, \u201aa\u2018, 5\u2030 b\u2021"),
+        ("s\x9c, a\x97b, \x8c5", "s\u0153, a\u2014b, 5"),
+        ("h\x93tel K\x94ln ma\x8ctre caf\x8e f\x9fr \x9aber", "htel Kln matre caf fr ber"),
+        ("Fran\x87ois, d\x82j\x85", "Franois, dj"),  # accented letters of another code page: not marks inside a word
+        ("\x81a\x8d\x8f\x90\x9db\x9b31m\x7f", "ab31m"),
+        ("a\x07\x92b", "a\u2019b"),
+    ])
+    def test_a_control_that_stands_for_windows_text_is_written_as_it(self, text, expected):
+        assert clean_text(text) == expected
+        assert clean_text(clean_text(text)) == expected
+        assert clean_line(text) == expected
+        assert render_table([["h", "i"], ["1", text.replace("\x85", "")]]) == f"| h | i |\n| --- | --- |\n| 1 | {expected} |"
+        assert solid_length(text) == len("".join(expected.split()))
+
+    def test_the_length_is_counted_with_the_neighbours_cleaning_sees(self):
+        assert solid_length("a\u27e6IMG:1\u27e7\x9c") == 1
+
+    def test_every_format_writes_it(self):
+        text = "d\x92Angludet \x96 1994"
+        expected = "d\u2019Angludet \u2013 1994"
+
+        for data, name in (
+            (text.encode(), "a.txt"),
+            (f"wine,year\r\n{text},1994\r\n".encode(), "a.csv"),
+            (f"<meta charset='utf-8'><p>{text}</p>".encode(), "a.html"),
+        ):
+            assert expected in convert(data, name).text
+
+    @pytest.mark.timing
+    def test_many_of_them_cost_in_proportion(self):
+        ratio = fastest(lambda: clean_text("a\x92b\x9cc " * 100_000)) / fastest(lambda: clean_text("a\x92b\x9cc " * 25_000))
+
+        assert ratio < 12
 
 
 class TestTildesThatWouldStrike:

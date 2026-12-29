@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import re
 import unicodedata
 
-from opendockit.markdown import _SYMBOL_FONT_GLYPHS, without_invisible
+from opendockit.markdown import _SYMBOL_FONT_GLYPHS, without_controls, without_invisible
 from opendockit.models import IMAGE_MARKER
 
 
@@ -701,7 +701,7 @@ _REMOVED_WHEN_WRITTEN = re.compile("[\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f\ue000-
 
 def _as_written(text: str) -> str:
     """`text` as cleaning writes it, as far as the characters next to the emphasis marks go (`_LINE_SEPARATORS`)."""
-    return _REMOVED_WHEN_WRITTEN.sub("", text.translate(_SYMBOL_FONT_GLYPHS).translate(_LINE_SEPARATORS))
+    return without_controls(text.translate(_SYMBOL_FONT_GLYPHS).translate(_LINE_SEPARATORS), _REMOVED_WHEN_WRITTEN)
 
 
 def _has_words(text: str) -> bool:
