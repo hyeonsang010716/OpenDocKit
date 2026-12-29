@@ -30,6 +30,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the header. Only the first one had it, and half of the pieces of such tables held numbers without their unit.
 - PDF: the bold faces of Linux Libertine and Biolinum, the fonts of the papers of the ACM, and the bold italic of Nimbus Roman are
   read as bold. The section titles of such a paper without an outline were written as text.
+- PDF: the slanted faces of TeX fonts ('NimbusRomNo9L-ReguItal', 'CMTI10') are read as slanted. The titles of the subsections of
+  an IEEE paper without an outline were written as text.
 - PDF: the words that end a block of an algorithm, such as 'end for' and 'else', are no headings when they are set in bold.
 - PDF: a sign of a formula that has no Unicode is no heading. It left a heading without text ('###'), and the titles of the
   document could stand one level too deep.

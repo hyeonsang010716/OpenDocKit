@@ -341,6 +341,18 @@ class TestBoldFontNames:
         assert _named_like(_ITALIC_FONT, "WarnockPro-It+20") and _named_like(_ITALIC_FONT, "ABCDEF+Times-Italic")
         assert not _named_like(_ITALIC_FONT, "WarnockPro-Regular+20")
 
+    def test_the_names_of_slanted_faces(self):
+        from opendockit.extractors._pdf_model import _ITALIC_FONT, _named_like
+
+        for name in ("NimbusRomNo9L-ReguItal", "ABCDEF+NimbusRomNo9L-ReguItal", "NimbusRomNo9L-MediItal", "URWPalladioL-Ital", "CMTI10",
+                     "CMBXTI10", "CMSL10", "CMSLTT10", "SFTI1000", "SFSL1095", "SFBI1200", "LMRomanSlant10-Regular", "NimbusMonL-ReguObli",
+                     "NimbusRomNo9L-Regu-Slant_167", "LinLibertineTI", "LinLibertineTBI", "LinLibertineOI", "LinLibertineI",
+                     "LinBiolinumTBO", "LinBiolinumOBO", "Times-Italic", "Helvetica-Oblique", "WarnockPro-It"):
+            assert _named_like(_ITALIC_FONT, name), name
+        for name in ("NimbusRomNo9L-Regu", "NimbusRomNo9L-Medi", "CMR10", "CMBX10", "CMTT10", "SFRM1000", "SFBX1000", "LinLibertineT",
+                     "LinLibertineTB", "LinLibertineO", "LinBiolinumO", "LinLibertineOB", "HospitalSans", "DigitalSans-Bold", "Capital"):
+            assert not _named_like(_ITALIC_FONT, name), name
+
     @pytest.mark.parametrize("font", ["LinBiolinumTB", "LinLibertineTZ", "NimbusRomNo9L-MediItal"])
     def test_titles_in_such_a_face_are_headings(self, font: str):
         text = convert(_named_fonts_pdf(font), "a.pdf").text
