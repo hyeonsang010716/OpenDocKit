@@ -51,6 +51,8 @@ def _with_the_rows_above(page: _Page, table: _Table) -> tuple[_Table, list[_Line
             taken += [*row, *titles]
             among = [*titles, *among]
             titles = []
+        elif _may_be_of_the_table(table, row):
+            return None
         else:
             break
         top = min(line.top for line in row)
@@ -66,6 +68,14 @@ def _is_a_title(table: _Table, row: list[_Line], height: float) -> bool:
     """Whether a row is one short text over the first column, or begins a little before it."""
     return (len(row) == 1 and len(_names_of(row[0])) == 1 and not _is_amount(row[0].text) and not _OVER_A_TABLE.match(row[0].text)
             and table.x0 - height * _INDENT <= row[0].x0 <= table.x0 + height * _INDENT and row[0].x1 < table.spans[1][0])
+
+
+def _may_be_of_the_table(table: _Table, row: list[_Line]) -> bool:
+    """Whether a row that is none of values has a bare number beside its label: a row of the table with a text in it ('Closing | 4,071 |
+    see note') and names ('Pieces | 1,000 | 5,000 | 10,000 or more') look the same."""
+    texts = [_text_of(piece) for line in sorted(row, key=lambda line: line.x0) for piece in _names_of(line)]
+    return (min(line.x0 for line in row) < table.spans[0][1] and not _is_amount(texts[0])
+            and any(_is_amount(text) and any(map(str.isdigit, text)) and not any(map(str.isalpha, text)) for text in texts[1:]))
 
 
 def _cells_of(table: _Table, row: list[_Line]) -> list[_Line] | None:

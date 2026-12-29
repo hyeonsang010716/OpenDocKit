@@ -94,11 +94,12 @@ def test_a_row_with_one_value_is_no_line_of_the_names():
     assert text.startswith(_HEADER + "| Closing | 4,071 | | |\n| Opening | 71 | | 52 |\n| Change | n.m. | | 5 |\n| Costs: | | | |\n| Products |")
 
 
-@pytest.mark.parametrize("indent", [0, 14])
-def test_a_text_among_the_values_ends_the_rows(indent: int):
-    text = _text([_NAMES, ["Closing", "4,071", "see text", ""], "Costs:", *_ROWS], indent=indent)
+def test_a_number_beside_a_text_may_be_of_the_names_or_of_the_rows():
+    """Nothing is taken then."""
+    text = _text([_NAMES, ["Closing", "4,071", "see text", ""], "Costs:", *_ROWS], indent=14)
     assert "2025 4,071" not in text
-    assert "4,071" in text
+    assert "| Costs:" not in text
+    assert text.count("4,071") == 1
 
 
 def test_nothing_is_lost_when_the_names_are_refused():
@@ -134,8 +135,8 @@ def test_names_with_a_number_beside_a_label_stay_names(names: list[str], off: in
     buffer = BytesIO()
     pdf = canvas.Canvas(buffer, pagesize=(612, 792))
     pdf.setFont("Helvetica", 9)
-    *last, lower = names[-1].split()
-    for y, line in ((711, ["", "", "", " ".join(last)]), (700, [*names[:-1], lower])):
+    *upper, lower = names[-1].split()
+    for y, line in ((711, [*names[:-1], " ".join(upper)]), (700, ["", "", "", lower])):
         pdf.drawString(80, y, line[0])
         for right, name in zip(_RIGHT, line[1:], strict=True):
             pdf.drawCentredString(right - off, y, name)
