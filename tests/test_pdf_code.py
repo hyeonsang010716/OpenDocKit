@@ -968,8 +968,8 @@ class TestBrokenListings:
             before = convert(data, "a.pdf").text
         found, steps = [], pdf._find_tables_and_order
 
-        def losing(page) -> None:
-            steps(page)
+        def losing(page, stated) -> None:
+            steps(page, stated)
             found.append(len(page.listings))
             code = [line for line in page.lines if line.code]
             if code:
@@ -986,8 +986,8 @@ class TestBrokenListings:
         listings = [part for number in range(12) for part in ((f"x{number} = f({number})", "y = g(x)"), _PROSE[0])]
         found, steps = [], pdf._find_tables_and_order
 
-        def losing(page) -> None:
-            steps(page)
+        def losing(page, stated) -> None:
+            steps(page, stated)
             found.append(len(page.listings))
             if page.listings:
                 page.lines.remove(next(line for line in page.lines if line.code))
@@ -1001,8 +1001,8 @@ class TestBrokenListings:
 
         steps, calls = pdf._find_tables_and_order, []
 
-        def losing(page) -> None:
-            steps(page)
+        def losing(page, stated) -> None:
+            steps(page, stated)
             if not calls:
                 page.lines.remove(next(line for line in page.lines if line.code and line.text.startswith("y =")))
             calls.append(page)

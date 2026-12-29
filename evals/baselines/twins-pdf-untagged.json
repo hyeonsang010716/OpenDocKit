@@ -1,23 +1,23 @@
 {
  "means": {
   "overall": {
-   "mean": 0.9342,
+   "mean": 0.9343,
    "documents": 200
   },
   "nid": {
-   "mean": 0.9649,
+   "mean": 0.965,
    "documents": 200
   },
   "nid_s": {
-   "mean": 0.9588,
+   "mean": 0.9589,
    "documents": 200
   },
   "teds": {
-   "mean": 0.4869,
+   "mean": 0.4874,
    "documents": 42
   },
   "teds_s": {
-   "mean": 0.5988,
+   "mean": 0.5975,
    "documents": 42
   },
   "mhs": {
@@ -2236,14 +2236,14 @@
    "paras_asked": 9
   },
   "01030000000170": {
-   "overall": 0.7908,
-   "nid": 0.8704,
-   "nid_s": 0.9498,
-   "teds": 0.7113,
-   "teds_s": 0.9474,
+   "overall": 0.8039,
+   "nid": 0.8742,
+   "nid_s": 0.9843,
+   "teds": 0.7335,
+   "teds_s": 0.8929,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.9899,
+   "words": 1.0,
    "paras": 1.0,
    "paras_held": 6,
    "paras_asked": 6
@@ -2809,7 +2809,7 @@
   "01030000000167": "9eba66bf98af",
   "01030000000168": "13afa455318c",
   "01030000000169": "920fa9c70177",
-  "01030000000170": "e2a6fc9c61ac",
+  "01030000000170": "3ee9b0db807d",
   "01030000000171": "a54ee2dd090d",
   "01030000000172": "faf69fadcd7a",
   "01030000000173": "41b92f0ffe8e",
