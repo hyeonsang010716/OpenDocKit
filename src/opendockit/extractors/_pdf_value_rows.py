@@ -30,10 +30,14 @@ _IN_STEP = 0.35
 _SAME_LINE = 0.4
 # Cells a row may be parted into for each line of text in it: a grid of hundreds of empty columns beside two of values is none.
 _CELLS_FOR_A_LINE = 10
+# Share of the names, at most, that may be the end of the one above as well as a title: with more the row is left whole.
+_DOUBTFUL = 0.1
 # How far (pt) a picture or a merged cell may reach past the cells it belongs to.
 _BESIDE = 2.0
 # Lines of a text in the first cell at most: where every one of more is as long as the column, they are names of one length.
 _LINES_OF_A_TEXT = 6
+# Words a name goes on after: articles, prepositions and conjunctions.
+_GOES_ON = frozenset("an and at by for from in of on or the to with & und der die das des den von für la le les du et del di da".split())
 # What is written for a value that is not there.
 _NO_VALUE = re.compile(r"n/?a|n\.a\.|nil|none|all", re.IGNORECASE)
 
@@ -51,10 +55,18 @@ def _with_rows_of_values(page: object, table: object) -> object:
         return table
     parted: dict[tuple, list[float]] = {}
     nearby = _BoxIndex(table.cells)
+    lines_over: dict[tuple, float] = {}  # of the cells over several rows, read once each
     for (upper, lower), cells in _rows_of_cells(table):
         if len(cells) >= _VALUE_COLUMNS_MIN:
             edges = _edges_between_values(page, cells, upper, lower)
-            if edges and not any(_holds_the_names(page, cell, cells, len(edges) - 1) for cell in _cells_over(nearby, cells, upper, lower)):
+            for cell in _cells_over(nearby, cells, upper, lower) if edges else ():
+                if cell not in lines_over:
+                    lines_over[cell] = _lines_of_names(page, cell)
+                # names at the left, for half of the rows or more, or text from the top to the bottom: the values would be parted from them
+                if lines_over[cell] == math.inf or cell[2] <= cells[0][0] + _BESIDE and lines_over[cell] * 2 > max(len(edges) - 1, _ROWS_MIN):
+                    edges = []
+                    break
+            if edges:
                 parted.update(dict.fromkeys(cells, edges))
     if not parted:
         return table
@@ -69,17 +81,15 @@ def _cells_over(nearby: _BoxIndex, cells: list[tuple], upper: float, lower: floa
             if cell[1] < upper + 1 and cell[3] > lower - 1 and cell[3] - cell[1] > lower - upper + 2]
 
 
-def _holds_the_names(page: object, cell: tuple, cells: list[tuple], rows: int) -> bool:
-    """Whether a cell over several rows of the table holds the names of the `rows` that `cells` would be parted into: it is
-    filled with lines, or stands at the left and has as many as half of the rows. The values would be parted from them."""
+def _lines_of_names(page: object, cell: tuple) -> float:
+    """The number of lines in a cell over several rows of the table: infinite when they fill it from its top to its bottom, as
+    the names of all these rows do, and 0 when they are turned on their side."""
     if _has_rows_of_its_own(page, cell):
-        return True
-    if cell[2] > cells[0][0] + _BESIDE:
-        return False
+        return math.inf
     middles, ordered = _text_by_middle(page)
     inside = [char for char in ordered[bisect_left(middles, cell[1]):bisect_right(middles, cell[3])]
               if cell[0] <= _centre(char) <= cell[2] and char["text"].strip()]
-    return not any(map(_is_sideways, inside)) and len(_lines(inside)) * 2 > max(rows, _ROWS_MIN)
+    return 0 if any(map(_is_sideways, inside)) else len(_lines(inside))
 
 
 def _edges_between_values(page: object, cells: list[tuple], upper: float, lower: float) -> list[float]:
@@ -114,8 +124,8 @@ def _edges_between_values(page: object, cells: list[tuple], upper: float, lower:
     # on in the next line
     named = columns[0][1] is not rows and not _are_values(columns[0][1])
     said = {row for line in columns[0][1] if (row := _row_at(heights, _middle(line), slack)) >= 0}
-    if len(said) * 2 <= len(heights):
-        return []  # one name beside its count, its share and its error
+    if len(said) * 2 <= len(heights) or named and len(heights) - 1 not in said:
+        return []  # one name beside its count, its share and its error: the names end before the values
     if any(_runs_on(cell, lines, heights, slack) for cell, lines in columns if not _are_values(lines)) or _holds_a_picture(page, cells, upper, lower):
         return []
     if any(not _in_step(lines, heights, slack) for _, lines in columns[1 if named else 0:]):
@@ -123,7 +133,7 @@ def _edges_between_values(page: object, cells: list[tuple], upper: float, lower:
     tops = [(line[0]["top"], line[0]["bottom"]) for line in rows]
     if named:
         entries = _entries(*columns[0], heights, slack)
-        if any(row < 0 and _is_beside(tops, top, bottom) for top, bottom, row in entries):
+        if entries is None or any(row < 0 and _is_beside(tops, top, bottom) for top, bottom, row in entries):
             return []  # out of step with the values: the two sides of a balance sheet
         tops = _with_entries(tops, entries)
     if len(tops) * len(cells) > sum(len(lines) for _, lines in columns) * _CELLS_FOR_A_LINE:
@@ -159,15 +169,21 @@ def _runs_on(cell: tuple, lines: list[list[dict]], heights: list[float], slack: 
     right = _right_end(cell, lines)
     long = [(line, following) for line, following in pairwise(lines)
             if _soft_wrapped(line, following, right, _text_from_chars(following))]
-    if any(following[0]["text"][:1].islower() and _row_at(heights, _middle(line), slack) >= 0
+    if any((following[0]["text"][:1].islower() or _ends_open(line)) and _row_at(heights, _middle(line), slack) >= 0
            and _row_at(heights, _middle(following), slack) >= 0 for line, following in long):
         return True
-    return len(long) == len(lines) - 1 > 0 and len(lines) <= _LINES_OF_A_TEXT and all(map(_has_no_capitals, lines[1:]))
+    return len(long) == len(lines) - 1 > 0 and len(lines) <= _LINES_OF_A_TEXT and all(map(_has_no_capitals, lines))
 
 
 def _has_no_capitals(line: list[dict]) -> bool:
-    first = line[0]["text"][:1]
-    return first.isalpha() and first.lower() == first.upper()
+    """Whether a line is written in a script without capitals (Korean, Japanese, Chinese, Hebrew), numbers and Latin names aside."""
+    return any(char["text"].isalpha() and char["text"].lower() == char["text"].upper() for char in line)
+
+
+def _ends_open(line: list[dict]) -> bool:
+    """Whether a line ends in a word no name ends in: 'Loans to the Bank of'."""
+    words = _text_from_chars(line).lower().split()
+    return len(words) > 1 and words[-1] in _GOES_ON
 
 
 def _right_end(cell: tuple, lines: list[list[dict]]) -> float:
@@ -181,13 +197,14 @@ def _holds_a_picture(page: object, cells: list[tuple], upper: float, lower: floa
                for picture in page.images)
 
 
-def _entries(cell: tuple, lines: list[list[dict]], heights: list[float], slack: float) -> list[tuple[float, float, int]]:
+def _entries(cell: tuple, lines: list[list[dict]], heights: list[float], slack: float) -> list[tuple[float, float, int]] | None:
     """The names in the first cell, each as (top, bottom, the number of its row of values or -1 when it has
-    none). A line that wrapped goes on in the next one (`_soft_wrapped`), but not in one that begins with a capital: the
-    longest name of a column leaves no room either, and the title of the next rows would be taken for its end."""
+    none); None when too many of them are in doubt. A line that wrapped goes on in the next one (`_soft_wrapped`). Before one that
+    begins with a capital that is in doubt, unless it ends in an article or the like, or the next in a colon: the longest name of a column leaves no
+    room either, and the title of the next rows would be taken for its end."""
     right = _right_end(cell, lines)
     found: list[tuple[float, float, int]] = []
-    wrapped = False
+    wrapped, doubtful = False, 0
     for number, line in enumerate(lines):
         middle, (top, bottom) = _middle(line), _extent(line)
         row = _row_at(heights, middle, slack)
@@ -196,8 +213,13 @@ def _entries(cell: tuple, lines: list[list[dict]], heights: list[float], slack: 
         else:
             found.append((top, bottom, row))
         following = lines[number + 1] if number + 1 < len(lines) else None
-        wrapped = (following is not None and not following[0]["text"][:1].isupper() and line[-1]["text"] != ":"
+        wrapped = (following is not None and line[-1]["text"] != ":"
                    and _soft_wrapped(line, following, right, _text_from_chars(following)))
+        if wrapped and following[0]["text"][:1].isupper() and not _ends_open(line):
+            doubtful += following[-1]["text"] != ":" and (row < 0) != (_row_at(heights, _middle(following), slack) < 0)
+            wrapped = False
+    if doubtful > len(lines) * _DOUBTFUL:
+        return None
     # the values of a name of several lines may stand at its middle
     return [(top, bottom, row if row >= 0 else _row_at(heights, (top + bottom) / 2, slack)) for top, bottom, row in found]
 

@@ -133,6 +133,11 @@ class TestCellsThatStayWhole:
                  *((2, at, text) for at, text in enumerate(["180", "36.0", "60.0"]))]
         assert len(_rows(_table(texts, lines=3))) == 2
 
+    def test_a_name_of_two_lines_beside_three_values(self):
+        """'Placebo' over '(N=50)', beside a mean, its deviation and its range."""
+        rows = [["Placebo", "12.1", "60.1"], ["(N=50)", "3.2", "5.5"], ["", "8.1", "50.2"]]
+        assert len(_rows(_table(_cells(rows), lines=3))) == 2
+
     def test_a_name_of_three_lines_beside_three_values(self):
         rows = [["Mean systolic pressure", "120", "118"], ["of the patients in both", "130", "125"], ["of the groups", "140", "133"]]
         assert len(_rows(_table(_cells(rows), lines=3))) == 2
@@ -196,8 +201,33 @@ class TestCellsBesideTheValues:
 
 def test_a_long_title_is_not_the_end_of_the_name_above():
     """The longest name of a column leaves no room for the word under it, as a line that wrapped does."""
-    rows = [["Sales", "10", "1"], ["Finance income and gains", "20", "2"], ["Taxation", "", ""], ["Current", "30", "3"], ["Deferred", "40", "4"]]
+    rows = [["Sales", "10", "1"], ["Finance income and gains", "20", "2"], ["Taxation:", "", ""], ["Current", "30", "3"], ["Deferred", "40", "4"]]
     assert "| Finance income and gains | 20 | 2 |" in _rows(_table(_cells(rows), lines=5, widths=(125, 90, 90)))
+
+
+def test_a_line_that_may_be_a_title_or_the_end_of_a_name_keeps_a_short_table_whole():
+    rows = [["Sales", "10", "1"], ["Finance income and gains", "20", "2"], ["Taxation", "", ""], ["Current", "30", "3"], ["Deferred", "40", "4"]]
+    assert len(_rows(_table(_cells(rows), lines=5, widths=(125, 90, 90)))) == 2
+
+
+def test_one_such_line_does_not_keep_a_long_table_whole():
+    rows = [["Finance income and gains", "20", "2"], ["Taxation", "", ""], *([f"Item {at}", str(at), str(at + 1)] for at in range(12))]
+    assert "| Item 3 | 3 | 4 |" in _rows(_table(_cells(rows), lines=14, widths=(125, 90, 90)))
+
+
+@pytest.mark.parametrize("line", [0, 1])
+def test_a_name_that_wrapped_before_a_capital_is_one(line: int):
+    """No name ends in 'of the': the value may stand beside its first line or its last."""
+    rows = [["Deposits at the City of the", "", ""], ["Hague", "", ""], ["Bonds", "20", "2"], ["Shares", "30", "3"], ["Cash", "40", "4"]]
+    rows[line][1:] = ["10", "1"]
+    assert "| Deposits at the City of the Hague | 10 | 1 |" in _rows(_table(_cells(rows), lines=5, widths=(130, 90, 90)))
+
+
+def test_a_korean_text_with_a_number_at_the_start_of_a_line_is_one():
+    from opendockit.extractors._pdf_value_rows import _has_no_capitals
+
+    assert _has_no_capitals([{"text": char} for char in "10일 이내에"])
+    assert not _has_no_capitals([{"text": char} for char in "10 Days"])
 
 
 @pytest.mark.timing
