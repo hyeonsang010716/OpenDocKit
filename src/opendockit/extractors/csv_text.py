@@ -107,8 +107,14 @@ def _steadier_delimiter(sample: str, cut: bool) -> tuple[str, bool] | None:
     A one-line file accepts only the tab — semicolons and pipes also occur inside text, so one line is weak evidence.
     To tell apart a comma CSV whose quoted cells contain one candidate per line (`가,"확인; 완료"`), the comma is kept when the
     pattern of double quotes wrapping whole cells fits the comma but not the candidate
-    (Pinned by: test_spreadsheet.py::TestCsvDialect).
+    (Pinned by: test_spreadsheet.py::TestCsvDialect). In a sample without double quotes whose every comma is followed by a tab and
+    every tab stands after a comma (`0.000,\\t11.000`, the CSV of lab software), the tab is the space after the comma: split at
+    the tab, every value kept a comma at its end
+    (Pinned by: test_spreadsheet.py::TestCsvDialect::test_tab_after_every_comma_is_the_space_after_it).
     """
+    tabs = sample.count("\t")
+    if tabs and '"' not in sample and sample.count(",\t") == tabs == sample.rstrip(",").count(","):
+        return None
     _, comma_steady, comma_quoted = _field_counts(sample, ",", cut)
     for delimiter in "\t;|":
         counts, steady, quoted = _field_counts(sample, delimiter, cut)
@@ -131,13 +137,19 @@ def _delimiter_of_most_lines(sample: str, cut: bool) -> str | None:
     `-1.234 | 56`. If the lines having the maximum cell count for a candidate (3 cells or more) number two or more and are the
     majority, and the comma cell count is uneven from the first such line (the header) on, that candidate is used. If the comma
     cell count is even from the header on, the `;`/`|` are lists inside values and it is a comma CSV
-    (Pinned by: test_spreadsheet.py::TestCsvDelimiterOfMostLines).
+    (Pinned by: test_spreadsheet.py::TestCsvDelimiterOfMostLines). So it is when the first line reads as a header by the comma:
+    no line has more comma cells, another has as many, they are twice those of the candidate or more, and it holds neither the
+    candidate nor a comma with a space after it (a title: `Revenue by region, product, 2024`). A header of 132 names over
+    records that a line break inside a value cut in two was split at the `;` of one column, every row one cell or three
+    (Pinned by: test_spreadsheet.py::TestCsvDelimiterOfMostLines::test_records_cut_by_line_breaks_keep_the_comma_of_the_header).
     """
     commas = _line_field_counts(sample, ",", cut)
+    header = next((line for line in sample.splitlines() if line.strip()), "")
+    named = commas[0] if commas and commas[0] == max(commas) and commas.count(commas[0]) > 1 and ", " not in header else 0
     for delimiter in "\t;|":
         counts = _line_field_counts(sample, delimiter, cut)
         width = max(counts, default=0)
-        if width < 3 or counts.count(width) < 2 or counts.count(width) * 2 <= len(counts):
+        if width < 3 or (width * 2 <= named and counts[0] == 1) or counts.count(width) < 2 or counts.count(width) * 2 <= len(counts):
             continue
         if len(set(commas[counts.index(width):])) > 1:
             return delimiter
