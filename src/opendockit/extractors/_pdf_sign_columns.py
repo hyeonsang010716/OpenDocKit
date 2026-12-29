@@ -108,7 +108,8 @@ def _is_of_signs(rows: list[list[str]], column: int) -> bool:
 
 def _is_sparse(rows: list[list[str]], column: int) -> bool:
     """Whether half of the amounts at the right of a column of signs or fewer have one: a statement writes them in its first row
-    and its totals, also where the first column of values counts shares and has none. A currency behind its amount is in every row, or nearly always."""
+    and its totals, also where the first column of values counts shares and has none. A currency behind its amount is in
+    nearly every row."""
     beside = [row for row in rows if _is_amount(row[column + 1])]
     return sum(bool(row[column]) for row in beside) * 2 <= len(beside)
 
