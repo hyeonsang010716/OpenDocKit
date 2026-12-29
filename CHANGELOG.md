@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Dify plugin: a `partial` output, true when the conversion reports that text of the document is missing or may be (only the preview of a copy-protected
   HWP file, scanned pages, a damaged file, the size limit), for a workflow to branch on.
 - `metadata` of XLSX has the author, and that of XLS, and of DOC and PPT without LibreOffice, the title and the author.
+- DOCX: a warning when the document has tracked changes nobody accepted or rejected yet, with how many (new code `changes_accepted`).
+  The text is the final version, as before.
 
 ### Changed
 

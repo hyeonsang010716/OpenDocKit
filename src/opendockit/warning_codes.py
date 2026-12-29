@@ -40,6 +40,8 @@ WARNING_CODES: dict[str, str] = {
     "hidden_content": "Hidden content was left out (hidden sheets, `include_hidden_sheets`).",
     "hidden_included": "Rows or columns that are hidden in the workbook (a filter, a closed outline) were converted like the "
                        "visible ones: the text holds values a person does not see when opening it.",
+    "changes_accepted": "The document has tracked changes nobody accepted or rejected yet: the text is that with every "
+                        "change accepted, without the deleted words and with nothing to tell the inserted ones.",
     "images_not_read": "Pictures could not be read or were not extracted and stay as placeholders.",
     "images_not_described": "The vision model call failed for some pictures, which stay as placeholders: "
                             "`describe_images` may be asked again.",
@@ -193,6 +195,8 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
                              r"separately\.)? ?(?:\d+ Outlook-only attachment\(s\) \(winmail\.dat\) cannot be read\. "
                              r"Attachments or formatted body text inside may be missing\.)?"),
     ("hidden_content", r"Hidden sheet '.*' was excluded\."),
+    ("changes_accepted", r"The document has tracked changes that were neither accepted nor rejected \(\d+ insertion\(s\), "
+                         r"\d+ deletion\(s\)\): the text is that with every change accepted\."),
     ("hidden_included", r"[\d,]+ hidden row\(s\) and [\d,]+ hidden column\(s\) were converted like the visible ones, in [\d,]+ "
                         r"sheet\(s\): .*\."),
     ("images_not_read", r"\d+ image\(s\) (?:are in an unreadable format \(WMF/EMF vectors, etc\.\) or corrupted|are "

@@ -215,7 +215,7 @@ OpenDocument spreadsheets (`.ods`) follow the same rules for sheets, several tab
 - Characters inserted with Insert Symbol (check boxes ☑, ☐; ≥, ±, °, μ and so on in the Symbol font), the check state of form fields (☒, ☐) and the item chosen in a drop-down.
 - Ruby (phonetic guide) → `base(ruby)`; text inside pasted shapes.
 - Pictures (body, inside tables, text boxes) and alt text.
-- Tracked changes: **the final version** (deleted text, and footnote marks, pictures and text boxes in deleted ranges, are not included; a moved text box appears once).
+- Tracked changes: **the final version** (deleted text, and footnote marks, pictures and text boxes in deleted ranges, are not included; a moved text box appears once). When some are still open, a warning says how many (`changes_accepted`).
 - Strikethrough text → `~~text~~`.
 
 ### What is dropped or changed

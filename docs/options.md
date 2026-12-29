@@ -212,6 +212,7 @@ warning is about are in its sentence only. In the `--json` output the pages are 
 | `attachments_not_read` | Attachments of a mail or a PDF were not read; the sentence names them. |
 | `hidden_content` | Hidden content was left out (hidden sheets, `include_hidden_sheets`). |
 | `hidden_included` | Rows or columns that are hidden in the workbook (a filter, a closed outline) were converted like the visible ones: the text holds values a person does not see when opening it. |
+| `changes_accepted` | The document has tracked changes nobody accepted or rejected yet: the text is that with every change accepted, without the deleted words and with nothing to tell the inserted ones. |
 | `images_not_read` | Pictures could not be read or were not extracted and stay as placeholders. |
 | `pages_not_refined` | The vision model gave no answer about the tables or headings of some pages, or these could not be drawn: they are as the rules read them, and `refine_pages` may be asked again. |
 | `heading_levels_missing` | The vision model chose the headings and gave no levels for some: those it found stand at level 2, and `refine_pages` may be asked again. |
