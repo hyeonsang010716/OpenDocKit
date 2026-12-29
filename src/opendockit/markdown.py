@@ -107,9 +107,17 @@ def _without_unseen_plane_14(text: str) -> str:
 # `2\f3` became `23` (Pinned by: test_markdown.py::TestCleanText::test_page_break_and_vertical_tab_become_line_breaks,
 # TestRenderTable::test_page_break_and_vertical_tab_inside_a_cell_become_br). C1 means the code points U+0080–009F after
 # decoding: Windows-1252 bytes 0x80–0x9F (€, curly quotes) decode to other characters and are not touched; a C1 code point is
-# left only by a latin-1 decode or a numeric reference, and is never text (Pinned by:
+# left only by a latin-1 decode or a numeric reference. Those that stand for a mark or a letter of Windows-1252 are written as it
+# (`without_controls`), the others are removed (Pinned by:
 # test_markdown.py::TestInvisibleAndControlCharacters::test_removes_c1_controls_and_breaks_lines_at_next_line).
 _CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f]")
+_WINDOWS_1252 = {chr(code): bytes([code]).decode("cp1252") for code in (
+    0x80, 0x82, 0x84, 0x86, 0x87, 0x89, 0x8c, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x99, 0x9c)}
+# The apostrophe and the dashes anywhere; the other marks not between two letters; œ beside a letter, Œ at the start of a word.
+_LETTER = r"[^\W\d_]"
+_MARKS = r"[\x80\x82\x84\x86\x87\x89\x91\x93-\x95\x99]"
+_WINDOWS_1252_CONTROL = re.compile(
+    rf"[\x92\x96\x97]|(?<!{_LETTER}){_MARKS}|{_MARKS}(?!{_LETTER})|\x9c(?={_LETTER})|(?<={_LETTER})\x9c|(?<!{_LETTER})\x8c(?={_LETTER})")
 # The Unicode line and paragraph separators (U+2028, U+2029) are line breaks too: the macOS text system writes U+2028 for a line
 # break (TextEdit, Pages, Mail RTF), and kept, it stayed inside a table cell, split `str.splitlines` in the middle of a table row,
 # and let a quoted fence escape the first cleaning, so cleaning twice gave another text
@@ -223,6 +231,25 @@ def restore_spans(value: tuple[int, ...] | None) -> None:
     left = _spans_left.get()
     if left is not None and value is not None:
         left[:] = value
+
+
+def without_controls(text: str, removed: re.Pattern[str] = _CONTROL) -> str:
+    """`text` without its control characters (`removed`), those that stand for Windows-1252 text written as that text.
+
+    A program that reads Windows-1252 as latin-1 and saves UTF-8 leaves U+0092 for an apostrophe and U+0096 for a dash. Removed,
+    they joined words (`d` U+0092 `Angludet` became `dAngludet`) and took the quotes, dashes and footnote marks out of five of
+    2,544 real CSV files, without a warning. Deliberate: œ (U+009C) is written only beside a letter, since before an
+    amount that code point was the pound sign of another code page, and Œ only at the start of a word; the marks but for the
+    apostrophe and the dashes are not written between two letters, where the code pages of DOS and the Mac have accented letters
+    (`h` U+0093 `tel`). The other letters of Windows-1252 were met in no document and stay out, as does U+009B, which opens a
+    terminal sequence.
+    The second reading is made only for a text that held a control character: other texts are read once, as before
+    (Pinned by: test_markdown.py::TestWindows1252Controls).
+    """
+    cleaned, count = removed.subn("", text)
+    if not count or text.isascii():
+        return cleaned
+    return removed.sub("", _WINDOWS_1252_CONTROL.sub(lambda match: _WINDOWS_1252[match.group()], text))
 
 
 def clean_text(text: str, *, collapse_spaces: bool = True, line_separators: bool = True) -> str:
@@ -509,7 +536,7 @@ def clean_characters(text: str) -> str:
     # and the result is no longer NFC.
     text = text.replace("\r\n", "\n").replace("\r", "\n").translate(_TEXT_LINE_BREAKS)
     text = _without_unseen_plane_14(without_invisible(text))
-    text = _CONTROL.sub("", text)
+    text = without_controls(text)
     text = _PRIVATE_USE.sub("", text.translate(_SYMBOL_FONT_GLYPHS))
     text = _SPACE_LIKE.sub(" ", text)
     return unicodedata.normalize("NFC", text)
@@ -834,7 +861,7 @@ def clean_line(text: str) -> str:
     included) is one space, stripped. Without the Markdown handling of `clean_text` (fences, list indentation): for values such
     as document metadata that are not body text."""
     text = _without_unseen_plane_14(without_invisible(text.translate(_LINE_BREAK_CONTROLS)))
-    text = _PRIVATE_USE.sub("", _CONTROL.sub("", text).translate(_SYMBOL_FONT_GLYPHS))
+    text = _PRIVATE_USE.sub("", without_controls(text).translate(_SYMBOL_FONT_GLYPHS))
     return " ".join(unicodedata.normalize("NFC", text).split())
 
 
@@ -865,8 +892,9 @@ def solid_length(text: str, *, quote_lines: bool = True) -> int:
     # the document that only has the shape of one is dropped by the table that holds it. Counted, 80 digits between the two
     # private-use characters stopped a table that was within the limit, and the document came back cut without `exceeded`
     # (Pinned by: test_markdown.py::TestSolidLength::test_nested_table_placeholder_is_not_counted).
-    text = _EMBED.sub("", IMAGE_MARKER.sub("", text))
-    text = _PRIVATE_USE.sub("", _CONTROL.sub("", without_invisible(text)).translate(_SYMBOL_FONT_GLYPHS))
+    # The controls are settled first, beside the neighbours cleaning sees: without the placeholder, œ would find a letter.
+    text = _EMBED.sub("", IMAGE_MARKER.sub("", without_controls(without_invisible(text))))
+    text = _PRIVATE_USE.sub("", text.translate(_SYMBOL_FONT_GLYPHS))
     # The quote marks of a line that holds nothing else go too: rendering drops a quoted line left with only its marks when
     # the picture on it is erased (too small, a repeated logo), and the empty quote lines around it
     # (`converter._settle_quote_gaps`). Counted, a 12-character quote with five erased pictures was reported over a limit of
@@ -904,7 +932,7 @@ def _cell_lines(value: str) -> list[str]:
     if _CELL_AS_WRITTEN.search(value) is None and (value.isascii() or unicodedata.is_normalized("NFC", value)):
         line = value.strip()
         return [line] if line else []
-    value = unicodedata.normalize("NFC", _SPACE_LIKE.sub(" ", _CONTROL.sub("", without_invisible(value.translate(_LINE_BREAK_CONTROLS)))))
+    value = unicodedata.normalize("NFC", _SPACE_LIKE.sub(" ", without_controls(without_invisible(value.translate(_LINE_BREAK_CONTROLS)))))
     lines = [_INNER_SPACES.sub(" ", line).strip() for line in value.replace("\r", "\n").split("\n")]
     return [line for line in lines if line]
 

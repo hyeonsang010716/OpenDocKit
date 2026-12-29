@@ -182,6 +182,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   another, or lost.
 - XLSX, XLS, Excel 2003 XML and ODS: a warning says how many hidden rows and columns were converted like the visible ones, and in
   which sheets (new code `hidden_included`). The text is the same as before.
+- Text and tables of documents: quotes, dashes, `œ` and other marks that an earlier program left as control characters (Windows-1252
+  read as latin-1: U+0092 for `’`) are written as what they stand for. They were removed without a warning, which joined words
+  (`d’Angludet` became `dAngludet`).
 
 ## [0.4.5] - 2026-12-20
 

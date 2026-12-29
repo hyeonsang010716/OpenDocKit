@@ -486,6 +486,10 @@ class TestEmphasisAgainstPunctuation:
     them: `**67%**으로` and `**「법」**제15조` showed their asterisks as text (checked with a CommonMark reader). Such a span is not
     marked; with whitespace or a punctuation mark on the other side of the edge it is."""
 
+    def test_control_that_is_written_as_a_quote_counts_as_punctuation(self):
+        """U+0094 is written as the quote of Windows-1252 it stands for, and `**67\u201d**으로` would not be closed."""
+        assert _docx_text(_paragraph(_bold("67\x94"), _run("으로"))) == "67\u201d으로"
+
     def test_span_ending_on_punctuation_against_a_word_is_not_marked(self):
         body = _paragraph(_bold("전체의 67%"), _run("으로 늘었고 "), _bold("「개인정보보호법」"), _run("제15조에 따라"))
 
