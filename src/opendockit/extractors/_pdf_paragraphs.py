@@ -2047,7 +2047,9 @@ def _numbered_headings(paragraphs: list[_Paragraph], body_size: float) -> frozen
         # and is set apart from the body by its letters: in capitals, slanted or centred over it. A numbered line in the
         # body's own letters at its left edge is an item of the text (`test_pdf_headings.py::TestBoldHeadings`)
         letters = [char for char in title if char.isalpha()]
-        if not (line.bold or line.italic or (centred and abs(line.x0 - left) > line.size * 0.5)
+        # a slanted line over slanted text (the statement of a theorem) is not set apart by its slant
+        slanted = line.italic and not all(body.italic for body in following.lines)
+        if not (line.bold or slanted or (centred and abs(line.x0 - left) > line.size * 0.5)
                 or (len(letters) >= 4 and all(char.isupper() for char in letters))):
             continue
         found.add(id(paragraph))
@@ -2383,7 +2385,14 @@ _Style = tuple[_HeadingKey | None, int, float, int]
 def _style(key: _HeadingKey | None, paragraph: _Paragraph, page: int) -> _Style:
     """The heading of `paragraph` for `_levels_beside_the_outline`. Its size is that of its largest line, in the steps
     of `_heading_size` (the size of its key, where it has one); 0 when no line of it has a size that is a number, as a
-    paragraph only the outline makes a heading may be, and such a heading tells nothing about the size of its depth."""
+    paragraph only the outline makes a heading may be, and such a heading tells nothing about the size of its depth.
+
+    Deliberate: a slanted title at the size of the text ('2.1. System Model') has no say in the depth of its key, which it
+    shares with the bold titles of the sections. There are more of them, and 'References', set like the sections and not
+    named by the outline, stood under them (Pinned by:
+    test_pdf_levels_beside_outline.py::TestHeadingsTheOutlineDoesNotName::test_one_set_like_the_sections_over_slanted_subsections)."""
+    if key and key[1] and _outline_level(paragraph) and all(line.italic and not line.bold for line in paragraph.lines):
+        key = None
     size = max((line.size for line in paragraph.lines if math.isfinite(line.size)), default=0.0)
     return key, _outline_level(paragraph), round(size * 2) / 2, page
 

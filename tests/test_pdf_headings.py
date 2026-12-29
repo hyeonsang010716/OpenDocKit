@@ -345,11 +345,11 @@ class TestBoldFontNames:
         from opendockit.extractors._pdf_model import _ITALIC_FONT, _named_like
 
         for name in ("NimbusRomNo9L-ReguItal", "ABCDEF+NimbusRomNo9L-ReguItal", "NimbusRomNo9L-MediItal", "URWPalladioL-Ital", "CMTI10",
-                     "CMBXTI10", "CMSL10", "CMSLTT10", "SFTI1000", "SFSL1095", "SFBI1200", "LMRomanSlant10-Regular", "NimbusMonL-ReguObli",
+                     "CMBXTI10", "CMSL10", "CMSLTT10", "CMITT10", "CMSSI10", "CMBXSL10", "SFIT1000", "SFSI1000", "SFTI1000", "SFSL1095", "SFBI1200", "LMRomanSlant10-Regular", "NimbusMonL-ReguObli",
                      "NimbusRomNo9L-Regu-Slant_167", "LinLibertineTI", "LinLibertineTBI", "LinLibertineOI", "LinLibertineI",
                      "LinBiolinumTBO", "LinBiolinumOBO", "Times-Italic", "Helvetica-Oblique", "WarnockPro-It"):
             assert _named_like(_ITALIC_FONT, name), name
-        for name in ("NimbusRomNo9L-Regu", "NimbusRomNo9L-Medi", "CMR10", "CMBX10", "CMTT10", "SFRM1000", "SFBX1000", "LinLibertineT",
+        for name in ("NimbusRomNo9L-Regu", "NimbusRomNo9L-Medi", "CMR10", "CMBX10", "CMTT10", "CMSS10", "CMSY10", "CMMI10", "SFRM1000", "SFBX1000", "LinLibertineT",
                      "LinLibertineTB", "LinLibertineO", "LinBiolinumO", "LinLibertineOB", "HospitalSans", "DigitalSans-Bold", "Capital"):
             assert not _named_like(_ITALIC_FONT, name), name
 
@@ -1166,6 +1166,13 @@ class TestNumberedTitlesAtTheBodySize:
         text = _text([(100, "1. Embodying sustainability values", 10, "Times-Roman"),
                       (125, "2. Embracing complexity in sustainability, as the framework puts it for every", 10, "Times-Roman"),
                       (137.5, "learner and every teacher alike", 10, "Times-Roman"), *_body(165)])
+
+        assert "#" not in text
+
+    def test_a_slanted_line_over_slanted_text_is_no_heading(self):
+        """The conditions of a theorem, set in italics as the whole statement is."""
+        text = _text([(100, "A. Suppose that the operator is compact", 10, "Times-Italic"), *_body(120, font="Times-Italic"),
+                      (190, "B. The kernel is finite", 10, "Times-Italic"), *_body(210, font="Times-Italic"), *_body(280), *_body(340)])
 
         assert "#" not in text
 

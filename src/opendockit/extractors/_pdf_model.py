@@ -385,9 +385,10 @@ def _is_bold_line(chars: list[dict]) -> bool:
 
 # Font names of a slanted face ('Times-Italic', 'TimesNewRomanPS-ItalicMT', 'Helvetica-Oblique', 'Arial,BoldItalic'), with the
 # short names of TeX fonts: 'NimbusRomNo9L-ReguItal' (the italic of every paper set in Times by LaTeX), 'NimbusMonL-ReguObli',
-# 'LMRomanSlant10-Regular', 'Regu-Slant_167', 'CMTI10', 'CMBXTI10', 'CMSL10', 'SFTI1000', 'SFBI1200' and those of Linux Libertine
+# 'LMRomanSlant10-Regular', 'Regu-Slant_167', 'CMTI10', 'CMBXTI10', 'CMSL10', 'CMSSI10', 'SFTI1000', 'SFBI1200' and those of Linux Libertine
 # and Biolinum ('LinLibertineTI', 'LinBiolinumTBO'; 'LinLibertineO' is the upright of the OpenType fonts)
-_ITALIC_FONT = re.compile(r"(?i:italic|oblique)|-It\b|-BoldIt\b|(?:[a-z]|-)(?:Ital|Obli)\b|Slant|^CM(?:BX)?TI\d|^CMSL(?:TT)?\d|^SF(?:TI|SL|BI|BL)\d"
+_ITALIC_FONT = re.compile(r"(?i:italic|oblique)|-It\b|-BoldIt\b|(?:[a-z]|-)(?:Ital|Obli)\b|Slant"
+                          r"|^CM(?:BX)?(?:TI|SL)\d|^CM(?:SLTT|ITT|SSI)\d|^SF(?:TI|SL|BI|BL|IT|SI|ST)\d"
                           r"|^Lin(?:Libertine|Biolinum)(?:[TO]?[BZ]?I|T[BZ]?O|OBO)(?![A-Za-z])")
 
 

@@ -127,6 +127,20 @@ class TestHeadingsTheOutlineDoesNotName:
 
         assert _headings(heads)[-1] == "### Funding"
 
+    def test_one_set_like_the_sections_over_slanted_subsections(self, monkeypatch):
+        """Bold sections and slanted subsections, all at the size of the text, and more of the subsections."""
+        from reportlab.pdfgen import canvas
+
+        draw = canvas.Canvas.setFont
+        names = {"Helvetica-Bold": "Times-Bold", "Helvetica": "Times-Roman"}
+        monkeypatch.setattr(canvas.Canvas, "setFont", lambda pdf, name, size: draw(
+            pdf, "Times-Italic" if size == 10.01 else names.get(name, name), 10 if size == 10.01 else size))
+        heads = [_TITLE, ("1. Introduction", 10, True, 0), ("2. Method", 10, True, 0), ("2.1. System Model", 10.01, False, 1),
+                 ("2.2. Notation", 10.01, False, 1), ("2.3. Operators", 10.01, False, 1), ("References", 10, True, None)]
+
+        assert _headings(heads) == ["# Rivers of the northern plain", "## 1. Introduction", "## 2. Method", "### 2.1. System Model",
+                                    "### 2.2. Notation", "### 2.3. Operators", "## References"]
+
     def test_a_smaller_size_of_its_own_stands_under_the_sections(self):
         heads = [_TITLE, ("Introduction", 13, True, 0), ("Method", 13, True, 0), ("Funding of the work", 12, True, None)]
 
