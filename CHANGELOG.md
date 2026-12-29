@@ -26,6 +26,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- `chunks()`: each piece of a table that is cut has the short line above the table, such as a caption or "(unit: won)", as it has
+  the header. Only the first one had it, and half of the pieces of such tables held numbers without their unit.
 - PDF: where the outline (bookmarks) of a document begins under its title, the title is `#` and the outline is counted from
   under it, its first depth `##`; a heading the outline leaves out has the level of the headings set like it, and a numbered one
   as large as they are stands where the numbered headings of the outline put it. The title and the sections of a paper made

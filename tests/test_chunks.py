@@ -268,10 +268,100 @@ class TestTables:
         assert chunks[1].text == f"# A\n\nTable 1: Teams\n\n{table}"
 
     def test_a_caption_under_headings_with_nothing_under_them(self):
-        """The table does not fit with all of that: the caption is given once, and not taken over for ever."""
+        """The table does not fit with all of that: the caption stays with them, is not taken over for ever, and is over the table too."""
         chunks = _check(_document(f"# {'a' * 30}\n\n# {'b' * 30}\n\nTable 1\n\n{_HEADER}\n{_rows(5)}"), 200)
 
-        assert [chunk.text.count("Table 1") for chunk in chunks] == [1, 0]
+        assert [chunk.text.count("Table 1") for chunk in chunks] == [1, 1]
+
+    @pytest.mark.parametrize("table", [f"{_HEADER}\n{_rows(40)}", "<table>\n<tr><th>Team</th><th>Sum</th></tr>\n" + "\n".join(
+        f"<tr><td>Team {n}</td><td>{n * 7}</td></tr>" for n in range(40)) + "\n</table>"])
+    def test_each_part_of_a_table_has_its_caption(self, table: str):
+        """The unit of the numbers was in the first part alone."""
+        chunks = _check(_document(f"# A\n\n{'word ' * 40}.\n\nTable 1: Teams\n\n(unit: won)\n\n{table}\n\nThe end."), 400)
+        parts = [chunk for chunk in chunks if "Team " in chunk.text]
+
+        assert len(parts) > 2 and "Table 1" not in chunks[0].text
+        assert all(chunk.text.startswith(f"# A\n\nTable 1: Teams\n\n(unit: won)\n\n{table[:8]}") for chunk in parts)
+        assert [chunk.text.count("(unit: won)") for chunk in parts] == [1] * len(parts)
+
+    def test_the_parts_of_a_row_have_the_caption_too(self):
+        chunks = _check(_document(f"(unit: won)\n\n{_HEADER}\n| Team 1 | {'one two ' * 80}| 5 |"), 200)
+
+        assert len(chunks) > 3 and all(chunk.text.startswith(f"(unit: won)\n\n{_HEADER}\n| Team 1 |") for chunk in chunks)
+
+    def test_a_table_that_fits_only_without_its_caption_is_cut(self):
+        table = f"{_HEADER}\n{_rows(20)}"
+        chunks = _check(_document(f"{'word ' * 60}.\n\nTable 1: Teams\n\n{table}"), len(table) + 5)
+
+        assert len(chunks) == 3 and all(chunk.text.startswith("Table 1: Teams\n\n") for chunk in chunks[1:])
+
+    @pytest.mark.parametrize("above", ["229", "45 %", "- 12 -", "\u00a5355,025", "---", "\u2022", "[Image]", "![logo](a.png)", "one line\nand another", "a long sentence of the text over it " * 2,
+                                       "Table 1\n\n# Next", "Table 1\n\n```\ncode\n```"])
+    def test_what_is_no_caption_is_not_written_again(self, above: str):
+        chunks = _check(_document(f"{above}\n\n{_HEADER}\n{_rows(40)}"), 400)
+
+        assert len(chunks) > 2 and all(chunk.text.startswith((_HEADER, f"# Next\n\n{_HEADER}")) for chunk in chunks[1:])
+
+    def test_only_a_line_in_brackets_brings_the_one_above_it(self):
+        chunks = _check(_document(f"Some words.\n\nTable 1: Teams\n\n{_HEADER}\n{_rows(40)}"), 400)
+
+        assert len(chunks) > 2 and all(chunk.text.startswith("Table 1: Teams\n\n") for chunk in chunks[1:])
+
+    @pytest.mark.parametrize("unit", ["(unit: won)", "[won]", "**(won)**", "\uff08\u5358\u4f4d\uff1a\u5186\uff09", "\uff1c\u5186\uff1e", "(%)"])
+    def test_a_unit_brings_the_name_above_it(self, unit: str):
+        chunks = _check(_document(f"2. Teams\n\n{unit}\n\n{_HEADER}\n{_rows(40)}"), 400)
+
+        assert len(chunks) > 2 and all(chunk.text.startswith(f"2. Teams\n\n{unit}\n\n") for chunk in chunks)
+
+    @pytest.mark.parametrize(("above", "line"), [
+        ("- Rescues rose by a tenth", "(unit: won)"), ("Rescues rose by a tenth", "\u3010Rescues\u3011"), ("229", "(unit: won)"),
+        ("Rescues", "[a](http://x)"), ("Rescues", "%")])
+    def test_what_is_not_brought_by_the_line_under_it(self, above: str, line: str):
+        chunks = _check(_document(f"{above}\n\n{line}\n\n{_HEADER}\n{_rows(40)}"), 400)
+
+        assert len(chunks) > 2 and all(chunk.text.startswith(f"{line}\n\n{_HEADER}") for chunk in chunks[1:])
+
+    def test_a_caption_with_headings_above_it_goes_with_them(self):
+        """Where the first row does not fit under them any more."""
+        text = f"{'word ' * 30}.\n\n# A\n\n(unit: won)\n\n{_HEADER}\n| {'z ' * 110}| 1 | 2 |\n{_rows(20)}"
+        chunks = _check(_document(text), 400)
+
+        assert "(unit" not in chunks[0].text and "# A" not in chunks[0].text
+        assert all(chunk.text.startswith(f"# A\n\n(unit: won)\n\n{_HEADER}") for chunk in chunks[1:])
+        assert text[chunks[1].start:].startswith("(unit: won)")
+
+    def test_a_heading_with_nothing_under_it_is_not_lost_with_the_caption(self):
+        text = f"{'word ' * 30}.\n\n# Alone\n\n# B\n\n(unit: won)\n\n{_HEADER}\n| {'z ' * 110}| 1 | 2 |\n{_rows(20)}"
+
+        assert any("# Alone" in chunk.text for chunk in _check(_document(text), 400))
+
+    def test_the_blank_line_between_the_two_lines_counts(self):
+        for length, both in ((37, True), (38, False)):
+            chunks = _check(_document(f"{'x' * length}\n\n(unit: won)\n\n{_HEADER}\n{_rows(40)}"), 400)
+            assert all(("xxx" in chunk.text) is both for chunk in chunks[1:])
+
+    def test_a_line_of_an_eighth_of_a_chunk_is_a_caption_and_a_longer_one_is_not(self):
+        for length, count in ((50, 0), (51, 1)):
+            chunks = _check(_document(f"{'x' * length}\n\n{_HEADER}\n{_rows(40)}"), 400)
+            assert sum("xxx" not in chunk.text for chunk in chunks[1:]) == count * (len(chunks) - 1)
+
+    def test_the_two_lines_take_no_more_than_one_may(self):
+        chunks = _check(_document(f"{'name ' * 8}\n\n(unit: won)\n\n{_HEADER}\n{_rows(40)}"), 400)
+
+        assert len(chunks) > 2 and all(chunk.text.startswith("(unit: won)\n\n") for chunk in chunks[1:])
+
+    def test_the_caption_on_another_page_is_not_of_the_table(self):
+        pages = ["(unit: won)", f"{_HEADER}\n{_rows(40)}"]
+        result = ConversionResult(DocumentFormat.PDF, "\n\n".join(f"<!-- Page {n} -->\n\n{page}" for n, page in enumerate(pages, 1)),
+                                  [Section(SectionKind.PAGE, n, page) for n, page in enumerate(pages, 1)])
+
+        assert sum("(unit: won)" in chunk.text for chunk in _check(result, 400)) == 1
+
+    @pytest.mark.parametrize("rows", range(1, 30))
+    def test_a_table_of_any_length_has_its_caption(self, rows: int):
+        for before in (0, 10, 30, 60):
+            chunks = _check(_document(f"# A\n\n{'word ' * before}.\n\n(unit: won)\n\n{_HEADER}\n{_rows(rows)}"), 400)
+            assert all("(unit: won)" in chunk.text for chunk in chunks if "Team " in chunk.text)
 
     def test_tall_cells_do_not_multiply_the_text(self):
         tall = "".join(f'<td rowspan="61">{str(n) * 100}</td>' for n in range(9))
@@ -420,6 +510,16 @@ class TestTime:
         small, large = (_document(frame.format(part * (size // len(part)))) for size in (30_000, 240_000))
 
         assert fastest(lambda: large.chunks(300, length=length)) < 8 * 3 * fastest(lambda: small.chunks(300, length=length)) + 0.1
+
+    @pytest.mark.parametrize("line", ["1234567890", "(", "[", "*", "![", "[Image", "\uff08 "])
+    def test_a_long_line_above_a_table(self, line: str):
+        """The question whether it is a number tried each of its digits as the first."""
+        def table(count: int) -> ConversionResult:
+            return _document(f"{line * (count // len(line))} won\n\n{_HEADER}\n{_rows(3)}")
+
+        for size in (300, 10 ** 7):
+            small, large = table(20_000), table(160_000)
+            assert fastest(lambda: large.chunks(size)) < 8 * 3 * fastest(lambda: small.chunks(size)) + 0.1
 
     def test_many_tall_cells(self):
         """Each row would have been written with all the cells that reach over it."""
