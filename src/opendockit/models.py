@@ -290,8 +290,9 @@ class Chunk:
     """A piece of a converted document for search (`ConversionResult.chunks`).
 
     `text` is the piece ready to be indexed: the headings it stands under, then its content, a piece of a table with the
-    header of the table unless that takes more than half of a piece. `path` holds the titles of the headings its paragraphs
-    and tables all stand under, the outermost first. The content, without the headings written before it, is from
+    short line above the table, and with its header unless that takes more than half of a piece. `path` holds the titles of
+    the headings its paragraphs and tables all stand under, the outermost first. The content, without the headings and the
+    line and header of a table written before it, is from
     `result.text[start:end]`, on the page, slide or sheet `section_kind` and `section_index` name.
     """
 
@@ -368,7 +369,8 @@ class ConversionResult:
         """`text` cut into pieces of at most `max_length` for search, in order (`Chunk`): between paragraphs, tables and
         sections where that is possible, a table cut between its rows, with its header on each piece if that takes at most
         half of it, and each piece under the headings it stands under. No piece reaches over a page, a slide or a sheet, and
-        none repeats text of another but for headings, the header of a table and cells that name a row or reach over rows.
+        none repeats text of another but for headings, the line above a table, its header, and cells that name a row or reach
+        over rows.
 
         `length` measures a text: characters by default, or tokens with the counter of your model. The parts of a piece are
         measured one by one and added up."""

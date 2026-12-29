@@ -12,6 +12,7 @@ import re
 from typing import NamedTuple, Protocol, TypeAlias
 import unicodedata
 
+from opendockit._compat import sum
 from opendockit.models import Chunk, ConversionResult, DocumentFormat, SectionKind
 from opendockit.outline import Block, with_paths
 
@@ -21,6 +22,10 @@ Part: TypeAlias = tuple[str, int, int]   # what is written of a block, and from 
 
 # What says nothing on its own: a placeholder for content that was not read, the bare cell of a sheet picture, a mark
 _NOTHING_SAID = re.compile(r"\[(?:Image|Chart|Video|OLE object)\]|\(cell [A-Z]+\d+\)|<!-- Text read from image -->")
+_LETTER = re.compile(r"[^\W\d_]")
+# A line in brackets over a table: its unit or a date, of what the line above it names
+_IN_BRACKETS = re.compile(r"[*_]{0,3}(?:\(.*\)|\[[^\]]*\]|\uff08.*\uff09|\u3014.*\u3015|\u3008.*\u3009|\uff1c.*\uff1e)[*_]{0,3}")
+_LIST_ITEM = re.compile(r"[-*+\u2022\u00b7\u25cb\u3147]\s")
 _NUMBER_ONLY = re.compile(r"(?:Slide|Sheet) \d+")   # the heading of a slide or a sheet without a title
 # Where running text is cut, the best place first: after a line, a sentence, a word. The lines of a PDF end where the page
 # did, mostly inside a sentence, so there only the lines before an item of a list come first
@@ -81,6 +86,7 @@ class _Packer:
         self._used = 0                     # its length, with the headings it begins with
         self._titled = False               # it begins with a title written nowhere before
         self._waiting: list[_Piece] = []   # the headings since the last content
+        self._above: list[_Piece] = []     # the texts right above the block at hand, with nothing else between
         self._contexts: dict[tuple[int, ...], tuple[tuple[Block, ...], int]] = {}
 
     def pack(self) -> Iterator[Chunk]:
@@ -90,15 +96,20 @@ class _Packer:
             if block.kind == "marker":
                 continue
             piece = _Piece(self._text[block.start:block.end], block.start, block.end, block, path)
+            if self._above and self._above[-1].block.section != block.section:
+                self._above = []
             if block.kind == "heading":
                 self._waiting.append(piece)
             else:
                 yield from self._add(piece)
+            self._above = [*self._above[-1:], piece] if block.kind == "text" else []
         yield from self._close()
         yield from self._give_waiting(())
 
     def _add(self, piece: _Piece) -> Iterator[Chunk]:
         size = self._length(piece.text)
+        caption = self._caption(piece)
+        room = self._room(piece.path) - self._caption_size(caption)
         if self._pieces:
             left = self._max - self._used - self._blank - self._waiting_size()
             begun = self._used <= self._max // 2
@@ -106,48 +117,82 @@ class _Packer:
             if size <= left and (begun or not self._waiting):
                 self._append(piece, size)
                 return
-            if size > self._room(piece.path) and begun and left >= self._max // 2 - self._blank:
-                # Too long for any chunk: what is above it, a caption or a unit, stays with its beginning
-                yield from self._add_parts(piece, left)
+            if size > room and begun and left >= self._max // 2 - self._blank:
+                # Too long for any chunk: what is above it stays with its beginning
+                yield from self._add_parts(piece, left, caption)
                 return
-            caption = self._take_caption(piece, size)
+            taken = self._take(caption)
             yield from self._close()
-            if caption:
-                yield from self._add(caption)
+            if taken:
+                for line in caption:
+                    yield from self._add(line)
                 yield from self._add(piece)
                 return
         if self._begins_with_headings(piece, size):
             return
         yield from self._give_waiting(piece.path)
-        if size <= self._room(piece.path):
-            self._append(piece, size)
+        if size <= room:
+            self._append(*self._under(caption, piece, size))
         else:
-            yield from self._add_parts(piece, self._room(piece.path))
+            yield from self._add_parts(piece, room, caption)
 
-    def _take_caption(self, table: _Piece, size: int) -> _Piece | None:
-        """The short line right above a table, taken out of the chunk being filled to go into the next one with the table."""
-        caption = self._pieces[-1]
-        if (table.block.kind not in ("table", "html_table") or self._waiting or len(self._pieces) < 2 or caption.block.kind != "text"
-                or "\n" in caption.text or self._length(caption.text) > self._max // 8
-                or self._length(caption.text) + self._blank + size > self._room(caption.path)):
-            return None
-        first = len(self._pieces) - 1
+    def _caption(self, table: _Piece) -> list[_Piece]:
+        """The short line right above a table, which names it or gives its unit, and the one above a line in brackets. They take at
+        most an eighth of a chunk (Pinned by: test_chunks.py::TestTables::test_each_part_of_a_table_has_its_caption)."""
+        lines: list[_Piece] = []
+        if table.block.kind not in ("table", "html_table"):
+            return lines
+        left = self._max // 8
+        for line in reversed(self._above):
+            left -= self._length(line.text)
+            if left < 0 or not _is_caption(line.text) or lines and _LIST_ITEM.match(line.text):
+                break
+            lines.insert(0, line)
+            left -= self._blank
+            if not _IN_BRACKETS.fullmatch(line.text):
+                break
+        return lines
+
+    def _caption_size(self, caption: list[_Piece]) -> int:
+        return sum([self._length(line.text) + self._blank for line in caption])
+
+    def _take(self, caption: list[_Piece]) -> bool:
+        """Take the caption of a table out of the chunk being filled, to go into the next one with the table."""
+        first = len(self._pieces) - len(caption)
+        if not caption or self._waiting or first < 1 or self._pieces[first:] != caption:
+            return False
+        lines = first
         while first and self._pieces[first - 1].block.kind == "heading":
             first -= 1
         if not first:   # nothing but headings is above it: the next chunk would be this one again
-            return None
-        self._waiting = self._pieces[first:-1]
+            return False
+        self._waiting = self._pieces[first:lines]
         del self._pieces[first:]
-        return caption
+        return True
 
-    def _add_parts(self, piece: _Piece, first: int) -> Iterator[Chunk]:
-        parts = _parts(piece, self._cutter, first, self._room(piece.path), authored=self._result.format is DocumentFormat.MARKDOWN)
+    def _under(self, caption: list[_Piece], part: _Piece, size: int) -> tuple[_Piece, int]:
+        """A part of a table with the caption written over it, unless the chunk being filled ends in the caption, and its length."""
+        if not caption or caption[-1] in self._pieces[-1:]:
+            return part, size
+        return part._replace(text="\n\n".join([*(line.text for line in caption), part.text])), size + self._caption_size(caption)
+
+    def _add_parts(self, piece: _Piece, first: int, caption: list[_Piece]) -> Iterator[Chunk]:
+        """The block in parts. Each part of a table that is in a chunk without the caption begins with it."""
+        parts = _parts(piece, self._cutter, first, self._room(piece.path) - self._caption_size(caption),
+                       authored=self._result.format is DocumentFormat.MARKDOWN)
         for text, start, end in parts:
             size = self._length(text)
             if self._pieces and size > first:
+                taken = self._take(caption)
                 yield from self._close()
+                if taken:
+                    for line in caption:
+                        yield from self._add(line)
+                    if self._used + self._blank + size > self._max:   # a heading with nothing under it came with them
+                        yield from self._close()
                 yield from self._give_waiting(piece.path)
-            self._append(piece._replace(text=text, start=piece.start + start, end=piece.start + end), size)
+            part = piece._replace(text=text, start=piece.start + start, end=piece.start + end)
+            self._append(*self._under(caption, part, size))
             first = 0   # each part after the first is a chunk of its own
 
     def _begins_with_headings(self, piece: _Piece, size: int) -> bool:
@@ -259,6 +304,13 @@ def _says_something(piece: _Piece) -> bool:
     if piece.block.kind == "heading":
         return piece.block.rank > 0 or not _NUMBER_ONLY.fullmatch(piece.block.title)   # rank 0: the converter wrote it
     return bool(_NOTHING_SAID.sub("", piece.text).strip())
+
+
+def _is_caption(text: str) -> bool:
+    """Whether a text can name a table or give its unit: one line with a letter in it, or a per cent sign alone, and no picture."""
+    if "\n" in text or text.startswith("![") or not _NOTHING_SAID.sub("", text).strip():
+        return False
+    return bool(_LETTER.search(text)) or "%" in text and not any(map(str.isdigit, text))
 
 
 class _Cutter:
