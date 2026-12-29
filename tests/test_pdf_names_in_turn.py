@@ -77,14 +77,26 @@ def test_the_upper_line_that_belongs_to_no_name_keeps_them_all_out():
 @pytest.mark.parametrize(("upper", "names"), [
     ([(346, "Fair value")], ["Level 1", "Level 2", "Level 3", "Carrying"]),  # over three of the four
     ([(276, "Actual"), (416, "Actual")], ["2025", "Change", "2025", "Change"]),  # each over the first of two
-    ([(416, "Number of employees at")], ["Sales", "Costs", "year end", "Debt"]),  # the upper line of a name in the middle
+    ([(346, "Fair value"), (486, "Book")], ["Level 1", "Level 2", "Level 3", "value"]),  # beside the upper line of another name
 ])
-def test_a_text_that_may_be_over_a_group_or_half_of_a_name_keeps_them_all_out(upper: list, names: list[str]):
+def test_a_text_that_may_be_over_a_group_keeps_them_all_out(upper: list, names: list[str]):
     """Nothing is written under a name that may be wrong."""
     text = _text([upper, names])
     assert "| --- |" in text
     assert text.index(_BODY) < text.index("| --- |")
     assert all(name in text.split("| Products")[0] for name in names)
+
+
+def test_the_upper_line_of_a_name_that_begins_with_a_small_letter():
+    text = _text([[(416, "Number of employees at")], ["Sales", "Costs", "year end", "Debt"]])
+    assert text.startswith("| | Sales | Costs | Number of employees at year end | Debt |\n")
+
+
+@pytest.mark.parametrize("title", ["Net", "Group"])
+def test_names_over_their_amounts_stay_under_a_title(title: str):
+    """Names wider than the amounts need none of these rules, and a title that needs them does not take the names away."""
+    text = _text([[(350, title)], ["Personnel costs", "Interest income", "Trading result", "Other results"]], off=20, lead=17)
+    assert "| | Personnel costs | Interest income | Trading result | Other results |\n" in text
 
 
 def test_groups_of_three_columns_are_not_written_into_the_middle_one():

@@ -133,6 +133,9 @@ def _names_over(page: _Page, table: _Table, stated: Collection[str]) -> tuple[li
         pieces = [piece for line in row for piece in _pieces_of(table, line)]
         columns = [_column_under(table, piece) for piece in pieces]
         if None in columns and (found := _columns_in_turn(table, pieces) or _columns_of_the_names_under(names, pieces)):
+            if not loose and all(names[1:]) and not _covers(names, found) and (
+                    _may_name_groups(names, found, pieces) or not _goes_on_in_the_names(names, found, pieces, row, band)):
+                break  # the names under it were found without these rules, and stay
             columns, loose = found, True
         if (None in columns or _is_a_row_of_the_table(pieces, columns) or sum(_is_amount(_text_of(piece)) for piece in pieces) * 2 > len(pieces)
                 or not any(columns) and not any(_side_by_side(row, other) for other in rows[max(index - 1, 0):index + 2] if other is not row)):
@@ -215,13 +218,15 @@ def _is_a_title_of_all(names: list[list[_Piece]], piece: _Piece) -> bool:
 
 
 def _may_name_groups(names: list[list[_Piece]], columns: list[int | None], pieces: list[_Piece]) -> bool:
-    """Whether the texts over some of the names may be those of groups of columns: over two names, over the middle one of three that
-    no other text is over, or over some of the names while the others say the same twice ('Actual | Budget | Actual | Budget')."""
-    over = sorted(column for column in columns if column)
-    apart = all(second - first > 2 for first, second in pairwise(over))
-    others = [" ".join(map(_text_of, names[column])) for column in range(1, len(names)) if column not in over]
-    return (any(_names_under(names, piece) > 1 for piece in pieces) or bool(over) and apart and 1 < over[0] and over[-1] < len(names) - 1
-            or len(set(others)) < len(others))
+    """Whether one of the texts over some of the names may be that of a group of columns: it is over two names, or over one between
+    two that no text is over, or the names without a text say the same twice ('Actual | Budget | Actual | Budget'). One said over
+    every second name ('As a share of') is of these, and one over a name that begins with a small letter is its upper line."""
+    texts = {column: _text_of(piece) for column, piece in zip(columns, pieces, strict=True) if column}
+    others = [" ".join(map(_text_of, names[column])) for column in range(1, len(names)) if column not in texts]
+    return (any(_names_under(names, piece) > 1 for piece in pieces) or len(set(others)) < len(others)
+            or any(1 < column < len(names) - 1 and column - 1 not in texts and column + 1 not in texts
+                   and text not in (texts.get(column - 2), texts.get(column + 2)) and not _text_of(names[column][0])[:1].islower()
+                   for column, text in texts.items()))
 
 
 def _pieces_of(table: _Table, line: _Line) -> list[_Piece]:
