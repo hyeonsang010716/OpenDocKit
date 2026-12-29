@@ -341,17 +341,33 @@ class TestBoldFontNames:
         assert _named_like(_ITALIC_FONT, "WarnockPro-It+20") and _named_like(_ITALIC_FONT, "ABCDEF+Times-Italic")
         assert not _named_like(_ITALIC_FONT, "WarnockPro-Regular+20")
 
+    @pytest.mark.parametrize("font", ["LinBiolinumTB", "LinLibertineTZ", "NimbusRomNo9L-MediItal"])
+    def test_titles_in_such_a_face_are_headings(self, font: str):
+        text = convert(_named_fonts_pdf(font), "a.pdf").text
+        assert "# Background\n" in text and "# Methods\n" in text
+
+    def test_a_glyph_without_a_unicode_is_no_heading(self):
+        """It is written as '(cid:13)' until it is left out, which left a heading without text."""
+        from opendockit.extractors._pdf_model import _Line
+        from opendockit.extractors._pdf_paragraphs import _is_bold_heading, _Paragraph
+
+        def is_heading(text: str) -> bool:
+            return _is_bold_heading(_Paragraph([_Line(text=text, size=10, bold=True, x0=72, x1=90, top=10, bottom=20)]), 10)
+
+        assert not is_heading("(cid:13)") and not is_heading("(cid:13) (cid:2)") and is_heading("Methods") and is_heading("(cid:13) Methods")
+
     def test_the_names(self):
         from opendockit.extractors._pdf_model import _BOLD_FONT
 
         for name in ("SFBX1440", "SFBL1000", "SFSX0600", "SFXC1200", "AdvOT6c1def61.B", "AdvOTd0125be5.BI",
                      "NvryxbAdvTTaf7f9f4f.B", "LinBiolinumTB", "LinBiolinumTBO", "LinLibertineTB", "LinLibertineTBI", "LinLibertineTZ",
-                     "LinLibertineOB", "LinLibertineB", "NimbusRomNo9L-Medi", "NimbusRomNo9L-MediItal"):
+                     "LinLibertineOB", "LinLibertineOBI", "LinLibertineOZ", "LinLibertineB", "LinLibertineZ", "LinLibertineZI",
+                     "NimbusRomNo9L-Medi", "NimbusRomNo9L-MediItal"):
             assert _BOLD_FONT.search(name), name
         for name in ("SFRM1000", "SFCC1000", "SFSL1000", "SFTT0900", "SFB", "SFBXRegular", "AdvOT.Bc", "A.Book",
                      "H2hdrM", "H2gtrE", "H2mjrE", "HCRBatang", "LMRoman10-Regular", "SFNS", "SFProText-Regular",
                      "SFMono-Regular", "CMMIB10", "LinLibertineT", "LinLibertineTI", "LinBiolinumO", "LinBiolinumT",
-                     "LinLibertineDisplayO", "LinLibertineMT", "LinLibertineBook", "LibertineMathBMI", "Roboto-Medium", "Kp-Medium"):
+                     "LinLibertineDisplayO", "LinLibertineMT", "LinLibertineBook", "LibertineMathBMI", "URWChanceryL-MediItal", "Roboto-Medium", "Kp-Medium"):
             assert not _BOLD_FONT.search(name), name
 
 
