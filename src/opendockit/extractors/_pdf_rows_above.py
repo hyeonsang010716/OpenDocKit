@@ -12,31 +12,35 @@ from opendockit.extractors._pdf_model import _Line, _Page, _Table, _visual_rows
 _ROWS_MAX = 12
 # How far (line heights) the title of the rows begins before them at most: they are indented under it.
 _INDENT = 3.0
-# A text larger than the rows by this much is no title of theirs.
+# A text larger than the rows by this much is no title of theirs, nor a bold one by the second.
 _LARGER = 1.15
+_BOLD_AND_LARGER = 1.05
+_NOT_MEANINGFUL = re.compile(r"(?i:n\.?\s?[am]\.?|n/[am])")
 _SIGN = r"(?:US\$|[$\u20ac\u00a3\u00a5\u20a9])"
 _IS_SIGN, _SIGN_BEHIND = re.compile(_SIGN), re.compile(rf"(?<=[\d)\-\u2013\u2014])\s+({_SIGN})$")
 
 
-def _with_the_rows_above(page: _Page, table: _Table) -> tuple[_Table, list[_Line]] | None:
-    """The table with the rows of values that stand right over it, and the lines they were read from; None when there are none
-    and no title of its rows begins before them.
+def _with_the_rows_above(page: _Page, table: _Table) -> tuple[_Table, list[_Line], list[_Line]] | None:
+    """The table with the rows of values that stand right over it, the lines they were read from and the titles among these; None
+    when there are none and no title of its rows begins before them.
 
     A row with a value missing, or with signs of a currency between its amounts, lines up with no other: the search began under
     it. The names are looked for over what this returns, and it is thrown away when they are not found.
     Pinned by: test_pdf_rows_above.py
     """
-    lines = [line for line in page.lines if line.bottom <= table.top + 2 and line.x0 < table.x1 and line.x1 > table.x0]
+    lines = [line for line in page.lines if line.bottom <= table.top + 2 and line.x0 < table.x1 and line.x1 > table.x0 - line.height * _INDENT]
     size, start = max(line.size for line in table.lines[0]), table.spans[0][0]
     rows: list[list[_Line]] = []
     taken: list[_Line] = []
     titles: list[_Line] = []
+    among: list[_Line] = []
     top = table.top
     for row in reversed(_visual_rows(lines)):
         bottom, height = max(line.bottom for line in row), row[0].height
         ruled = any(bottom - 2 <= y <= top + 2 for y, _, _ in page.rules)
         if (len(rows) + len(titles) >= _ROWS_MAX or top - bottom > height * (_RULED_ROW_GAP if ruled else _ROW_GAP)
-                or any(line.size > size * _LARGER or line.code or line.gone or _RIGHT_TO_LEFT.search(line.text) for line in row)
+                or any(line.size > size * (_BOLD_AND_LARGER if line.bold else _LARGER) or line.code or line.gone
+                       or _RIGHT_TO_LEFT.search(line.text) for line in row)
                 or any(other is not table and other.top < table.top and other.bottom > row[0].top and other.x0 < table.x1
                        and other.x1 > table.x0 for other in page.tables)):
             break
@@ -45,6 +49,7 @@ def _with_the_rows_above(page: _Page, table: _Table) -> tuple[_Table, list[_Line
         elif cells := _cells_of(table, row):
             rows = [cells, *([line] for line in titles), *rows]
             taken += [*row, *titles]
+            among = [*titles, *among]
             titles = []
         else:
             break
@@ -54,7 +59,7 @@ def _with_the_rows_above(page: _Page, table: _Table) -> tuple[_Table, list[_Line
         return None
     spans = ((start, max([table.spans[0][1], *(row[0].x1 for row in rows if row[0].x1 < table.spans[1][0])])), *table.spans[1:])
     return replace(table, rows=[*(_texts_of(row, spans) for row in rows), *table.rows], lines=[*rows, *table.lines], spans=spans,
-                   x0=min(table.x0, start), top=min([table.top, *(line.top for line in taken)])), taken
+                   x0=min(table.x0, start), top=min([table.top, *(line.top for line in taken)])), taken, among
 
 
 def _is_a_title(table: _Table, row: list[_Line], height: float) -> bool:
@@ -64,11 +69,11 @@ def _is_a_title(table: _Table, row: list[_Line], height: float) -> bool:
 
 
 def _cells_of(table: _Table, row: list[_Line]) -> list[_Line] | None:
-    """The cells of a row of the table: a text in the first column and amounts, two or more, each over a column of its own; None
+    """The cells of a row of the table: a text in the first column and amounts, each over a column of its own; None
     when it is no such row. A sign of a currency goes to the amount at its right, also from behind the amount before it."""
     pieces = sorted(((piece[0][0], piece[-1][1], _text_of(piece)) for line in row for piece in _names_of(line)), key=lambda piece: piece[0])
     top, bottom, size = min(line.top for line in row), max(line.bottom for line in row), row[0].size
-    if len(pieces) < 3 or _is_amount(pieces[0][2]) or pieces[0][1] >= table.spans[1][0] or pieces[0][0] < table.x0 - row[0].height * _INDENT:
+    if len(pieces) < 2 or _is_amount(pieces[0][2]) or pieces[0][1] >= table.spans[1][0] or pieces[0][0] < table.x0 - row[0].height * _INDENT:
         return None
     cells = [_Line(top=top, bottom=bottom, x0=pieces[0][0], x1=pieces[0][1], text=pieces[0][2], size=size)]
     waiting: tuple[float, str] | None = None
@@ -85,11 +90,11 @@ def _cells_of(table: _Table, row: list[_Line]) -> list[_Line] | None:
         if signed and (behind := _SIGN_BEHIND.search(text)):
             end = x0 + (x1 - x0) * behind.start() / len(text)
             text, waiting, x1 = text[:behind.start()], (x1, behind[1]), end
-        if not _is_amount(text):
+        if not _is_amount(text) and not _NOT_MEANINGFUL.fullmatch(text):
             return None
         cells.append(_Line(top=top, bottom=bottom, x0=begin, x1=x1, text=text, size=size))
     columns = [_column_of(table, cell) for cell in cells[1:]]
-    return cells if waiting is None and None not in columns and len(set(columns)) == len(columns) >= 2 else None
+    return cells if waiting is None and None not in columns and len(set(columns)) == len(columns) >= 1 else None
 
 
 def _column_of(table: _Table, cell: _Line) -> int | None:

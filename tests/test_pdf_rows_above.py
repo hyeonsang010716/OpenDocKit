@@ -83,6 +83,44 @@ def test_a_table_over_another_keeps_its_rows():
 
 @pytest.mark.parametrize(("text", "is_amount"), [
     ("\u2014 %", True), ("-%", True), ("$ (155)", True), ("$(139,265)", True), ("$ \u2014", True), ("\u20ac -", True),
-    ("(a)", False), ("$ (a)", False), ("% change", False), ("$ million", False), ("2024", False)])
+    ("$(000)", False), ("US$ (000)", False), ("(a)", False), ("$ (a)", False), ("% change", False), ("$ million", False), ("2024", False)])
 def test_amounts(text: str, is_amount: bool):
     assert _is_amount(text) is is_amount
+
+
+def test_a_row_with_one_value_is_no_line_of_the_names():
+    rows = [["Closing", "4,071", "", ""], ["Opening", "71", "", "52"], ["Change", "n.m.", "", "5"]]
+    text = _text([_NAMES, *rows, "Costs:", *_ROWS], indent=14)
+    assert text.startswith(_HEADER + "| Closing | 4,071 | | |\n| Opening | 71 | | 52 |\n| Change | n.m. | | 5 |\n| Costs: | | | |\n| Products |")
+
+
+@pytest.mark.parametrize("indent", [0, 14])
+def test_a_text_among_the_values_ends_the_rows(indent: int):
+    text = _text([_NAMES, ["Closing", "4,071", "see text", ""], "Costs:", *_ROWS], indent=indent)
+    assert "2025 4,071" not in text
+    assert "4,071" in text
+
+
+def test_nothing_is_lost_when_the_names_are_refused():
+    """Shares that rise in a row without a label may be names themselves."""
+    text = _text([["", "First", "Second", "Third"], ["", "part", "part", "part"], ["2019", "5%", "12%", "30%"], "Revised:", *_ROWS], indent=14)
+    for part in ("2019", "5%", "12%", "30%", "Revised:", "Products"):
+        assert text.count(part) == 1
+
+
+@pytest.mark.parametrize("title", ["3. Liabilities", "* Restated", "See note 4 below."])
+def test_a_heading_or_a_note_among_the_rows_is_no_title_of_rows(title: str):
+    text = _text([_NAMES, ["Opening", "71", "", "52"], title, *_ROWS], indent=14)
+    assert "| " + title not in text
+    assert text.count(title.lstrip("* ")) == 1
+
+
+def test_a_title_that_ends_before_the_rows_begin():
+    text = _text([_NAMES, ["Opening", "71", "", "52"], "Tax", *_ROWS], indent=20)
+    assert text.startswith(_HEADER + "| Opening | 71 | | 52 |\n| Tax | | | |\n| Products |")
+
+
+def test_the_unit_of_thousands_is_a_name():
+    """'$(000)' under the years, which the wider forms of amounts are not to take."""
+    text = _text([_NAMES, ["", "$(000)", "$(000)", "$(000)"], *_ROWS])
+    assert text.startswith("| | 2025 $(000) | 2024 $(000) | 2023 $(000) |\n")
