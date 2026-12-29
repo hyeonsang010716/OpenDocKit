@@ -72,3 +72,27 @@ def test_the_upper_line_that_belongs_to_no_name_keeps_them_all_out():
     text = _text([[(300, "Paid by the state of the")], ["old", "new", "all", "Total"]])
     assert "| old |" not in text
     assert "old" in text
+
+
+@pytest.mark.parametrize(("upper", "names"), [
+    ([(346, "Fair value")], ["Level 1", "Level 2", "Level 3", "Carrying"]),  # over three of the four
+    ([(276, "Actual"), (416, "Actual")], ["2025", "Change", "2025", "Change"]),  # each over the first of two
+    ([(416, "Number of employees at")], ["Sales", "Costs", "year end", "Debt"]),  # the upper line of a name in the middle
+])
+def test_a_text_that_may_be_over_a_group_or_half_of_a_name_keeps_them_all_out(upper: list, names: list[str]):
+    """Nothing is written under a name that may be wrong."""
+    text = _text([upper, names])
+    assert "| --- |" in text
+    assert text.index(_BODY) < text.index("| --- |")
+    assert all(name in text.split("| Products")[0] for name in names)
+
+
+def test_groups_of_three_columns_are_not_written_into_the_middle_one():
+    from opendockit.extractors._pdf_names_above import _may_name_groups
+
+    def piece(middle: float, text: str) -> list:
+        return [(middle - 10, middle + 10, text)]
+
+    names = [[], *([piece(100 * column, name)] for column, name in enumerate(["Cash", "Loans", "Other", "Fees", "Interest", "Trading"], start=1))]
+    assert _may_name_groups(names, [2, 5], [piece(200, "Assets"), piece(500, "Income")])
+    assert not _may_name_groups(names, [2, 4, 6], [piece(200, "As a share of"), piece(400, "As a share of"), piece(600, "As a share of")])
