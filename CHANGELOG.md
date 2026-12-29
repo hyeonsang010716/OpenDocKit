@@ -52,7 +52,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - PDF: a currency sign printed apart from its amount, as statements do in their first row and totals, is in the cell of that
   amount ('$ 112,887'). The signs were columns of their own, and as such a column has no name, the years over the amounts stayed
-  outside the table.
+  outside the table. A table whose first row on the next page has such signs gets its header there too.
 - PDF: the rows of a table ruled only between its columns, or under every few rows, are rows where figures stand side by side in
   it, line for line, each beside its own name, as in rate tables, statistics and statements. They were one row whose cells held
   a list of figures each, and nothing said which figure belongs to which name.

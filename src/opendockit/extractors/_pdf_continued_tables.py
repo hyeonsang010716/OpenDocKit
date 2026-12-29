@@ -32,6 +32,9 @@ _YEAR_OR_DATE = re.compile(r"^(?:FY\s?)?(?:19|20)\d{2}(?:년도?|[.\-/]\s?\d{1,2
 # A column number under a period name in a header ('1분기 / (1)'), not a value (`_is_value_piece`).
 _COLUMN_NUMBER = re.compile(r"^\(\d{1,2}\)$")
 
+# A currency sign before an amount.
+_SIGN_BEFORE = re.compile(r"^(?:[A-Z]{1,2})?[$\u20ac\u00a3\u00a5\u20a9]\s*(?=[(\-\u2212\u2013]?\d)")
+
 
 def _is_value_piece(text: str) -> bool:
     """Whether a line piece is numeric values only (`_NUMBER_CELL` for every word: '8,400', and '12 4,800' that pdfminer
@@ -482,12 +485,18 @@ def _same_columns(spans: tuple[tuple[float, float], ...], others: tuple[tuple[fl
                for index, span in enumerate(spans))
 
 
+def _without_sign(cell: str | None) -> str:
+    """The text of a cell without the currency sign before its amount ('$ 82,300'), which is a number as much as '82,300' is:
+    a table whose first row on the next page had signs did not get its header (Pinned by: test_pdf_sign_columns.py)."""
+    return _SIGN_BEFORE.sub("", (cell or "").strip())
+
+
 def _has_number_text(row: list[str]) -> bool:
     """Whether a row of cell text has a cell holding only a numeric value (the cell-text counterpart of `_has_number_cell`)."""
-    return any(_NUMBER_CELL.match((cell or "").strip()) for cell in row)
+    return any(_NUMBER_CELL.match(_without_sign(cell)) for cell in row)
 
 
 def _has_value_text(row: list[str]) -> bool:
     """Whether a row of cell text has a numeric value cell that is not a year or date (`_YEAR_OR_DATE`). Used for the header
     test (`_carry_table_headers`)."""
-    return any(_NUMBER_CELL.match(text) and not _YEAR_OR_DATE.match(text) for text in ((cell or "").strip() for cell in row))
+    return any(_NUMBER_CELL.match(text) and not _YEAR_OR_DATE.match(text) for text in map(_without_sign, row))
