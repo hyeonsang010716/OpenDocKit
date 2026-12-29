@@ -1516,6 +1516,10 @@ def extract_docx(data: bytes, options: ConvertOptions) -> Extraction:
         extraction.warnings.append(unread_ole_warning(renderer.unread_ole))
     if renderer.omitted_rows:
         extraction.warnings.append(omitted_rows_warning(renderer.omitted_rows))
+    inserted, deleted = _open_changes(document.element.body)
+    if inserted or deleted:
+        extraction.warnings.append(f"The document has tracked changes that were neither accepted nor rejected ({inserted} insertion(s), {deleted} "
+                                   "deletion(s)): the text is that with every change accepted.")
 
     extraction.metadata.update(core_properties(part.package))
     extraction.sections.append(Section(SectionKind.DOCUMENT, 1, join_blocks(blocks)))
@@ -1741,6 +1745,8 @@ def _comments(document: object) -> str:
 
 # Wrappers whose content the body does not show (`_comment_targets`)
 _UNSHOWN_WRAPPERS = frozenset((_w("del"), _w("moveFrom")))
+# Tracked changes, and whether what they hold is in the final version (`_open_changes`)
+_CHANGES = {_w("ins"): True, _w("moveTo"): True, _w("del"): False, _w("moveFrom"): False}
 
 
 def _comment_targets(body: etree._Element) -> dict[str, str]:
@@ -1812,6 +1818,20 @@ def _clock_field_texts(body: etree._Element) -> set[etree._Element]:
         elif tag == _w("t") and clock_results:
             texts.add(element)
     return texts
+
+
+def _open_changes(body: etree._Element) -> tuple[int, int]:
+    """How many insertions and deletions of the body were neither accepted nor rejected: those that hold a text or a picture, and
+    whole rows of a table; a moved text is one of each. A change of an end of a paragraph or of a format alone is none, and a
+    compatibility copy (mc:Fallback) says its changes a second time.
+    Pinned by: test_docx_open_changes.py"""
+    counts = {True: 0, False: 0}
+    for change in body.iter(*_CHANGES):
+        if (change.getparent().tag == _w("trPr") or any(
+                item.text or item.tag == _w("drawing") for item in change.iter(_w("t"), _w("delText"), _w("drawing")))) and not any(
+                    ancestor.tag == f"{{{_MC}}}Fallback" for ancestor in change.iterancestors()):
+            counts[_CHANGES[change.tag]] += 1
+    return counts[True], counts[False]
 
 
 def _is_deleted_row(row: etree._Element) -> bool:
