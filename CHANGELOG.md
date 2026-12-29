@@ -50,6 +50,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: the rows of a table ruled only between its columns, or under every few rows, are rows where figures stand side by side in
+  it, line for line, each beside its own name, as in rate tables, statistics and statements. They were one row whose cells held
+  a list of figures each, and nothing said which figure belongs to which name.
 - DOCX and PPTX: a long document with much formatting is converted where it was refused as 'too much markup': the tags that end
   an element no longer count against the limit of about a million. Two public documents of 142 were refused, and convert in 3 s.
 - HTML: formulas typed as `\( … \)` and `\[ … \]` in a page that loads MathJax or KaTeX are written as `$…$`, like every other
