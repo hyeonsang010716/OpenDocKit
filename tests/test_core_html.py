@@ -242,6 +242,134 @@ class TestFallbackContentOfObjectAndCanvas:
         assert convert(html.encode(), "a.html").text == expected
 
 
+class TestTypedFormulas:
+    """MathJax and KaTeX take `\\( … \\)` and `\\[ … \\]` in the text of a page for formulas. They were written as they stand,
+    which Markdown reads as text in brackets."""
+
+    LIBRARY = '<script src="https://cdn.example.com/npm/mathjax@3/es5/tex-mml-chtml.js"></script>'
+
+    def _text(self, body: str, library: str = LIBRARY) -> str:
+        return convert(f"<html><head>{library}</head><body>{body}</body></html>".encode(), "a.html").text
+
+    @pytest.mark.parametrize("library", [
+        LIBRARY,
+        '<link rel="stylesheet" href="/assets/katex.min.css">',
+        "<script>window.MathJax = {tex: {}};</script>",
+        "<script>if (a<b) {} renderMathInElement(document.body);</script>",
+        "<script><!-- window.MathJax = {} --></script>",
+        '<script id="MathJax-script" src=""></script>',
+        '<script>s.src = "https://cdn.example.com/mathjax/3.2.0/es5/tex-mml-chtml.min.js";</script>',
+        '<script data-x="a<b" src="tex-svg.js"></script>',
+        '<script type="text/x-mathjax-config">MathJax.Hub.Config({});</script>',
+    ])
+    def test_formula_of_a_page_that_loads_the_library(self, library):
+        assert self._text(r"<p>Let \(x^2\) be 80\%.</p>", library) == r"Let $x^2$ be 80\%."
+
+    @pytest.mark.parametrize("library", [
+        "",
+        "<script src='app.js'></script>",
+        "<style>.katex {}</style>",
+        f"<!-- {LIBRARY} -->",
+        '<link rel="canonical" href="https://example.com/mathjax-or-katex">',
+        '<link rel="stylesheet" href="a.css">MathJax',
+        '<script type="application/ld+json">{"headline": "Why we left mathjax/es5/tex.js"}</script>',
+        '<script>var tags = ["latex-svg"];</script>',
+        "<script src='latex-svg.js'></script>",
+    ])
+    def test_page_without_the_library_keeps_its_brackets(self, library):
+        body = r"<h1>T</h1><p>MathJax: \[credits\] and \(x\)</p>"
+
+        assert self._text(body, library).endswith(r"MathJax: \[credits\] and \(x\)")
+
+    def test_displayed_formula_is_set_apart(self):
+        assert self._text(r"<p>then:\[ a &lt; b \]where</p>") == "then: $a < b$ where"
+
+    def test_line_breaks_inside_a_formula(self):
+        assert self._text(r"<p>\[<br>a = b \\<br>c d<br>\] end<br>next \(q\)</p>") == "$a = b \\\\ c d$ end\nnext $q$"
+
+    def test_formulas_side_by_side_do_not_join_their_dollars(self):
+        assert self._text(r"<p>\(y\)\(z\)</p>") == "$y$ $z$"
+
+    def test_dollars_never_meet(self):
+        assert self._text(r"<p>\(x\)\( \)\(y\) $z$\(w\)$v$</p>") == "$x$ $y$ $z$ $w$ $v$"
+
+    def test_displayed_formula_before_a_comma(self):
+        assert self._text(r"<p>then \[x\], and</p>") == "then $x$, and"
+
+    @pytest.mark.parametrize("formula", [r"\begin{equation} a \text{ for \(n\)} \end{equation}", r"$$a \text{ for \(n\)}$$"])
+    def test_formula_inside_other_delimiters_is_left_alone(self, formula):
+        assert self._text(f"<p>{formula} \\(k\\)</p>") == f"{formula} $k$"
+
+    @pytest.mark.parametrize("opening", ["$$", r"\begin{equation}"])
+    def test_other_delimiters_without_an_end_hold_nothing(self, opening):
+        assert self._text(f"<p>{opening} \\(k\\)</p>") == f"{opening} $k$"
+
+    def test_title_is_written_once(self):
+        page = r"<title>\(a\) of \[b\]</title>" + self.LIBRARY
+        result = convert((page + r"<p>\(a\) of \[b\]</p><p>t</p>").encode(), "a.html")
+
+        assert result.text == "$a$ of $b$\n\nt"
+        assert result.metadata["title"] == "$a$ of $b$"
+
+    def test_comment_inside_a_formula(self):
+        assert self._text(r"<p>\(x<!-- c -->y\) z</p>") == "$xy$ z"
+
+    def test_empty_formula_shows_nothing(self):
+        assert self._text(r"<p>a \( \) b \(% note\)</p>") == "a b"
+
+    def test_end_inside_braces_is_not_the_end(self):
+        assert self._text(r"<p>\(\text{if \(z\)} y\) z</p>") == r"$\text{if \(z\)} y$ z"
+
+    def test_row_spacing_after_a_line_end_opens_nothing(self):
+        assert self._text(r"<p>\[a\\[2pt]b\] and \\(no\\)</p>") == r"$a\\[2pt]b$ and \\(no\\)"
+
+    def test_opening_without_an_end_is_text(self):
+        assert self._text(r"<p>a \(open \(x\)</p><p>\[ b</p>") == "a \\(open $x$\n\n\\[ b"
+
+    def test_another_element_ends_the_stretch(self):
+        assert self._text(r"<p>\(<b>x</b>_1\) and \(k\)</p>") == r"\(**x**_1\) and $k$"
+
+    def test_line_break_right_after_a_formula_stays(self):
+        assert self._text(r"<p>\(x\)<br>\(y\)<br>z</p>") == "$x$\n$y$\nz"
+
+    def test_brace_that_closes_nothing_does_not_hide_the_end(self):
+        assert self._text(r"<p>\(a } b\) c</p>") == "$a } b$ c"
+
+    def test_delimiters_in_a_comment_are_not_read(self):
+        assert self._text(r"<p>a<!-- \(x\) --> \(y\)</p>") == "a $y$"
+
+    def test_text_libxml2_puts_inside_a_wbr_is_kept(self):
+        assert self._text(r"<p>\(a<wbr>b\) and the rest</p>") == r"\(ab\) and the rest"
+
+    def test_code_and_ignored_parts_are_left_alone(self):
+        body = (r"<pre>\(x\)</pre><p><code>\(x\)</code></p>"
+                r'<div class="tex2jax_ignore"><p>\(i\)</p><p class="tex2jax_process">\(j\)</p></div>')
+
+        assert self._text(body) == "```\n\\(x\\)\n```\n\n\\(x\\)\n\n\\(i\\)\n\n$j$"
+
+    def test_heading_and_table_cell(self):
+        body = r"<h2>The \(L^2\) norm</h2><table><tr><th>A</th><th>B</th></tr><tr><td>\(x_1\)</td><td>2</td></tr></table>"
+
+        assert self._text(body) == "## The $L^2$ norm\n\n| A | B |\n| --- | --- |\n| $x_1$ | 2 |"
+
+    def test_front_part_of_a_large_page_knows_a_library_at_its_end(self):
+        page = "<html><body>" + r"<p>value \(x\) here</p>" * 4_000 + self.LIBRARY + "</body></html>"
+
+        text = convert(page.encode(), "a.html", ConvertOptions(max_chars=1_000)).text
+
+        assert "value $x$ here" in text
+        assert "\\(" not in text
+
+    @pytest.mark.timing
+    @pytest.mark.parametrize("piece", [r"\(x\) ", r"\( {", r"\(", r"\(x\)<b>a</b>", r"\( <br>"])
+    def test_time_grows_with_the_page(self, piece):
+        def page(times: int) -> bytes:
+            return (self.LIBRARY + "<p>" + piece * times + "</p>").encode()
+
+        small, large = page(5_000), page(20_000)
+        assert fastest(lambda: convert(large, "a.html")) < fastest(lambda: convert(small, "a.html")) * 10 + 0.5
+
+
 class TestMathMl:
     """MathML was read by joining its characters only, so `r²π` read as `r2π` and the fraction 3/4 as `34`. The LaTeX the document
     wrote (annotation, alttext) is used; without it the structure is linearized LaTeX-style. The same ` $…$ ` notation as Office

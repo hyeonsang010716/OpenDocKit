@@ -249,6 +249,7 @@ Tolerant parsing:
 Math:
 
 - **MathML → LaTeX** (`$\frac{3}{4}$`). When the document carries LaTeX itself (`annotation`, `alttext`), that is used.
+  Formulas typed as `\( … \)` and `\[ … \]` in a page that loads MathJax or KaTeX are written as `$…$` too.
 
 MHTML:
 
