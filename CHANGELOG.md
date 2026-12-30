@@ -52,6 +52,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   read as bold. The section titles of such a paper without an outline were written as text.
 - PDF: the titles of an IEEE paper without an outline ('I. INTRODUCTION', 'A. System Model', '1) ...') are found more often, also
   where the next letter is on another page, and stand on three levels.
+- PDF: check boxes drawn one over the other as a single rectangle with lines across it are read, ticked or empty. The boxes of
+  'Primary' and 'Other' on the reports of the Federal Election Commission had no mark while 'General' beside them had one.
 - PDF: the slanted faces of TeX fonts ('NimbusRomNo9L-ReguItal', 'CMTI10') are read as slanted. The titles of the subsections of
   an IEEE paper without an outline were written as text.
 - PDF: the words that end a block of an algorithm, such as 'end for' and 'else', are no headings when they are set in bold.
