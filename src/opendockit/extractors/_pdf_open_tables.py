@@ -24,6 +24,13 @@ _RULE_JOIN_OVERLAP = 1.0
 # Vertical gap (pt) allowed when taking vertical line segments drawn broken at each row as one line (_chained_verticals). Real
 # generators break them by 0.25pt
 _VERTICAL_JOIN_GAP = 1.5
+# The middle of a table between lines drawn down (`_without_parts_between_rules`): its rules run this far (pt) past its sides,
+# and so many letters stand there, this share of them within so many points of the height of a line of the middle, and the other way round
+# (`_in_step`)
+_PAST_THE_SIDE = 10.0
+_BESIDE_MIN = 3
+_SAME_LINE = 2.5
+_IN_STEP_SHARE = 0.7
 
 
 def _within_its_region(table: object, box: tuple[float, float, float, float]) -> object | None:
@@ -125,6 +132,60 @@ def _open_sided_tables(page: object) -> list[object]:
         if not any(all(abs(a - b) <= 2 for a, b in zip(table.bbox, kept.bbox, strict=True)) for kept in tables):
             tables.append(table)
     return tables
+
+
+def _without_parts_between_rules(page: object, tables: list[object]) -> list[object]:
+    """The found tables without those that are the middle of a table: a paper rules its table across and draws a line down only
+    between the groups of its columns, often short of the top rule. The cells between those lines were read as a table of their
+    own, each with the values of a whole group ('76.7 85.9 86.8 83.1'), and the names of the rows and the last columns stood
+    beside it without them. Left out, the lines of the whole table are read by the searches for a table without a grid.
+
+    A table is such a middle when rules of one width run past one of its sides or both, one at its top and one at its end, with text
+    there on the lines of its rows; and when it has no rule across that is its own: a chart that shades
+    the cells of a grid has them (Pinned by: test_pdf_rules_between_columns.py)."""
+    if not tables:
+        return tables
+    across = [edge for edge in page.edges if edge["orientation"] == "h" and edge["x1"] - edge["x0"] >= _MIN_FIGURE_POINTS]
+    widths: dict[tuple[int, int], list[float]] = {}
+    for edge in across:
+        widths.setdefault((round(edge["x0"]), round(edge["x1"])), []).append(edge["top"])
+    full = [(left, right, sorted(tops)) for (left, right), tops in widths.items() if len(tops) > 1]
+    if not full:
+        return tables
+    return [table for table in tables if not _is_middle_of_a_table(page, table.bbox, full)]
+
+
+def _is_middle_of_a_table(page: object, box: tuple[float, float, float, float], full: list[tuple[int, int, list[float]]]) -> bool:
+    x0, top, x1, bottom = box
+    for left, right, tops in full:
+        past_left, past_right = left <= x0 - _PAST_THE_SIDE, right >= x1 + _PAST_THE_SIDE
+        if not (past_left or past_right) or left > x0 + 3 or right < x1 - 3:
+            continue
+        if not all(any(abs(rule - side) <= 3 for rule in tops) for side in (top, bottom)):
+            continue
+        letters = [(char["x0"], (char["top"] + char["bottom"]) / 2) for char in page.chars if char["text"].strip()]
+        letters = [(x, middle) for x, middle in letters if top <= middle <= bottom]
+        rows = [middle for x, middle in letters if x0 <= x <= x1]
+        if ((not past_left or _in_step([middle for x, middle in letters if left <= x < x0], rows))
+                and (not past_right or _in_step([middle for x, middle in letters if x1 < x <= right], rows))
+                and not any(edge["orientation"] == "h" and x0 - 5 < edge["x0"] and 2 < edge["x1"] - edge["x0"] and edge["x1"] < x1 + 5
+                            and top - 3 <= edge["top"] <= bottom + 3 for edge in page.edges)):
+            return True
+    return False
+
+
+def _in_step(beside: list[float], rows: list[float]) -> bool:
+    """Whether the letters beside the middle of a table stand on its lines (their middles, in points), and it has a line
+    beside most of its own: the names or the values of its rows, and not a cell of several lines beside others."""
+    levels = sorted(set(rows))
+
+    def on_a_line(middle: float, lines: list[float]) -> bool:
+        at = bisect_left(lines, middle - _SAME_LINE)
+        return at < len(lines) and lines[at] <= middle + _SAME_LINE
+
+    lines = sorted(set(beside))
+    return (len(beside) >= _BESIDE_MIN and sum(on_a_line(middle, levels) for middle in beside) >= len(beside) * _IN_STEP_SHARE
+            and sum(on_a_line(middle, lines) for middle in rows) >= len(rows) * _IN_STEP_SHARE)
 
 
 def _is_invisible_edge(edge: dict) -> bool:

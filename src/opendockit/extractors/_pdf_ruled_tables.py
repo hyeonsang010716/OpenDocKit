@@ -32,7 +32,7 @@ from opendockit.extractors._pdf_model import (
     _Table,
     _text_by_middle,
 )
-from opendockit.extractors._pdf_open_tables import _merge_split_header, _open_sided_tables
+from opendockit.extractors._pdf_open_tables import _merge_split_header, _open_sided_tables, _without_parts_between_rules
 from opendockit.extractors._pdf_overlapping_tables import _one_table_for_each_text
 from opendockit.extractors._pdf_pdfminer import _CELL_CLIPS, _INFLATE_BUDGET
 from opendockit.extractors._pdf_shaded_tables import _column_edges, _is_inner_part, _mark_filled_cells, _rule_line, _with_shaded_rows
@@ -484,6 +484,7 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
                                           if not any(_overlapping(table.bbox, other.bbox) for other in read)])
     if stated:
         found = stated + [table for table in found if not left_out(table)]
+    found = _without_parts_between_rules(page, found)
     candidates, labels = [], set()
     for table in found:
         read = _read_as_a_table(page, table, page_area)
