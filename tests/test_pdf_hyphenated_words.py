@@ -168,3 +168,33 @@ class TestLinksOfAJoinedLine:
 
         assert "](https://example.org/harbour)" in text
         assert "implementation of the plan" in text
+
+
+class TestPagesReadWithoutTheirStructure:
+    """The pages past the time budget are read with pdfium, which writes U+FFFE for the hyphen a line ends in and goes on with
+    the next line: every divided word of the later pages of a long book was cut in two by a character nobody sees."""
+
+    @staticmethod
+    def _second_page(*lines: str) -> str:
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer)
+        for page in (["A page read as usual."], lines):
+            pdf.setFont("Helvetica", 10)
+            for index, line in enumerate(page):
+                pdf.drawString(72, 760 - 14 * index, line)
+            pdf.showPage()
+        pdf.save()
+        result = convert(buffer.getvalue(), "a.pdf", ConvertOptions(page_markers=False, pdf_time_budget=0))
+        assert any("simple extraction" in warning for warning in result.warnings)
+        return result.text
+
+    def test_a_divided_word_is_read_as_on_any_page(self):
+        text = self._second_page("The committee asked how the implemen-", "tation of the plan would be paid for and",
+                                 "when the implementation would start.")
+
+        assert "how the implementation of the plan" in text
+
+    def test_a_hyphen_the_document_does_not_prove_to_be_the_lines_stays(self):
+        text = self._second_page("The fund pays for the long-", "term care of the harbour.")
+
+        assert "the long-\nterm care" in text

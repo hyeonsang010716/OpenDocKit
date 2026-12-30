@@ -1447,6 +1447,11 @@ def _simple_page(page: pdfium.PdfPage, index: int) -> _Page:
     text = textpage.get_text_range()
     textpage.close()
 
+    # pdfium takes a line that ends in the hyphen of a divided word for one with the next, with U+FFFE between the two:
+    # they are two lines, as on every other page, and what becomes of the hyphen is asked of the document
+    # (`_pdf_paragraphs._hyphenated_word`). Left as it was, the mark cut such words in two unseen
+    # (Pinned by: test_pdf_hyphenated_words.py::TestPagesReadWithoutTheirStructure).
+    text = text.replace("\ufffe", "-\n")
     rows = [" ".join(row.split()) for row in text.splitlines() if row.strip()]
     has_images = not rows and any(True for _ in page.get_objects(filter=(pdfium_c.FPDF_PAGEOBJ_IMAGE,), max_depth=3))
     lines = [_Line(top=float(number), bottom=number + 0.9, x0=0.0, x1=1.0, text=row, size=0.0)
