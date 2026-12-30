@@ -147,8 +147,8 @@ def _heads(lines: list[_Line], first: _Row) -> list[tuple[_Line, list[str]]]:
     if not over:
         return []
     lowest = max(over, key=lambda line: line.bottom)
-    reach = _FAR * size
-    if any(not _level(line, lowest) and abs(line.size - lowest.size) <= 0.3 and lowest.top - line.bottom < _HEAD_LEADING * (lowest.bottom - lowest.top) for line in over):
+    leading = _HEAD_LEADING * (lowest.bottom - lowest.top)
+    if any(not _level(line, lowest) and abs(line.size - lowest.size) <= 0.3 and lowest.top - line.bottom < leading for line in over):
         return []  # 'Not' over 'met'
     heads = [(line, line.text.split()) for line in sorted(over, key=lambda line: line.x0) if _level(line, lowest)]
     words = [word for _, held in heads for word in held]
@@ -248,14 +248,15 @@ def _belong_together(lines: list[_Line], heads: list[tuple[_Line, list[str]]], r
                    and (0 <= top - line.bottom < height or 0 <= line.top - last.bottom < height) for line in lines)
 
 
-def _goes_on(row: _Row, line: _Line) -> bool:
-    """Whether a line right under a question is more of it: the question broke because its next word had no room before the boxes."""
+def _goes_on(row: _Row, line: _Line) -> bool | None:
+    """Whether a line right under a question is more of it: the question broke because its next word had no room before the boxes.
+    None where nothing says so and nothing speaks against it."""
     last = row.label[-1]
-    word = line.text.split()[0]
-    width = (line.x1 - line.x0) * len(word) / len(line.text)
-    return (not _ENDED.search(last.text.strip()) and line.bold == last.bold and abs(line.size - last.size) <= 0.5
-            and abs(line.x0 - row.label[0].x0) <= 2 * last.size and not _NUMBERED.match(line.text)
-            and last.x1 + width >= row.x0 - 2 * last.size)
+    if (_ENDED.search(last.text.strip()) or line.bold != last.bold or abs(line.size - last.size) > 0.5
+            or abs(line.x0 - row.label[0].x0) > 2 * last.size or _NUMBERED.match(line.text)):
+        return False
+    width = (line.x1 - line.x0) * len(line.text.split()[0]) / len(line.text)
+    return last.x1 + width >= row.x0 - 2 * last.size or None
 
 
 def _wrap(lines: list[_Line], heads: list[tuple[_Line, list[str]]], rows: list[_Row], left: float) -> bool:
@@ -273,8 +274,9 @@ def _wrap(lines: list[_Line], heads: list[tuple[_Line, list[str]]], rows: list[_
             if line.top < last.top or line is last or _level(line, last) or following is not None and line.top >= following.label[0].top:
                 continue
             gap, height = line.top - last.bottom, last.bottom - last.top
-            if gap > _WRAPPED * height or not _goes_on(row, line):
-                if following is None:
+            more = gap <= _WRAPPED * height and _goes_on(row, line)
+            if not more:
+                if following is None and more is False:
                     break
                 return False
             if following is not None and following.label[0].top - line.bottom <= gap + 0.05 * height or len(row.label) == _MAX_WRAPPED:

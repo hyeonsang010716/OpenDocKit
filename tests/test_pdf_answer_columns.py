@@ -163,19 +163,20 @@ class TestWhatIsLeftAlone:
 
         assert "No. 1 | □ | ■ | Condominium |" in text and "| No. 1 | □ | ■ |\n" not in text
 
-    def test_a_column_behind_the_boxes_stays_in_the_table(self):
+    @pytest.mark.parametrize("remarked", [(0, 1, 2, 3), (1, 3)])
+    def test_a_column_behind_the_boxes_stays_in_the_table(self, remarked):
         """A checklist with comments was read whole before; made here first, its table lost them."""
         def draw(pdf):
             _form(pdf)
             pdf.setFont("Helvetica", 7)
             pdf.drawString(330, 713, "Comments")
             pdf.setFont(_FONT, 10)
-            for row in range(4):
+            for row in remarked:
                 pdf.drawString(330, 700 - row * 14, f"Remark number {row}")
 
         text = _text(draw)
 
-        assert "| Condominium | ■ | □ | Remark number 1 |" in text and "| Yes | No | Comments |" in text
+        assert "| Condominium | ■ | □ | Remark number 1 |" in text and ("| Yes | No | Comments |" in text or len(remarked) < 4)
 
     @pytest.mark.parametrize("top", [73, 114])
     def test_text_of_the_other_half_of_the_page(self, top):
@@ -193,7 +194,7 @@ class TestWhatIsLeftAlone:
 
         assert "| A-1182 | □" not in _text(draw)
 
-    @pytest.mark.parametrize("below", ["If yes, describe the conditions below.", "2. HEATING", "Part B: Heating"])
+    @pytest.mark.parametrize("below", ["2. HEATING", "b) Heating"])
     def test_text_right_under_a_question_is_not_part_of_it(self, below):
         def draw(pdf):
             _form(pdf)
@@ -209,6 +210,15 @@ class TestWhatIsLeftAlone:
         heads = [_line("Met", 250, 262, 90), _line("met", 290, 302, 90)] + [_line(over, 290, 302, 79)] * bool(over)
 
         assert bool(_tables([*heads, *_rows("□", 251, 261), *_rows("■", 291, 301, questions=False)])) is not bool(over)
+
+    @pytest.mark.parametrize(("question", "found"), [("Is it a new one?", True), ("Is it one of the new", False)])
+    def test_a_line_that_may_be_more_of_the_question(self, question, found):
+        """After '?' it is a sentence of its own. Else the question broke early, or it has ended: nothing says which."""
+        lines = [_line("Yes No", 250, 276, 90), *_rows("□ ■", 250, 276), _line(question, 60, 150, 159), _line("□ ■", 250, 276, 159)]
+
+        tables = _tables([*lines, _line("If yes, describe it below", 60, 170, 170.5)])
+
+        assert bool(tables) is found and (not found or tables[0].rows[-1] == [question, "□", "■"])
 
     @pytest.mark.parametrize("heads", ["Yes No", "\u05db\u05df \u05dc\u05d0"])
     def test_heads_that_run_from_the_right(self, heads):
