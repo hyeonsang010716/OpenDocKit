@@ -4435,6 +4435,22 @@ class TestSuperscriptByPosition:
         assert "10^{-4}" in result.text
         assert "ABcd" in result.text
 
+    def test_half_of_a_line_raised_a_little(self):
+        """Two thirds the size and raised by a sixth: judged by the size in the middle, as it was."""
+        def draw(pdf, index):
+            self._draw_line(pdf, 700, [("10", 11.96, 0), ("-3", 7.97, 1.99)])
+
+        assert "10^{-3}" in convert(_korean_pdf(draw), "a.pdf").text
+
+    def test_cells_of_two_sizes_are_no_base_and_exponent(self):
+        """The text layer of a scan: '7.7', '±' and '0.4' in columns, each word of its own size and height."""
+        def draw(pdf, index):
+            self._draw_line(pdf, 700, [("(+)", 10.5, 0)])
+            pdf.setFont("Helvetica", 8)
+            pdf.drawString(96, 703, "0.4")
+
+        assert "^" not in convert(_korean_pdf(draw), "a.pdf").text
+
     def test_browser_scripts_five_sixths_the_size_and_shifted_far_are_marked(self):
         """The sup and sub printed by a browser (Chrome) are 5/6 of the character size (0.833 times) with the baseline shifted by 0.37
         and 0.3 em. They missed the 0.8-times criterion, so 10⁶ was read as '106'."""
