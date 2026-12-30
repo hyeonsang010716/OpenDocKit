@@ -64,6 +64,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   as large as they are stands where the numbered headings of the outline put it. The title and the sections of a paper made
   with hyperref were all `#`, 'References' stood one level under the sections, and `3.3` left out of the outline could stand
   two levels under `3.2`.
+- PDF: the questions of a form whose answers are boxes under the heads 'Yes' and 'No' are a table with their answers. On the
+  Uniform Residential Appraisal Report the boxes came out as a list of their own under the questions.
 - PDF: a table with lines down only between the groups of its columns, as papers have them, is one table with each value under its
   name. The part between those lines was a table of its own, with several values in a cell, beside the names of the rows.
 - PDF: a listing of code set in a font of fixed pitch is a code block with its indentation and blank lines. The indentation was
