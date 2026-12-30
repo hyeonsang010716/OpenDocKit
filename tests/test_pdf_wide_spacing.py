@@ -5,6 +5,7 @@ import pytest
 
 from opendockit import ConvertOptions, convert
 from opendockit.extractors._pdf_cell_text import _closed_up
+from opendockit.extractors._pdf_links import _occurrences, _spans_without_spaces
 from opendockit.extractors._pdf_wide_spacing import _without_spacing_gaps
 from tests.test_pdf import _FONT, _korean_pdf
 
@@ -126,6 +127,11 @@ class TestWithoutSpacingGaps:
         assert _without_spacing_gaps(_line(("확", 0), ("인", 1.5)), "확 인", [1.5]) == "확인"
         assert _without_spacing_gaps(_line(("확", 0), ("인", 1.5)), "확 인", []) == "확 인"
 
+    def test_a_latin_word_a_little_further_apart_than_the_spacing_stays_apart(self):
+        line = _line(("s", 0), ("驱", 1.6), ("动", 1.2), ("程", 1.2), ("序", 1.2))
+
+        assert _without_spacing_gaps(line, "s 驱 动 程 序", []) == "s 驱动程序"
+
     def test_a_line_read_in_another_order_is_left(self):
         assert _without_spacing_gaps(_line(("開", 0), ("示", 2)), "示 開", []) == "示 開"
 
@@ -133,3 +139,69 @@ class TestWithoutSpacingGaps:
         line = _line(("(cid:7)", 0), ("開", 2), ("示", 2), ("請", 2), ("求", 2))
 
         assert _without_spacing_gaps(line, "(cid:7) 開 示 請 求", []) == "(cid:7)開示請求"
+
+
+def _placed(*rows: list[tuple[float, str, dict[int, float]]], link: tuple[float, float] | None = None) -> str:
+    """The text of a page of rows of cells (x, text, the gaps in sizes before the characters of these numbers), set solid;
+    `link` = (x0, x1) of a web link over the first row."""
+    def draw(pdf, index):
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+        pdfmetrics.registerFont(UnicodeCIDFont(_JAPANESE))
+        pdf.setFont(_JAPANESE, _SIZE)
+        for row, cells in enumerate(rows):
+            for x, text, gaps in cells:
+                for number, letter in enumerate(text):
+                    x += gaps.get(number, 0.0) * _SIZE
+                    pdf.drawString(x, 760 - row * 16, letter)
+                    x += pdf.stringWidth(letter, _JAPANESE, _SIZE)
+        if link:
+            pdf.linkURL("https://example.org/a", (link[0], 757, link[1], 770))
+
+    return convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text.strip()
+
+
+class TestPiecesOfALine:
+    def test_a_row_of_a_table_keeps_its_cells(self):
+        """The cells stand close, so pdfminer makes one line of a row; its pieces are cut at the wide gaps, and were thrown
+        away once a space was taken out of the text of the line. A survey lost the column of its first value."""
+        rows = [[(60, "品名", {}), (142, "単価", {}), (172, "数量", {})]]
+        rows += [[(60, name, {5: 0.2}), (142, price, {}), (172, count, {})] for name, price, count in
+                 (("消しゴム、白色", "80", "20"), ("消しゴム、黒色", "90", "35"), ("鉛筆の箱、赤色", "70", "15"), ("鉛筆の箱、青色", "60", "25"))]
+        text = _placed(*rows)
+        assert "| 消しゴム、白色 | 80 | 20 |" in text
+        assert "| 鉛筆の箱、青色 | 60 | 25 |" in text
+
+
+class TestLinksOfALine:
+    def test_a_link_over_a_gap_that_is_no_space_is_kept(self):
+        """The text of the link is read from its characters, with the spaces that were taken out of the line."""
+        assert _placed([(60, "詳細は申請様式一覧を参照", {5: 0.15, 6: 0.15})], link=(90, 153)) \
+            == "詳細は[申請様式一覧](https://example.org/a)を参照"
+
+
+    def test_a_link_in_a_cell_whose_neighbour_lost_its_space(self):
+        """In the text of a table a link stood between word boundaries, and the space before it was one."""
+        text = "| 項目 | 開示請求様式、一覧 |"
+
+        assert _occurrences(text, "様 式") == [(text.index("様式"), text.index("様式") + 2)]
+        assert _occurrences(text, "様式") == [(text.index("様式"), text.index("様式") + 2)]
+
+    def test_a_link_is_not_placed_inside_a_word(self):
+        assert _occurrences("| 様式ABC |", "式A") == []
+        assert _occurrences("| reporting |", "port") == []
+        assert _occurrences("| [様式](https://example.org) |", "様式") == []
+
+    def test_a_text_that_is_not_there_is_looked_for_in_linear_time(self):
+        assert _spans_without_spaces("開" * 200_000, "開 " * 100_000 + "2") == []
+
+
+class TestListItems:
+    @pytest.mark.parametrize("mark", ["1.", "\u2022", "\u2460"])
+    def test_the_space_behind_the_mark_of_an_item_stays(self, mark):
+        """'1.事業所' is no list item of Markdown."""
+        name = "事業所所在地"
+        line = _line(*((letter, 0) for letter in mark), *((letter, 2) for letter in name))
+
+        assert _without_spacing_gaps(line, f"{mark} {' '.join(name)}", []) == f"{mark} {name}"

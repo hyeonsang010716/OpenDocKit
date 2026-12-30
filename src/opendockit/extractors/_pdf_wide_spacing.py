@@ -15,6 +15,8 @@ from opendockit.extractors._pdf_pdfminer import _LAPARAMS
 _WIDE = re.compile(r"[\u3001-\u3003\u3005\u3006\u3008-\u3011\u3014-\u301f\u3041-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3\uf900-\ufaff"
                    r"\uff01-\uff20\uff3b-\uff40\uff5b-\uff60\uffe0-\uffe6]")
 _BESIDE_A_SPACE = re.compile(f"{_WIDE.pattern} | {_WIDE.pattern}")
+# The mark of a list item at the start of a line: the space behind it is part of it
+_ITEM_MARK = re.compile(r"(?:[-*\u2013\u2022\u00b7\u25a0\u25a1\u25aa\u25c6\u25c7\u25cb\u25cf\u25e6\u2460-\u2473]|\d{1,2}[.)])")
 # How much wider than the spacing of its line a gap between two characters of Chinese or Japanese may be and still be no space, in
 # character sizes: a quarter is what a justified line is set apart by at most, and what stands beside a digit. In 195 real
 # documents the gaps that part two words or two cells begin at 0.29 (Pinned by: test_pdf_wide_spacing.py::TestJapaneseLines::
@@ -36,8 +38,11 @@ def _without_spacing_gaps(chars: list[dict], text: str, spacings: list[float]) -
     - a quarter of the size (`_JUSTIFIED_GAP`) between two characters of Chinese or Japanese, which are written without
       spaces. A line without a spacing of its own is asked too;
     - the word gap of every line (`word_margin`) where one of them is Hangul, whose words do stand apart by a gap alone,
-      where both are digits, and beside a character of another kind (a Latin letter, a bracket). A line without a spacing of
-      its own keeps these spaces.
+      where both are digits, and beside a mark or a digit of another kind. A line without a spacing of its own keeps these
+      spaces;
+    - the spacing itself beside a letter of another script: 'Omron Toolbus 驱动程序' parts its words by little more.
+
+    The space behind the mark of a list item stays (`_ITEM_MARK`).
 
     Known accepted gaps: letters half a size apart or more (a title spread over the page, the days of a calendar) stay apart,
     and so does a line in synthetic italic; two labels of Japanese set less than a quarter of a size apart are joined
@@ -57,7 +62,7 @@ def _without_spacing_gaps(chars: list[dict], text: str, spacings: list[float]) -
     before = 0
     for piece in re.split(r"(\s+)", text):
         if piece.isspace():
-            parts.append("" if before in closed else piece)
+            parts.append("" if before in closed and not (len(parts) == 1 and _ITEM_MARK.fullmatch(parts[0])) else piece)
         else:
             parts.append(piece)
             before += len(piece)
@@ -93,6 +98,8 @@ def _is_spacing(left: dict, right: dict, spacing: float) -> bool:
     if not any(wide):
         return False
     gap, size = right["x0"] - left["x1"], max(left["size"], right["size"])
+    if any(text.isalpha() for text, is_wide in zip(texts, wide, strict=True) if not is_wide):
+        return spacing > 0 and gap <= spacing + _SPACING_TOLERANCE
     if not all(wide) or any(map(_is_hangul, texts)) or all(text.isdecimal() for text in texts):
         return spacing > 0 and gap <= spacing + _LAPARAMS["word_margin"] * size
     return gap <= spacing + _JUSTIFIED_GAP * size

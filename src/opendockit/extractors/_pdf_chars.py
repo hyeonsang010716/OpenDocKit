@@ -350,8 +350,8 @@ def _gap_parts(chars: list[dict], text: str, size: float, unspaced: float | None
     """Pieces ((x0, x1, text)) of the line's characters (`chars`) split where they are `_CELL_GAP_RATIO` times the character size or
     more apart. With `unspaced`, also split where there is no space character yet the gap is that multiple or more (Chrome table cell
     padding 0.75x — between words there is a space character. Between a number and a number from `_NUMBER_GAP_RATIO` times). An
-    empty tuple when there is no such gap or when the joined split text differs from the line text (`text`) (script marks,
-    overlapping copies, lines in a different order).
+    empty tuple when there is no such gap or when the joined split text differs from the line text (`text`) in more than its
+    spaces (script marks, overlapping copies, lines in a different order).
 
     The space characters are looked up by binary search on their sorted x0 (`_SpaceStarts`). Scanning them all for every gap and
     every piece took 36 seconds for one 659-byte line of 16,000 letter-spaced words (Pinned by:
@@ -376,8 +376,30 @@ def _gap_parts(chars: list[dict], text: str, size: float, unspaced: float | None
                   for group in groups)
     if " ".join(part[2] for part in parts) == text:
         return parts
-    # the pieces of a line read from right to left follow each other that way
-    return parts if _RIGHT_TO_LEFT.search(text) and " ".join(part[2] for part in reversed(parts)) == text else ()
+    if _RIGHT_TO_LEFT.search(text):  # its pieces follow each other that way
+        return parts if " ".join(part[2] for part in reversed(parts)) == text else ()
+    return _cut_from(text, parts)
+
+
+def _cut_from(text: str, parts: tuple[tuple[float, float, str], ...]) -> tuple[tuple[float, float, str], ...]:
+    """`parts`, pieces read from the characters, with their texts cut out of the text of the line: the spaces of the character
+    spacing are taken out of that text and not out of the pieces (`_letter_spaced_text`, `_without_spacing_gaps`). An empty
+    tuple when they differ in more than spaces, or when a piece ends where the line has no space. Without this a row of a
+    table whose cells pdfminer merged into one line lost its cells once a space was taken out of it
+    (Pinned by: test_pdf_wide_spacing.py::TestPiecesOfALine)."""
+    if "".join("".join(part[2] for part in parts).split()) != "".join(text.split()):
+        return ()
+    cut, start = [], 0
+    for x0, x1, piece in parts:
+        left, end = len("".join(piece.split())), start
+        while left:
+            left -= not text[end].isspace()
+            end += 1
+        if end < len(text) and not text[end].isspace():
+            return ()
+        cut.append((x0, x1, text[start:end].strip()))
+        start = end
+    return tuple(cut)
 
 
 _SCRIPT_MARKS = str.maketrans("", "", "_^{}\\")
