@@ -26,6 +26,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- PDF: an empty check box drawn as a white square with an outline is written ☐. It was written ☑, so that a form nobody had filled in
+  came out with all its boxes ticked.
 - PDF: a box of a form that is ticked with a letter ('X', '✓') is written ☒ or ☑ beside its label or in its cell of a table, and the
   empty boxes drawn like it on that page as ☐. The letter stood alone or between two answers ('Yes ✓ No'), or the box was written as
   empty. An 'X' counts only where the page has an empty box of the kind and no letters in the others.

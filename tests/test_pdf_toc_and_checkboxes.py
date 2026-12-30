@@ -143,6 +143,31 @@ class TestCheckboxesDrawnAsShapes:
         assert "☐ 동의하지 않음" in result.text
         assert result.text.count("☑") == 1
 
+    @pytest.mark.parametrize("ground", ["rect", "rounded"])
+    def test_the_white_ground_of_a_box_is_no_tick(self, ground):
+        """Forms draw the white ground of a box and then its outline: each box of a form nobody had filled in was ticked (52 on the first
+        page of a tax return). A tick over the ground is still one."""
+        def box(pdf, x, y, ticked):
+            pdf.setFillGray(1)
+            if ground == "rect":
+                pdf.rect(x, y, 9, 9, stroke=0, fill=1)
+            else:
+                pdf.roundRect(x, y, 9, 9, 1.5, stroke=0, fill=1)
+            pdf.rect(x, y, 9, 9)
+            pdf.setFillGray(0)
+            if ticked:
+                pdf.line(x + 2, y + 2, x + 7, y + 7)
+                pdf.line(x + 2, y + 7, x + 7, y + 2)
+
+        def draw(pdf, index):
+            for x, label, ticked in ((60, "동의함", True), (200, "동의하지 않음", False)):
+                box(pdf, x, 699, ticked)
+                pdf.drawString(x + 13, 700, label)
+
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "☑ 동의함" in text and "☐ 동의하지 않음" in text and text.count("☑") == 1
+
     def test_squares_that_are_not_checkboxes_are_left_alone(self):
         """A row of character-cell boxes (abutting squares), a filled square bullet, a box far away from text and a large rectangle are not
         checkboxes."""
