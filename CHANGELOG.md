@@ -119,6 +119,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF read without its pictures (`decode_images` or `extract_images` off, `--no-images`, the Dify plugin, Open WebUI, LightRAG): a
   scan whose pages hold only a stamp or a file number as text has a warning that names those pages (`needs_ocr`). It came out as
   that number alone, with nothing to say that the pages were not read.
+- PDF: a word divided at the end of a line is whole again on the pages read with simple extraction (those past the time budget of a
+  long document): it was cut in two by a character nobody sees. U+FFFE and U+FFFF, which XML refuses, are removed everywhere.
 - PDF: a picture on a page turned by `/Rotate`, whose visible area does not lie in the middle of the sheet, is cut out where it
   is shown. It was cut out beside its place, and a scan on such a page with a few characters of text was not seen to be one.
 - PDF: a link that runs over the end of a line of text is written once. It was closed and opened again at each line, so a list of
