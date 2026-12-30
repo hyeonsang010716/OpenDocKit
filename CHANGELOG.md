@@ -30,6 +30,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - PDF: text struck through by a line is written `~~text~~`, in paragraphs and in tables, as for the other formats. A deleted price, rate or
   clause was read as one still in force.
+- PDF: the mark of a check box drawn a little higher or lower than its label stands in the row of the label in the cells of a table.
+  `☒ ☐ ☐` was a row of its own over `Sex male female not stated`, or left out, and nothing said which was ticked.
 - PDF: drawn check boxes in the cells of a table and between the words of a line are written ☐ or ☑ on pages without a tick typed into a
   box too, so that a blank form no longer says 'Yes No'. A box ticked only in the form field over it is ☑.
 - PDF: an empty check box drawn as a white square with an outline is written ☐. It was written ☑, so that a form nobody had filled in

@@ -19,6 +19,7 @@ from opendockit.extractors._pdf_bidi import (
     _mostly_leftwards,
 )
 from opendockit.extractors._pdf_chars import _SPACING_TOLERANCE, _glyph_gaps, _letter_spaced_text, _letter_spacings, _text_from_chars
+from opendockit.extractors._pdf_mark_rows import _with_marks_in_rows
 from opendockit.extractors._pdf_model import (
     _BULLET_START,
     _TABLE_ROW_TOLERANCE,
@@ -190,7 +191,7 @@ def _join_soft_wraps(table: object, rows: list[list[str | None]]) -> None:
             if cell is None or not text or "\n" not in text or any(_overlaps(cell, image) for image in images):
                 continue
             band = chars[bisect_left(middles, cell[1]):bisect_right(middles, cell[3])]
-            inside = [char for char in band if _inside_any(char, [cell])]
+            inside = _with_marks_in_rows(table.page, [char for char in band if _inside_any(char, [cell])])
             parts = text.split("\n")
             if _holds_leftward_text(inside):
                 read = _lines_with_leftward_text(inside)
@@ -335,7 +336,7 @@ def _extracted(table: object) -> list[list[str | None]]:
             if item is None:
                 texts.append(None)
                 continue
-            cell_chars = item[1]
+            cell_chars = _with_marks_in_rows(table.page, item[1])
             texts.append(_cell_text(cell_chars) if cell_chars else "")
         rows.append(texts)
     return rows

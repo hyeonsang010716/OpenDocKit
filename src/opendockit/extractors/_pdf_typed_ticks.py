@@ -33,6 +33,8 @@ _TOUCHES = 1.0
 _KINDS = 8
 _WRITTEN_BOXES = "_opendockit_written_boxes"  # on the layout of a page: what `_read_typed_ticks` wrote and `_mark_checkboxes` places
 
+_MARK_BOXES = "_opendockit_mark_boxes"  # on the layout of a page: the box of each mark, by the place of the mark (`_pdf_mark_rows`)
+
 _ONLY_DRAWN = "_opendockit_only_drawn_boxes"  # on the layout of a page: its boxes were all written by `_drawn_boxes`
 
 _TICKED = "\u2611"
@@ -120,6 +122,10 @@ def _write_boxes(page: object, ticks: list[tuple[LTChar, LTCurve]], added: list[
          "mark": (_middle(mark)[0] + left, float(page.height) - _middle(mark)[1] + top), "x0": box.x0 + left, "x1": box.x1 + left, "width": box.width,
          "top": float(page.height) - box.y1 + top, "bottom": float(page.height) - box.y0 + top}
         for mark, box in [*ticks, *added]]
+    height = float(page.height) + top
+    page.layout.__dict__[_MARK_BOXES] = {
+        (round(mark.x0 + left, 2), round(height - mark.y1, 2)): (box.x0 + left, height - box.y1, box.x1 + left, height - box.y0)
+        for mark, box in [*ticks, *added]}
 
 
 def _drawn_boxes(page: object, boxes: dict[tuple[int, int], list], written: dict[tuple[int, int], list],
@@ -272,10 +278,11 @@ def _is_ground(box: LTCurve, shape: LTCurve) -> bool:
 
 
 def _label_letter(box: LTCurve, written: dict[tuple[int, int], list]) -> LTChar | None:
-    """The nearest letter beside a box, no farther than `_mark_checkboxes` looks for its label."""
+    """The nearest letter beside a box, no farther than `_mark_checkboxes` looks for its label. The middle of one is at the height of the
+    other: asked of the box alone, a large one drawn a little higher than its label had none and was left out."""
     y = _middle(box)[1]
     beside = [(max(letter.x0 - box.x1, box.x0 - letter.x1), letter) for letter in _around(box, written)
-              if letter.y0 <= y <= letter.y1 and _is_level(letter)]
+              if _is_level(letter) and (letter.y0 <= y <= letter.y1 or box.y0 <= _middle(letter)[1] <= box.y1) and not _holds(box, letter)]
     gap, letter = min(beside, key=lambda item: item[0], default=(math.inf, None))
     return letter if gap <= box.width * _CHECKBOX_GAP_RATIO else None
 
