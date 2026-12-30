@@ -551,9 +551,9 @@ class TestPdfImages:
     def test_scan_cut_into_a_grid_of_scraps(self):
         """A filing of a court: 140 pieces 25pt high, and the stamp of the court as the only text. No piece is a picture by
         itself, so the page came out as its stamp, with no picture and no warning."""
-        data = builder.pdf_scanned_in_strips([["Case 2:20-cr-00169 Document 1 Page 7 of 17"]], strips=35, across=4)
+        data = builder.pdf_scanned_in_strips([[f"Case 2:20-cr-00169 Document 1 Page {page} of 2"] for page in (1, 2)], strips=35, across=4)
 
-        assert [image.kind for image in convert(data, "a.pdf").images] == [ImageKind.PAGE]
+        assert [image.kind for image in convert(data, "a.pdf").images] == [ImageKind.PAGE] * 2
         assert "may need OCR" in " ".join(convert(data, "a.pdf", ConvertOptions(extract_images=False)).warnings)
 
     def test_scraps_under_a_text_layer_are_a_background(self):
