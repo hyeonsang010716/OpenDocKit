@@ -66,6 +66,7 @@ from opendockit._table_edits import page_words
 from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError, EncryptedDocumentError
 from opendockit.extractors import _pdf_cross_reference
 from opendockit.extractors._pdf_aligned_tables import _extract_aligned_tables
+from opendockit.extractors._pdf_answer_columns import _extract_answer_columns
 from opendockit.extractors._pdf_artifacts import (
     _LETTER_SHAPES_MIN,
     _chars_at_line_level,
@@ -850,6 +851,7 @@ def _find_tables_and_order(page: _Page, stated: Collection[str]) -> None:
     """The tables of a page that are drawn without a grid, and its lines in the order they are read. `stated`: the titles
     of the outline on the page."""
     _join_ruled_parts_under_titles(page, stated)
+    _extract_answer_columns(page)
     named = _named_regions(page)
     columns = []
     if named.regions:
