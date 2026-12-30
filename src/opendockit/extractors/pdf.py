@@ -66,6 +66,7 @@ from opendockit._table_edits import page_words
 from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError, EncryptedDocumentError
 from opendockit.extractors import _pdf_cross_reference
 from opendockit.extractors._pdf_aligned_tables import _extract_aligned_tables
+from opendockit.extractors._pdf_answers import _read_answers_with_questions
 from opendockit.extractors._pdf_artifacts import (
     _LETTER_SHAPES_MIN,
     _chars_at_line_level,
@@ -862,6 +863,7 @@ def _find_tables_and_order(page: _Page, stated: Collection[str]) -> None:
     _join_parts_in_step(page, stated)
     if named:
         _join_group_headers(page)  # over the names, which are in the table now
+    _read_answers_with_questions(page)
     _read_tables_from_the_right(page)
     in_turn = _read_many_columns_in_turn(page, columns)
     _put_raised_numbers_back(page)
