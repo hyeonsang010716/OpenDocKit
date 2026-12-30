@@ -33,15 +33,19 @@ from opendockit.extractors._inline import (
     LINK_OPEN,
     SUBSCRIPT,
     SUPERSCRIPT,
+    Highlight,
+    highlight_of,
     link_close,
     link_target,
     mark_emphasis,
+    mark_highlight,
     mark_script,
     mark_strike,
     merge_emphasis_marks,
     resolve_inline,
     resolve_scripts,
     resolve_strikes,
+    rgb_of,
 )
 from opendockit.extractors._lists import cell_level_mark, format_number, is_placeholder_only, paragraph_head
 from opendockit.extractors._mathml import MATH_IGNORED, base_child, binomials, has_bar, literal, mathml_structure, text_leaf
@@ -197,6 +201,7 @@ class _Run:
     script: str = ""        # SUPERSCRIPT / SUBSCRIPT / ""
     strike: bool = False
     href: str | None = None     # the address of the link the text is in, already vetted by `_inline.link_target`
+    highlight: Highlight | None = None  # `_inline.highlight_of`
 
 
 @dataclass(slots=True)
@@ -223,11 +228,11 @@ class _ListLevel:
 
 
 _DEFAULT_LEVEL = _ListLevel()
-# (bold, italic, script, strike, bold of East Asian text, italic of East Asian text); None = the style does not say, so the
+# (bold, italic, script, strike, bold of East Asian text, italic of East Asian text, background, colour); None = the style does not say, so the
 # enclosing text decides (for the East Asian pair: the Western value is used).
-_Look = tuple[bool | None, bool | None, str | None, bool | None, bool | None, bool | None]
-_NO_LOOK: _Look = (None, None, None, None, None, None)
-_PLAIN_LOOK: _Look = (False, False, "", False, None, None)
+_Look = tuple[bool | None, bool | None, str | None, bool | None, bool | None, bool | None, str | None, str | None]
+_NO_LOOK: _Look = (None,) * 8
+_PLAIN_LOOK: _Look = (False, False, "", False, None, None, None, None)
 # What a paragraph of code may hold beside its text (`_Renderer.code_text`)
 _WRITES_NOTHING = frozenset(f"{{{_TEXT}}}{tag}" for tag in ("soft-page-break", "bookmark", "bookmark-start", "bookmark-end"))
 _INDENT_MAX = 120   # the most spaces one element writes there: more than in a sentence (`_MAX_SPACES`), as they are the indentation
@@ -436,7 +441,8 @@ def _own_look(properties: etree._Element | None) -> _Look:
         else:
             script = ""
     return (_is_bold(weight), _is_italic(slant), script, None if line is None else line != "none",
-            _is_bold(asian_weight), _is_italic(asian_slant))
+            _is_bold(asian_weight), _is_italic(asian_slant), properties.get(f"{{{_FO}}}background-color"),
+            properties.get(f"{{{_FO}}}color"))
 
 
 def _is_bold(weight: str | None) -> bool | None:
@@ -452,11 +458,12 @@ def _run(text: str, look: _Look, href: str | None) -> "_Run":
     (`fo:font-weight` / `style:font-weight-asian`), and LibreOffice may set only the one for the script the text is in — a bold
     Korean word had only the Asian property, so reading the Western one alone lost the emphasis of Korean documents
     (Pinned by: test_odf.py::TestInlineFormatting::test_bold_korean_text_is_read_from_the_asian_font_properties)."""
-    bold, italic, script, strike, asian_bold, asian_italic = look
+    bold, italic, script, strike, asian_bold, asian_italic, background, color = look
     if (asian_bold is not None or asian_italic is not None) and _EAST_ASIAN.search(text):
         bold = bold if asian_bold is None else asian_bold
         italic = italic if asian_italic is None else asian_italic
-    return _Run(text, bool(bold), bool(italic), script or "", bool(strike), href)
+    return _Run(text, bool(bold), bool(italic), script or "", bool(strike), href,
+                highlight_of(rgb_of(background), rgb_of(color)))
 
 
 def _list_levels(style: etree._Element) -> dict[int, _ListLevel]:
@@ -992,12 +999,13 @@ class _Renderer:
         titles, sheet cells, speaker notes), no marks are written at all."""
         links = self._options.keep_links and not context.plain
         marks = self._options.keep_emphasis and not context.plain
+        highlights = self._options.keep_highlights and not context.plain
         parts = []
         for target, linked in groupby(runs, key=lambda run: run.href if links else None):
-            text = "".join(_marked(run, marks) for run in linked)
+            text = "".join(mark_highlight(_marked(run, marks), run.highlight if highlights else None) for run in linked)
             parts.append(f"{LINK_OPEN}{text}{link_close(target)}" if target else text)
         text = "".join(parts)
-        if not (links or marks):
+        if not (links or marks or highlights):
             return resolve_scripts(resolve_strikes(text))
         return resolve_inline(resolve_scripts(resolve_strikes(merge_emphasis_marks(text))), emphasis=emphasis)
 

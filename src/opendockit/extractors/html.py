@@ -568,7 +568,8 @@ def _extract(text: str, encoding: str, options: ConvertOptions,
     rows: list[int] = []
     token = _omitted_rows.set(rows)
     room_token = _table_room.set(options.max_chars)
-    inline = _Inline(options.keep_links, options.keep_emphasis, cut, base) if options.keep_links or options.keep_emphasis else None
+    inline = (_Inline(options.keep_links, options.keep_emphasis, cut, base, options.keep_highlights)
+              if options.keep_links or options.keep_emphasis or options.keep_highlights else None)
     inline_token = _inline.set(inline)
     try:
         rendered = _settle_fences(_render_nodes(_document_nodes(soup), list_depth=0))

@@ -10,7 +10,7 @@ import re
 
 from opendockit._compat import sum
 from opendockit.extractors._code_lines import _fenced, _read_as_code
-from opendockit.markdown import solid_length
+from opendockit.markdown import solid_length, without_highlights
 from opendockit.models import ConvertOptions, Extraction
 
 
@@ -111,7 +111,7 @@ class CodeParagraphs:
             filled = [line for line in lines if line]
             if not filled or not (run.sure or _read_as_code(filled)):
                 continue
-            if _compared("".join(body[run.start:run.end])) != _compared("".join(filled)):
+            if _compared(without_highlights("".join(body[run.start:run.end]))) != _compared("".join(filled)):
                 continue
             code = "\n".join(lines)
             if _too_wide(code):

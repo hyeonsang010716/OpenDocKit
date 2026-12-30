@@ -20,14 +20,18 @@ from opendockit.extractors._inline import (
     LINK_OPEN,
     SUBSCRIPT,
     SUPERSCRIPT,
+    Highlight,
     field_link,
+    highlight_of,
     link_close,
     mark_emphasis,
+    mark_highlight,
     mark_script,
     mark_strike,
     merge_emphasis_marks,
     resolve_scripts,
     resolve_strikes,
+    rgb_of,
 )
 from opendockit.extractors._moves import take_out
 from opendockit.extractors._notation import (
@@ -62,6 +66,8 @@ _DIAGRAM = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
 _FILLED_BOXES = str.maketrans({"□": "■", "☐": "☒"})
 _HIGHLIGHT_COLORS = {"black": "000000", "darkBlue": "000080", "darkRed": "800000", "darkMagenta": "800080",
                      "darkGreen": "008000", "darkCyan": "008080", "darkYellow": "808000", "darkGray": "808080"}
+# The other colours of the highlighter, for `_run_highlight` alone: `_is_painted_box` asks for a dark one
+_LIGHT_HIGHLIGHTS = {"yellow": "FFFF00", "green": "00FF00", "cyan": "00FFFF", "magenta": "FF00FF", "blue": "0000FF", "red": "FF0000"}
 # Characters of a symbol font (w:sym, the w:t of a symbol-font run) are converted straight to Unicode with the per-font table
 # (`_symbols.SYMBOL_GLYPHS`). Only w:sym characters missing from the table are moved to the private use area (U+F000 + code) and left
 # to the symbol mapping of markdown.clean_text (removed if not there either). When everything was moved to the private use area,
@@ -158,11 +164,13 @@ _CIRCLED_HANGUL = {**dict(zip("가나다라마바사아자차카타파하", map(
 
 @dataclass(frozen=True, slots=True)
 class _Inline:
-    """What `_paragraph_text` marks inside a paragraph besides its text (`ConvertOptions.keep_links`, `keep_emphasis`)."""
+    """What `_paragraph_text` marks inside a paragraph besides its text (`ConvertOptions.keep_links`, `keep_emphasis`,
+    `keep_highlights`)."""
 
     link: Callable[[etree._Element], str | None] | None  # w:hyperlink → vetted address, None when links are not kept
     emphasis: bool
     styles: dict[str, tuple[bool, bool]]  # character style id → (bold, italic) (`_EMPHASIS_STYLE_NAMES`)
+    highlights: bool = False
 
 
 def _children(container: etree._Element, *tags: str) -> Iterator[etree._Element]:
@@ -294,7 +302,7 @@ class _ParagraphReader:
         if run.tag != _w("r") or not text:
             return text
         look = self.look(run)
-        return mark_emphasis(mark_strike(text) if look.struck else text, look.bold, look.italic)
+        return mark_highlight(mark_emphasis(mark_strike(text) if look.struck else text, look.bold, look.italic), look.highlight)
 
     def field_char(self, child: etree._Element, *, hidden: bool) -> None:
         """One w:fldChar (begin, separate, end). In a hidden run (`hidden`) it writes nothing of its own — no form field value
@@ -365,7 +373,8 @@ class _ParagraphReader:
                 if look.painted_box:
                     text = text.translate(_FILLED_BOXES)
                 # Emphasis is the outer mark and strikethrough the inner one: `**~~text~~**`
-                self.parts.append(mark_emphasis(mark_strike(text) if look.struck else text, look.bold, look.italic))
+                text = mark_emphasis(mark_strike(text) if look.struck else text, look.bold, look.italic)
+                self.parts.append(mark_highlight(text, look.highlight))
             elif not self.character(child, tag, element) and not self.container(child, tag):
                 self.walk(child)
 
@@ -512,6 +521,8 @@ class _ParagraphReader:
         if self.inline is not None and self.inline.emphasis:
             # The emphasis mark goes around the script mark, so a bold formula stays one span: `**H_2O**`
             text = mark_emphasis(text, *_run_emphasis(child, self.inline.styles))
+        if self.inline is not None and self.inline.highlights:
+            text = mark_highlight(text, _run_highlight(child))
         self.collapse_from(start)
         parts[start:] = [text]
         self.forget_from(start)
@@ -588,6 +599,21 @@ def _run_emphasis(run: etree._Element, styles: dict[str, tuple[bool, bool]]) -> 
     direct_bold, direct_italic = properties.find(_w("b")), properties.find(_w("i"))
     return (_is_on(direct_bold) if direct_bold is not None else bold,
             _is_on(direct_italic) if direct_italic is not None else italic)
+
+
+def _run_highlight(run: etree._Element) -> Highlight | None:
+    """How the author marked a run (`_inline.highlight_of`): the highlighter (w:highlight), else a shading with a colour (w:shd,
+    what a program without Word's fifteen highlighter colours writes), else red text (w:color). Only what is set directly on the
+    run, as with emphasis (`_run_emphasis`): the colour of a style is how the document is set (Pinned by: test_highlights.py)."""
+    properties = run.find(_w("rPr"))
+    if properties is None:
+        return None
+    highlight, shading, color = properties.find(_w("highlight")), properties.find(_w("shd")), properties.find(_w("color"))
+    name = highlight.get(_w("val"), "") if highlight is not None else ""
+    background = _LIGHT_HIGHLIGHTS.get(name) or _HIGHLIGHT_COLORS.get(name)
+    if background is None and highlight is None and shading is not None and shading.get(_w("val")) != "solid":
+        background = shading.get(_w("fill"))
+    return highlight_of(rgb_of(background), rgb_of(color.get(_w("val")) if color is not None else None))
 
 
 def _is_ole_object(element: etree._Element) -> bool:
@@ -667,6 +693,7 @@ class _RunLook:
     # bare text, and the run as a whole is marked where the script mark is put (`_ParagraphReader.script_run`)
     bold: bool = False
     italic: bool = False
+    highlight: Highlight | None = None  # how the author marked it (`_run_highlight`), as with bold and italic
 
     @classmethod
     def of(cls, run: etree._Element, body_size: int | None, inline: "_Inline | None" = None) -> "_RunLook":
@@ -677,7 +704,9 @@ class _RunLook:
         emphasis = (False, False)
         if inline is not None and inline.emphasis and not is_script and run.tag == _w("r"):
             emphasis = _run_emphasis(run, inline.styles)
-        return cls(_is_struck(run) and not is_script, _symbol_font(run), *_plain_fonts(run), _is_painted_box(run), *emphasis)
+        marked = inline is not None and inline.highlights and not is_script and run.tag == _w("r")
+        return cls(_is_struck(run) and not is_script, _symbol_font(run), *_plain_fonts(run), _is_painted_box(run), *emphasis,
+                   _run_highlight(run) if marked else None)
 
 
 _PLAIN_LOOK = _RunLook(struck=False, symbol_font=None, ascii_font=None, latin_font=None, painted_box=False)

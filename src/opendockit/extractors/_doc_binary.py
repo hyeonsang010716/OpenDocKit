@@ -1381,7 +1381,7 @@ def _whole(text: str) -> str:
 # Characters of the text that are marks, not text: a picture, a drawn object, a footnote or comment reference; and the
 # control characters that are the temporary marks of links, emphasis, strike-through and scripts (`_inline`), which the
 # text of a document must not forge
-_MARKS = (dict.fromkeys(map(ord, "\x01\x02\x03\x04\x05\x06\x08\x1f\x0f\x10\x11\x12\x13\x14\x15"), None)
+_MARKS = (dict.fromkeys(map(ord, "\x01\x02\x03\x04\x05\x06\x08\x1f\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18"), None)
           | {0x0B: "\n", 0x0C: "\n", 0x0E: "\n", 0x1E: "-"})
 
 

@@ -623,7 +623,8 @@ class TestHugeParagraphText:
         assert runs == []
         assert peak < 4 * len(payload)  # the record read as an array and split in two; sorted tuples took 13 times
         unordered = Record(TAG_PARA_HEADER, 0, b"", [Record(TAG_PARA_CHAR_SHAPE, 1, struct.pack("<6I", 2, 0, 0, 0, 0, 1))])
-        assert HwpRenderer([], ConvertOptions(), scripts={1: "^"})._shape_runs(unordered, 5) == [(0, ("^", False, False, False)), (2, (None, False, False, False))]
+        assert HwpRenderer([], ConvertOptions(), scripts={1: "^"})._shape_runs(unordered, 5) == [(0, ("^", False, False, False, None)),
+                                                                                                  (2, (None, False, False, False, None))]
 
     def test_bytes_that_look_like_a_control_across_two_characters_are_text(self):
         """Bytes spanning two characters, such as 'A' (41 00) followed by '가' (00 AC), may look like a control character (1f or

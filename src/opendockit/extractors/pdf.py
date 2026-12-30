@@ -220,6 +220,7 @@ from opendockit.extractors._pdf_row_joins import _join_leader_entries, _join_row
 from opendockit.extractors._pdf_ruled_tables import _real_tables, _ruled_table, _TableLookups, _with_headers_above, _with_open_below
 from opendockit.extractors._pdf_shaded_tables import _shade_bands, _thin_rules
 from opendockit.extractors._pdf_sign_columns import _join_sign_columns
+from opendockit.extractors._pdf_strikes import _attach_strikes
 from opendockit.extractors._pdf_table_filters import (
     _straighten_rules,
     _without_chart_bars,
@@ -1490,6 +1491,8 @@ def _read_page_from(source: object, page: object, placement_fit: tuple[float, fl
         read = _read_page(page, placement_fit)
         if links and read.before_turning is None:
             read.link_entries = _attach_links(page, read.lines)
+        if read.before_turning is None:
+            read.strike_entries = _attach_strikes(page, read.lines)
         read.words = _words_of(page) if read.before_turning is None else ()
         return read
     other = source.pages[page.page_number - 1]
@@ -1497,6 +1500,8 @@ def _read_page_from(source: object, page: object, placement_fit: tuple[float, fl
         read = _read_page(other, placement_fit)
         if links and read.before_turning is None:
             read.link_entries = _attach_links(other, read.lines)
+        if read.before_turning is None:
+            read.strike_entries = _attach_strikes(other, read.lines)
         read.words = _words_of(other) if read.before_turning is None else ()
         return read
     finally:

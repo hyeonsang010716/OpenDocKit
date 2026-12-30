@@ -23,9 +23,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `metadata` of XLSX has the author, and that of XLS, and of DOC and PPT without LibreOffice, the title and the author.
 - DOCX: a warning when the document has tracked changes nobody accepted or rejected yet, with how many (new code `changes_accepted`).
   The text is the final version, as before.
+- `keep_highlights` (`--highlights`): text the author highlighted is written `<mark>…</mark>` and red text `<mark class="red">…</mark>`, in
+  Word, PowerPoint, Hangul, OpenDocument and HTML files. Off by default. "Fill in what is highlighted" said nothing once converted.
 
 ### Changed
 
+- PDF: text struck through by a line is written `~~text~~`, in paragraphs and in tables, as for the other formats. A deleted price, rate or
+  clause was read as one still in force.
 - PDF: drawn check boxes in the cells of a table and between the words of a line are written ☐ or ☑ on pages without a tick typed into a
   box too, so that a blank form no longer says 'Yes No'. A box ticked only in the form field over it is ☑.
 - PDF: an empty check box drawn as a white square with an outline is written ☐. It was written ☑, so that a form nobody had filled in
@@ -83,6 +87,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   line of a statement). They came out as paragraphs over the table.
 - PDF: the first rows of a table without rules, and a title its rows are indented under ('Net sales:'), are in the table when the
   names of its columns stand over them. The table began under them, and the names, the title and those rows were paragraphs.
+- PDF: a page that names a colour profile without its number of components keeps its headings, tables and links. It was read with
+  simple extraction for the sake of a colour.
 - PDF: the rows of a table ruled only between its columns, or under every few rows, are rows where figures stand side by side in
   it, line for line, each beside its own name, as in rate tables, statistics and statements. They were one row whose cells held
   a list of figures each, and nothing said which figure belongs to which name.
@@ -211,6 +217,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   write it, and the run said the result might be a directory or lack a permission.
 - After a code block with a fence of four marks or more, two ranges in one sentence (`40~60 … 10~20`) are guarded against being
   struck through as elsewhere.
+- PDF: an exponent as long as its base is marked: '10−4' in a table or on an axis is `10^{−4}`.
 - PDF: the number of a contract, a form or a revision in the header or footer of every page (`Form OSP-0499-10`, `Contract 4711/22 |
   Page 3`) stays once when it stands nowhere else. It was lost when its parts stood in the text one by one.
 - PDF: a running line with the number of the page among its words (`Annual report - 4 / 46`, `… | Page 4`) is left out on more

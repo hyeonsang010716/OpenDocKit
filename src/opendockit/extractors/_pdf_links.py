@@ -33,7 +33,7 @@ _TABLE_WORK = 2_000_000
 # A line belongs to a link's rectangle when this share of its height at least lies in it
 _LINE_IN_RECTANGLE = 0.5
 # The characters the inline marks are made of (`_inline`): text of the document that holds them could open a link
-_MARK_CHARACTERS = re.compile("[\x0e-\x14]")
+_MARK_CHARACTERS = re.compile("[\x0e-\x14\x16-\x18]")
 
 
 def _name(value: object) -> str | None:
@@ -264,10 +264,11 @@ def _in_cell_order(links: list[tuple[str, str, float, float, float, float]],
 
 
 # A link's text inside a table: where it stands, not inside a word, a link already written, an address written out or the markup of an HTML table
-def _occurrences(text: str, linked: str) -> list[tuple[int, int]]:
+def _occurrences(text: str, linked: str, *, inside_marks: bool = False) -> list[tuple[int, int]]:
     """Where the text of a link (`linked`) stands in the text of a table. When it stands nowhere as it is, it is looked for
     without its spaces, and there an East Asian character beside it is no part of its word: these scripts write their words
-    without a space between (Pinned by: test_pdf_wide_spacing.py::TestLinksOfALine)."""
+    without a space between (Pinned by: test_pdf_wide_spacing.py::TestLinksOfALine). With `inside_marks` the text is one struck
+    through (`_pdf_strikes`), which may begin or end inside a word at a sign."""
     written = [match.span() for match in
                re.finditer(r"\[[^\]\n]*\]\([^)\n]*\)|<[^<>\n]*>|&#?\w+;|(?i:https?://|www\.)[^\s|<]+", text)]
     starts = [start for start, _ in written]
@@ -276,10 +277,13 @@ def _occurrences(text: str, linked: str) -> list[tuple[int, int]]:
         before = bisect_right(starts, start) - 1
         return before < 0 or start >= written[before][1]
 
-    found = [match.span() for match in re.finditer(rf"(?<![\w\[]){re.escape(linked)}(?![\w\]])", text) if is_free(match.start())]
+    before, after = r"(?<![\w\[])", r"(?![\w\]])"
+    if inside_marks:  # beside a sign ('%', '[') a letter is another word, and brackets are those of the text
+        before, after = r"(?<!\w)" if re.match(r"\w", linked) else "", r"(?!\w)" if re.search(r"\w\Z", linked) else ""
+    found = [match.span() for match in re.finditer(before + re.escape(linked) + after, text) if is_free(match.start())]
     if found:
         return found
-    return [(start, end) for start, end in _spans_without_spaces(text, linked) if is_free(start)
+    return [(start, end) for start, end in _spans_without_spaces(text, linked, always=inside_marks) if is_free(start)
             and not _is_one_word(text[start - 1:start], text[start]) and not _is_one_word(text[end - 1], text[end:end + 1])]
 
 
@@ -304,30 +308,7 @@ def link_table_text(text: str, box: tuple[float, float, float, float],
     is guessed from the links' places and left out when not certain (`_in_cell_order`). Links whose text holds the characters of
     the inline marks are left out, and table text past `_TABLE_WORK` characters searched keeps the rest as text
     (Pinned by: test_pdf_links.py::TestLinksInTables)."""
-    x0, top, x1, bottom = box
-    inside = [entry for entry in entries
-              if x0 - 1 <= entry[2] and entry[3] <= x1 + 1 and top - 1 <= (entry[4] + entry[5]) / 2 <= bottom + 1]
-    if not inside:
-        return text
-    by_text: dict[str, list[tuple[str, str, float, float, float, float]]] = {}
-    for entry in dict.fromkeys(inside):  # a link recorded twice is one link
-        by_text.setdefault(entry[0], []).append(entry)
-    places: list[tuple[int, str, str]] = []
-    work = 0
-    for linked, links in by_text.items():
-        work += len(text)
-        if work > _TABLE_WORK:
-            break
-        by_cells = None
-        if cells and len(links) <= _ORDERED_MAX:
-            work += len(links) * len(cells)
-            by_cells = _in_cells(links, cells, from_the_right) if work <= _TABLE_WORK else None
-        ordered = by_cells or _in_cell_order(links, from_the_right)
-        if ordered is None or _MARK_CHARACTERS.search(linked):
-            continue
-        found = _occurrences(text, linked)
-        if len(found) == len(ordered):
-            places += [(start, text[start:end], entry[1]) for (start, end), entry in zip(found, ordered, strict=True)]
+    places = _places_in_table(text, box, entries, from_the_right, cells)
     if not places:
         return text
     pieces, position = [], 0
@@ -346,6 +327,36 @@ def link_table_text(text: str, box: tuple[float, float, float, float],
     return "".join(pieces)
 
 
+def _places_in_table(text: str, box: tuple[float, float, float, float],
+                     entries: list[tuple[str, str, float, float, float, float]], from_the_right: bool,
+                     cells: tuple[tuple[int, float, float, float, float], ...], *,
+                     inside_marks: bool = False) -> list[tuple[int, str, str]]:
+    """Where the entries that lie in a table stand in its written text, as (start, text, address): `link_table_text`."""
+    x0, top, x1, bottom = box
+    inside = [entry for entry in entries
+              if x0 - 1 <= entry[2] and entry[3] <= x1 + 1 and top - 1 <= (entry[4] + entry[5]) / 2 <= bottom + 1]
+    by_text: dict[str, list[tuple[str, str, float, float, float, float]]] = {}
+    for entry in dict.fromkeys(inside):  # a link recorded twice is one link
+        by_text.setdefault(entry[0], []).append(entry)
+    places: list[tuple[int, str, str]] = []
+    work = 0
+    for linked, links in by_text.items():
+        work += len(text)
+        if work > _TABLE_WORK:
+            break
+        by_cells = None
+        if cells and len(links) <= _ORDERED_MAX:
+            work += len(links) * len(cells)
+            by_cells = _in_cells(links, cells, from_the_right) if work <= _TABLE_WORK else None
+        ordered = by_cells or _in_cell_order(links, from_the_right)
+        if ordered is None or _MARK_CHARACTERS.search(linked):
+            continue
+        found = _occurrences(text, linked, inside_marks=inside_marks)
+        if len(found) == len(ordered):
+            places += [(start, text[start:end], entry[1]) for (start, end), entry in zip(found, ordered, strict=True)]
+    return places
+
+
 def _place_in(line: _Line, text: str, x0: float) -> tuple[int, str]:
     """Where `text` stands in the line's text, and as what: of its occurrences the one nearest to the share of the line's
     width left of the link (`x0`). -1 when the line does not hold it. A space of `text` that was taken out of the line as
@@ -359,12 +370,12 @@ def _place_in(line: _Line, text: str, x0: float) -> tuple[int, str]:
     return start, line.text[start:end]
 
 
-def _spans_without_spaces(text: str, linked: str) -> list[tuple[int, int]]:
+def _spans_without_spaces(text: str, linked: str, *, always: bool = False) -> list[tuple[int, int]]:
     """Where `linked`, read from the characters of a link, stands in `text` when the spaces of both are left out: beside an
     East Asian character a space may have been taken out of the text (`_without_spacing_gaps`). None for a text without such
-    a character. A pattern with a space that may be missing at every letter took quadratic time on a repeated letter."""
+    a character, unless `always`. A pattern with a space that may be missing at every letter took quadratic time on a repeated letter."""
     letters = linked.replace(" ", "")
-    if not letters or not _WIDE.search(letters):
+    if not letters or not (always or _WIDE.search(letters)):
         return []
     places = [place for place, letter in enumerate(text) if letter != " "]
     squeezed = text.replace(" ", "")
