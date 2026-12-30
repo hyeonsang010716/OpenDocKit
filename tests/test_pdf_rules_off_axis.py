@@ -228,7 +228,7 @@ class TestBodySizeOfAPageThatIsATable:
         """Pages of lines (size, characters, bottom) and of the characters of ruled cells by size, with one table."""
         from types import SimpleNamespace
 
-        return [SimpleNamespace(lines=[SimpleNamespace(size=size, text="x" * count, bottom=bottom) for size, count, bottom in lines],
+        return [SimpleNamespace(number=1, lines=[SimpleNamespace(size=size, text="x" * count, top=bottom - size, bottom=bottom, height=size, bold=False) for size, count, bottom in lines],
                                 cell_sizes=cells, tables=[SimpleNamespace(top=table_top)])]
 
     def test_the_cells_count_only_under_a_title_that_is_all_the_lines_have(self):

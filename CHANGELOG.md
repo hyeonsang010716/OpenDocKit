@@ -28,6 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- PPTX: the lines between the boxes of a flow chart or an organization chart are written after the shapes of the slide: `[Connections]`
+  and an item for each, `A → B`, where lines are glued to the boxes. The boxes were read, and nothing said which leads to which.
 - PDF: text struck through by a line is written `~~text~~`, in paragraphs and in tables, as for the other formats. A deleted price, rate or
   clause was read as one still in force.
 - PDF: drawn check boxes in the cells of a table and between the words of a line are written ☐ or ☑ on pages without a tick typed into a
@@ -37,8 +39,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: a box of a form that is ticked with a letter ('X', '✓') is written ☒ or ☑ beside its label or in its cell of a table, and the
   empty boxes drawn like it on that page as ☐. The letter stood alone or between two answers ('Yes ✓ No'), or the box was written as
   empty. An 'X' counts only where the page has an empty box of the kind and no letters in the others.
+- PDF: a scanned page stored in many small pieces, with a stamp as its only text, is handed over as a picture and named in a
+  warning. It came out as the stamp alone.
 - `chunks()`: each piece of a table that is cut has the short line above the table, such as a caption or "(unit: won)", as it has
   the header. Only the first one had it, and half of the pieces of such tables held numbers without their unit.
+- PDF: the text of a paper is read as text where its appendix (prompts, listings, the names of hundreds of authors) holds more
+  characters in small print. The small print passed for the text, so that hundreds of lines of the text were written as headings
+  and its paragraphs came apart at every line.
 - PDF: the bold faces of Linux Libertine and Biolinum, the fonts of the papers of the ACM, and the bold italic of Nimbus Roman are
   read as bold. The section titles of such a paper without an outline were written as text.
 - PDF: the titles of an IEEE paper without an outline ('I. INTRODUCTION', 'A. System Model', '1) ...') are found more often, also
@@ -59,8 +66,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   lost, `# comments` became headings, and comments under one another a table. Line numbers beside a listing are left out.
 - DOCX and ODT: paragraphs in a style for code (`Source Code`, or `HTML Preformatted`, `Preformatted Text` and the like when they
   read as code) are one code block with their indentation. Each line was a paragraph without its spaces.
-- PDF: a scanned page stored in many small pieces, with a stamp as its only text, is handed over as a picture and named in a
-  warning. It came out as the stamp alone.
+- PDF: the letters and digits in the labels of a chart made with matplotlib are read. In some papers they were other letters ('7;7' for
+  'TXT'), and the numbers of the axes were missing.
 - PDF: the values of a filled form are read where the page shows them, in the cells of its tables and beside their labels. They
   stood at the end of the page as `name: value`, under tables with empty cells. A value the page prints no label for, or that
   the form does not draw as it is stored, stays in that list, as do check boxes and radio buttons.
@@ -220,6 +227,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   write it, and the run said the result might be a directory or lack a permission.
 - After a code block with a fence of four marks or more, two ranges in one sentence (`40~60 … 10~20`) are guarded against being
   struck through as elsewhere.
+- PDF: an exponent as long as its base is marked: '10−4' in a table or on an axis is `10^{−4}`.
 - PDF: the number of a contract, a form or a revision in the header or footer of every page (`Form OSP-0499-10`, `Contract 4711/22 |
   Page 3`) stays once when it stands nowhere else. It was lost when its parts stood in the text one by one.
 - PDF: a running line with the number of the page among its words (`Annual report - 4 / 46`, `… | Page 4`) is left out on more
