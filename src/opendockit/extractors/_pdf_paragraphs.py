@@ -54,6 +54,7 @@ from opendockit.extractors._pdf_model import (
     _BoxIndex,
     _has_letter,
     _Line,
+    _LineGap,
     _Page,
     _Paragraph,
     _Table,
@@ -98,7 +99,7 @@ def _link_cells(table: _Table) -> tuple[tuple[int, float, float, float, float], 
     return tuple(found)
 
 
-def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], line_gap: float,
+def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], line_gap: _LineGap,
                  images: list[tuple[tuple[float, ...], str]] | None = None, body_size: float = 0.0,
                  following: _Page | None = None) -> str:
     """Join the page's paragraphs, tables and pictures in reading order. `images` is a list of ((top, x0, x1, bottom),
@@ -700,7 +701,7 @@ def _position_in_column(items: list[tuple[float, str, bool]], spans: list[tuple[
     return position
 
 
-def _group_paragraphs(lines: list[_Line], line_gap: float) -> list[_Paragraph]:
+def _group_paragraphs(lines: list[_Line], line_gap: _LineGap) -> list[_Paragraph]:
     paragraphs: list[_Paragraph] = []
     for line in lines:
         if paragraphs and _continues(paragraphs[-1].lines[-1], line, line_gap):
@@ -715,7 +716,7 @@ def _group_paragraphs(lines: list[_Line], line_gap: float) -> list[_Paragraph]:
 _ITEM_OR_NOTE = re.compile(r"^(?:[ㅇo❍](?=\s)|[○◦●·•∙\-–*※▸▶◆◇▪])")
 
 
-def _paragraphs_with_heads(page: _Page, line_gap: float, body_size: float,
+def _paragraphs_with_heads(page: _Page, line_gap: _LineGap, body_size: float,
                            following: _Page | None = None) -> tuple[list[_Paragraph], frozenset[int], frozenset[int]]:
     """The paragraphs of a page (`_group_paragraphs`) and the ids of those that are the head of a section by their mark
     (`_marked_headings`: '□ 행사 개요'). Hangul's PDF of a release sets such a head at the size and the spacing of the
@@ -796,7 +797,7 @@ def _with_raised_heads(paragraphs: list[_Paragraph], marked: frozenset[int], bod
     return kept, marked, raised
 
 
-def _continues(previous: _Line, line: _Line, line_gap: float) -> bool:
+def _continues(previous: _Line, line: _Line, line_gap: _LineGap) -> bool:
     """Whether `line` is in the same paragraph as `previous`. `line_gap` is the ratio of the usual line gap to the line height."""
     if line.code or previous.code:
         return bool(line.code and previous.code) and line.code[0] == previous.code[0]  # a listing (`_pdf_code`)
@@ -822,7 +823,7 @@ def _continues(previous: _Line, line: _Line, line_gap: float) -> bool:
     if _weight_breaks(previous, line):
         return False
     gap = line.top - previous.bottom
-    allowed = previous.height * (line_gap if line_gap else 0.5) * 1.5 + 1.0
+    allowed = previous.height * (line_gap.after(previous) or 0.5) * 1.5 + 1.0
     horizontally_overlaps = line.x0 < previous.x1 and previous.x0 < line.x1
     return -previous.height * 0.3 <= gap <= allowed and horizontally_overlaps
 
@@ -1260,7 +1261,7 @@ _DATE_ONLY = re.compile(rf"(?i)(?:(?:le|den|am|el)\s+)?{_A_DATE}(?:\s*(?:[-–�
 _DATES_HEAD_SECTIONS: ContextVar[bool] = ContextVar("_DATES_HEAD_SECTIONS", default=False)
 
 
-def _dates_head_sections(pages: list[_Page], body_size: float, line_gap: float) -> bool:
+def _dates_head_sections(pages: list[_Page], body_size: float, line_gap: _LineGap) -> bool:
     """Whether two different dates alone at least are set as headings would be (larger than the body or bold): a
     monthly report, a newsletter or a chronology heads its sections with them. A single one is the date of a cover or
     of a letter (Pinned by: test_pdf_headings.py::TestDatesAreNoHeadings)."""
@@ -2360,7 +2361,7 @@ def _mark_the_title(paragraphs: list[_Paragraph], body_size: float) -> _Paragrap
     return title
 
 
-def _heading_levels(pages: list[_Page], body_size: float, line_gap: float) -> dict[_HeadingKey, int]:
+def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) -> dict[_HeadingKey, int]:
     """Heading key (`_heading_key`) → level. The heading sizes in the document are mapped, largest first, to #, ## and ###
     (### from the fourth size onward); at the same size a bold heading at about the body size comes after a larger one, so
     those come last. Decimal section numbers, where the document has them, say more (`_levels_by_section_numbers`).

@@ -35,6 +35,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   empty. An 'X' counts only where the page has an empty box of the kind and no letters in the others.
 - `chunks()`: each piece of a table that is cut has the short line above the table, such as a caption or "(unit: won)", as it has
   the header. Only the first one had it, and half of the pieces of such tables held numbers without their unit.
+- PDF: the text of a paper is read as text where its appendix (prompts, listings, the names of hundreds of authors) holds more
+  characters in small print. The small print passed for the text, so that hundreds of lines of the text were written as headings
+  and its paragraphs came apart at every line.
 - PDF: the bold faces of Linux Libertine and Biolinum, the fonts of the papers of the ACM, and the bold italic of Nimbus Roman are
   read as bold. The section titles of such a paper without an outline were written as text.
 - PDF: the titles of an IEEE paper without an outline ('I. INTRODUCTION', 'A. System Model', '1) ...') are found more often, also

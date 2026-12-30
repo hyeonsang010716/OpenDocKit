@@ -24,6 +24,7 @@ from opendockit.extractors._pdf_model import (
     _TABLE_ROW_TOLERANCE,
     _in_margin,
     _Line,
+    _LineGap,
     _original_lines_of,
     _Page,
     _Table,
@@ -126,6 +127,16 @@ _MARKED_BLOCK_GAP = 1.0
 
 # The lines of a title that is all the text a document has outside its ruled tables (`_body_font_size`)
 _TITLE_LINES_MAX = 2
+# A size larger than the most frequent one that sets the text of a document (`_size_of_the_text`): its paragraphs of
+# `_TEXT_LINES_MIN` lines or more, of `_TEXT_LINE_CHARS` characters each, stand on `_TEXT_PAGES_MIN` pages and hold
+# `_TEXT_SHARE_MIN` of the characters
+_TEXT_LINES_MIN = 4
+_TEXT_LINE_CHARS = 30
+_TEXT_PAGES_MIN = 3
+_TEXT_SHARE_MIN = 0.2
+# The line gap of one size (`_typical_line_gap`) is known from so many lines that go on, with so much of them at one gap
+_GOING_ON_MIN = 20
+_GOING_ON_SHARE = 1 / 3
 
 
 def _body_font_size(pages: list[_Page]) -> float:
@@ -143,7 +154,9 @@ def _body_font_size(pages: list[_Page]) -> float:
     their body, a report with bold headings at the size of its text, a letter and an invoice, each with tables in
     smaller print, got a heading for every short line, and a page number or a source note that was the only line under a
     table became one (an independent review; docs/decisions/pdf.md.
-    Pinned by: test_pdf_rules_off_axis.py::TestBodySizeOfAPageThatIsATable)."""
+    Pinned by: test_pdf_rules_off_axis.py::TestBodySizeOfAPageThatIsATable).
+
+    A larger size that sets paragraphs on several pages is the body before the most frequent one (`_size_of_the_text`)."""
     weights: Counter[float] = Counter()
     cells: Counter[float] = Counter()
     for page in pages:
@@ -160,24 +173,72 @@ def _body_font_size(pages: list[_Page]) -> float:
         if (size < body and held > count and len(titles) <= _TITLE_LINES_MAX
                 and all(any(table.top >= line.bottom - 1 for table in page.tables) for page, line in titles)):
             return size
-    return body
+    return _size_of_the_text(pages, body, weights.total()) or body
 
 
-def _typical_line_gap(pages: list[_Page]) -> float:
+def _size_of_the_text(pages: list[_Page], body: float, characters: int) -> float | None:
+    """The size, large enough to be that of a heading over `body`, that sets the text of the document all the same: paragraphs
+    of it stand on several pages and hold a good part of the characters. None when there is no such size.
+
+    Deliberate: a paper whose appendix prints its prompts and listings holds more characters in their small print than in its
+    text. That print was the body, and each line of the text that stood by itself was a heading: 230 headings for 48 (Pinned
+    by: test_pdf_text_and_small_print.py)."""
+    held: Counter[float] = Counter()
+    on: dict[float, set[int]] = {}
+    for page in pages:
+        for paragraph in _runs_of_text(page.lines):
+            size = round(paragraph[0].size * 2) / 2
+            held[size] += sum(len(line.text) for line in paragraph)
+            on.setdefault(size, set()).add(page.number)
+    sizes = [size for size, count in held.items() if size >= body * _HEADING_SIZE_RATIO and len(on[size]) >= _TEXT_PAGES_MIN
+             and count >= characters * _TEXT_SHARE_MIN]
+    return max(sizes, key=lambda size: held[size], default=None)
+
+
+def _runs_of_text(lines: list[_Line]) -> Iterator[list[_Line]]:
+    """The lines that follow one another at one size as those of a paragraph do, none of them bold."""
+    run: list[_Line] = []
+    for line in (*lines, None):
+        if (run and line is not None and not line.bold and abs(line.size - run[-1].size) < 0.3
+                and -2 <= line.top - run[-1].bottom < line.height * 1.2):
+            run.append(line)
+            continue
+        if len(run) >= _TEXT_LINES_MIN and sum(len(one.text) for one in run) >= _TEXT_LINE_CHARS * len(run):
+            yield run
+        run = [line] if line is not None and line.size and not line.bold else []
+
+
+def _typical_line_gap(pages: list[_Page]) -> _LineGap:
     """Typical line gap of the document = the most frequent value of (gap between consecutive lines of the same font
     size ÷ line height) (0.05 steps).
 
     Measuring as a ratio of the height lets the line spacing of headings (large font) and of body text be judged by
     one criterion.
+
+    A document may set two texts: a paper its own, and prompts and listings in small print closer together. By the gap of
+    the small print, where that is the more frequent, the paragraphs of the text came apart at every line. A size has a gap of
+    its own where it is wider than the common one and seen between lines that surely go on, a full line and one that starts
+    with a small letter. Any two lines, or a narrower gap: the entries of a list of figures were joined, and the lines of a
+    title and the values of a table came apart (Pinned by: test_pdf_text_and_small_print.py).
     """
     ratios: Counter[float] = Counter()
+    going_on: dict[float, Counter[float]] = {}
     for page in (page for page in pages if not page.simple):
         for previous, line in zip(page.lines, page.lines[1:], strict=False):
             gap = line.top - previous.bottom
             same_size = abs(previous.size - line.size) <= 0.1 * max(previous.size, line.size, 1.0)
             if same_size and 0 <= gap <= previous.height * 1.5:
-                ratios[round(gap / previous.height * 20) / 20] += 1
-    return ratios.most_common(1)[0][0] if ratios else 0.0
+                ratio = round(gap / previous.height * 20) / 20
+                ratios[ratio] += 1
+                if line.text[:1].islower() and len(previous.text) >= _TEXT_LINE_CHARS:
+                    going_on.setdefault(round(line.size * 2) / 2, Counter())[ratio] += 1
+    common = ratios.most_common(1)[0][0] if ratios else 0.0
+    of_size = {}
+    for size, counted in going_on.items():
+        gap, times = counted.most_common(1)[0]
+        if gap > common and times >= _GOING_ON_MIN and times >= counted.total() * _GOING_ON_SHARE:
+            of_size[size] = gap
+    return _LineGap(common, of_size)
 
 
 def _remove_repeated_margins(pages: list[_Page]) -> None:
