@@ -41,6 +41,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: a box of a form that is ticked with a letter ('X', '✓') is written ☒ or ☑ beside its label or in its cell of a table, and the
   empty boxes drawn like it on that page as ☐. The letter stood alone or between two answers ('Yes ✓ No'), or the box was written as
   empty. An 'X' counts only where the page has an empty box of the kind and no letters in the others.
+- PDF: a scanned page stored in many small pieces, with a stamp as its only text, is handed over as a picture and named in a
+  warning. It came out as the stamp alone.
 - `chunks()`: each piece of a table that is cut has the short line above the table, such as a caption or "(unit: won)", as it has
   the header. Only the first one had it, and half of the pieces of such tables held numbers without their unit.
 - PDF: the text of a paper is read as text where its appendix (prompts, listings, the names of hundreds of authors) holds more

@@ -322,7 +322,9 @@ class TestPictureDrawnAsManyStrips:
             for group in abutting_groups(boxes):
                 tiles = [boxes[index] for index in group]
                 shapes = [tile[:4] for tile in tiles]
-                if len(tiles) > 1 and is_strips(shapes) and union_area(shapes) >= view_area * _pdf_figures._BACKGROUND_RATIO:
+                scraps = all(min(x1 - x0, bottom - top) < _pdf_model._MIN_FIGURE_POINTS for x0, top, x1, bottom in shapes)
+                if (len(tiles) > 1 and (is_strips(shapes) or scraps)
+                        and union_area(shapes) >= view_area * _pdf_figures._BACKGROUND_RATIO):
                     result.append(tuple(pick(tile[side] for tile in tiles) for side, pick in enumerate((min, min, max, max, max))))
                 else:
                     result.extend(tiles)
