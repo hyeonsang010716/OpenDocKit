@@ -8,8 +8,9 @@ import pypdfium2 as pdfium
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_artifacts import _view_box
+from opendockit.extractors._pdf_form_drawing import _FIELD_LETTERS
 from opendockit.extractors._pdf_model import _PDFIUM_LOCK, _BoxIndex, _fill_colour
-from opendockit.extractors._pdf_pdfminer import _UNDRAWN
+from opendockit.extractors._pdf_pdfminer import _OUTLINED, _UNDRAWN
 
 
 # The page as pdfium draws it (an RGB picture) and how many pixels a point is, or None when it is not to be drawn
@@ -57,7 +58,7 @@ def _draw(place: tuple[pdfium.PdfDocument, int] | None) -> tuple[object, float] 
         try:
             width, height = page.get_size()
             scale = min(_SCALE, (_MAX_PIXELS / max(width * height, 1.0)) ** 0.5)
-            if scale < 1:
+            if width < 1 or height < 1 or scale < 1:  # a visible area off the page has no size, and pypdfium2 raises (`_render`)
                 return None
             bitmap = page.render(scale=scale)
             try:
@@ -88,8 +89,12 @@ def _unseen_chars(page: object, draw: _Drawn | None) -> set[int]:
     if draw is None:
         return set()
     shift = float(page.mediabox[0])  # pdfplumber moves x by it
-    undrawn = {_place(x0 + shift, y0) for x0, y0 in getattr(page.layout, _UNDRAWN, ()) if abs(x0) < _FAR and abs(y0) < _FAR}
-    doubtful = [char for char in page.chars if char["text"].strip() and _may_be_unseen(char, undrawn)]
+    undrawn, outlined, of_fields = (
+        {_place(x0 + shift, y0) for x0, y0 in getattr(page.layout, name, ()) if abs(x0) < _FAR and abs(y0) < _FAR}
+        for name in (_UNDRAWN, _OUTLINED, _FIELD_LETTERS))
+    # pdfium draws neither the value of a form field nor the ground its appearance gives it
+    chars = [char for char in page.chars if not _is_noted(char, of_fields)] if of_fields else page.chars
+    doubtful = [char for char in chars if char["text"].strip() and _may_be_unseen(char, undrawn, outlined)]
     boxes = [(image["x0"], image["top"], image["x1"], image["bottom"]) for image in page.images] if doubtful else []
     if doubtful:
         boxes += [(shape["x0"], shape["top"], shape["x1"], shape["bottom"])
@@ -126,11 +131,11 @@ def _unseen_chars(page: object, draw: _Drawn | None) -> set[int]:
         return found is not None and found[1] < _FLAT
 
     def hidden(char: dict) -> bool:
-        return flat(char) and (ground(char)[0] >= _GROUND or _is_undrawn(char, undrawn))
+        return flat(char) and (ground(char)[0] >= _GROUND or _is_noted(char, undrawn))
 
     asked = {id(char) for char in doubtful}
     witnesses = [flat(char) for char in islice(
-        (char for char in page.chars if char["text"].isalnum() and id(char) not in asked and not _may_be_unseen(char, undrawn)
+        (char for char in chars if char["text"].isalnum() and id(char) not in asked and not _may_be_unseen(char, undrawn, outlined)
          and view[0] <= char["x0"] and char["x1"] <= view[2] and view[1] <= char["top"] and char["bottom"] <= view[3]), _WITNESSES)]
     if witnesses.count(False) < _AGREE * len(witnesses) or not witnesses and getattr(page, "rotation", 0) % 360:
         return set()
@@ -139,57 +144,67 @@ def _unseen_chars(page: object, draw: _Drawn | None) -> set[int]:
         doubtful = [char for char in doubtful if _is_light(char)]
     unseen: set[int] = set()
     for run in _runs(doubtful):
-        if all(map(hidden, run)):
+        if any(char["text"].isalnum() for char in run) and all(map(hidden, run)):
             unseen.update(map(id, run))
     return unseen
 
 
-def _may_be_unseen(char: dict, undrawn: set[tuple[int, int]]) -> bool:
+def _may_be_unseen(char: dict, undrawn: set[tuple[int, int]], outlined: set[tuple[int, int]]) -> bool:
     if not all(abs(char[edge]) < _FAR for edge in ("x0", "x1", "top", "bottom")):
         return False
-    return _is_light(char) and char.get("ncs") in _SPACES or _is_undrawn(char, undrawn)
+    if _is_noted(char, undrawn):
+        return True
+    return (_is_light(char) and char.get("ncs") in _SPACES
+            and (not _is_noted(char, outlined) or _is_light({"non_stroking_color": char.get("stroking_color")})))
 
 
 def _place(x: float, y: float) -> tuple[int, int]:
     return round(x * 10), round(y * 10)
 
 
-def _is_undrawn(char: dict, undrawn: set[tuple[int, int]]) -> bool:
-    """Whether the character was drawn in a mode without ink: told by its place, which rounding may move by one."""
-    if not undrawn:
+def _is_noted(char: dict, places: set[tuple[int, int]]) -> bool:
+    """Whether the character is one of those noted while the page was read: told by its place, which rounding may move by one."""
+    if not places:
         return False
     x, y = _place(char["x0"], char["y0"])
-    return any((x + dx, y + dy) in undrawn for dx in (0, -1, 1) for dy in (0, -1, 1))
+    return any((x + dx, y + dy) in places for dx in (0, -1, 1) for dy in (0, -1, 1))
 
 
 def _is_dear_to_draw(page: object) -> bool:
     """Whether the letters of the page are many times as large as it, or it may paint with a shading computed for each pixel
-    (/ShadingType 1): twenty of them in 5 KB took pdfium three minutes. Asked of the resources of the page and of its forms and
-    patterns."""
+    (/ShadingType 1): twenty of them in 5 KB took pdfium three minutes. Asked of the resources of the page and of its forms,
+    patterns, soft masks and annotations."""
     if sum((char["x1"] - char["x0"]) * (char["bottom"] - char["top"]) for char in page.chars) > _MAX_INK * page.width * page.height:
         return True
+    annotations = resolve1(page.page_obj.annots)
     waiting, seen = [page.page_obj.resources], 0
+    for annotation in annotations[:_MAX_RESOURCES] if isinstance(annotations, list) else ():
+        appearances = _dictionary(_dictionary(annotation).get("AP"))
+        for appearance in appearances.values():
+            appearance = _dictionary(appearance)  # of one state, or of each by its name
+            waiting += [_dictionary(form).get("Resources") for form in (appearance, *islice(appearance.values(), _MAX_RESOURCES))]
     while waiting:
-        resources = resolve1(waiting.pop())
-        if not isinstance(resources, dict):
-            continue
-        for name in ("Shading", "Pattern", "XObject"):
-            entries = resolve1(resources.get(name))
-            for entry in entries.values() if isinstance(entries, dict) else ():
+        resources = _dictionary(waiting.pop())
+        for name in ("Shading", "Pattern", "XObject", "ExtGState"):
+            for entry in _dictionary(resources.get(name)).values():
                 seen += 1
                 if seen > _MAX_RESOURCES:
                     return True
-                entry = resolve1(entry)
-                entry = getattr(entry, "attrs", entry)
-                if not isinstance(entry, dict):
-                    continue
-                shading = resolve1(entry.get("Shading")) if name == "Pattern" else entry
-                shading = getattr(shading, "attrs", shading)
-                if isinstance(shading, dict) and resolve1(shading.get("ShadingType")) == 1:
+                entry = _dictionary(entry)
+                if name == "ExtGState":
+                    entry = _dictionary(_dictionary(entry.get("SMask")).get("G"))
+                if resolve1(_dictionary(entry.get("Shading") if name == "Pattern" else entry).get("ShadingType")) == 1:
                     return True
                 if "Resources" in entry:
                     waiting.append(entry["Resources"])
     return False
+
+
+def _dictionary(value: object) -> dict:
+    """The dictionary `value` is, that of a stream too; an empty one when it is none."""
+    value = resolve1(value)
+    value = getattr(value, "attrs", value)
+    return value if isinstance(value, dict) else {}
 
 
 def _is_light(obj: dict) -> bool:

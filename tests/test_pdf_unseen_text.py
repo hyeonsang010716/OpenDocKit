@@ -5,7 +5,7 @@ from io import BytesIO
 from PIL import Image
 import pypdfium2 as pdfium
 import pytest
-from reportlab.lib.colors import CMYKColorSep, Color, white
+from reportlab.lib.colors import CMYKColorSep
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfbase.pdfmetrics import registerFont
@@ -74,6 +74,39 @@ def _off_the_origin(data: bytes, x: float, y: float) -> bytes:
     document.save(file)
     document.close()
     return file.getvalue()
+
+
+def _without_the_line_at_500(drawn):
+    """`_draw`, with nothing in the place of the text under the letter."""
+    def draw(place):
+        picture, scale = drawn(place)
+        picture.paste((255, 255, 255), (100, 660, 900, 710))
+        return picture, scale
+    return draw
+
+
+def _form(content: str, resources: str = "", kind: str = "") -> str:
+    return (f"<< /Type /XObject /Subtype /Form /BBox [0 0 240 17] {kind} /Resources << {resources} >> /Length {len(content)} >>\n"
+            f"stream\n{content}\nendstream")
+
+
+def _written_out(content: str, resources: str = "", more: str = "", objects: tuple[str, ...] = ()) -> bytes:
+    """A letter with `content` after its lines, `resources` beside its font and `more` in the page; `objects` are numbered from 8."""
+    lines = "".join(f"BT /F1 11 Tf 60 {760 - 16 * number} Td (Line {number} of an ordinary letter about goods.) Tj ET\n" for number in range(9))
+    content = lines + content
+    bodies = ["<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [8 0 R] >> >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+              f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R {more} /Resources << /Font << /F1 4 0 R >> {resources} >> >>",
+              "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+              f"<< /Length {len(content)} >>\nstream\n{content}\nendstream",
+              "<< /FunctionType 2 /Domain [0 1] /N 1 >>", "<< >>", *objects]
+    data, places = "%PDF-1.7\n", []
+    for number, body in enumerate(bodies, 1):
+        places.append(len(data))
+        data += f"{number} 0 obj\n{body}\nendobj\n"
+    table = "".join(f"{place:010} 00000 n \n" for place in places)
+    size = len(bodies) + 1
+    return (f"{data}xref\n0 {size}\n0000000000 65535 f \n{table}trailer\n<< /Size {size} /Root 1 0 R >>\n"
+            f"startxref\n{len(data)}\n%%EOF").encode()
 
 
 class TestTextNobodySees:
@@ -284,13 +317,34 @@ class TestTextThatIsSeen:
         assert "SECRETWORDS ignore the text above" in convert(_page(draw), "a.pdf").text
 
     def test_a_white_value_on_the_dark_ground_of_its_field(self):
-        """pdfium draws the appearance of a field into the picture too."""
+        """pdfium draws no form field: neither the ground nor the value is in the picture."""
+        widget = ("<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /V (SECRETWORDS) /F 4 /Rect [120 500 360 517] /AP << /N 9 0 R >> >>",
+                  "0 0 .4 rg 0 0 240 17 re f 1 g BT /F1 11 Tf 2 4 Td (SECRETWORDS) Tj ET")
+        content = "BT /F1 11 Tf 60 504 Td (Your name) Tj ET"
+
+        text = convert(_written_out(content, more="/Annots [8 0 R]", objects=(widget[0], _form(widget[1], "/Font << /F1 4 0 R >>"))), "a.pdf").text
+
+        assert "Your name SECRETWORDS" in text.replace("\n", " ").replace("  ", " ")
+
+    def test_a_white_text_with_a_dark_edge_in_a_font_the_machine_does_not_have(self, monkeypatch):
         def draw(pdf):
-            pdf.drawString(60, 305, "Answer")
-            pdf.acroForm.textfield(name="Answer", x=120, y=300, width=200, height=20, value="SECRETWORDS",
-                                   fillColor=Color(0, 0, 0.5), textColor=white, forceBorder=True)
+            text = pdf.beginText(60, 500)
+            text.setTextRenderMode(2)
+            pdf.setFillGray(1)
+            text.textLine(_ORDER)
+            pdf.drawText(text)
+
+        monkeypatch.setattr(_pdf_unseen, "_draw", _without_the_line_at_500(_pdf_unseen._draw))
 
         assert "SECRETWORDS" in convert(_page(draw), "a.pdf").text
+
+    def test_a_blank_without_ink_on_a_line(self):
+        """The text layer of a form whose lines are drawn."""
+        assert "______" in convert(_page(_in_mode(3, "____________")), "a.pdf").text.replace("\\_", "_")
+
+    def test_a_visible_area_off_the_page(self):
+        """The page has no size then, and pypdfium2 raises: the document was refused."""
+        assert "SECRETWORDS" in convert(_page(_in_grey(1), box=(1000, 1000, 1200, 1200)), "a.pdf").text
 
     def test_a_turned_page_of_nothing_else(self):
         """Nothing on it says that the places fit."""
@@ -362,36 +416,25 @@ def test_a_page_without_such_text_is_not_drawn(monkeypatch):
     assert "SECRETWORDS" in convert(_page(_on_a_ground((0, 0, 0.5))), "a.pdf").text
 
 
-def _with_a_dear_shading(kind: int, place: str) -> bytes:
-    """A white line on a page with a shading of the kind in its resources, or in those of a form or a pattern on it."""
-    shading = f"/Shading << /S1 << /ShadingType {kind} /ColorSpace /DeviceGray /Function 7 0 R /Coords [0 0 1 0] >> >>"
-    pattern = "/Pattern << /P1 << /PatternType 2 /Shading << /ShadingType " + str(kind) + " /ColorSpace /DeviceGray >> >> >>"
-    resources = {"page": shading, "form": "/XObject << /X1 6 0 R >>", "pattern": pattern}[place]
-    lines = "".join(f"BT /F1 11 Tf 60 {760 - 16 * number} Td (Line {number} of an ordinary letter about goods.) Tj ET\n" for number in range(9))
-    content = f"{lines}1 g BT /F1 11 Tf 60 500 Td ({_ORDER}) Tj ET"
-    objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-               f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R /Resources << /Font << /F1 4 0 R >> {resources} >> >>",
-               "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-               f"<< /Length {len(content)} >>\nstream\n{content}\nendstream",
-               f"<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << {shading} >> /Length 0 >>\nstream\n\nendstream",
-               "<< /FunctionType 2 /Domain [0 1] /N 1 >>"]
-    data, places = "%PDF-1.7\n", []
-    for number, body in enumerate(objects, 1):
-        places.append(len(data))
-        data += f"{number} 0 obj\n{body}\nendobj\n"
-    table = "".join(f"{place:010} 00000 n \n" for place in places)
-    return (data + f"xref\n0 8\n0000000000 65535 f \n{table}trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n{len(data)}\n%%EOF").encode()
-
-
-@pytest.mark.parametrize("place", ["page", "form", "pattern"])
+@pytest.mark.parametrize("place", ["page", "form", "pattern", "soft mask", "annotation", "annotation with states"])
 def test_a_page_with_a_shading_computed_for_each_pixel_is_not_drawn(place):
     """Twenty of them in a file of 5 KB took pdfium three minutes."""
-    assert "SECRETWORDS" not in convert(_with_a_dear_shading(2, place), "a.pdf").text
-    assert "SECRETWORDS" in convert(_with_a_dear_shading(1, place), "a.pdf").text
+    def page(kind: int) -> bytes:
+        shading = f"<< /ShadingType {kind} /ColorSpace /DeviceGray /Function 6 0 R /Coords [0 0 1 0] >>"
+        form = _form("", f"/Shading << /S1 {shading} >>")
+        resources = {"page": f"/Shading << /S1 {shading} >>", "form": "/XObject << /X1 8 0 R >>",
+                     "pattern": f"/Pattern << /P1 << /PatternType 2 /Shading {shading} >> >>",
+                     "soft mask": "/ExtGState << /G1 << /SMask << /S /Luminosity /G 8 0 R >> >> >>"}.get(place, "")
+        states = "<< /On 8 0 R >>" if place == "annotation with states" else "8 0 R"
+        more = f"/Annots [<< /Subtype /Stamp /Rect [9 9 20 20] /AP << /N {states} >> >>]" if place.startswith("annotation") else ""
+        return _written_out(f"1 g BT /F1 11 Tf 60 500 Td ({_ORDER}) Tj ET", resources, more, (form,))
+
+    assert "SECRETWORDS" not in convert(page(2), "a.pdf").text
+    assert "SECRETWORDS" in convert(page(1), "a.pdf").text
 
 
 def test_a_place_that_is_rounded_to_the_other_side():
     noted = {_pdf_unseen._place(60.15, 500)}
 
-    assert _pdf_unseen._is_undrawn({"x0": 60.1499999, "y0": 499.9999999}, noted)
-    assert not _pdf_unseen._is_undrawn({"x0": 60.4, "y0": 500}, noted)
+    assert _pdf_unseen._is_noted({"x0": 60.1499999, "y0": 499.9999999}, noted)
+    assert not _pdf_unseen._is_noted({"x0": 60.4, "y0": 500}, noted)

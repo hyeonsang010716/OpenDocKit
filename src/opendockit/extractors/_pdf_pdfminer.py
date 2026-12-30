@@ -959,9 +959,10 @@ def _render_char_few_copies(self: PDFPageAggregatorWithMarkedContent, *args: obj
             if budget.page_kept > _MAX_KEPT_GLYPHS or budget.page_text > _MAX_READ_TEXT:
                 raise _TooManyGlyphs
             _set_on_its_letter(objs)
-            if self.__dict__.get(_RENDER_MODE, 0) in (_INVISIBLE, 7) and not char._text.isspace():
+            mode = self.__dict__.get(_RENDER_MODE, 0)
+            if mode in _NOTED_MODES and not char._text.isspace():
                 page = self._stack[0] if self._stack else self.cur_item
-                page.__dict__.setdefault(_UNDRAWN, set()).add((char.x0, char.y0))
+                page.__dict__.setdefault(_NOTED_MODES[mode], set()).add((char.x0, char.y0))
     return advance
 
 
@@ -1988,7 +1989,9 @@ _CLIP_WANTED = "_opendockit_clip_wanted"  # on an interpreter: `W` came and the 
 _MEASURED = "_opendockit_measured_path"  # on an interpreter (`_path_box`)
 _CLIPPED = "_opendockit_clipped"  # on the layout of a page: how many characters that are no space were dropped
 _UNDRAWN = "_opendockit_undrawn"  # on the layout of a page: (x0, y0) of the characters drawn in a mode without ink (`_pdf_unseen`)
+_OUTLINED = "_opendockit_outlined"  # the same of those drawn with a line round each letter
 _INVISIBLE = 3
+_NOTED_MODES = {_INVISIBLE: _UNDRAWN, 7: _UNDRAWN, 1: _OUTLINED, 2: _OUTLINED, 5: _OUTLINED, 6: _OUTLINED}
 _Clip = tuple[float, float, float, float]
 
 
