@@ -3,9 +3,10 @@
 from collections.abc import Callable
 from itertools import islice
 
+from pdfminer.pdftypes import resolve1
 import pypdfium2 as pdfium
 
-from opendockit.extractors._pdf_artifacts import _is_sideways, _is_tilted, _view_box
+from opendockit.extractors._pdf_artifacts import _view_box
 from opendockit.extractors._pdf_model import _PDFIUM_LOCK, _BoxIndex, _fill_colour
 from opendockit.extractors._pdf_pdfminer import _UNDRAWN
 
@@ -14,12 +15,19 @@ from opendockit.extractors._pdf_pdfminer import _UNDRAWN
 _Drawn = Callable[[], tuple[object, float] | None]
 
 _LIGHT = 0.9  # every part of the colour of a text that may not be seen on white paper
-_SCALE = 2.0  # pixels for a point
+_SCALE = 2.0  # pixels for a point, fewer on a large page
 _MAX_PIXELS = 8_000_000
+_MAX_LOOKED_AT = 40_000_000  # pixels of the places looked at on one page
+# Colour spaces whose numbers say how light a colour is: 1 is all the ink of a /Separation
+_SPACES = frozenset({"DeviceGray", "DeviceRGB", "DeviceCMYK", "CalGray", "CalRGB", "ICCBased", "G", "RGB", "CMYK"})
+_GROUND = 217  # of 255: every part of the ground a pale text cannot be seen on
 _FLAT = 16  # of 255: parts of a place whose colours are no further apart look the same
 _BAND = (0.15, 0.75)  # of the size, up from the foot of a character's box: where its letters are, clear of the rules of a table
 _WITNESSES = 60  # ordinary characters asked whether they stand where the picture shows something
 _AGREE = 0.8  # of them do
+_MAX_INK = 100  # times the area of the page: all its letters together (20,000 letters of 1,100pt took pdfium 12 seconds)
+_MAX_PAIRS = 50_000_000  # of a text asked about and a shape on the page
+_MAX_RESOURCES = 500  # of a page looked through for a shading (`_is_dear_to_draw`)
 _FAR = 1e6  # pt: a character with an edge past it (or at no number) is not judged
 
 
@@ -47,11 +55,12 @@ def _draw(place: tuple[pdfium.PdfDocument, int] | None) -> tuple[object, float] 
             return None
         try:
             width, height = page.get_size()
-            if not 0 < width * height * _SCALE * _SCALE <= _MAX_PIXELS:
+            scale = min(_SCALE, (_MAX_PIXELS / max(width * height, 1.0)) ** 0.5)
+            if scale < 1:
                 return None
-            bitmap = page.render(scale=_SCALE)
+            bitmap = page.render(scale=scale)
             try:
-                return bitmap.to_pil().convert("RGB"), _SCALE
+                return bitmap.to_pil().convert("RGB"), scale
             finally:
                 bitmap.close()
         except pdfium.PdfiumError:
@@ -70,23 +79,25 @@ def _unseen_chars(page: object, draw: _Drawn | None) -> set[int]:
     A colour alone does not tell: white text is what a dark header is written in. So the page is drawn, and a text goes only when
     the picture has one flat colour in the place of each of its letters. Drawing is dear, so it is done only for a page with text
     that is nearly white, transparent, or in the mode without ink (`_UNDRAWN`), with no picture and no darker shape under it: such
-    a text is kept without asking, as is the text layer of a scan. Nothing goes on a page whose ordinary text does not stand where
-    the picture shows it, nor on one with form fields, which are drawn apart.
+    a text is kept without asking, as is the text layer of a scan. A pale text goes only from a pale ground: from a dark one it
+    would stand out, so pdfium could not draw it (a font that is neither in the file nor on the machine), and the text that is
+    read may not depend on the machine. Nothing goes on a page whose ordinary text does not stand where the picture shows it.
     Known accepted gaps: text covered by a shape or a picture, text in the colour of a dark ground, and tiny text are kept.
     Pinned by: test_pdf_unseen_text.py."""
-    if draw is None or getattr(page.page_obj, "fields_in_place", None):
+    if draw is None:
         return set()
     shift = float(page.mediabox[0])  # pdfplumber moves x by it
-    undrawn = {(text, round(x0 + shift, 1), y0) for text, x0, y0 in getattr(page.layout, _UNDRAWN, ())}
-    doubtful = [char for char in page.chars if char["text"].strip() and _may_be_unseen(char, undrawn)
-                and all(abs(char[edge]) < _FAR for edge in ("x0", "x1", "top", "bottom"))]
-    if not doubtful:
+    undrawn = {_place(x0 + shift, y0) for x0, y0 in getattr(page.layout, _UNDRAWN, ()) if abs(x0) < _FAR and abs(y0) < _FAR}
+    doubtful = [char for char in page.chars if char["text"].strip() and _may_be_unseen(char, undrawn)]
+    boxes = [(image["x0"], image["top"], image["x1"], image["bottom"]) for image in page.images] if doubtful else []
+    if doubtful:
+        boxes += [(shape["x0"], shape["top"], shape["x1"], shape["bottom"])
+                  for shape in (*page.rects, *page.curves) if shape.get("fill") and not _is_light(shape)]
+    if not doubtful or len(boxes) * len(doubtful) > _MAX_PAIRS:
         return set()
-    grounds = _BoxIndex([(image["x0"], image["top"], image["x1"], image["bottom"]) for image in page.images]
-                        + [(shape["x0"], shape["top"], shape["x1"], shape["bottom"])
-                           for shape in (*page.rects, *page.curves) if shape.get("fill") and not _is_light(shape)])
+    grounds = _BoxIndex(boxes)
     doubtful = [char for char in doubtful if not grounds.holds(char)]
-    drawn = draw() if doubtful else None
+    drawn = draw() if doubtful and not _is_dear_to_draw(page) else None
     if drawn is None:
         return set()
     picture, scale = drawn
@@ -95,8 +106,26 @@ def _unseen_chars(page: object, draw: _Drawn | None) -> set[int]:
             or abs(picture.height - (view[3] - view[1]) * scale) > scale * 2):
         return set()
 
+    places: dict[tuple[int, int, int, int], tuple[int, int] | None] = {}
+    left = _MAX_LOOKED_AT
+
+    def ground(char: dict) -> tuple[int, int] | None:
+        """The darkest part of the colour where the character is, and how far apart the colours are; None: not looked at."""
+        nonlocal left
+        box = _box_in_picture(picture, scale, view, char)
+        if box not in places:
+            area = max(box[2] - box[0], 0) * max(box[3] - box[1], 0)
+            left -= area
+            extrema = picture.crop(box).getextrema() if area and left >= 0 else ((255, 255),)  # past the edge nothing is seen
+            places[box] = (min(low for low, _ in extrema), max(high - low for low, high in extrema)) if left >= 0 else None
+        return places[box]
+
     def flat(char: dict) -> bool:
-        return _is_flat(picture, scale, view, char)
+        found = ground(char)
+        return found is not None and found[1] < _FLAT
+
+    def hidden(char: dict) -> bool:
+        return flat(char) and (ground(char)[0] >= _GROUND or _is_undrawn(char, undrawn))
 
     asked = {id(char) for char in doubtful}
     witnesses = [flat(char) for char in islice(
@@ -109,13 +138,57 @@ def _unseen_chars(page: object, draw: _Drawn | None) -> set[int]:
         doubtful = [char for char in doubtful if _is_light(char)]
     unseen: set[int] = set()
     for run in _runs(doubtful):
-        if all(map(flat, run)):
+        if all(map(hidden, run)):
             unseen.update(map(id, run))
     return unseen
 
 
-def _may_be_unseen(char: dict, undrawn: set[tuple[str, float, float]]) -> bool:
-    return _is_light(char) or (char["text"], round(char["x0"], 1), round(char["y0"], 1)) in undrawn
+def _may_be_unseen(char: dict, undrawn: set[tuple[int, int]]) -> bool:
+    if not all(abs(char[edge]) < _FAR for edge in ("x0", "x1", "top", "bottom")):
+        return False
+    return _is_light(char) and char.get("ncs") in _SPACES or _is_undrawn(char, undrawn)
+
+
+def _place(x: float, y: float) -> tuple[int, int]:
+    return round(x * 10), round(y * 10)
+
+
+def _is_undrawn(char: dict, undrawn: set[tuple[int, int]]) -> bool:
+    """Whether the character was drawn in a mode without ink: told by its place, which rounding may move by one."""
+    if not undrawn:
+        return False
+    x, y = _place(char["x0"], char["y0"])
+    return any((x + dx, y + dy) in undrawn for dx in (0, -1, 1) for dy in (0, -1, 1))
+
+
+def _is_dear_to_draw(page: object) -> bool:
+    """Whether the letters of the page are many times as large as it, or it may paint with a shading computed for each pixel
+    (/ShadingType 1): twenty of them in 5 KB took pdfium three minutes. Asked of the resources of the page and of its forms and
+    patterns."""
+    if sum((char["x1"] - char["x0"]) * (char["bottom"] - char["top"]) for char in page.chars) > _MAX_INK * page.width * page.height:
+        return True
+    waiting, seen = [page.page_obj.resources], 0
+    while waiting:
+        resources = resolve1(waiting.pop())
+        if not isinstance(resources, dict):
+            continue
+        for name in ("Shading", "Pattern", "XObject"):
+            entries = resolve1(resources.get(name))
+            for entry in entries.values() if isinstance(entries, dict) else ():
+                seen += 1
+                if seen > _MAX_RESOURCES:
+                    return True
+                entry = resolve1(entry)
+                entry = getattr(entry, "attrs", entry)
+                if not isinstance(entry, dict):
+                    continue
+                shading = resolve1(entry.get("Shading")) if name == "Pattern" else entry
+                shading = getattr(shading, "attrs", shading)
+                if isinstance(shading, dict) and resolve1(shading.get("ShadingType")) == 1:
+                    return True
+                if "Resources" in entry:
+                    waiting.append(entry["Resources"])
+    return False
 
 
 def _is_light(obj: dict) -> bool:
@@ -135,14 +208,9 @@ def _runs(chars: list[dict]) -> list[list[dict]]:
     return runs
 
 
-def _is_flat(picture: object, scale: float, view: tuple[float, float, float, float], char: dict) -> bool:
-    """Whether the picture has one colour where the letter of the character is, as far as it is on the page: past its edge nothing is
-    seen."""
+def _box_in_picture(picture: object, scale: float, view: tuple[float, float, float, float], char: dict) -> tuple[int, int, int, int]:
+    """Where in the picture the letter of the character is, as far as it is on the page."""
     size = char["bottom"] - char["top"]
-    if _is_sideways(char) or _is_tilted(char):
-        top, bottom = char["top"], char["bottom"]
-    else:
-        top, bottom = char["bottom"] - _BAND[1] * size, char["bottom"] - _BAND[0] * size
-    box = (max(int((char["x0"] - view[0]) * scale), 0), max(int((top - view[1]) * scale), 0),
-           min(int((char["x1"] - view[0]) * scale) + 1, picture.width), min(int((bottom - view[1]) * scale) + 1, picture.height))
-    return box[0] >= box[2] or box[1] >= box[3] or all(high - low < _FLAT for low, high in picture.crop(box).getextrema())
+    top, bottom = char["bottom"] - _BAND[1] * size, char["bottom"] - _BAND[0] * size
+    return (max(int((char["x0"] - view[0]) * scale), 0), max(int((top - view[1]) * scale), 0),
+            min(int((char["x1"] - view[0]) * scale) + 1, picture.width), min(int((bottom - view[1]) * scale) + 1, picture.height))

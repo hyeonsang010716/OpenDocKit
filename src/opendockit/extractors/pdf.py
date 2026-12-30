@@ -1837,7 +1837,8 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     unseen = _unseen_chars(page, _DRAWN_PAGE.get())
     page, dropped = _without_drawing_artifacts(page, unseen)
     clipped_chars = getattr(getattr(page, "root_page", page).layout, _CLIPPED, 0)  # drawn outside their clip (`_outside_its_clip`)
-    hidden_chars = sum(1 for char in dropped if char["text"].strip()) + clipped_chars
+    clipped_chars += len(unseen)  # pdfium reads these too
+    hidden_chars = sum(1 for char in dropped if char["text"].strip() and id(char) not in unseen) + clipped_chars
     # A page of vertical writing is read turned a quarter to the left; every other page goes on as it is
     page, as_drawn = _turned_page(page), page
     turned = page is not as_drawn
