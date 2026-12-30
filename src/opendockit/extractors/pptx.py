@@ -32,6 +32,7 @@ from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, UnsupportedFormatError
 from opendockit.extractors._alternate_content import UNDERSTOOD_BY_POWERPOINT, branches_read, settle_alternate_content
 from opendockit.extractors._charts import related_text_boxes, render_chart, render_chartex, render_smartart
+from opendockit.extractors._connections import render_connections
 from opendockit.extractors._converted import (
     DATE_PLACEHOLDER,
     NOTES_PLACEHOLDER_WORDS,
@@ -420,7 +421,11 @@ def _render_slide(slide: object, index: int, options: ConvertOptions, extraction
     # (Pinned by: test_office.py::TestPptxStrikethroughTitlesAndHiddenSlides::test_second_title_placeholder_is_kept_as_text).
     title_shape = _title_shape(slide)
     skipped: list[object] = []
-    blocks = _render_shapes(slide.shapes, options, extraction, skipped, unread_ole, _SlideText(), exclude=title_shape)
+    written = _SlideText()
+    blocks = _render_shapes(slide.shapes, options, extraction, skipped, unread_ole, written, exclude=title_shape)
+    # Which box leads to which, after the boxes (Pinned by: test_pptx_connections.py)
+    blocks.append(render_connections(slide.shapes._spTree, _box_words, lambda element: _inherited_frame(slide, element),
+                                     written.room(extraction, options)))
     if unreadable or skipped:
         extraction.warnings.append(f"Slide {index}: skipped {unreadable + len(skipped)} unreadable shape(s).")
 
@@ -884,6 +889,15 @@ def _offset(shape: object, axis: str) -> int:
 
 # Shape position/size name → attribute of the shape element's frame (a:xfrm).
 _XFRM_ATTRIBUTES = {"top": "y", "left": "x", "width": "cx", "height": "cy"}
+
+
+def _inherited_frame(slide: object, element: object) -> tuple[int, int, int, int, int] | None:
+    """Left, top, width, height and turn (0) a placeholder of the slide (p:sp) has from its layout, for `_connections`."""
+    if element.tag != f"{{{_PRESENTATION}}}sp" or not element.has_ph_elm:
+        return None
+    shape = slide.shapes._shape_factory(element)
+    left, top, width, height = (_offset(shape, axis) for axis in ("left", "top", "width", "height"))
+    return (left, top, width, height, 0) if width > 0 and height > 0 else None
 
 
 def _effective_offset(shape: object, axis: str) -> int | None:
@@ -1371,6 +1385,19 @@ def _inline_parts(container: object, inline: _Inline | None = None) -> list[str]
                     parts.extend(branch_parts)
                     break
     return parts
+
+
+def _box_words(shape: object) -> str:
+    """The words of a shape (p:sp) that name it in the connections of the slide, written as in its text but for bold, italic and links:
+    `10^6 cells` was named '106 cells'."""
+    body = shape.find(f"{{{_PRESENTATION}}}txBody")
+    if body is None:
+        return ""
+    try:
+        return "\n".join(resolve_scripts(resolve_strikes("".join(_inline_parts(paragraph))))
+                         for paragraph in body.iterchildren(f"{{{_DRAWING}}}p"))
+    except (ValueError, AttributeError, InvalidXmlError):  # the shape is left out of the slide too
+        return ""
 
 
 def _symbol_font(properties: object | None) -> str | None:
