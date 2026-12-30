@@ -12,7 +12,7 @@ from docx.enum.text import WD_COLOR_INDEX
 from lxml import etree
 import pytest
 
-from opendockit import ConvertOptions, convert
+from opendockit import ConversionResult, ConvertOptions, DocumentFormat, Section, SectionKind, convert
 from opendockit.extractors._inline import LINK_OPEN, Highlight, highlight_of, link_close, mark_emphasis, mark_highlight, resolve_inline
 from opendockit.extractors.hwp import TAG_CHAR_SHAPE
 from tests import builder
@@ -236,3 +236,29 @@ class TestChunks:
         assert all('<mark class="red">' in chunk for chunk in chunks if "contractor" in chunk)
         told = " ".join(chunks)
         assert all(f"number {number} " in " ".join(_TAGS.sub("", told).split()) for number in range(60))
+
+    @pytest.mark.parametrize("size", [20, 30, 60, 80, 100, 130, 160, 200])
+    @pytest.mark.parametrize("first", ["All", "A long description of the duty in the cell before it, which fills the room of the row"])
+    def test_no_piece_is_longer_than_asked_or_holds_half_of_a_tag(self, size, first):
+        """The room left beside another cell was less than a tag is long: the chunk was longer than asked, or the tag cut in two."""
+        words = "The contractor shall register before any work begins on the site and pay the full fee in advance. " * 2
+        text = f'| Who | Rule |\n| --- | --- |\n| {first} | <mark class="red">{words.strip()}</mark> |'
+        for form in (text, f"<mark>{words.strip()}</mark>"):
+            chunks = self._chunks(form, size, keep_highlights=True)
+
+            assert all(len(chunk) <= size and chunk.count("<mark") == chunk.count("</mark>") for chunk in chunks)
+            assert not any("mark" in _TAGS.sub("", chunk) or "class=" in _TAGS.sub("", chunk) for chunk in chunks)
+            assert len(chunks) <= 3 * len(self._chunks(_TAGS.sub("", form), size)) + 3
+
+    @staticmethod
+    def _chunks(text: str, size: int, format: DocumentFormat = DocumentFormat.DOCX, **options) -> list[str]:
+        result = ConversionResult(format, text, [Section(SectionKind.DOCUMENT, 1, text)], options=ConvertOptions(**options))
+        return [chunk.text for chunk in result.chunks(size)]
+
+    @pytest.mark.parametrize("text", [
+        "The `</mark>` tag closes, the `<mark>` tag opens. ", "The element `<mark></mark>` marks a text. "])
+    def test_a_tag_a_document_writes_about_is_text(self, text):
+        text += " ".join(f"word{number}" for number in range(60))
+
+        for chunks in (self._chunks(text, 120), self._chunks(text, 120, DocumentFormat.MARKDOWN, keep_highlights=True)):
+            assert " ".join(chunks) == text

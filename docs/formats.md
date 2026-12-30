@@ -421,7 +421,7 @@ emphasis but not its links). PDF carries links but no emphasis; spreadsheet cell
   `<mark>…</mark>` and red text as `<mark class="red">…</mark>`, in DOCX, PPTX, HWPX, HWP, ODT and ODP, and the `<mark>` element
   of HTML. Use it for policies, forms and contracts, where the marked words are the ones that count ("fill in what is highlighted",
   "the text in red is new"). Headings, sheet cells, code, highlighted
-  spaces, grey shading and colours that come from a named style are not marked. Nor is PDF, where colour is mostly design.
+  spaces, grey shading and colours that come from a named style (but for Hangul) are not marked. Nor is PDF, where colour is mostly design.
   RTF, `.doc`, `.ppt` and the highlighter ranges of Hangul are not read for it yet.
 
 More: [decisions/inline-formatting.md](decisions/inline-formatting.md).

@@ -6,6 +6,7 @@ what is left says numbers without saying of what. The pieces made here are cut b
 headings it stands under. Nothing here runs unless it is asked for.
 """
 
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
 import math
 import re
@@ -36,7 +37,6 @@ _ENDS = (_LINE, re.compile(_SENTENCE), _WORD)
 _WRAPPED_ENDS = (re.compile(rf"\n(?=[ \t]*(?:[-*+•]|\d{{1,9}}[.)])[ \t])|<br>|{_SENTENCE}"), _LINE, _WORD)
 _UNIT = re.compile(r"<br>|<mark[^>]{0,14}>|</mark>|&#?\w{1,10};")   # not cut inside
 _HIGHLIGHT = re.compile(r"<mark[^>]{0,14}>|</mark>")
-_NOTHING_HIGHLIGHTED = re.compile(r"<mark[^>]{0,14}>\s*</mark>")
 _JOINERS = "\u200d\ufe0f"   # zero width joiner, variation selector
 _FENCE = re.compile(r"`{3,}|~{3,}")
 _BAR = re.compile(r"(?<!\\)\|")
@@ -81,7 +81,9 @@ class _Packer:
         self._result = result
         self._text = result.text
         self._max = max_length
-        self._cutter = _Cutter(length, _WRAPPED_ENDS if result.format is DocumentFormat.PDF else _ENDS)
+        # A `<mark>` typed in a text of Markdown is no highlight kept by a reader
+        self._cutter = _Cutter(length, _WRAPPED_ENDS if result.format is DocumentFormat.PDF else _ENDS,
+                               highlights=result.options.keep_highlights and result.format is not DocumentFormat.MARKDOWN)
         self._length = length
         self._blank = length("\n\n")
         self._line_end = length("\n")
@@ -320,9 +322,15 @@ def _is_caption(text: str) -> bool:
 class _Cutter:
     """Cuts running text into spans of a measured length."""
 
-    def __init__(self, length: Length, ends: tuple[re.Pattern[str], ...]) -> None:
+    def __init__(self, length: Length, ends: tuple[re.Pattern[str], ...], *, highlights: bool = False) -> None:
         self.length = length
         self._ends = ends
+        self._highlights = highlights
+        self._tags = length('<mark class="red"></mark>') if highlights else 0
+
+    def least(self, text: str) -> int:
+        """The least room to begin `text` in: a piece of a highlight is to hold more words than tags."""
+        return self._tags * 3 if self._highlights and "<mark" in text else 0
 
     def spans(self, text: str, first: int, room: int, *, blank: str = r"\s*") -> Iterator[tuple[int, int]]:
         """(start, end) of pieces of at most `room` (the first of at most `first`), without the white space between them.
@@ -339,20 +347,37 @@ class _Cutter:
     def texts(self, text: str, first: int, room: int, *, blank: str = r"\s*") -> Iterator[Part]:
         """What stands in each of the `spans` of `text`, and where. A highlight (`ConvertOptions.keep_highlights`) that is cut is
         closed at the cut and opened again after it: a piece with half of the tags said of nothing, or of all that follows it,
-        that it is highlighted (Pinned by: test_highlights.py::TestChunks)."""
-        tags = _HIGHLIGHT.findall(text) if "<mark" in text else []
-        if not tags or tags.count("</mark>") * 2 != len(tags):
+        that it is highlighted. Where there is little room for more than the tags, they are left out
+        (Pinned by: test_highlights.py::TestChunks)."""
+        least = self.least(text)
+        if not least:
             yield from ((text[start:end], start, end) for start, end in self.spans(text, first, room, blank=blank))
             return
-        kept = self.length('<mark class="red"></mark>')
+        if room < least:
+            yield from self._without_tags(text, first, room, blank)
+            return
         opened = ""
-        for start, end in self.spans(text, max(first - kept, 1), max(room - kept, 1), blank=blank):
-            piece = opened + text[start:end]
-            for tag in _HIGHLIGHT.findall(text, start, end):
+        for start, end in self.spans(text, (first if first >= least else room) - self._tags, room - self._tags, blank=blank):
+            piece = text[start:end]
+            before = opened
+            for tag in _HIGHLIGHT.findall(piece):
                 opened = "" if tag == "</mark>" else tag
-            piece = _NOTHING_HIGHLIGHTED.sub("", piece + ("</mark>" if opened else "")).strip()
+            if before:
+                piece = piece[len("</mark>"):].lstrip() if piece.startswith("</mark>") else before + piece
+            if opened:
+                piece = piece[:-len(opened)].rstrip() if piece.endswith(opened) else piece + "</mark>"
             if piece:
                 yield piece, start, end
+
+    def _without_tags(self, text: str, first: int, room: int, blank: str) -> Iterator[Part]:
+        ends = [0]   # of the words before, between and after the tags, in the text without them
+        shifts = [0]   # how many characters of tags stand before each
+        for tag in _HIGHLIGHT.finditer(text):
+            shifts.append(shifts[-1] + len(tag[0]))
+            ends.append(tag.end() - shifts[-1])
+        words = _HIGHLIGHT.sub("", text)
+        for start, end in self.spans(words, first, room, blank=blank):
+            yield words[start:end], start + shifts[bisect_right(ends, start) - 1], end + shifts[bisect_left(ends, end) - 1]
 
     def _end(self, text: str, start: int, limit: int) -> int:
         reach = self._reach(text, start, limit)
@@ -497,7 +522,7 @@ def _cut_row(table: _Table, index: int, cutter: _Cutter, room: int, frame: int) 
         size = length(cell)
         if not cell:
             continue
-        if not fresh and size > room - used and (size <= alone or room - used < room // 4):
+        if not fresh and size > room - used and (size <= alone or room - used < max(room // 4, cutter.least(cell))):
             yield table.wrap([table.render(index, held)])
             held, used, fresh = [name, *empty[1:]], room - alone, True
         if size <= room - used:
