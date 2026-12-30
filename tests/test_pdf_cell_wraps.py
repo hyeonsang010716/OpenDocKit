@@ -1,6 +1,8 @@
 """Lines wrapped by the cell width inside a ruled PDF table cell (not line breaks)."""
 
 
+import pytest
+
 from opendockit import ConvertOptions, convert
 from tests.test_pdf import _FONT, _korean_pdf
 
@@ -77,3 +79,41 @@ class TestSoftWrappedLinesInRuledCells:
         result = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False))
 
         assert "| 확인 | 위와 같이 휴가를 신청합니다.<br>2024년 7월 25일<br>신청인 홍길동 (인) |" in result.text.splitlines()
+
+
+class TestStackedLabels:
+    """The label beside the rows of a Japanese form, one letter a line."""
+
+    @staticmethod
+    def _cell(*lines: str, width: float = 124, x: float = 62) -> str:
+        """The text of the second cell of a ruled row holding `lines` of 10pt from its left edge on (12 letters fit)."""
+        def draw(pdf, index):
+            from reportlab.pdfbase import pdfmetrics
+            from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+            pdfmetrics.registerFont(UnicodeCIDFont("HeiseiMin-W3"))
+            bottom = 700 - 14 * len(lines) - 6
+            for left, right in ((20, 60), (60, 60 + width)):
+                pdf.rect(left, bottom, right - left, 700 - bottom)
+                pdf.rect(left, 700, right - left, 20)
+            for left, head in ((22, "区分"), (62, "内容")):
+                pdf.setFont("HeiseiMin-W3", 10)
+                pdf.drawString(left, 706, head)
+            pdf.setFont("HeiseiMin-W3", 10)
+            pdf.drawString(22, 688, "説明")
+            for row, line in enumerate(lines):
+                pdf.setFont(_FONT if any("가" <= letter <= "힣" for letter in line) else "HeiseiMin-W3", 10)
+                pdf.drawString(x, 688 - row * 14, line)
+
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+        return next(line for line in text.splitlines() if line.startswith("| 説明")).removeprefix("| 説明 | ").removesuffix(" |")
+
+    def test_a_label_of_kana_set_from_top_to_bottom_is_one_word(self):
+        assert self._cell(*"適切な支援の提供") == "適切な支援の提供"
+        assert self._cell(*"環境・体制整備") == "環境・体制整備"
+        assert self._cell(*"訪問ヘルパー") == "訪問ヘルパー"
+
+    @pytest.mark.parametrize("values", ["アイウ", "出ー出", "ーーー", "・・", "出・欠"])
+    def test_the_values_of_a_column_are_no_word(self, values):
+        """The answers of a test, a mark for "none": a table without rules between its rows holds them in one cell."""
+        assert values not in self._cell(*values)
