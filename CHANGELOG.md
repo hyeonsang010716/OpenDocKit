@@ -58,26 +58,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   as large as they are stands where the numbered headings of the outline put it. The title and the sections of a paper made
   with hyperref were all `#`, 'References' stood one level under the sections, and `3.3` left out of the outline could stand
   two levels under `3.2`.
+- PDF: the questions of a form whose answers are boxes under the heads 'Yes' and 'No' are a table with their answers. On the
+  Uniform Residential Appraisal Report the boxes came out as a list of their own under the questions.
 - PDF: a table with lines down only between the groups of its columns, as papers have them, is one table with each value under its
   name. The part between those lines was a table of its own, with several values in a cell, beside the names of the rows.
 - PDF: a listing of code set in a font of fixed pitch is a code block with its indentation and blank lines. The indentation was
   lost, `# comments` became headings, and comments under one another a table. Line numbers beside a listing are left out.
 - DOCX and ODT: paragraphs in a style for code (`Source Code`, or `HTML Preformatted`, `Preformatted Text` and the like when they
   read as code) are one code block with their indentation. Each line was a paragraph without its spaces.
+- PDF: the letters and digits in the labels of a chart made with matplotlib are read. In some papers they were other letters ('7;7' for
+  'TXT'), and the numbers of the axes were missing.
 - PDF: the values of a filled form are read where the page shows them, in the cells of its tables and beside their labels. They
   stood at the end of the page as `name: value`, under tables with empty cells. A value the page prints no label for, or that
   the form does not draw as it is stored, stays in that list, as do check boxes and radio buttons.
 
 ### Fixed
 
-- PDF: the transactions of a bank or card statement without lines are one table, each with its date, its whole description and its
-  amounts under their names. The descriptions came first and the amounts after them, with nothing to tell which belong together.
 - PDF: a label set from top to bottom in a table cell is one word when it holds kana (`適切な支援`, not `適 切 な 支 援`).
 - PDF: Japanese, Chinese and Korean lines set with character spacing are read without a space after every character when they also
   hold a comma, a digit or a bracket set close ('保 護 者 の 皆 様 に'). A search did not find the words of such lines.
 - PDF: a page set in three or more columns (newspapers, gazettes, newsletters) is read column by column, between the headings,
   pictures and tables that cross them, and from the right on an Arabic or a Hebrew page. Its columns were read in and out of each
   other, or their lines came out as the rows of a table.
+- PDF: the transactions of a bank or card statement without lines are one table, each with its date, its whole description and its
+  amounts under their names. The descriptions came first and the amounts after them, with nothing to tell which belong together.
 - PDF: a currency sign printed apart from its amount, as statements do in their first row and totals, is in the cell of that
   amount ('$ 112,887'). The signs were columns of their own, and as such a column has no name, the years over the amounts stayed
   outside the table. A table whose first row on the next page has such signs gets its header there too.
@@ -225,6 +229,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   write it, and the run said the result might be a directory or lack a permission.
 - After a code block with a fence of four marks or more, two ranges in one sentence (`40~60 … 10~20`) are guarded against being
   struck through as elsewhere.
+- PDF: an exponent as long as its base is marked: '10−4' in a table or on an axis is `10^{−4}`.
 - PDF: the number of a contract, a form or a revision in the header or footer of every page (`Form OSP-0499-10`, `Contract 4711/22 |
   Page 3`) stays once when it stands nowhere else. It was lost when its parts stood in the text one by one.
 - PDF: a running line with the number of the page among its words (`Annual report - 4 / 46`, `… | Page 4`) is left out on more
