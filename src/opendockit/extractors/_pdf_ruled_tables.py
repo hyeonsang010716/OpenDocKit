@@ -37,6 +37,7 @@ from opendockit.extractors._pdf_overlapping_tables import _one_table_for_each_te
 from opendockit.extractors._pdf_pdfminer import _CELL_CLIPS, _INFLATE_BUDGET
 from opendockit.extractors._pdf_shaded_tables import _column_edges, _is_inner_part, _mark_filled_cells, _rule_line, _with_shaded_rows
 from opendockit.extractors._pdf_table_filters import _dropping_page_indexes
+from opendockit.extractors._pdf_typed_ticks import _without_drawn_boxes
 from opendockit.extractors._pdf_value_rows import _with_rows_of_values
 from opendockit.markdown import TableGrid, render_table
 from opendockit.models import IMAGE_MARKER
@@ -418,7 +419,7 @@ def _read_as_a_table(page: object, table: object, page_area: float) -> tuple[lis
         return None
     cells = _cell_rows(table)
     merged = _merge_split_header(cells)
-    filled_columns = {index for row in merged for index, cell in enumerate(row) if cell and cell.strip()}
+    filled_columns = {index for row in _without_drawn_boxes(page, merged) for index, cell in enumerate(row) if cell and cell.strip()}
     if len(filled_columns) >= 2 and not _is_caption_box(cells):
         return cells, merged
     return None

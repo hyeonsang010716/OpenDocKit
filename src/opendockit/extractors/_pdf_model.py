@@ -152,6 +152,10 @@ _MARKER_GAP_RATIO = 3.0
 # the right of the box or ending to its left) (relative to the larger of the box width and the label's character size,
 # `_mark_checkboxes`). 14pt between an 8pt box and a 10pt label is common.
 _CHECKBOX_SIDE = (5.0, 16.0)
+_CHECKBOX_GAP_RATIO = 2.0
+# Distance a check mark may spill outside the box (relative to the box width). A hand-drawn X or an angled stroke goes 1–3pt past
+# the box corners.
+_CHECKBOX_MARK_OVERFLOW_RATIO = 0.3
 
 
 _DIGITS = re.compile(r"\d+")

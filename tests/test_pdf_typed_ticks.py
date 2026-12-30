@@ -7,6 +7,8 @@ import pytest
 from reportlab.pdfgen import canvas
 
 from opendockit import ConvertOptions, convert
+from tests.builder import pdf_of_glyphs
+from tests.test_pdf import _raw_pdf
 from tests.timing import fastest
 
 
@@ -575,3 +577,393 @@ def test_many_ticked_boxes_take_linear_time():
         return fastest(lambda: convert(buffer.getvalue(), "a.pdf"))
 
     assert seconds(60) < seconds(15) * 9
+
+
+def _grid(pdf, columns, rows) -> None:
+    for x in columns:
+        pdf.line(x, rows[0], x, rows[-1])
+    for y in rows:
+        pdf.line(columns[0], y, columns[-1], y)
+
+
+def _question_in_a_table(square):
+    """A table whose second column asks yes or no, `square` drawing the box before each word."""
+    def draw(pdf):
+        _grid(pdf, (40, 200, 420), (340, 315, 290, 265))
+        for y, words in ((323, "Is the hive new"), (298, "Is the queen marked"), (273, "Is there a fence")):
+            pdf.drawString(46, y, words)
+            for x, answer in ((210, "Yes"), (300, "No")):
+                square(pdf, x, y - 1, y == 298 and answer == "No")
+                pdf.drawString(x + 14, y, answer)
+    return draw
+
+
+def _square(pdf, x, y, ticked) -> None:
+    pdf.rect(x, y, 9, 9)
+
+
+def test_empty_boxes_in_the_cells_of_a_table_without_any_tick():
+    """Only a page with a tick typed into a box had the boxes in its cells written: a form nobody had filled in said 'Yes No'."""
+    assert _convert(_question_in_a_table(_square)).count("☐ Yes ☐ No") == 3
+
+
+def test_a_box_in_a_cell_ticked_by_lines_from_corner_to_corner():
+    """The lines are as large as the box, as the outline of one drawn twice is."""
+    def square(pdf, x, y, ticked):
+        pdf.rect(x, y, 9, 9)
+        if ticked:
+            pdf.line(x, y, x + 9, y + 9)
+            pdf.line(x, y + 9, x + 9, y)
+
+    text = _convert(_question_in_a_table(square))
+    assert text.count("☐ Yes ☑ No") == 1 and text.count("☐ Yes ☐ No") == 2
+
+
+def test_the_ground_of_a_cell_painted_around_a_box_ticks_nothing():
+    """The grey pieces reached 3pt out of the box, no more than a tick drawn by hand does."""
+    def square(pdf, x, y, ticked):
+        pdf.setFillGray(0.75)
+        pdf.rect(x - 1, y - 2.5, 11, 6, stroke=0, fill=1)
+        pdf.rect(x - 1.5, y + 3.5, 12, 0.5, stroke=0, fill=1)
+        pdf.rect(x + 3, y + 3, 3, 8, stroke=0, fill=1)
+        pdf.setFillGray(0)
+        pdf.rect(x, y, 9, 9)
+
+    text = _convert(_question_in_a_table(square))
+    assert text.count("☐ Yes ☐ No") == 3 and "☑" not in text
+
+
+def test_the_raised_edge_of_a_box_ticks_nothing():
+    def square(pdf, x, y, ticked):
+        pdf.rect(x, y, 12, 12)
+        pdf.setFillGray(0.8)
+        pdf.rect(x + 0.2, y + 0.2, 11.6, 1.5, stroke=0, fill=1)
+        pdf.setFillGray(0)
+
+    text = _convert(_question_in_a_table(square))
+    assert "☐ Yes" in text and "☑" not in text
+
+
+@pytest.mark.parametrize("kind", ["colour", "circle", "number", "bullet", "large", "ground", "far"])
+def test_what_is_no_box_to_tick_in_a_cell(kind):
+    """The squares of a legend, the lamps of a panel and the marks of a chart have the size of a check box."""
+    def square(pdf, x, y, ticked):
+        if kind == "circle":
+            pdf.circle(x + 4.5, y + 4.5, 4.5)
+            return
+        if kind == "ground":  # white and without an outline: nobody sees it
+            pdf.setFillGray(1)
+            pdf.rect(x, y, 9, 9, stroke=0, fill=1)
+            pdf.setFillGray(0)
+            return
+        if kind in ("bullet", "large", "far"):
+            side = {"bullet": 3, "large": 18, "far": 5}[kind]
+            pdf.rect(x + (-14 if kind == "far" else 12 - side), y - side / 2 + 4, side, side)
+            return
+        if kind == "colour":
+            pdf.setFillColorRGB(0.2, 0.4, 0.8)
+            pdf.rect(x, y, 9, 9, stroke=0, fill=1)
+            pdf.setFillGray(0)
+        pdf.rect(x, y, 9, 9)
+        if kind == "number":
+            pdf.drawCentredString(x + 4.5, y + 1, "7")
+
+    text = _convert(_question_in_a_table(square))
+    assert "Yes" in text and "☐" not in text and "☑" not in text
+
+
+def test_a_box_drawn_with_two_outlines_is_one():
+    def square(pdf, x, y, ticked):
+        pdf.rect(x - 2, y - 2, 13, 13)
+        pdf.rect(x, y, 9, 9)
+
+    text = _convert(_question_in_a_table(square))
+    assert "☐ Yes ☐ No" in text and "☐ ☐" not in text
+
+
+def test_a_single_square_in_a_table_is_no_form():
+    def draw(pdf):
+        _question_in_a_table(lambda *_: None)(pdf)
+        pdf.rect(210, 322, 9, 9)
+
+    assert "☐" not in _convert(draw)
+
+
+def test_the_boxes_between_the_words_of_a_line_and_the_one_after_them():
+    """The box after the last word was taken for one of those between the words, and left out."""
+    def draw(pdf):
+        for y, prices in ((300, (12, 36, 144)), (280, (24, 73, 292))):
+            x = 40.0
+            for period, price in zip(("Monthly", "Quarterly", "Annually"), prices, strict=True):
+                words = f"{period} ({price})  "
+                pdf.drawString(x, y, words + "     ")
+                x += pdf.stringWidth(words, "Helvetica", 10)
+                pdf.rect(x, y - 1, 8, 8)
+                x += 14
+
+    text = _convert(draw)
+    assert "Monthly (12) ☐ Quarterly (36) ☐ Annually (144) ☐" in re.sub(" +", " ", text)
+    assert "Monthly (24) ☐ Quarterly (73) ☐ Annually (292) ☐" in re.sub(" +", " ", text)
+
+
+def test_a_frame_with_only_boxes_beside_its_words_is_no_table():
+    """The words are in one column and the boxes in the other: without the boxes it is a frame of the layout, and its text stays text."""
+    def draw(pdf):
+        _grid(pdf, (40, 60, 420), (340, 315, 290))
+        for y, words in ((323, "By invoice, for a year of more than three million"), (298, "By cash, for a year of three million at most")):
+            pdf.rect(48, y - 1, 9, 9)
+            pdf.drawString(64, y, words)
+
+    text = _convert(draw)
+    assert "☐ By invoice" in text and "☐ By cash" in text and "|" not in text and "<table" not in text
+
+
+def test_the_white_ground_inside_the_outline_of_a_box_in_a_cell_ticks_nothing():
+    def square(pdf, x, y, ticked):
+        pdf.setFillGray(1)
+        pdf.rect(x + 1.8, y + 1.8, 7.4, 7.4, stroke=0, fill=1)
+        pdf.setFillGray(0)
+        pdf.rect(x, y, 11, 11)
+
+    text = _convert(_question_in_a_table(square))
+    assert text.count("☐ Yes ☐ No") == 3 and "☑" not in text
+
+
+def _stroke(pdf, points, close=False, **paint) -> None:
+    path = pdf.beginPath()
+    path.moveTo(*points[0])
+    for point in points[1:]:
+        path.lineTo(*point)
+    if close:
+        path.close()
+    pdf.drawPath(path, **paint)
+
+
+_STROKES = {
+    "check as large as the box": ([(0, 4), (4, 0), (9, 9)], False, 0),
+    "cross in one path": ([(0, 0), (9, 9), (4.5, 4.5), (0, 9), (9, 0)], False, 0),
+    "cross as a bow tie": ([(1, 1), (8, 8), (1, 8), (8, 1)], True, 0),
+    "outline of a cross": ([(0, 1), (1, 0), (4.5, 3.5), (8, 0), (9, 1), (5.5, 4.5), (9, 8), (8, 9), (4.5, 5.5), (1, 9), (0, 8), (3.5, 4.5)], True, 0),
+    "filled check beyond a corner": ([(3, 5.5), (5, 4), (11, 11.5), (5, 5.5)], True, 1),
+}
+
+
+@pytest.mark.parametrize("place", ["cell", "label"])
+@pytest.mark.parametrize("stroke", _STROKES)
+def test_a_tick_drawn_as_one_path_is_a_tick(stroke, place):
+    """It is as large as its box, or leaves it at a corner: taken for the box drawn twice, a ticked box was written as an empty one."""
+    points, close, fill = _STROKES[stroke]
+
+    def square(pdf, x, y, ticked):
+        pdf.rect(x, y, 9, 9)
+        if ticked:
+            _stroke(pdf, [(x + across, y + up) for across, up in points], close, stroke=1 - fill, fill=fill)
+
+    def labels(pdf):
+        for y, words, ticked in ((300, "Married", True), (270, "Single", False)):
+            square(pdf, 40, y - 1, ticked)
+            pdf.drawString(54, y, words)
+
+    if place == "label":
+        lines = _convert(labels).splitlines()
+        assert "☑ Married" in lines and "☐ Single" in lines
+    else:
+        text = _convert(_question_in_a_table(square))
+        assert text.count("☐ Yes ☑ No") == 1 and text.count("☐ Yes ☐ No") == 2
+
+
+def test_strokes_too_small_for_a_tick_are_not_an_empty_box():
+    def square(pdf, x, y, ticked):
+        pdf.rect(x, y, 9, 9)
+        if ticked:
+            for step in range(6):
+                pdf.line(x + 1 + step, y + 1 + step, x + 2 + step, y + 2 + step)
+
+    text = _convert(_question_in_a_table(square))
+    assert text.count("☐ Yes No") == 1 and text.count("☐ Yes ☐ No") == 2
+
+
+def test_a_box_filled_with_black_among_empty_ones_is_ticked():
+    def square(pdf, x, y, ticked):
+        pdf.rect(x, y, 9, 9, fill=int(ticked))
+
+    text = _convert(_question_in_a_table(square))
+    assert text.count("☐ Yes ☑ No") == 1 and text.count("☐ Yes ☐ No") == 2
+
+
+def test_empty_circles_with_a_grey_ground_on_a_page_with_a_typed_tick():
+    """The ground is as large as the outline, which is drawn apart: it is no tick."""
+    def draw(pdf):
+        words, places = "I am the", []
+        for label in ("mother", "guardian", "teacher"):
+            places.append(40 + pdf.stringWidth(words + "   ", "Helvetica", 10))
+            words += " " * 9 + label
+        pdf.drawString(40, 300, words)
+        for x in places:
+            pdf.setFillGray(0.9)
+            pdf.circle(x + 5, 303.5, 5, stroke=0, fill=1)
+            pdf.setFillGray(0)
+            pdf.circle(x + 5, 303.5, 5)
+        _tick(pdf, places[0] + 1, 300)
+
+    assert "I am the ☑ mother ☐ guardian ☐ teacher" in re.sub(" +", " ", _convert(draw))
+
+
+@pytest.mark.parametrize("place", ["cell", "label"])
+@pytest.mark.parametrize("inset", [1.2, 1.5, 2.5])
+def test_a_black_square_in_a_box_is_a_tick(inset, place):
+    """One a little smaller than its box was neither a tick nor the ground of the box."""
+    def square(pdf, x, y, ticked):
+        pdf.rect(x, y, 10, 10)
+        if ticked:
+            pdf.rect(x + inset, y + inset, 10 - 2 * inset, 10 - 2 * inset, stroke=0, fill=1)
+
+    def labels(pdf):
+        for y, words in ((300, "Married"), (270, "Single")):
+            square(pdf, 40, y - 1, words == "Married")
+            pdf.drawString(56, y, words)
+
+    text = _convert(labels if place == "label" else _question_in_a_table(square))
+    if place == "label":
+        assert "☑ Married" in text and "☐ Single" in text
+    else:
+        assert text.count("☐ Yes ☑ No") == 1 and text.count("☐ Yes ☐ No") == 2
+
+
+def test_the_dark_squares_of_a_legend_are_no_ticks():
+    def square(pdf, x, y, ticked):
+        pdf.rect(x, y, 9, 9, fill=int(not ticked))
+
+    text = _convert(_question_in_a_table(square))
+    assert "Yes" in text and "☑" not in text
+
+
+def test_a_large_red_cross_is_a_tick_and_no_ground():
+    def square(pdf, x, y, ticked):
+        pdf.rect(x, y, 9, 9)
+        if ticked:
+            pdf.setFillColorRGB(0.9, 0, 0)
+            _stroke(pdf, [(x + across, y + up) for across, up in _STROKES["outline of a cross"][0]], True, stroke=0, fill=1)
+            pdf.setFillGray(0)
+
+    text = _convert(_question_in_a_table(square))
+    assert text.count("☐ Yes ☑ No") == 1 and text.count("☐ Yes ☐ No") == 2
+
+
+def test_a_stroke_that_goes_far_out_of_a_box_is_not_an_empty_box():
+    """It may be a tick drawn by hand or a line of the page: neither sign is written."""
+    def square(pdf, x, y, ticked):
+        pdf.rect(x, y, 9, 9)
+        if ticked:
+            pdf.line(x, y, x + 13, y + 13)
+
+    text = _convert(_question_in_a_table(square))
+    assert text.count("☐ Yes No") == 1 and text.count("☐ Yes ☐ No") == 2
+
+
+def test_a_box_filled_with_a_light_grey_is_not_written():
+    """It is one that is not to be used."""
+    def square(pdf, x, y, ticked):
+        pdf.setFillGray(0.75 if ticked else 1)
+        pdf.rect(x, y, 9, 9, fill=1)
+        pdf.setFillGray(0)
+
+    text = _convert(_question_in_a_table(square))
+    assert text.count("☐ Yes No") == 1 and text.count("☐ Yes ☐ No") == 2 and "☑" not in text
+
+
+def test_a_rule_along_the_side_of_a_box_ticks_nothing():
+    def square(pdf, x, y, ticked):
+        pdf.rect(x, y, 9, 9)
+        pdf.line(x, y, x + 9, y)
+
+    assert "☑" not in _convert(_question_in_a_table(square))
+
+
+def test_the_boxes_of_a_scale_are_all_written():
+    """Those in the middle have no words beside them, and the ticked one was among them."""
+    def draw(pdf):
+        _grid(pdf, (40, 140, 420), (330, 310, 290))
+        for row, words in enumerate(("Service", "Price")):
+            y = 316 - row * 20
+            pdf.drawString(46, y, words)
+            pdf.drawString(146, y, "poor")
+            for step in range(5):
+                pdf.rect(172 + step * 20, y - 1, 9, 9)
+                if step == 2 + row:
+                    pdf.line(174 + step * 20, y + 1, 179 + step * 20, y + 6)
+            pdf.drawString(272, y, "good")
+
+    text = _convert(draw)
+    assert "poor ☐ ☐ ☑ ☐ ☐ good" in text and "poor ☐ ☐ ☐ ☑ ☐ good" in text
+
+
+@pytest.mark.parametrize(("origin", "hidden"), [(0, False), (30, False), (0, True)])
+@pytest.mark.parametrize("stated", ["/AS", "/V alone"])
+def test_a_box_whose_tick_is_in_the_form_field_over_it(origin, hidden, stated):
+    """The page draws the empty boxes, and which of them is ticked is said by the fields alone."""
+    content, widgets = b"", {10: b"<< /Type /Annot /Subtype /Widget /FT /Btn /T (broken) /AS /Yes /Rect [1 (a) 2 3] >>"}
+    for x in (40, 200, 420):
+        content += b"%d 330 m %d 290 l S " % (x, x)
+    for y in (330, 310, 290):
+        content += b"40 %d m 420 %d l S " % (y, y)
+    for row, y in enumerate((315, 295)):
+        content += b"BT /F1 10 Tf 46 %d Td (Question %d) Tj ET " % (y + 1, row)
+        for column, (x, answer) in enumerate(((206, b"Yes"), (300, b"No"))):
+            content += b"%d %d 9 9 re S BT /F1 10 Tf %d %d Td (%s) Tj ET " % (x, y, x + 13, y + 1, answer)
+            state = b"Yes" if row == column else b"Off"
+            widgets[5 + 2 * row + column] = (b"<< /Type /Annot /Subtype /Widget /FT /Btn /T (f%d%d) /V /%s %s /Rect [%d %d %d %d] /F %d >>"
+                                             % (row, column, state, b"/AS /" + state if stated == "/AS" else b"", x, y, x + 9, y + 9, 2 if hidden else 4))
+    kids = b" ".join(b"%d 0 R" % number for number in widgets)
+    page = (b"<< /Type /Page /Parent 2 0 R /MediaBox [%d %d 500 400] /Contents 4 0 R /Annots [%s] "
+            b"/Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>" % (origin, origin, kids))
+    data = _raw_pdf({1: b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [%s] >> >>" % kids,
+                     2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>", 3: page,
+                     4: b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream", **widgets})
+
+    text = convert(data, "a.pdf", ConvertOptions(page_markers=False)).text
+    if hidden:
+        assert text.count("☐ Yes ☐ No") == 2
+    else:
+        assert "| Question 0 | ☑ Yes ☐ No |" in text and "| Question 1 | ☐ Yes ☑ No |" in text
+
+
+def _hebrew_rows(rows) -> str:
+    """Lines read from right to left, each one string whose blanks leave room for the boxes. A row is what it says in reading order: a word,
+    'x' (a box ticked by lines), 'X' (one with that letter) or 'o' (an empty one); its height comes first."""
+    size, wide, drawn = 10, 5.8, b""
+    typed = []
+    runs = [(60, 780, size, "\u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5", False)]
+    for y, *items in rows:
+        text = ""
+        for item in items:
+            if item in ("x", "o", "X"):
+                left = 400 - (len(text) + 2.5) * wide - 4.5
+                drawn += b"%g %g 9 9 re S " % (left, y - 1)
+                if item == "x":
+                    drawn += b"%g %g m %g %g l S %g %g m %g %g l S " % (left + 1, y, left + 8, y + 7, left + 1, y + 7, left + 8, y)
+                elif item == "X":
+                    typed.append((left + 1.9, y + 0.6, size - 1, "X", False))
+                text += " " * 5
+            else:
+                text += item
+        runs.append((400 - len(text) * wide, y, size, text[::-1], False))
+    return convert(pdf_of_glyphs(runs + typed, around=(drawn, b"")), "a.pdf", ConvertOptions(page_markers=False)).text
+
+
+def test_boxes_in_the_blanks_of_lines_from_right_to_left():
+    """The line is read again from its characters, with the marks between its words in it: they do not speak for the box at its end, nor do
+    those of the line above, nor one with another sign."""
+    first, second, third, fourth = "\u05d0\u05d1\u05d2", "\u05d3\u05d4\u05d5", "\u05d6\u05d7\u05d8", "\u05d9\u05db\u05dc"
+    text = _hebrew_rows([(700, first, "x", second, "o"), (686, third, "o", fourth, "o"), (672, "x", second, "x", first), (658, "o", fourth, "x", third)])
+    lines = [" ".join(line.split()) for line in text.splitlines() if "\u2610" in line or "\u2611" in line]
+    assert lines == [f"{first} \u2611 {second} \u2610", f"{third} \u2610 {fourth} \u2610", f"\u2611 {second} \u2611 {first}",
+                     f"\u2610 {fourth} \u2611 {third}"]
+
+
+def test_a_box_between_words_from_right_to_left_is_not_written_at_the_end_too():
+    first, second, third, fourth = "\u05d0\u05d1\u05d2", "\u05d3\u05d4\u05d5", "\u05d6\u05d7\u05d8", "\u05d9\u05db\u05dc"
+    text = _hebrew_rows([(700, "o", first, "o", second), (686, "X", third, "o", fourth), (672, "X", second, "o", third), (658, "X", first, "X", fourth)])
+    lines = [" ".join(line.split()) for line in text.splitlines() if "\u2610" in line or "\u2612" in line]
+    assert lines == [f"\u2610 {first} \u2610 {second}", f"\u2612 {third} \u2610 {fourth}", f"\u2612 {second} \u2610 {third}",
+                     f"\u2612 {first} \u2612 {fourth}"]

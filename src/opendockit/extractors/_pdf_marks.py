@@ -5,8 +5,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import math
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_model import (
     _BULLET_START,
+    _CHECKBOX_GAP_RATIO,
+    _CHECKBOX_MARK_OVERFLOW_RATIO,
     _CHECKBOX_SIDE,
     _MARKER_GAP_RATIO,
     _SHADE_MIN_SIDE,
@@ -18,12 +21,6 @@ from opendockit.extractors._pdf_model import (
     _PointGrid,
 )
 from opendockit.extractors._pdf_typed_ticks import _WRITTEN_BOXES
-
-
-_CHECKBOX_GAP_RATIO = 2.0
-# Distance a check mark may spill outside the box (relative to the box width). A hand-drawn X or an angled stroke goes 1–3pt past
-# the box corners.
-_CHECKBOX_MARK_OVERFLOW_RATIO = 0.3
 
 
 def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float, float, float, float]],
@@ -318,13 +315,16 @@ def _place_typed(typed: list[dict], spanning: "_LinesSpanning", written: "_MarkI
     moved: set[int] = set()
     boxes: list[_Typed] = []
     texts: dict[int, str] = {}  # of the lines that were given a mark, without it: another box may stand in the blanks at their ends
+    between = [(box["text"], *box["mark"]) for box in typed if box["between"]]
     for box in typed:
-        if in_cells(box) or not _is_written(box, written):  # (not on the page as it is read: turned, or outside what is seen)
+        if box["between"] or in_cells(box) or not _is_written(box, written):  # (not on the page as it is read: turned, or outside what is seen)
             continue
         # By the letter and not by its box: a small one near the edge of the box is on a line that misses the middle of it
         x, y = box["mark"]
+        # (more of them than were put between its words: 'Monthly \u2610 Annually' does not hold the box in the blanks after it)
         on = [line for line in spanning.at(y) if line.top <= y <= line.bottom and line.x0 <= x <= line.x1
-              and box["text"] in texts.get(id(line), line.text)]
+              and texts.get(id(line), line.text).count(box["text"]) > sum(
+                  text == box["text"] and line.x0 <= at <= line.x1 and line.top <= height <= line.bottom for text, at, height in between)]
         own = [line for line in on if not line.text.strip("\u2610\u2611\u2612 ")]
         if on and not own:
             # Grouped with its label by the layout already, or read with it from the characters
