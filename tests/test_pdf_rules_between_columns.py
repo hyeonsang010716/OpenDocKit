@@ -1,11 +1,13 @@
 """A PDF table ruled across, with lines down only between the groups of its columns: what stands between them is no table."""
 
 from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
 from reportlab.pdfgen import canvas
 
 from opendockit import convert
+from opendockit.extractors._pdf_open_tables import _without_parts_between_rules
 
 
 _COLUMNS = [75, 190, 240, 300, 350, 470]
@@ -84,3 +86,72 @@ def test_cells_of_several_lines_beside_a_label_stay_cells():
 
     cell, hours = _table(text)[0]
     assert cell.count("<br>") == hours.count("<br>") == 5
+
+
+def _grid(lines: list[tuple[float, float, float]], down: list[float], words: list[tuple[float, float, str]], top: float = 700,
+          end: float = 600) -> list[list[str]]:
+    """The first table of a page of rules across (left, right, y), lines down from `top` to `end` and words (x, y, text)."""
+    buffer = BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+    pdf.setFont("Times-Roman", 9)
+    for left, right, y in lines:
+        pdf.line(left, y, right, y)
+    for x in down:
+        pdf.line(x, top, x, end)
+    for x, y, text in words:
+        pdf.drawString(x, y, text)
+    pdf.save()
+    return _table(convert(buffer.getvalue(), "a.pdf").text)
+
+
+def _values(columns: list[float], rows: int = 6, step: float = 16) -> list[tuple[float, float, str]]:
+    return [(x, 689 - step * row, f"{row}{column}.5") for row in range(rows) for column, x in enumerate(columns)]
+
+
+@pytest.mark.parametrize(("rules", "left_out"), [
+    ([700, 684, 668, 652, 636, 620, 604], False),   # one at each line
+    ([700, 684, 604], True), ([700, 684, 636, 604], True)])
+def test_a_grid_with_a_rule_at_each_line_is_kept(rules, left_out):
+    """A sheet printed with its grid: the rules between its rows run on past the columns that were found, so none is its own."""
+    table = SimpleNamespace(bbox=(180, 100, 350, 196))
+    page = SimpleNamespace(
+        edges=[{"orientation": "h", "x0": 70, "x1": 520, "top": 800 - y} for y in rules],
+        chars=[{"text": "5", "x0": x, "top": 104 + 16 * row, "bottom": 112 + 16 * row} for x in (80, 190, 270, 400) for row in range(6)])
+
+    assert _without_parts_between_rules(page, [table]) == ([] if left_out else [table])
+
+
+def test_a_form_of_two_rows_stays_a_table():
+    words = [(x, y, text) for y, row in ((688, ("Order no", "Date", "Buyer", "Remarks")), (672, ("A-1001", "5 May", "Kim Ltd", "none")))
+             for x, text in zip((80, 180, 280, 420), row, strict=True)]
+
+    assert _grid([(70, 520, 700), (70, 520, 664)], [70, 170, 270, 370], words, end=664)[0][0] == "Order no<br>A-1001"
+
+
+@pytest.mark.parametrize(("lines", "beside"), [
+    ([(70, 520, 700), (70, 520, 760), (100, 420, 600)], [80, 400]),   # the second rule of the width is not at its end
+    ([(70, 520, 600), (70, 520, 560), (100, 420, 700)], [80, 400]),   # nor at its top
+    ([(70, 520, 700), (70, 520, 600), (180, 350, 684)], [80, 400]),   # a rule of its own
+    ([(70, 520, 700), (70, 520, 600)], [80]),           # nothing at the right
+    ([(70, 520, 700), (70, 520, 600)], [400]),          # nothing at the left
+    ([(174, 356, 700), (174, 356, 600)], [80, 400])])   # the rules end at the table
+def test_what_is_no_middle_stays_a_table(lines, beside):
+    with_sides = [*_values([190, 270]), *_values(beside)]
+
+    assert _grid(lines, [180, 260, 350], with_sides)[0] == ["00.5", "01.5"]
+
+
+@pytest.mark.parametrize("off", [0, 1])
+def test_the_rules_of_a_table_may_end_a_point_apart(off):
+    rows = _grid([(70, 520, 700), (70, 520 + off, 600)], [180, 260, 350], [*_values([190, 270]), *_values([80, 400])])
+
+    assert rows[0] == ["00.5", "00.5", "01.5", "01.5"] and len(rows) == 6
+
+
+@pytest.mark.parametrize(("beside", "rows"), [(12, 6), (3, 12)])
+def test_lines_out_of_step_are_none_of_the_rows(beside, rows):
+    """More lines beside it than it has, or fewer: other text that stands there."""
+    other = [(80, 689 - 96 / beside * line, "a line of its own") for line in range(beside)]
+    rows_found = _grid([(70, 350, 700), (70, 350, 600)], [180, 260, 350], [*_values([190, 270], rows, 96 / rows), *other])
+
+    assert rows_found[0] == ["00.5", "01.5"]

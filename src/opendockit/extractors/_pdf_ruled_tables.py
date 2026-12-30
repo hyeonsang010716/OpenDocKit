@@ -478,13 +478,13 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
     found = [_closed_above_open_header(page, table) for table in found]
     found = [_with_rows_between_breaks(page, table, lambda: _verticals_by_x(page)[1]) for table in found]
     found = [_with_rows_of_values(page, table) for table in found]
+    found = _without_parts_between_rules(page, found)
     if clipped is not stated:
         read = [table for table in found if _read_as_a_table(page, table, page_area) is not None]
         stated = _not_ruled_beyond(page, [table for table in clipped
                                           if not any(_overlapping(table.bbox, other.bbox) for other in read)])
     if stated:
         found = stated + [table for table in found if not left_out(table)]
-    found = _without_parts_between_rules(page, found)
     candidates, labels = [], set()
     for table in found:
         read = _read_as_a_table(page, table, page_area)
