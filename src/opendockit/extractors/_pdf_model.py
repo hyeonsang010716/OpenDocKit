@@ -180,6 +180,9 @@ _FILL_WHITE_MIN = 0.95  # white if all fill colour components (0–1) are at lea
 # Shaded table (`_with_shaded_rows`): only a filled rectangle with both sides longer than this (pt) is cell shading (thinner ones
 # are ruling lines drawn as fills).
 _SHADE_MIN_SIDE = 2.0
+# Shading is any colour that is not white to the eye of the author: the stripes of web tables are as light as 0.976 (#f9f9f9).
+# The marks keep `_FILL_WHITE_MIN`: a box on such a ground is an empty one (Pinned by: test_pdf_light_stripes.py)
+_SHADE_WHITE_MIN = 0.99
 
 
 # Minimum size to crop out as a picture (pt, about 1.4cm). A smaller image is an icon or bullet.
@@ -707,8 +710,8 @@ def _fill_colour(colour: object) -> tuple[float, ...] | None:
 
 
 def _is_white(colour: object) -> bool:
-    """Whether the fill colour is white (a numeric colour, `_fill_colour`, that is not `_is_shade`). An unknown colour such as
-    a pattern is not white."""
+    """Whether the fill colour is white or close to it (a numeric colour, `_fill_colour`, of `_FILL_WHITE_MIN` or more). An
+    unknown colour such as a pattern is not white."""
     components = _fill_colour(colour)
     return components is not None and min(components) >= _FILL_WHITE_MIN
 
@@ -717,11 +720,11 @@ def _bbox(obj: dict) -> tuple[float, float, float, float]:
     return obj["x0"], obj["top"], obj["x1"], obj["bottom"]
 
 
-def _is_shade(colour: object) -> bool:
+def _is_shade(colour: object, white: float = _SHADE_WHITE_MIN) -> bool:
     """Whether a fill colour counts as cell shading: a numeric grey, RGB or CMYK colour (`_fill_colour`) that is not white
-    (`_FILL_WHITE_MIN`)."""
+    (`white` or more in every part)."""
     components = _fill_colour(colour)
-    return components is not None and min(components) < _FILL_WHITE_MIN
+    return components is not None and min(components) < white
 
 
 def _box_area(box: tuple[float, float, float, float]) -> float:
