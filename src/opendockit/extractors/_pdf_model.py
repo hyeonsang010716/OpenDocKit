@@ -618,8 +618,11 @@ class _Page:
     # line. Decides whether to swap in pdfium's simple extraction.
     hidden_chars: int = 0
     # Number of characters of the page that were drawn outside their clipping path and dropped as they were read
-    # (`_pdf_pdfminer._outside_its_clip`): pdfium reads them, so they are not text pdfminer missed.
+    # (`_pdf_pdfminer._outside_its_clip`), and of those nobody sees (`_pdf_unseen`): pdfium reads them, so they are not text
+    # pdfminer missed.
     clipped_chars: int = 0
+    # Whether text that cannot be seen on the page was left out (`_pdf_unseen`)
+    has_unseen: bool = False
     # Page where most visible characters have zero width, so pdfminer cannot tell character order or spacing (_unmeasured).
     unmeasured: bool = False
     # Page with no text, pictures or vectors at all that has a content stream which failed to decode (_has_undecodable_contents).

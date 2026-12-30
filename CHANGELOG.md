@@ -28,6 +28,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- PDF: text that cannot be seen on its page (white on white, transparent, drawn without ink where there is no scan) is left out, as in the
+  other formats, and a warning (`hidden_content`) names the pages. Hidden advertising, the errors a spreadsheet writes in white and
+  orders to a model that reads the text came out as text of the document.
 - PPTX: the lines between the boxes of a flow chart or an organization chart are written after the shapes of the slide: `[Connections]`
   and an item for each, `A → B`, where lines are glued to the boxes. The boxes were read, and nothing said which leads to which.
 - PDF: text struck through by a line is written `~~text~~`, in paragraphs and in tables, as for the other formats. A deleted price, rate or

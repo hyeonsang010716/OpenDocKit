@@ -241,6 +241,7 @@ from opendockit.extractors._pdf_tagged_tables import (
 from opendockit.extractors._pdf_titled_parts import _join_ruled_parts_under_titles
 from opendockit.extractors._pdf_typed_ticks import _read_typed_ticks
 from opendockit.extractors._pdf_unmapped import _CID, _is_lost_table, _leave_out_lost_pieces, _unmapped_glyphs
+from opendockit.extractors._pdf_unseen import _Drawn, _drawn_page, _unseen_chars
 from opendockit.extractors._pdf_vertical import _turned_page
 from opendockit.extractors._pdf_wide_spacing import _without_spacing_gaps
 from opendockit.extractors._properties import moment
@@ -538,6 +539,11 @@ class _PageReader:
         self.numbering = self.numbering or _PdfiumPages(self.pdf.doc.catalog.get("Pages"), self.fallback, self._past)
         return self.numbering.index(page.page_obj.pageid, page.page_number - 1)
 
+    def _to_draw(self, page: object) -> tuple[pdfium.PdfDocument, int] | None:
+        """pdfium's document and its number of the page, None when it must not open it (`_drawn_page`)."""
+        index = self._pdfium_index(page)
+        return None if index is None or self.fallback is None else (self.fallback, index)
+
     def _late(self) -> bool:
         return self.options.pdf_time_budget is not None and time.perf_counter() - self.started > self.options.pdf_time_budget
 
@@ -624,12 +630,13 @@ class _PageReader:
             self.ungrouped = self.ungrouped or pdfplumber.open(BytesIO(self.data), laparams=_UNGROUPED_LAPARAMS)
         ungrouped_before = self.budget.ungrouped_layouts
         self.budget.new_page()
-        token = _PAGE_GLYPHS.set(_pdfium_glyphs(self.fallback, index))
+        token, shown = _PAGE_GLYPHS.set(_pdfium_glyphs(self.fallback, index)), _DRAWN_PAGE.set(_drawn_page(lambda: self._to_draw(page)))
         try:
             read = _read_page_from(self.ungrouped if page.page_number in self.dense | self.grids else self.pdf, page,
                                    self.placement_fit)
         finally:
             _PAGE_GLYPHS.reset(token)
+            _DRAWN_PAGE.reset(shown)
 
         if self.budget.ungrouped_layouts > ungrouped_before:
             # Too much text-box grouping (`_PAGE_GROUPING_COST`). The page was read from `pdf` with the bound
@@ -724,10 +731,12 @@ class _PageReader:
             self.budget.new_page()
             try:
                 token = _PAGE_GLYPHS.set(_pdfium_glyphs(self.fallback, read.pdfium_index))
+                shown = _DRAWN_PAGE.set(_drawn_page(lambda page=page: self._to_draw(page)))
                 try:
                     self.pages[index] = _read_page(page, self.placement_fit)
                 finally:
                     _PAGE_GLYPHS.reset(token)
+                    _DRAWN_PAGE.reset(shown)
                 self.pages[index].pdfium_index = read.pdfium_index
                 self.pages[index].words = read.words
             except PdfminerException:
@@ -792,6 +801,10 @@ def _add_reading_warnings(extraction: Extraction, budget: _InflateBudget, pages:
         extraction.warnings.append(f"{len(outlined)} PDF page(s) ({_page_list(outlined)}) draw some of their characters as shapes "
                                    "and not as text, so those characters (often digits or Latin letters) are missing.")
         extraction.note_pages(outlined)
+    unseen = [page.number for page in pages if page.has_unseen]
+    if unseen:
+        extraction.warnings.append(f"Text that cannot be seen on the page was left out on {len(unseen)} PDF page(s) ({_page_list(unseen)}).")
+        extraction.note_pages(unseen)
     undecodable = [page.number for page in pages if page.undecodable]
     if undecodable:
         extraction.warnings.append(f"The content of {len(undecodable)} PDF page(s) ({_page_list(undecodable)}) could not be decoded "
@@ -1508,6 +1521,8 @@ def _with_line_end_hyphens(textpage: pdfium.PdfTextPage, text: str) -> str:
 # (`_repair_replacement_chars`). Set around `_read_page` by its callers, so that the tests replacing `_read_page` keep its
 # signature and those of `_read_page_from`.
 _PAGE_GLYPHS: ContextVar[Callable[[], _Glyphs] | None] = ContextVar("_PAGE_GLYPHS", default=None)
+# The page being read as pdfium draws it (`_drawn_page`), for the text that cannot be seen on it. Set in the same places
+_DRAWN_PAGE: ContextVar[_Drawn | None] = ContextVar("_DRAWN_PAGE", default=None)
 
 
 # Whether the pages being read get their web links (`ConvertOptions.keep_links`, set for one document by `_extract_pdf`)
@@ -1823,9 +1838,11 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     drawn_fields = getattr(page.page_obj, "fields_in_place", frozenset())  # set as the layout is made (`_pdf_form_drawing`)
     _PAGE_READING.set(_page_reading(page.chars, _LAPARAMS["word_margin"], _made_by_word(page)))
     _straighten_rules(page)
-    page, dropped = _without_drawing_artifacts(page)
+    unseen = _unseen_chars(page, _DRAWN_PAGE.get())
+    page, dropped = _without_drawing_artifacts(page, unseen)
     clipped_chars = getattr(getattr(page, "root_page", page).layout, _CLIPPED, 0)  # drawn outside their clip (`_outside_its_clip`)
-    hidden_chars = sum(1 for char in dropped if char["text"].strip()) + clipped_chars
+    clipped_chars += len(unseen)  # pdfium reads these too
+    hidden_chars = sum(1 for char in dropped if char["text"].strip() and id(char) not in unseen) + clipped_chars
     # A page of vertical writing is read turned a quarter to the left; every other page goes on as it is
     page, as_drawn = _turned_page(page), page
     turned = page is not as_drawn
@@ -2023,7 +2040,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                                           frozenset() if turned else drawn_fields),
                  values_in_place=[] if turned else _values_in_place(layout_page, drawn_fields, _FORM_POSITIONS.get()),
                  hidden_chars=hidden_chars if not lines and not tables and not sideways_text else 0,
-                 clipped_chars=clipped_chars, unmapped=unmapped, lost_text=lost_text,
+                 clipped_chars=clipped_chars, has_unseen=bool(unseen), unmapped=unmapped, lost_text=lost_text,
                  undecodable=blank and _has_undecodable_contents(layout_page), unmeasured=unmeasured,
                  rules=rules if lines else [], bands=_shade_bands(page) if lines else [],
                  uprights=_upright_rules(page) if lines else [], strokes=strokes, drawings=drawings, named_figures=named_figures,
