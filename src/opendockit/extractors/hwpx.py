@@ -23,9 +23,11 @@ from opendockit.extractors._equation import render_equation
 from opendockit.extractors._hancom_symbols import framed_number, hancom_symbols
 from opendockit.extractors._hangul import (
     FRAME_MAX_CELLS,
+    NO_MARKS,
     AfterTheText,
     CommentRanges,
     ParagraphPieces,
+    RunMarks,
     SizeHeadings,
     bottom_of_the_lines,
     click_here_guide,
@@ -42,7 +44,7 @@ from opendockit.extractors._hangul import (
     link_start,
     preview_has_words,
 )
-from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_script, mark_strike
+from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, highlight_of, mark_script, mark_strike, rgb_of
 from opendockit.extractors._lists import BulletNesting, Numbering, NumberLevel, format_number
 from opendockit.extractors._moves import take_out
 from opendockit.extractors._notation import (
@@ -236,7 +238,7 @@ class HwpxRenderer:
                  load_binary: Callable[[str], bytes | None], heads: ParagraphHeads | None = None,
                  load_part: Callable[[str], bytes | None] | None = None, scripts: dict[str, str] | None = None,
                  struck: frozenset[str] = frozenset(), sizes: dict[str, int] | None = None,
-                 emphasis: dict[str, tuple[bool, bool]] | None = None,
+                 emphasis: dict[str, RunMarks] | None = None,
                  boxed_fills: Callable[[], dict[str, bool]] | None = None,
                  spacings_above: Callable[[], dict[str, int]] | None = None,
                  picture_fills: dict[str, str] | None = None) -> None:
@@ -251,10 +253,10 @@ class HwpxRenderer:
         # top of its paragraph is met (`_is_set_under_its_paragraph`): most documents never ask
         self._load_spacings_above = spacings_above
         self._spacings_above: dict[str, int] | None = None
-        # Character shape id → (bold, italic) for the shapes that have either (`_load_emphasis`; empty without `keep_emphasis`),
+        # Character shape id → (bold, italic, highlight) for the shapes that have one (`_load_emphasis`: what the options keep),
         # and that of the run being read
         self._emphasis = emphasis or {}
-        self._bold_italic = (False, False)
+        self._bold_italic: RunMarks = NO_MARKS
         # Character shape id → size (hh:charPr height, 1/100 pt), the size of the run being read, the headings told by size
         # (`_hangul.SizeHeadings`; the body blocks go through `size_headings.resolve` once everything is read), and how deep in
         # inner paragraph lists (cells, notes, text boxes, captions, headers) the paragraph being read is
@@ -347,7 +349,7 @@ class HwpxRenderer:
             script = self._scripts.get(run.get("charPrIDRef", ""))
             struck = run.get("charPrIDRef", "") in self._struck_shapes
             size = self._sizes.get(run.get("charPrIDRef", ""), 0)
-            bold_italic = self._emphasis.get(run.get("charPrIDRef", ""), (False, False))
+            bold_italic = self._emphasis.get(run.get("charPrIDRef", ""), NO_MARKS)
             for node in run:
                 # Reading inner paragraphs (table, text box) changes these by the time it returns, so set them again per node
                 self._script, self._struck, self._size, self._bold_italic = script, struck, size, bold_italic
@@ -1076,7 +1078,7 @@ def extract_hwpx(data: bytes, options: ConvertOptions) -> Extraction:
                                        "without headings, numbering and character formatting.")
         renderer = HwpxRenderer(styles, options, extraction, load_binary, _load_paragraph_heads(header), load_part,
                                 _load_scripts(header), _load_struck_shapes(header), _load_char_sizes(header),
-                                _load_emphasis(header) if options.keep_emphasis else None,
+                                _load_emphasis(header, options),
                                 lambda: _load_boxed_fills(header), lambda: _load_spacings_above(header),
                                 _load_picture_fills(header) if options.extract_images else None)
         blocks = []
@@ -1475,16 +1477,20 @@ def _load_picture_fills(header: etree._Element | None) -> dict[str, str]:
     return fills
 
 
-def _load_emphasis(header: etree._Element | None) -> dict[str, tuple[bool, bool]]:
-    """Character shape (hh:charPr) id → (bold, italic), for the shapes with an hh:bold or hh:italic child."""
-    emphasis: dict[str, tuple[bool, bool]] = {}
-    if header is None:
+def _load_emphasis(header: etree._Element | None, options: ConvertOptions) -> dict[str, RunMarks]:
+    """Character shape (hh:charPr) id → (bold, italic, highlight), for the shapes with an hh:bold or hh:italic child, a coloured
+    background (shadeColor) or red letters (textColor), as far as the options keep them."""
+    emphasis: dict[str, RunMarks] = {}
+    if header is None or not (options.keep_emphasis or options.keep_highlights):
         return emphasis
     for node in header.iter():
         if _local(node) == "charPr":
-            bold, italic = _child(node, "bold") is not None, _child(node, "italic") is not None
-            if bold or italic:
-                emphasis[node.get("id", "")] = (bold, italic)
+            bold = options.keep_emphasis and _child(node, "bold") is not None
+            italic = options.keep_emphasis and _child(node, "italic") is not None
+            highlight = (highlight_of(rgb_of(node.get("shadeColor")), rgb_of(node.get("textColor")))
+                         if options.keep_highlights else None)
+            if bold or italic or highlight:
+                emphasis[node.get("id", "")] = (bold, italic, highlight)
     return emphasis
 
 

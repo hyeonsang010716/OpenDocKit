@@ -1155,6 +1155,17 @@ _NUMBER_CELL = re.compile(r"[-+−▲▼△(]?\s*[₩$€¥£]?\s*\d[\d,]*(?:\.\
 _HEADER_PROBE_ROWS = 5
 
 
+# The tags highlighted and red text is written in (`ConvertOptions.keep_highlights`)
+_HIGHLIGHT_TAG = re.compile(r'<mark(?: class="red")?>|</mark>')
+
+
+def without_highlights(text: str) -> str:
+    """The text as it reads without the tags of `keep_highlights`. Whatever is decided by what a text says is asked of this: with a
+    number highlighted, a table took its title for its header row, and a list its items for headings
+    (Pinned by: test_highlights.py::TestTheTextIsTheSame)."""
+    return _HIGHLIGHT_TAG.sub("", text) if "mark>" in text or "<mark" in text else text
+
+
 def _title_of(cells: list[str], width: int, row: list[str] | None = None,
               below: list[list[str]] | None = None) -> str | None:
     """If the filled cells of the top row (`cells`) are a table title, the text to put in a paragraph above the table; otherwise None.
@@ -1178,7 +1189,7 @@ def _title_of(cells: list[str], width: int, row: list[str] | None = None,
         return cells[0] if len(cells) == 1 and row and row[0] and _heads_numbers(below or []) else None
     if len(cells) == 1:
         return cells[0]
-    if len(cells) == 2 and width >= 4 and _UNIT_NOTE.match(cells[1]):
+    if len(cells) == 2 and width >= 4 and _UNIT_NOTE.match(without_highlights(cells[1])):
         return f"{cells[0]} {cells[1]}"
     return None
 
@@ -1198,9 +1209,13 @@ def table_title(row: list[str], below: list[list[str]]) -> str | None:
 def _heads_numbers(below: list[list[str]]) -> bool:
     """Whether `below[0]` has non-numeric text in both cells and the rows under it have a number cell (the title-row decision for a
     two-column table)."""
-    if not below or not all(cell and not _NUMBER_CELL.fullmatch(cell) for cell in below[0]):
+    if not below or not all(cell and not _is_number(cell) for cell in below[0]):
         return False
-    return any(_NUMBER_CELL.fullmatch(cell) for row in below[1:_HEADER_PROBE_ROWS + 1] for cell in row)
+    return any(_is_number(cell) for row in below[1:_HEADER_PROBE_ROWS + 1] for cell in row)
+
+
+def _is_number(cell: str) -> bool:
+    return _NUMBER_CELL.fullmatch(without_highlights(cell)) is not None
 
 
 def _uncell(cell: str) -> str:
@@ -1232,7 +1247,7 @@ def copy_below(text: str) -> str:
     """The text to repeat in the cells below a vertically merged cell: `merged_copy`, and nothing for a value longer than
     `MERGED_REPEAT_MAX_CHARS` (measured without the placeholders, as it is written)."""
     copy = merged_copy(text)
-    return copy if len(copy) <= MERGED_REPEAT_MAX_CHARS else ""
+    return copy if len(without_highlights(copy)) <= MERGED_REPEAT_MAX_CHARS else ""
 
 
 class CellHeading(str):

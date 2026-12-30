@@ -43,15 +43,19 @@ from opendockit.extractors._inline import (
     LINK_OPEN,
     SUBSCRIPT,
     SUPERSCRIPT,
+    Highlight,
+    highlight_of,
     link_close,
     link_target,
     mark_emphasis,
+    mark_highlight,
     mark_script,
     mark_strike,
     merge_emphasis_marks,
     resolve_inline,
     resolve_scripts,
     resolve_strikes,
+    rgb_of,
 )
 from opendockit.extractors._lists import HAND_TYPED_BULLET, MAX_LEVEL, cell_level_mark, format_number, list_item_prefix, start_number
 from opendockit.extractors._moves import Moves, take_out
@@ -150,15 +154,17 @@ for _content_type in ("application/vnd.ms-powerpoint.slideshow.macroEnabled.main
 @dataclass(frozen=True, slots=True)
 class _Inline:
     """What is kept inside a paragraph besides its text (`ConvertOptions.keep_links`, `keep_emphasis`): `link` gives the vetted
-    address of a run's a:hlinkClick (None when links are not kept), `emphasis` says whether bold / italic runs are marked."""
+    address of a run's a:hlinkClick (None when links are not kept), `emphasis` says whether bold / italic runs are marked, `highlights` whether
+    highlighted and red ones are (`keep_highlights`)."""
 
     link: Callable[[object], str | None] | None
     emphasis: bool
+    highlights: bool = False
 
 
 def _inline_of(shape: object, options: ConvertOptions) -> _Inline | None:
-    """Links and emphasis to keep in the text of `shape`. None when both options are off — the text is read exactly as before."""
-    if not (options.keep_links or options.keep_emphasis):
+    """Links and emphasis to keep in the text of `shape`. None when the options are off — the text is read exactly as before."""
+    if not (options.keep_links or options.keep_emphasis or options.keep_highlights):
         return None
     part = shape.part
 
@@ -171,7 +177,7 @@ def _inline_of(shape: object, options: ConvertOptions) -> _Inline | None:
             return None
         return link_target(relationship.target_ref)
 
-    return _Inline(link if options.keep_links else None, options.keep_emphasis)
+    return _Inline(link if options.keep_links else None, options.keep_emphasis, options.keep_highlights)
 
 
 def _reject_strict(data: bytes) -> None:
@@ -1310,6 +1316,16 @@ def _paragraph_text(paragraph: object, inline: _Inline | None = None) -> str:
 _SLIDE_NUMBER_PLACEHOLDERS = frozenset(("<number>", "‹#›"))
 
 
+def _run_highlight(properties: etree._Element) -> Highlight | None:
+    """How the author marked a run (`_inline.highlight_of`), from its a:highlight and the solid fill of its letters. Only
+    colours given as components: one of the theme is the design of the deck."""
+    def components(name: str) -> tuple[int, int, int] | None:
+        color = properties.find(f"{{{_DRAWING}}}{name}/{{{_DRAWING}}}srgbClr")
+        return rgb_of(color.get("val")) if color is not None else None
+
+    return highlight_of(components("highlight"), components("solidFill"))
+
+
 def _inline_parts(container: object, inline: _Inline | None = None) -> list[str]:
     """Children of a paragraph (or of one branch of an `mc:AlternateContent` inside a paragraph) → pieces of text.
 
@@ -1339,6 +1355,8 @@ def _inline_parts(container: object, inline: _Inline | None = None) -> list[str]
                 # The outermost mark, so a bold formula stays one span: `**H_2O**`
                 if inline.emphasis:
                     text = mark_emphasis(text, properties.get("b") in _TRUE, properties.get("i") in _TRUE)
+                if inline.highlights:
+                    text = mark_highlight(text, _run_highlight(properties))
                 click = properties.find(f"{{{_DRAWING}}}hlinkClick") if inline.link is not None else None
                 url = inline.link(click) if click is not None else None
                 if url and text:

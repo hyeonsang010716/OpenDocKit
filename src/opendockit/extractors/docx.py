@@ -261,10 +261,11 @@ class _DocxRenderer:
         self._bold_styles: dict[str, bool | None] = {}  # style id → bold as the style gives it (`_style_bold`)
         # Links and emphasis to keep. None when both options are off — the paragraph text is then read exactly as before
         self.inline: _Inline | None = None
-        if options.keep_links or options.keep_emphasis:
+        if options.keep_links or options.keep_emphasis or options.keep_highlights:
             emphasis_styles = {style_id: _EMPHASIS_STYLE_NAMES[style.name.strip().lower()] for style_id, style in self._styles.items()
                                if style.name.strip().lower() in _EMPHASIS_STYLE_NAMES}
-            self.inline = _Inline(self._hyperlink_target if options.keep_links else None, options.keep_emphasis, emphasis_styles)
+            self.inline = _Inline(self._hyperlink_target if options.keep_links else None, options.keep_emphasis, emphasis_styles,
+                                  options.keep_highlights)
 
     def _hyperlink_target(self, hyperlink: etree._Element) -> str | None:
         """Address of a w:hyperlink: the target of its external relationship in the part being read (body, header, footnote …),
