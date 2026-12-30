@@ -2422,37 +2422,37 @@ PDFTextDevice.render_string = _render_string_with_its_mode
 
 
 _type3_font_init = pdffont.PDFType3Font.__init__
-# The name matplotlib gives the glyphs of a font it draws: 'uni' and eight digits, which are the number of the glyph in the font
-_GLYPH_NUMBER_NAME = re.compile(r"uni([0-9a-fA-F]{8})")
+# The name matplotlib gives a glyph its font has no name for: 'uni' and the number of the glyph in eight digits, at most FFFF. As
+# the name of characters it would say U+0000 and another one, which nobody writes
+_GLYPH_NUMBER_NAME = re.compile(r"uni0000[0-9a-fA-F]{4}")
 
 
 def _characters_of_its_codes(spec: dict) -> dict[int, str] | None:
     """The characters of a Type3 font whose codes are Latin-1 and whose glyph names say otherwise, None for any other font.
 
-    matplotlib writes the text of a figure so (its fonts 'of type 3', the default): each code is the character, and its name
-    is the number of the glyph written like a character, `uni00000037` for the 'T' of Times New Roman. pdfminer read the
-    names, and the labels of a chart came out as other letters and control characters ('7;7' for 'TXT'; '0.25' as nothing).
-    Asked of a font without /ToUnicode, all of whose glyphs are named so, by numbers one of which is no text (under a space):
-    names that may be characters are left alone (Pinned by: test_pdf_glyph_number_names.py)."""
+    matplotlib before 3.11 writes the text of a figure so (its fonts 'of type 3', the default): each code is the character, and
+    the name of a glyph the font does not name is its number, `uni00000037` for the 'T' of Times New Roman. pdfminer read
+    the names, and the labels of a chart came out as other letters and control characters ('7;7' for 'TXT'; '0.25' as
+    nothing). Asked of a font without /ToUnicode, all of whose glyphs are named so, with codes from the space to FF: Ghostscript
+    counts the codes of the same names up from 0, where they say nothing (Pinned by: test_pdf_glyph_number_names.py)."""
     try:
         encoding = resolve1(spec.get("Encoding"))
         named = resolve1(encoding.get("Differences")) if isinstance(encoding, dict) and "ToUnicode" not in spec else None
-        numbers: dict[int, int] = {}
+        codes: list[int] = []
         code = 0
         for entry in (resolve1(entry) for entry in named or ()):
             if isinstance(entry, int):
                 code = entry
                 continue
-            number = _GLYPH_NUMBER_NAME.fullmatch(literal_name(entry))
-            if number is None:
+            if _GLYPH_NUMBER_NAME.fullmatch(literal_name(entry)) is None:
                 return None
-            numbers[code] = int(number[1], 16)
+            codes.append(code)
             code += 1
     except Exception:  # noqa: BLE001 — an encoding that cannot be read says nothing
         return None
-    if not any(number < 0x20 for number in numbers.values()) or not all(0x20 <= code <= 0xFF for code in numbers):
+    if not codes or min(codes) < 0x20 or max(codes) > 0xFF:
         return None
-    return {code: chr(code) for code in numbers}
+    return {code: chr(code) for code in codes}
 
 
 def _type3_font_with_descriptor_descent(self: pdffont.PDFType3Font, rsrcmgr: object, spec: dict) -> None:

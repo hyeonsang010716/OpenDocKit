@@ -31,16 +31,30 @@ def test_the_code_is_the_character(shown, first):
     assert _text(shown, _numbered(shown, first)) == shown
 
 
-def test_names_that_may_be_characters_are_read():
-    assert _text("abc", {"a": "uni00000058", "b": "uni00000059", "c": "uni0000005a"}).replace("\x00", "") != "abc"
-    assert _text("a b", {"a": "X", " ": "uni00000003", "b": "Y"}).replace(" ", "").startswith("X")
+def test_a_font_whose_digits_have_high_numbers():
+    """Lato and Pretendard have their digits and small letters far behind the capitals: no number is under 32."""
+    names = {character: f"uni{number:08x}" for number, character in enumerate("0123456789.step", 399)}
+
+    assert _text("0.25 step".replace(" ", ""), names) == "0.25step"
+
+
+@pytest.mark.parametrize("name", ["uni00410042", "uni0058", "uni000000580", "X"])
+def test_names_of_characters_are_read(name):
+    """One name of another kind, and the font names its characters."""
+    assert _text("abc", _numbered("abc") | {"c": name})[:2] != "ab"
 
 
 def test_a_map_to_unicode_goes_first():
     assert _text("TXT 0", _numbered("TXT 0"), b" /ToUnicode 5 0 R") != "TXT 0"
 
 
-def test_codes_that_are_no_characters_are_left():
-    names = {"\x01": "uni00000003", "\x02": "uni00000037"}
+def test_codes_counted_up_from_zero_are_not_characters():
+    """Ghostscript writes the figures of matplotlib with the same names and codes of its own, here past the space."""
+    codes = [chr(code) for code in range(0x40)]
+    names = {code: f"uni{number:08x}" for number, code in enumerate(codes, 0x30)}
 
-    assert "\x02" not in _text("\x02\x02", names)
+    assert _text("\x31\x32\x33", names) == "abc"  # the names 61 to 63, not the codes ('123')
+
+
+def test_a_font_with_a_code_past_a_byte_is_left():
+    assert _text("abc", _numbered("abc") | {"\u0100": "uni00000003"}) != "abc"
