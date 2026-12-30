@@ -4,6 +4,7 @@ rules merged back.
 
 from bisect import bisect_left, bisect_right, insort
 from collections.abc import Callable
+from itertools import pairwise
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_model import (
@@ -24,6 +25,14 @@ _RULE_JOIN_OVERLAP = 1.0
 # Vertical gap (pt) allowed when taking vertical line segments drawn broken at each row as one line (_chained_verticals). Real
 # generators break them by 0.25pt
 _VERTICAL_JOIN_GAP = 1.5
+# The middle of a table between lines drawn down (`_without_parts_between_rules`): its rules run this far (pt) past its sides,
+# and this share of the letters there stand within so many points of the height of a line of the middle, and the other way round
+# (`_in_step`)
+_PAST_THE_SIDE = 10.0
+_SAME_LINE = 2.5
+# A middle that is closed at one side has so many lines: two may be the names of a form over what was filled in
+_LINES_OPEN_AT_ONE_SIDE = 3
+_IN_STEP_SHARE = 0.7
 
 
 def _within_its_region(table: object, box: tuple[float, float, float, float]) -> object | None:
@@ -125,6 +134,81 @@ def _open_sided_tables(page: object) -> list[object]:
         if not any(all(abs(a - b) <= 2 for a, b in zip(table.bbox, kept.bbox, strict=True)) for kept in tables):
             tables.append(table)
     return tables
+
+
+def _without_parts_between_rules(page: object, tables: list[object]) -> list[object]:
+    """The found tables without those that are the middle of a table: a paper rules its table across and draws a line down only
+    between the groups of its columns, often short of the top rule. The cells between those lines were read as a table of their
+    own, each with the values of a whole group ('76.7 85.9 86.8 83.1'), and the names of the rows and the last columns stood
+    beside it without them. Left out, the lines of the whole table are read by the searches for a table without a grid.
+
+    A table is such a middle when rules of one width run past one of its sides or both, one at its top and one at its end, with text
+    there on the lines of its rows; and when it has no rule across that is its own, nor one at each of its
+    lines: a chart that shades the cells of a grid has them, and a sheet printed with its grid (Pinned by: test_pdf_rules_between_columns.py)."""
+    if not tables:
+        return tables
+    across = [edge for edge in page.edges if edge["orientation"] == "h"]
+    ends: dict[tuple[int, int], set[float]] = {}
+    for edge in across:
+        if edge["x1"] - edge["x0"] >= _MIN_FIGURE_POINTS:
+            ends.setdefault((round(edge["x0"]), round(edge["x1"])), set()).add(edge["top"])
+    full = []
+    for left, right in ends:  # with the rules whose ends are a point off
+        tops = set().union(*(ends.get((left + a, right + b), ()) for a in (-1, 0, 1) for b in (-1, 0, 1)))
+        if len(tops) > 1:
+            full.append((left, right, sorted(tops)))
+    if not full:
+        return tables
+    return [table for table in tables if not _is_middle_of_a_table(page, table.bbox, full, across)]
+
+
+def _is_middle_of_a_table(page: object, box: tuple[float, float, float, float], full: list[tuple[int, int, list[float]]],
+                          across: list[dict]) -> bool:
+    x0, top, x1, bottom = box
+    around = [(left <= x0 - _PAST_THE_SIDE, right >= x1 + _PAST_THE_SIDE, left, right) for left, right, tops in full
+              if left <= x0 + 3 and right >= x1 - 3 and all(any(abs(rule - end) <= 3 for rule in tops) for end in (top, bottom))]
+    around = [wide for wide in around if wide[0] or wide[1]]
+    if not around:
+        return False
+    inside = [edge for edge in across if top - 3 <= edge["top"] <= bottom + 3]
+    if any(x0 - 5 < edge["x0"] and 2 < edge["x1"] - edge["x0"] and edge["x1"] < x1 + 5 for edge in inside):
+        return False
+    letters = [(char["x0"], (char["top"] + char["bottom"]) / 2) for char in page.chars if char["text"].strip()]
+    letters = [(x, middle) for x, middle in letters if top <= middle <= bottom]
+    rows = sorted(middle for x, middle in letters if x0 <= x <= x1)
+    if _is_ruled_at_each_line(rows, sorted(edge["top"] for edge in inside if edge["x0"] <= x0 + 3 and edge["x1"] >= x1 - 3)):
+        return False
+    lines = sum(after - before > _SAME_LINE for before, after in pairwise(rows)) + 1
+    for past_left, past_right, left, right in around:
+        if not (past_left and past_right) and lines < _LINES_OPEN_AT_ONE_SIDE:
+            continue
+        if ((not past_left or _in_step([middle for x, middle in letters if left <= x < x0], rows))
+                and (not past_right or _in_step([middle for x, middle in letters if x1 < x <= right], rows))):
+            return True
+    return False
+
+
+def _is_ruled_at_each_line(rows: list[float], rules: list[float]) -> bool:
+    """Whether rules part the middle of a table into three rows or more of a line each: a grid, whose rules between the rows
+    run on past the columns that were found."""
+    bands: dict[int, list[float]] = {}
+    for middle in rows:
+        bands.setdefault(bisect_left(rules, middle), []).append(middle)
+    return len(bands) >= 3 and all(band[-1] - band[0] <= _SAME_LINE for band in bands.values())
+
+
+def _in_step(beside: list[float], rows: list[float]) -> bool:
+    """Whether the letters beside the middle of a table stand on its lines (their middles, in points), and it has a line
+    beside most of its own: the names or the values of its rows, and not a cell of several lines beside others."""
+    levels = sorted(set(rows))
+
+    def on_a_line(middle: float, lines: list[float]) -> bool:
+        at = bisect_left(lines, middle - _SAME_LINE)
+        return at < len(lines) and lines[at] <= middle + _SAME_LINE
+
+    lines = sorted(set(beside))
+    return (sum(on_a_line(middle, levels) for middle in beside) >= len(beside) * _IN_STEP_SHARE
+            and sum(on_a_line(middle, lines) for middle in rows) >= len(rows) * _IN_STEP_SHARE)
 
 
 def _is_invisible_edge(edge: dict) -> bool:
