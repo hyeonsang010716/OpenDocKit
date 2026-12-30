@@ -57,7 +57,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   lost, `# comments` became headings, and comments under one another a table. Line numbers beside a listing are left out.
 - DOCX and ODT: paragraphs in a style for code (`Source Code`, or `HTML Preformatted`, `Preformatted Text` and the like when they
   read as code) are one code block with their indentation. Each line was a paragraph without its spaces.
-- PDF: an exponent as long as its base is marked: '10−4' in a table or on an axis is `10^{−4}`.
 - PDF: the values of a filled form are read where the page shows them, in the cells of its tables and beside their labels. They
   stood at the end of the page as `name: value`, under tables with empty cells. A value the page prints no label for, or that
   the form does not draw as it is stored, stays in that list, as do check boxes and radio buttons.
@@ -215,6 +214,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   write it, and the run said the result might be a directory or lack a permission.
 - After a code block with a fence of four marks or more, two ranges in one sentence (`40~60 … 10~20`) are guarded against being
   struck through as elsewhere.
+- PDF: an exponent as long as its base is marked: '10−4' in a table or on an axis is `10^{−4}`.
 - PDF: the number of a contract, a form or a revision in the header or footer of every page (`Form OSP-0499-10`, `Contract 4711/22 |
   Page 3`) stays once when it stands nowhere else. It was lost when its parts stood in the text one by one.
 - PDF: a running line with the number of the page among its words (`Annual report - 4 / 46`, `… | Page 4`) is left out on more
