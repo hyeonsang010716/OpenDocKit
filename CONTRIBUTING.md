@@ -125,7 +125,9 @@ character limit belong to `converter.py`. The details are in [docs/decisions/cor
    reruns a session); do not loosen a bound to make one pass. On Windows the processes of a run ask not to be put on
    the efficiency cores of a hybrid CPU (`tests/conftest.py`), where the bounds do not hold: a bound that fails on a
    laptop with such a CPU is not made loose for that. A timing test that starts processes or threads and checks
-   how they end also gets `@pytest.mark.no_rerun`: a failure there can be a real race, and a rerun would hide it.
+   how they end also gets `@pytest.mark.no_rerun`: a failure there can be a real race, and a rerun would hide it. On a pull
+   request the macOS jobs run only these timing tests, except under Python 3.14; main runs all of them everywhere, so tag a
+   release only on a commit whose CI run on main is green.
 5. **Update the docs** if users will notice: `docs/formats.md`, `docs/limitations.md`, `CHANGELOG.md`.
 
 ## Rules that do not bend

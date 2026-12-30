@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from tests import conftest, timing
+from tests import conftest, test_isolated, timing
 from tests.timing import Fastest, fastest
 
 
@@ -218,6 +218,34 @@ class TestATestThatStandsStill:
 
         assert run.returncode == 0, run.stdout + run.stderr   # it goes on
         assert "in test_stands_still" in run.stderr, run.stderr
+
+
+class TestWhatCIMeasures:
+    """A pull request runs the timing tests on macOS under one Python; those of processes and threads run in every job."""
+
+    _WORKFLOW = Path(__file__).parent.parent / ".github/workflows/ci.yml"
+
+    def _selected(self, event: str, system: str, python: str) -> str:
+        """The marker expression of the timing step, its condition read as GitHub reads it: `a && b || c`."""
+        found = re.findall(r'-m "\$\{\{ (.+?) \}\}"', self._WORKFLOW.read_text(encoding="utf-8"))
+        assert len(found) == 1
+        expression = found[0].replace("&&", "and").replace("||", "or")
+        for name, value in (("github.event_name", event), ("matrix.os", system), ("matrix.python", python)):
+            assert name in expression
+            expression = expression.replace(name, repr(value))
+        return eval(expression, {"__builtins__": {}})
+
+    @pytest.mark.parametrize("python", ["3.11", "3.12", "3.13", "3.14"])
+    @pytest.mark.parametrize("system", ["ubuntu-latest", "macos-latest", "windows-latest"])
+    def test_only_macos_on_a_pull_request_runs_fewer(self, system, python):
+        fewer = system == "macos-latest" and python != "3.14"
+
+        assert self._selected("pull_request", system, python) == ("timing and no_rerun" if fewer else "timing")
+        assert self._selected("push", system, python) == "timing"
+
+    def test_every_timing_test_of_the_workers_runs_in_each_job(self):
+        """The marker decides what macOS runs, so a test of `IsolatedConverter` without it would be left out there."""
+        assert {"timing", "no_rerun"} <= {mark.name for mark in test_isolated.pytestmark}
 
 
 class TestFullSpeed:
