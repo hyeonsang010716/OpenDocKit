@@ -28,6 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- PPTX: the lines between the boxes of a flow chart or an organization chart are written after the shapes of the slide: `[Connections]`
+  and an item for each, `A → B`, where lines are glued to the boxes. The boxes were read, and nothing said which leads to which.
 - PDF: text struck through by a line is written `~~text~~`, in paragraphs and in tables, as for the other formats. A deleted price, rate or
   clause was read as one still in force.
 - PDF: drawn check boxes in the cells of a table and between the words of a line are written ☐ or ☑ on pages without a tick typed into a
@@ -39,10 +41,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   empty. An 'X' counts only where the page has an empty box of the kind and no letters in the others.
 - `chunks()`: each piece of a table that is cut has the short line above the table, such as a caption or "(unit: won)", as it has
   the header. Only the first one had it, and half of the pieces of such tables held numbers without their unit.
+- PDF: the text of a paper is read as text where its appendix (prompts, listings, the names of hundreds of authors) holds more
+  characters in small print. The small print passed for the text, so that hundreds of lines of the text were written as headings
+  and its paragraphs came apart at every line.
 - PDF: the bold faces of Linux Libertine and Biolinum, the fonts of the papers of the ACM, and the bold italic of Nimbus Roman are
   read as bold. The section titles of such a paper without an outline were written as text.
 - PDF: the titles of an IEEE paper without an outline ('I. INTRODUCTION', 'A. System Model', '1) ...') are found more often, also
   where the next letter is on another page, and stand on three levels.
+- PDF: check boxes drawn one over the other as a single rectangle with lines across it are read, ticked or empty. The boxes of
+  'Primary' and 'Other' on the reports of the Federal Election Commission had no mark while 'General' beside them had one.
 - PDF: the slanted faces of TeX fonts ('NimbusRomNo9L-ReguItal', 'CMTI10') are read as slanted. The titles of the subsections of
   an IEEE paper without an outline were written as text.
 - PDF: the words that end a block of an algorithm, such as 'end for' and 'else', are no headings when they are set in bold.
@@ -59,8 +66,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   lost, `# comments` became headings, and comments under one another a table. Line numbers beside a listing are left out.
 - DOCX and ODT: paragraphs in a style for code (`Source Code`, or `HTML Preformatted`, `Preformatted Text` and the like when they
   read as code) are one code block with their indentation. Each line was a paragraph without its spaces.
-- PDF: check boxes drawn one over the other as a single rectangle with lines across it are read, ticked or empty. The boxes of
-  'Primary' and 'Other' on the reports of the Federal Election Commission had no mark while 'General' beside them had one.
+- PDF: the letters and digits in the labels of a chart made with matplotlib are read. In some papers they were other letters ('7;7' for
+  'TXT'), and the numbers of the axes were missing.
 - PDF: the values of a filled form are read where the page shows them, in the cells of its tables and beside their labels. They
   stood at the end of the page as `name: value`, under tables with empty cells. A value the page prints no label for, or that
   the form does not draw as it is stored, stays in that list, as do check boxes and radio buttons.
@@ -220,6 +227,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   write it, and the run said the result might be a directory or lack a permission.
 - After a code block with a fence of four marks or more, two ranges in one sentence (`40~60 … 10~20`) are guarded against being
   struck through as elsewhere.
+- PDF: an exponent as long as its base is marked: '10−4' in a table or on an axis is `10^{−4}`.
 - PDF: the number of a contract, a form or a revision in the header or footer of every page (`Form OSP-0499-10`, `Contract 4711/22 |
   Page 3`) stays once when it stands nowhere else. It was lost when its parts stood in the text one by one.
 - PDF: a running line with the number of the page among its words (`Annual report - 4 / 46`, `… | Page 4`) is left out on more
