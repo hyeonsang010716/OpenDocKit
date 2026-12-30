@@ -57,7 +57,7 @@ def test_the_name_says_the_character(glyph, character):
 def test_the_minus_of_an_exponent_is_part_of_it():
     exponent = "q 1 0 0 1 83.12 703.8 cm BT /F1 7 Tf 5.9 0 Td (1) Tj ET q 0.007 0 0 0.007 0 0 cm /Helvetica-minus Do Q Q "
 
-    assert _text("BT /F1 10 Tf 72 700 Td (10) Tj ET " + exponent, "Helvetica-minus") == "10^\u22121"
+    assert _text("BT /F1 10 Tf 72 700 Td (10) Tj ET " + exponent, "Helvetica-minus") == "10^{\u22121}"
 
 
 def test_a_glyph_named_by_its_number_is_a_minus_by_its_shape():
