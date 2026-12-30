@@ -121,8 +121,12 @@ def _stacked_boxes(page: object, tables: list[tuple[float, float, float, float]]
     if not outlines:
         return []
     lines = [_bbox(line) for line in (*page.lines, *page.rects)]
+    letters = [_bbox(char) for char in page.chars if char["text"].strip("\u2610\u2611\u2612 ")]
+    strokes = [_bbox(shape) for shape in (*page.lines, *page.curves) if shape.get("stroke")]
+    grounds = [_bbox(shape) for shape in (*page.rects, *page.curves)
+               if shape.get("fill") and not _is_white(shape.get("non_stroking_color"))]
     return [{"x0": x0, "top": top, "x1": x1, "bottom": bottom, "width": x1 - x0, "height": bottom - top}
-            for _, squares in stacks([_bbox(rect) for rect in outlines], lines) for x0, top, x1, bottom in squares]
+            for _, squares in stacks([_bbox(rect) for rect in outlines], lines, letters, grounds, strokes) for x0, top, x1, bottom in squares]
 
 
 def _mark_circle_bullets(page: object, lines: list[_Line], drawings: list[tuple[float, float, float, float]] | None = None) -> None:

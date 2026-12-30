@@ -83,8 +83,9 @@ def _read_typed_ticks(page: object) -> None:
             (letters if isinstance(item, LTChar) else shapes).append(item)
     marks = [letter for letter in letters if _ticked(letter) and _is_placed(letter) and _is_level(letter)]
     placed = [shape for shape in shapes if _is_placed(shape)]
-    boxes = _by_middle([shape for shape in placed if _is_box(shape)] + _stacked(placed))
-    written = _by_middle([letter for letter in letters if letter.get_text().strip() and _is_placed(letter)])
+    readable = [letter for letter in letters if letter.get_text().strip() and _is_placed(letter)]
+    boxes = _by_middle([shape for shape in placed if _is_box(shape)] + _stacked(placed, readable))
+    written = _by_middle(readable)
     drawn = _by_middle(placed)
     if any(len(cell) > _CROWDED for cells in (boxes, written, drawn) for cell in cells.values()):
         return
@@ -107,12 +108,17 @@ def _read_typed_ticks(page: object) -> None:
     _write_boxes(page, ticks, [(_empty_mark(template, box), box) for box in empty], written)
 
 
-def _stacked(shapes: list[LTCurve]) -> list[LTCurve]:
+def _stacked(shapes: list[LTCurve], letters: list[LTChar]) -> list[LTCurve]:
     """The boxes of the stacks among the shapes, each as a rectangle of its own (`_pdf_box_stacks`)."""
     outlines = [shape for shape in shapes if isinstance(shape, LTRect) and shape.stroke and not shape.fill and may_be_stack(shape.bbox)]
     lines = [shape.bbox for shape in shapes if isinstance(shape, (LTLine, LTRect))]
+    if not outlines:
+        return []
+    written = [letter.bbox for letter in letters if not _ticked(letter)]
+    grounds = [shape.bbox for shape in shapes if shape.fill and not _is_white(shape.non_stroking_color)]
+    strokes = [shape.bbox for shape in shapes if shape.stroke and not isinstance(shape, LTRect)]
     found = []
-    for number, squares in stacks([shape.bbox for shape in outlines], lines):
+    for number, squares in stacks([shape.bbox for shape in outlines], lines, written, grounds, strokes):
         for square in squares:
             box = copy.copy(outlines[number])
             box.set_bbox(square)

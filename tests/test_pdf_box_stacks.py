@@ -97,15 +97,86 @@ class TestStacksBesideTheirLabels:
         assert "☐" not in _text(draw)
 
 
+class TestOtherDrawings:
+    """A mark on what is no check box is worse than none."""
+
+    @staticmethod
+    def _draw(pdf, labels, held=(), filled=(), *, side=12):
+        pdf.setFont("Helvetica", 9)
+        for number in filled:
+            pdf.rect(60, 720 - (number + 1) * side, side, side, fill=1)
+        _stack(pdf, 60, 720, len(labels), side=side)
+        for row, label in enumerate(labels):
+            pdf.drawString(78, 711 - row * side, label)
+        for row, letter in enumerate(held):
+            pdf.drawString(63, 711 - row * side, letter)
+
+    @pytest.mark.parametrize("labels", [("23.5", ""), ("", "19.0"), ("", "")])
+    def test_the_box_of_a_box_plot(self, labels):
+        """Its median cuts it in halves; a value stands beside it."""
+        text = _text(lambda pdf, index: (pdf.drawString(20, 760, "Weight by group"), self._draw(pdf, labels, side=14)))
+
+        assert not set("☐☑") & set(text)
+
+    @pytest.mark.parametrize("held", ["CAT", "124", "V", "1"])
+    def test_cells_that_hold_letters(self, held):
+        text = _text(lambda pdf, index: self._draw(pdf, ["speed", "grip", "noise", "price", "weight"], held))
+
+        assert not set("☐☑") & set(text)
+
+    def test_a_scale_filled_in_part(self):
+        text = _text(lambda pdf, index: self._draw(pdf, ["1 m", "2 m", "3 m", "4 m"], filled=(0, 2)))
+
+        assert not set("☐☑") & set(text)
+
+    def test_one_stroke_through_all(self):
+        def draw(pdf, index):
+            self._draw(pdf, ["Primary", "Other", "Third"])
+            pdf.line(62, 718, 70, 686)
+
+        assert not set("☐☑") & set(_text(draw))
+
+    def test_an_outline_drawn_twice_is_one_stack(self):
+        def draw(pdf, index):
+            self._draw(pdf, ["Primary", "Other"])
+            pdf.rect(60, 696, 12, 24)
+            pdf.drawString(30, 711, "Alpha")
+            pdf.drawString(30, 699, "Beta")
+
+        assert _text(draw).count("☐") == 2
+
+    def test_the_cells_of_two_words_one_over_the_other(self):
+        def draw(pdf, index):
+            for number in range(4):
+                _stack(pdf, 60 + number * 14, 720, 2)
+            for row, (before, after) in enumerate((("From", "Year"), ("To", "Month"))):
+                pdf.drawString(30, 711 - row * 12, before)
+                pdf.drawString(120, 711 - row * 12, after)
+
+        assert not set("☐☑") & set(_text(draw))
+
+    def test_many_stacks_are_a_drawing(self):
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 4)
+            for number in range(250):
+                x, y = 30 + number % 25 * 21, 800 - number // 25 * 30
+                _stack(pdf, x, y, 2, side=6)
+                pdf.drawString(x + 7, y - 5, "a")
+                pdf.drawString(x + 7, y - 11, "b")
+
+        assert not set("☐☑") & set(_text(draw))
+
+
 class TestWhatIsAStack:
     BOX = (100.0, 200.0, 112.0, 224.0)
+    LETTERS = [(115.0, 202.0 + 12 * row, 120.0, 210.0 + 12 * row) for row in range(40)]
 
     @staticmethod
     def _line(height, x0=100.0, x1=112.0):
         return (x0, height, x1, height)
 
     def test_the_squares_end_before_the_line_between_them(self):
-        assert stacks([self.BOX], [self._line(212.0)]) == [(0, [(100.0, 200.0, 112.0, 211.5), (100.0, 212.5, 112.0, 224.0)])]
+        assert stacks([self.BOX], [self._line(212.0)], self.LETTERS, [], []) == [(0, [(100.0, 200.0, 112.0, 211.5), (100.0, 212.5, 112.0, 224.0)])]
 
     @pytest.mark.parametrize("lines", [
         [],
@@ -118,9 +189,9 @@ class TestWhatIsAStack:
         [(100.0, 212.0, 112.0, 212.0)] * 500,
     ])
     def test_other_rectangles_are_left_alone(self, lines):
-        assert stacks([self.BOX], lines) == []
+        assert stacks([self.BOX], lines, self.LETTERS, [], []) == []
 
     @pytest.mark.parametrize("box", [(100.0, 200.0, 112.0, 212.0), (100.0, 200.0, 130.0, 260.0), (100.0, 200.0, 112.0, float("inf")),
                                      (100.0, 200.0, 112.0, 200.0 + 12 * 40)])
     def test_the_size_of_a_stack(self, box):
-        assert stacks([box], [self._line(200.0 + 12 * number) for number in range(1, 40)]) == []
+        assert stacks([box], [self._line(200.0 + 12 * number) for number in range(1, 40)], self.LETTERS, [], []) == []
