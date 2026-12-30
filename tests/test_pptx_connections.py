@@ -1,0 +1,170 @@
+"""The connectors of a slide (`_connections`, docs/decisions/office.md): which box of a flow chart leads to which. The boxes alone
+said it nowhere: three sizes in one row and three intervals in the next came out as six paragraphs."""
+
+from collections.abc import Callable
+from io import BytesIO
+
+from pptx import Presentation
+from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
+from pptx.oxml.ns import qn
+from pptx.util import Pt
+import pytest
+
+from opendockit import ConvertOptions, convert
+
+
+class _Slide:
+    def __init__(self) -> None:
+        self._deck = Presentation()
+        self.shapes = self._deck.slides.add_slide(self._deck.slide_layouts[6]).shapes
+
+    def box(self, text: str, left: int, top: int, shapes=None):
+        shape = (shapes or self.shapes).add_shape(MSO_SHAPE.RECTANGLE, Pt(left), Pt(top), Pt(100), Pt(40))
+        shape.text_frame.text = text
+        return shape
+
+    def line(self, start=None, end=None, *, head: str | None = None, tail: str | None = "triangle", places=(0, 0, 50, 50)):
+        line = self.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, *map(Pt, places))
+        if start is not None:
+            line.begin_connect(start, 2)
+        if end is not None:
+            line.end_connect(end, 0)
+        stroke = line.line._get_or_add_ln()
+        for name, kind in (("headEnd", head), ("tailEnd", tail)):
+            if kind:
+                stroke.append(stroke.makeelement(qn(f"a:{name}"), {"type": kind}))
+        return line
+
+    def text(self, **options) -> str:
+        stream = BytesIO()
+        self._deck.save(stream)
+        return convert(stream.getvalue(), "a.pptx", ConvertOptions(**options)).sections[0].text
+
+    def connections(self) -> list[str]:
+        _, found, listed = self.text().partition("[Connections]\n\n")
+        return listed.split("\n") if found else []
+
+
+def _with_two_boxes() -> tuple[_Slide, object, object]:
+    slide = _Slide()
+    return slide, slide.box("Order", 50, 50), slide.box("Stock", 50, 200)
+
+
+class TestGlued:
+    def test_the_slide_says_which_box_leads_to_which(self):
+        slide = _Slide()
+        root = slide.box("Aneurysm", 200, 20)
+        for place, (size, interval) in enumerate((("3.0 cm", "every 3 years"), ("4.0 cm", "every year"))):
+            one, two = slide.box(size, 50 + 200 * place, 150), slide.box(interval, 50 + 200 * place, 300)
+            slide.line(one, two)
+            slide.line(root, one)
+
+        assert slide.text() == ("Aneurysm\n\n3.0 cm\n\n4.0 cm\n\nevery 3 years\n\nevery year\n\n[Connections]\n\n- 3.0 cm → every 3 years\n"
+                                "- Aneurysm → 3.0 cm\n- Aneurysm → 4.0 cm\n- 4.0 cm → every year")
+
+    @pytest.mark.parametrize(("head", "tail", "written"), [
+        (None, "triangle", "- Order → Stock"), ("triangle", None, "- Stock → Order"), ("arrow", "arrow", "- Order ↔ Stock"),
+        (None, None, "- Order — Stock"), ("none", "none", "- Order — Stock")])
+    def test_the_arrow_gives_the_direction(self, head, tail, written):
+        slide, one, two = _with_two_boxes()
+        slide.line(one, two, head=head, tail=tail)
+
+        assert slide.connections() == [written]
+
+    def test_a_connection_drawn_twice_is_written_once(self):
+        slide, one, two = _with_two_boxes()
+        slide.line(one, two)
+        slide.line(one, two)
+
+        assert slide.connections() == ["- Order → Stock"]
+
+    def test_a_box_in_a_group_has_its_words(self):
+        slide = _Slide()
+        inner = slide.box("Inner", 50, 50, slide.shapes.add_group_shape().shapes)
+        slide.line(inner, slide.box("Outer", 50, 200))
+
+        assert slide.connections() == ["- Inner → Outer"]
+
+    def test_long_words_are_cut_and_a_mark_in_front_is_text(self):
+        slide = _Slide()
+        slide.line(slide.box("> 5.0 cm", 50, 50), slide.box("a word " * 40, 50, 200))
+        line, = slide.connections()
+
+        assert line.startswith("- \\> 5.0 cm → a word a word") and line.endswith("…") and len(line) < 100
+
+
+class TestNothingIsSaid:
+    @staticmethod
+    def _hide(shape) -> None:
+        shape._element.find(f".//{qn('p:cNvPr')}").set("hidden", "1")
+
+    def test_of_a_slide_without_connectors(self):
+        assert _with_two_boxes()[0].text() == "Order\n\nStock"
+
+    @pytest.mark.parametrize("hidden", ["box", "line"])
+    def test_of_what_is_hidden(self, hidden):
+        slide, one, two = _with_two_boxes()
+        line = slide.line(one, two)
+        self._hide(one if hidden == "box" else line)
+
+        assert slide.connections() == []
+
+    def test_of_a_box_without_words_or_of_a_box_and_itself(self):
+        slide, one, _ = _with_two_boxes()
+        slide.line(one, slide.box("", 300, 50))
+        slide.line(one, one)
+
+        assert slide.connections() == []
+
+    def test_of_two_shapes_with_one_number(self):
+        slide, one, two = _with_two_boxes()
+        slide.line(one, two)
+        slide.box("Copy", 300, 50)._element.find(f".//{qn('p:cNvPr')}").set("id", str(two.shape_id))
+
+        assert slide.connections() == []
+
+
+class TestEndsThatAreNotGlued:
+    """Read by where they are drawn, on a slide that has a glued connector."""
+
+    @staticmethod
+    def _slide(change: Callable[[object], None] | None = None, places=(300, 90, 300, 200), *, glued: bool = True) -> list[str]:
+        slide, one, two = _with_two_boxes()
+        slide.box("Pay", 250, 50)
+        slide.box("Ship", 250, 200)
+        if glued:
+            slide.line(one, two)
+        line = slide.line(places=places)
+        if change:
+            change(line._element.spPr.find(qn("a:xfrm")))
+        return slide.connections()
+
+    def test_an_end_that_touches_a_box_is_at_the_box(self):
+        assert self._slide() == ["- Order → Stock", "- Pay → Ship"]
+        assert self._slide(places=(300, 200, 300, 90)) == ["- Order → Stock", "- Ship → Pay"]
+
+    def test_a_turned_connector(self):
+        """A line of 110 pt drawn level about the middle between the boxes, and turned upright."""
+        def turn(place):
+            place.set("rot", "5400000")
+
+        assert self._slide(turn, places=(245, 145, 355, 145)) == ["- Order → Stock", "- Pay → Ship"]
+
+    def test_an_end_that_touches_none_or_two_is_left_out(self):
+        assert self._slide(places=(300, 90, 300, 150)) == ["- Order → Stock"]
+        assert self._slide(places=(300, 90, 300, 91)) == ["- Order → Stock"]   # both ends at one box
+
+    def test_nothing_is_guessed_on_a_slide_without_a_glued_one(self):
+        assert self._slide(glued=False) == []
+
+
+def test_the_character_limit_holds():
+    slide = _Slide()
+    boxes = [slide.box(f"box {number} " + "word " * 12, 50 + number, 50) for number in range(12)]
+    for one in boxes:
+        for two in boxes:
+            slide.line(one, two)
+    text = slide.text(max_chars=2000)
+
+    assert "[Connections]" in text and len(text) < 2200
+    assert len(slide.connections()) == 132

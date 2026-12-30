@@ -32,6 +32,7 @@ from opendockit._compat import sum
 from opendockit.exceptions import CorruptedDocumentError, UnsupportedFormatError
 from opendockit.extractors._alternate_content import UNDERSTOOD_BY_POWERPOINT, branches_read, settle_alternate_content
 from opendockit.extractors._charts import related_text_boxes, render_chart, render_chartex, render_smartart
+from opendockit.extractors._connections import render_connections
 from opendockit.extractors._converted import (
     DATE_PLACEHOLDER,
     NOTES_PLACEHOLDER_WORDS,
@@ -414,7 +415,10 @@ def _render_slide(slide: object, index: int, options: ConvertOptions, extraction
     # (Pinned by: test_office.py::TestPptxStrikethroughTitlesAndHiddenSlides::test_second_title_placeholder_is_kept_as_text).
     title_shape = _title_shape(slide)
     skipped: list[object] = []
-    blocks = _render_shapes(slide.shapes, options, extraction, skipped, unread_ole, _SlideText(), exclude=title_shape)
+    written = _SlideText()
+    blocks = _render_shapes(slide.shapes, options, extraction, skipped, unread_ole, written, exclude=title_shape)
+    # Which box leads to which, after the boxes (Pinned by: test_pptx_connections.py)
+    blocks.append(render_connections(slide.shapes._spTree, written.room(extraction, options)))
     if unreadable or skipped:
         extraction.warnings.append(f"Slide {index}: skipped {unreadable + len(skipped)} unreadable shape(s).")
 

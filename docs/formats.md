@@ -114,6 +114,8 @@ Section unit: slide (`## Slide N: title`). Macro-enabled presentations (.pptm), 
 - **Equations → LaTeX**.
 - Automatic numbering (`1.`, `a)`, `①`), including numbering inherited from the layout.
 - Line breaks inside a text-box paragraph (Shift+Enter).
+- **Connectors → a list**: after the shapes of a flow chart or an organization chart, `[Connections]` and an item for each line between
+  two boxes: `A → B` along an arrow, `A ↔ B` with two heads, `A — B` without one.
 - Speaker notes; lower levels are marked with `└`.
 - The preview picture of an OLE object; `[OLE object]` plus a warning when image extraction is turned off or there is no preview.
 - Symbol-font characters (☒, □ and so on) → Unicode.
