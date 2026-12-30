@@ -4,7 +4,7 @@ text drawn outside the page view, and sideways text set apart to be read in its 
 
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Set
 import math
 import re
 import statistics
@@ -581,9 +581,10 @@ def _unmeasured(chars: list[dict]) -> bool:
     return bool(visible) and narrow >= len(visible) * _UNMEASURED_RATIO
 
 
-def _without_drawing_artifacts(page: object) -> tuple[object, list[dict]]:
-    """Page without the copies of characters drawn twice, tilted characters, zero-size characters and characters outside the visible
-    area (the page itself when there is nothing to remove), and the removed characters.
+def _without_drawing_artifacts(page: object, unseen: Set[int] = frozenset()) -> tuple[object, list[dict]]:
+    """Page without the copies of characters drawn twice, tilted characters, zero-size characters, characters outside the visible
+    area and those nobody sees (`unseen`, their ids: `_pdf_unseen`), or the page itself when there is nothing to remove, and the
+    removed characters.
 
     - Fake bold: instead of a bold font the same text is drawn twice, shifted by 0.3–0.4pt. Left as is, headings came out twice and
       table cells became '항항목목' (every character doubled). When the same character, font and size appears again within
@@ -623,7 +624,7 @@ def _without_drawing_artifacts(page: object) -> tuple[object, list[dict]]:
     cells: dict[tuple, list[dict]] = {}  # (char, font, size, x cell, y cell) → chars kept. Cells are a 1pt grid
     coarse: dict[tuple, list[dict]] = {}  # the same key on the `_SHADOW_GRID` grid (for finding shadows)
     for char in page.chars:
-        if (char["size"] < _MIN_VISIBLE_SIZE or (_is_tilted(char) and char["size"] > watermark_size) or id(char) in faint
+        if (char["size"] < _MIN_VISIBLE_SIZE or (_is_tilted(char) and char["size"] > watermark_size) or id(char) in faint or id(char) in unseen
                 or (view and not _inside_any(char, view)) or not (math.isfinite(char["x0"]) and math.isfinite(char["top"]))):
             # The last condition: a character at a position that is not a finite number is drawn nowhere. The view drops it
             # on an upright page; a rotated page has no view (`_text_view`), and rounding its position for the cells below

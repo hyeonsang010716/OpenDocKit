@@ -212,7 +212,7 @@ warning is about are in its sentence only. In the `--json` output the pages are 
 | `damaged_part` | A damaged, missing or malformed part of the file was left out or read as well as it could be (cells, quoting, a part listed twice); the rest was read. |
 | `objects_not_converted` | Embedded objects or content of a kind that is not converted were left out (OLE objects, imported chunks, videos, charts of XLS, pages of an EPUB that are not text, a web page's body inside a frame). |
 | `attachments_not_read` | Attachments of a mail or a PDF were not read; the sentence names them. |
-| `hidden_content` | Hidden content was left out (hidden sheets, `include_hidden_sheets`). |
+| `hidden_content` | Hidden content was left out: hidden sheets (`include_hidden_sheets`), text of a PDF page that cannot be seen on it. |
 | `hidden_included` | Rows or columns that are hidden in the workbook (a filter, a closed outline) were converted like the visible ones: the text holds values a person does not see when opening it. |
 | `changes_accepted` | The document has tracked changes nobody accepted or rejected yet: the text is that with every change accepted, without the deleted words and with nothing to tell the inserted ones. |
 | `images_not_read` | Pictures could not be read or were not extracted and stay as placeholders. |
