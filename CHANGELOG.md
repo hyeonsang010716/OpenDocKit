@@ -23,6 +23,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `metadata` of XLSX has the author, and that of XLS, and of DOC and PPT without LibreOffice, the title and the author.
 - DOCX: a warning when the document has tracked changes nobody accepted or rejected yet, with how many (new code `changes_accepted`).
   The text is the final version, as before.
+- `keep_highlights` (`--highlights`): text the author highlighted is written `<mark>…</mark>` and red text `<mark class="red">…</mark>`, in
+  Word, PowerPoint, Hangul, OpenDocument and HTML files. Off by default. "Fill in what is highlighted" said nothing once converted.
 
 ### Changed
 

@@ -51,6 +51,8 @@ from opendockit.extractors._inline import (
     BLOCK_INSIDE,
     BOLD_OFF,
     BOLD_ON,
+    HIGHLIGHT_OFF,
+    HIGHLIGHT_ON,
     ITALIC_OFF,
     ITALIC_ON,
     LINK_ON,
@@ -251,6 +253,9 @@ def _render_nodes(nodes: list, list_depth: int) -> str:
                     opening, closing = _EMPHASIS_MARKS[name]
                     frames[-1].append(opening)
                     stack.append(closing)
+                elif name == "mark" and inline.highlights and not code_depth and not _in_heading.get():
+                    frames[-1].append(HIGHLIGHT_ON)
+                    stack.append(HIGHLIGHT_OFF)
             stack.extend(reversed(node.contents))
     return _frame_text(frames[0], inline)
 

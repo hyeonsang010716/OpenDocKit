@@ -33,7 +33,7 @@ _TABLE_WORK = 2_000_000
 # A line belongs to a link's rectangle when this share of its height at least lies in it
 _LINE_IN_RECTANGLE = 0.5
 # The characters the inline marks are made of (`_inline`): text of the document that holds them could open a link
-_MARK_CHARACTERS = re.compile("[\x0e-\x14]")
+_MARK_CHARACTERS = re.compile("[\x0e-\x14\x16-\x18]")
 
 
 def _name(value: object) -> str | None:

@@ -190,7 +190,7 @@ _PPT95_TEXT_MIN = 4096
 _CURRENT_USER_RECORD = 0x0FF6
 _PPT95_NOT_TEXT = re.compile(r"[\x00-\x08\x0c\x0e-\x1f]")
 # A temporary mark of how characters are written, in a text of the reader in Python (`_inline`)
-_PPT_MARK = re.compile(r"[\x02-\x06\x0e-\x14]")
+_PPT_MARK = re.compile(r"[\x02-\x06\x0e-\x14\x16-\x18]")
 _PPT_LINE_END = re.compile("[\n\x0b]")
 
 

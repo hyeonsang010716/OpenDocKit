@@ -13,7 +13,9 @@ from typing import TypeVar
 from opendockit._compat import sum
 from opendockit.extractors._hancom_symbols import hancom_symbols
 from opendockit.extractors._inline import (
+    HIGHLIGHT_CLOSE,
     LINK_OPEN,
+    Highlight,
     emphasis_marks,
     link_close,
     link_target,
@@ -98,9 +100,10 @@ def preview_has_words(preview: str) -> bool:
     test_hwp.py::TestPreviewFallback)."""
     return bool(_WORD_CHARACTER.search(preview.translate(PREVIEW_CELL_MARKS)))
 
-# The temporary link marks of `_inline` (U+000E–U+0014). Document text never holds them in a paragraph that has a link: the text
+# The temporary marks of links, emphasis and highlights of `_inline` (U+000E–U+0014, U+0016–U+0018). Document text never holds
+# them in a paragraph that has a link: the text
 # of a control (ruby text, composed characters) is read from a binary HWP as it is, and could otherwise forge a link.
-_WITHOUT_INLINE_MARKS = str.maketrans("", "", "".join(map(chr, range(0x0E, 0x15))))
+_WITHOUT_INLINE_MARKS = str.maketrans("", "", "".join(map(chr, (*range(0x0E, 0x15), *range(0x16, 0x19)))))
 # The address of a hyperlink field command: the part before the first `;` that is not escaped (`http\://a.example;1;0;0;`).
 _COMMAND_ADDRESS = re.compile(r"(?:[^\\;]|\\.)*", re.DOTALL)
 _COMMAND_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
@@ -181,13 +184,20 @@ class _LinkMark(str):
     __slots__ = ()
 
 
-def emphasis_pieces(text: str, bold: bool, italic: bool) -> list[str]:
-    """The text pieces of a bold and/or italic run: the text between its marks. Whitespace-only text is left unmarked, as by
+# How the runs of a character shape are marked: bold, italic, and highlighted or red
+RunMarks = tuple[bool, bool, Highlight | None]
+NO_MARKS: RunMarks = (False, False, None)
+
+
+def emphasis_pieces(text: str, bold: bool, italic: bool, highlight: Highlight | None = None) -> list[str]:
+    """The text pieces of a bold, italic and/or highlighted run: the text between its marks. Whitespace-only text is left unmarked, as by
     `_inline.mark_emphasis`. The marks are pieces of their own, so the text of the document cannot forge one
     (Pinned by: test_hwp_emphasis.py)."""
-    if not (bold or italic) or not text.strip():
+    if not (bold or italic or highlight) or not text.strip():
         return [text]
     opening, closing = emphasis_marks(bold, italic)
+    if highlight is not None:
+        opening, closing = highlight.value + opening, closing + HIGHLIGHT_CLOSE
     return [_LinkMark(opening), text, _LinkMark(closing)]
 
 
