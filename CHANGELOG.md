@@ -87,6 +87,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   formula. Markdown reads those delimiters as escaped brackets, so the formulas were shown as text.
 - Tables with merged cells, in every format: the name over the last columns of a table ('2024' over 'Q1', 'Q2' and 'Q3', with the
   corner over the names of the rows left empty) stays over them. It was taken for the title of the table and written above it.
+- PDF: an accent drawn after its letter, and one over an `i` without its dot, are read as the accented letter ('García', 'François',
+  'Evolução'). The names of authors in many papers came out in two pieces ('Garc´ıa') that a search did not find.
 - DOCX: of alternate content (`mc:AlternateContent`, one content for the programs that know a feature and another for those
   that do not) the branch Word shows is read. The first choice was read whatever it required, so a document could show one
   amount to the person who opens it and give another to the program that reads it; a paragraph or table inside alternate
