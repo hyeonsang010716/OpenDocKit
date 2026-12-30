@@ -262,3 +262,10 @@ class TestChunks:
 
         for chunks in (self._chunks(text, 120), self._chunks(text, 120, DocumentFormat.MARKDOWN, keep_highlights=True)):
             assert " ".join(chunks) == text
+
+    def test_a_backslash_at_the_cut_does_not_escape_the_tag(self):
+        text = "<mark>" + " ".join(f"C:\\dir{number}\\" for number in range(60)) + "</mark>"
+        chunks = self._chunks(text.replace("\\</mark>", "</mark>"), 120, keep_highlights=True)
+
+        assert len(chunks) > 3 and all(len(chunk) <= 120 and chunk.endswith("</mark>") for chunk in chunks)
+        assert not any(re.search(r"(?<!\\)(?:\\\\)*\\</mark>", chunk) for chunk in chunks)

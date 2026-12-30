@@ -326,7 +326,7 @@ class _Cutter:
         self.length = length
         self._ends = ends
         self._highlights = highlights
-        self._tags = length('<mark class="red"></mark>') if highlights else 0
+        self._tags = length('<mark class="red">\\</mark>') if highlights else 0
 
     def least(self, text: str) -> int:
         """The least room to begin `text` in: a piece of a highlight is to hold more words than tags."""
@@ -365,7 +365,10 @@ class _Cutter:
             if before:
                 piece = piece[len("</mark>"):].lstrip() if piece.startswith("</mark>") else before + piece
             if opened:
-                piece = piece[:-len(opened)].rstrip() if piece.endswith(opened) else piece + "</mark>"
+                if piece.endswith(opened):
+                    piece = piece[:-len(opened)].rstrip()
+                else:   # a lone backslash would escape the tag
+                    piece += "\\</mark>" if (len(piece) - len(piece.rstrip("\\"))) % 2 else "</mark>"
             if piece:
                 yield piece, start, end
 
