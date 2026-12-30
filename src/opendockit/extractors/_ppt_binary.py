@@ -224,7 +224,7 @@ _BOLD, _ITALIC, _RAISED, _LOWERED = 1, 2, 4, 8
 _LINE_END = re.compile("([\n\x0b])")
 # Marked lines of runs in one presentation at most (the most in 207 public ones: a few thousand)
 _MARKS_MAX = 50_000
-_MARKS = re.compile(r"[\x02-\x06\x0e-\x15]")
+_MARKS = re.compile(r"[\x02-\x06\x0e-\x18]")
 # The temporary mark of one level of nesting, at the start of a paragraph of a body placeholder (`_with_levels`). A
 # character of the file that is one is no text, as with the marks above.
 LEVEL_MARK = "\x15"

@@ -667,9 +667,10 @@ class _Inline:
     emphasis: bool
     cut: frozenset[int]
     base: str | None = None
+    highlights: bool = False  # `keep_highlights`: the text of `<mark>`
 
 
-# None when both options are off — rendering is then exactly what it was before the options existed.
+# None when these options are off — rendering is then exactly what it was before the options existed.
 _inline: ContextVar[_Inline | None] = ContextVar("inline", default=None)
 
 

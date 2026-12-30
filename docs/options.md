@@ -26,6 +26,7 @@ result = convert(data, "deck.pptx", options)
 | `include_footnotes` | `True` | Footnotes as `[^n]: …` at the end of the document (PDF: not applied — its notes stay at the bottom of each page) |
 | `keep_links` | `True` | Hyperlinks as `[text](url)` (http, https and mailto only). `False`: only the link text |
 | `keep_emphasis` | `True` | Bold and italic as `**bold**` / `*italic*`. `False`: plain text |
+| `keep_highlights` | `False` | Text the author marked: highlighted text as `<mark>…</mark>`, red text as `<mark class="red">…</mark>` (DOCX, PPTX, HWPX, HWP, ODT and ODP; the `<mark>` element of HTML). `False`: the words alone. See [formats.md](formats.md#links-and-emphasis) |
 | `remove_repeated_page_lines` | `True` | Remove repeated PDF page headers, footers and page numbers. A header or footer that holds a word the rest of the text does not (the title of a list, the name of a journal) is written once, with the first page that has it |
 | `page_markers` | `True` | Page-boundary comments (`<!-- Page N -->`) between the pages of a PDF and of a multi-page TIFF |
 | `extract_images` | `True` | Image extraction. `False` ignores images completely: pictures inside a document leave no placeholder (HTML, mail and EPUB pictures that have alt text keep `[Image: alt text]`), and an image file uploaded on its own is not read (empty result plus a warning). However, OLE objects whose content is not read (a pasted Excel sheet and the like) still leave an `[OLE object]` placeholder and a warning (DOCX, PPTX, HWP, HWPX) |
@@ -101,14 +102,14 @@ They correct the tables and the headings of a PDF ([refine.md](refine.md)). The 
 
 Values are checked when `ConvertOptions` is created.
 
-- `keep_links`, `keep_emphasis`, `extract_images` and `include_footnotes` say how a document's links, emphasis, pictures and
+- `keep_links`, `keep_emphasis`, `keep_highlights`, `extract_images` and `include_footnotes` say how a document's links, emphasis, pictures and
   notes are written as Markdown. A file that already is Markdown or plain text (`.md`, `.txt`) is passed on as it is written:
   its `[text](url)`, `**bold**`, `![alt](picture)` and `[^1]` are text of the file and are not rewritten.
 - A negative limit, or a meaningless 0 (`max_pages`, `max_sheet_cols`, `max_file_bytes` and so on), raises `ValueError`.
 - For `max_chars`, `max_images`, `min_image_side` and `pdf_time_budget`, 0 means "allow none" and is accepted.
 - `None` means "no limit" and is accepted for `max_chars`, `max_pages`, `max_images` and `pdf_time_budget`.
 - A value of the wrong type — `None` for any other limit, `2.5`, `"100"`, `True` — raises `TypeError`.
-- The switches (`page_markers`, `extract_images`, `decode_images`, `keep_links`, `keep_emphasis`, `include_speaker_notes`, `include_hidden_sheets`,
+- The switches (`page_markers`, `extract_images`, `decode_images`, `keep_links`, `keep_emphasis`, `keep_highlights`, `include_speaker_notes`, `include_hidden_sheets`,
   `include_headers_footers`, `include_footnotes`, `remove_repeated_page_lines`, `preserve_empty_cells`) accept only `True` and `False`. Anything else —
   `0`, `1`, `None`, `"false"` — raises `TypeError`: a string would always count as true, and a number hides a mix-up with a limit.
 - A whole number written as a float (`max_chars=5e5`) is accepted as an integer.
@@ -203,7 +204,7 @@ warning is about are in its sentence only. In the `--json` output the pages are 
 | `text_limit` | The conversion stopped at the character limit (`max_chars`): the text is cut short (`exceeded`). |
 | `page_limit` | Only the first pages were converted (`max_pages`). |
 | `content_limit` | A bound of the reader left part of the content out: rows of a very large table, columns past `max_sheet_cols`, chapters, sections, messages, pages of a TIFF, pictures past a count or a size, parts that hold too much markup, pictures past `max_images` left undescribed. |
-| `needs_ocr` | Pages whose text exists only as a picture are empty, or hold little text besides pictures, or have lost much of their text because their fonts give no Unicode for it, or the file holds nothing but pictures: they were not read by a vision model. |
+| `needs_ocr` | Pages whose text exists only as a picture are empty, or hold little text besides pictures, or have lost much of their text because their fonts give no Unicode for it or because it is drawn as shapes, or the file holds nothing but pictures: they were not read by a vision model. |
 | `pages_as_images` | Pages without body text in their text layer, or whose fonts give no Unicode for much of it, were handed over whole as pictures, for a vision model to read. |
 | `pages_simplified` | Pages were read with less analysis than the others (no tables or headings, or no reading order): the time budget ran out, or a page was too crowded or failed to be analysed. |
 | `pages_unread` | Pages could not be read at all and are empty. |
@@ -252,6 +253,7 @@ error (exit code 2).
 | `--no-page-markers` | `page_markers=False` |
 | `--no-links` | `keep_links=False` |
 | `--no-emphasis` | `keep_emphasis=False` |
+| `--highlights` | `keep_highlights=True` |
 | `--headers-footers` | `include_headers_footers=True` |
 | `--hidden-sheets` | `include_hidden_sheets=True` |
 | `--preserve-empty-cells` | `preserve_empty_cells=True` |

@@ -82,7 +82,7 @@ _OPTIONAL_OPTIONS = frozenset(("max_chars", "max_pages", "max_images", "pdf_time
 # The switches. Only True and False are accepted: a string is always true (`page_markers="false"` kept the markers) and 0 or 1 hides
 # a mix-up with a limit (Pinned by: test_converter.py::TestLimits::test_switch_of_the_wrong_type_is_rejected_when_options_are_made).
 _BOOLEAN_OPTIONS = frozenset(("include_speaker_notes", "include_hidden_sheets", "include_headers_footers", "include_footnotes",
-                              "keep_links", "keep_emphasis", "remove_repeated_page_lines", "page_markers", "extract_images",
+                              "keep_links", "keep_emphasis", "keep_highlights", "remove_repeated_page_lines", "page_markers", "extract_images",
                               "decode_images", "page_pictures", "preserve_empty_cells"))
 
 
@@ -137,6 +137,9 @@ class ConvertOptions:
     keep_links: bool = True
     # Keep bold and italic as Markdown emphasis (`**bold**`, `*italic*`). Off: emphasis is flattened to plain text.
     keep_emphasis: bool = True
+    # Keep what the author marked: highlighted text as `<mark>…</mark>`, red text as `<mark class="red">…</mark>`. Off: the words
+    # alone, and nothing says that they were marked.
+    keep_highlights: bool = False
     # Remove header, footer and page-number lines that repeat across the pages of a PDF. One that holds a word the rest of the
     # text does not is written once, with the first page that has it.
     remove_repeated_page_lines: bool = True

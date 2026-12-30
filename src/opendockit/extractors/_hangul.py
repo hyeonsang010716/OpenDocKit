@@ -13,7 +13,9 @@ from typing import TypeVar
 from opendockit._compat import sum
 from opendockit.extractors._hancom_symbols import hancom_symbols
 from opendockit.extractors._inline import (
+    HIGHLIGHT_CLOSE,
     LINK_OPEN,
+    Highlight,
     emphasis_marks,
     link_close,
     link_target,
@@ -25,7 +27,7 @@ from opendockit.extractors._inline import (
 )
 from opendockit.extractors._lists import _OBJECT_PLACEHOLDERS, BulletNesting, is_placeholder_only, paragraph_head
 from opendockit.extractors._notation import COMMENT_TARGET_MAX
-from opendockit.markdown import TableGrid, escape_block_marks, render_table
+from opendockit.markdown import TableGrid, escape_block_marks, render_table, without_highlights
 
 
 Cell = TypeVar("Cell")
@@ -98,9 +100,10 @@ def preview_has_words(preview: str) -> bool:
     test_hwp.py::TestPreviewFallback)."""
     return bool(_WORD_CHARACTER.search(preview.translate(PREVIEW_CELL_MARKS)))
 
-# The temporary link marks of `_inline` (U+000E–U+0014). Document text never holds them in a paragraph that has a link: the text
+# The temporary marks of links, emphasis and highlights of `_inline` (U+000E–U+0014, U+0016–U+0018). Document text never holds
+# them in a paragraph that has a link: the text
 # of a control (ruby text, composed characters) is read from a binary HWP as it is, and could otherwise forge a link.
-_WITHOUT_INLINE_MARKS = str.maketrans("", "", "".join(map(chr, range(0x0E, 0x15))))
+_WITHOUT_INLINE_MARKS = str.maketrans("", "", "".join(map(chr, (*range(0x0E, 0x15), *range(0x16, 0x19)))))
 # The address of a hyperlink field command: the part before the first `;` that is not escaped (`http\://a.example;1;0;0;`).
 _COMMAND_ADDRESS = re.compile(r"(?:[^\\;]|\\.)*", re.DOTALL)
 _COMMAND_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
@@ -181,13 +184,20 @@ class _LinkMark(str):
     __slots__ = ()
 
 
-def emphasis_pieces(text: str, bold: bool, italic: bool) -> list[str]:
-    """The text pieces of a bold and/or italic run: the text between its marks. Whitespace-only text is left unmarked, as by
+# How the runs of a character shape are marked: bold, italic, and highlighted or red
+RunMarks = tuple[bool, bool, Highlight | None]
+NO_MARKS: RunMarks = (False, False, None)
+
+
+def emphasis_pieces(text: str, bold: bool, italic: bool, highlight: Highlight | None = None) -> list[str]:
+    """The text pieces of a bold, italic and/or highlighted run: the text between its marks. Whitespace-only text is left unmarked, as by
     `_inline.mark_emphasis`. The marks are pieces of their own, so the text of the document cannot forge one
     (Pinned by: test_hwp_emphasis.py)."""
-    if not (bold or italic) or not text.strip():
+    if not (bold or italic or highlight) or not text.strip():
         return [text]
     opening, closing = emphasis_marks(bold, italic)
+    if highlight is not None:
+        opening, closing = highlight.value + opening, closing + HIGHLIGHT_CLOSE
     return [_LinkMark(opening), text, _LinkMark(closing)]
 
 
@@ -997,7 +1007,7 @@ class SizeHeadings:
         # list bullet), and as it stands where it was not (a cell of one figure)
         titles = [part.heading if type(part) is _SizeCandidate else part for part in parts]
         title = " ".join(titles)
-        if len(parts) > 1 and _ATTACHMENT_LABEL.match(titles[0].strip()):
+        if len(parts) > 1 and _ATTACHMENT_LABEL.match(without_highlights(titles[0]).strip()):
             return f"## {title}"
         if not all(type(part) is _SizeCandidate for part in parts):
             return line
@@ -1055,7 +1065,7 @@ class SizeHeadings:
                    for block, size in sequence]
         if not any(numbers):
             return {}
-        texts = [str(block) for block, _ in sequence]
+        texts = [without_highlights(block) for block, _ in sequence]
         return {id(sequence[index][0]): numbered_title_level(numbers[index])
                 for index in titles_among(numbers, [typed_number(text) for text in texts], texts) if index + 1 < len(numbers)}
 
@@ -1081,11 +1091,11 @@ class SizeHeadings:
                 continue
             if index + 1 == len(sequence):
                 continue
-            under = str(sequence[index + 1][0])
+            under = without_highlights(sequence[index + 1][0])
             over = sequence[index - 1][0] if index else ""
             if starts_with_a_box(under) or (type(over) is _SizeCandidate and over.marked):
                 continue
-            if not starts_with_a_box(str(over)) or heads_its_items(under) or _is_object(under):
+            if not starts_with_a_box(without_highlights(over)) or heads_its_items(under) or _is_object(under):
                 found.add(id(block))
         return frozenset(found)
 

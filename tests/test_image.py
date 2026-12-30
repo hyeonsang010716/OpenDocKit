@@ -3520,3 +3520,91 @@ class TestStoredByAnEarlierRelease:
         result.images[0].cut_short = True
 
         assert pickle.loads(pickle.dumps(result)) == result == copy.deepcopy(result)
+
+
+class TestTextDrawnAsOutlines:
+    """A page printed from a browser without its fonts: the date, the title and the address in the margins are characters, the
+    article between them is drawn as shapes. It came out as its margins, with no warning."""
+
+    @staticmethod
+    def _page(sizes, *, rows: int = 12, letters: int = 40, pitch: float = 7.5, middle: str = "",
+              pages: int = 1) -> bytes:
+        """A head and a foot of characters, and between them rows of filled shapes, their widths and heights from `sizes`."""
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for _ in range(pages):
+            pdf.drawString(40, 815, "4/22/25, 7:39 PM  New initiatives for members")
+            pdf.drawString(40, 20, "https://example.org/blog  3/4")
+            pdf.drawString(60, 420, middle)
+            for row in range(rows):
+                for letter in range(letters):
+                    width, height = sizes[(letter * 3 + row) % len(sizes)]
+                    x, y = 60 + letter * pitch, 700 - row * 20
+                    path = pdf.beginPath()
+                    path.moveTo(x, y)
+                    path.curveTo(x, y + height / 2, x + width / 2, y + height, x + width, y + height)
+                    path.lineTo(x + width, y)
+                    path.close()
+                    pdf.drawPath(path, stroke=0, fill=1)
+            pdf.showPage()
+        pdf.save()
+        return buffer.getvalue()
+
+    LETTERS = ((4, 5), (5, 7), (2, 7), (6, 5), (5.5, 5), (3, 6.5), (7, 5))
+    SENTENCE = "have their text drawn as shapes, so it was not read: they need OCR."
+
+    def _named(self, data: bytes, **options) -> list[int]:
+        result = convert(data, "a.pdf", ConvertOptions(**options))
+        return [page for detail in result.warning_details if self.SENTENCE in detail.message for page in detail.pages]
+
+    def test_the_page_is_handed_over_whole(self):
+        result = described(self._page(self.LETTERS), "a.pdf")
+
+        assert [image.kind for image in result.images] == [ImageKind.PAGE]
+        assert "New initiatives for members" in result.text and not result.warnings
+
+    def test_syllables_of_hangul_drawn_in_pieces_are_letters(self):
+        """Three shapes to a syllable, side by side and under each other: no two of a line need share a baseline."""
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        pdf.drawString(40, 815, "4/22/25  3")
+        for row in range(6):
+            for letter in range(24):
+                x, y, more = 60 + letter * 10, 700 - row * 18, (letter * 5 + row) % 7 / 5
+                for left, low, width, height in ((0, 4 + more, 4 + more, 4 + more / 2), (6 + more / 2, 3, 1.5 + more / 2, 6), (2, more / 2, 5 + more, 2)):
+                    pdf.ellipse(x + left, y + low, x + left + width, y + low + height, stroke=0, fill=1)
+        pdf.save()
+
+        assert self._named(buffer.getvalue(), extract_images=False) == [1]
+
+    def test_without_pictures_the_page_is_named(self):
+        data = self._page(self.LETTERS)
+
+        assert self._named(data, extract_images=False) == [1]
+        assert convert(data, "a.pdf", ConvertOptions(extract_images=False)).warning_codes == ["needs_ocr"]
+
+    def test_past_the_number_of_pictures_the_page_is_named(self):
+        assert self._named(self._page(self.LETTERS), max_images=0) == [1]
+
+    def test_a_page_whose_page_number_is_taken_off_is_named(self):
+        """Nothing is left of it once its running lines are gone."""
+        result = convert(self._page(self.LETTERS, pages=4), "a.pdf", ConvertOptions(extract_images=False))
+
+        assert {page for detail in result.warning_details for page in detail.pages} == {1, 2, 3, 4}
+
+    @pytest.mark.parametrize(("sizes", "more"), [
+        (((5, 5),), {}),
+        (LETTERS, {"pitch": 13}),
+        (((6, 5), (6, 9), (6, 14), (6, 7)), {}),
+        (LETTERS, {"rows": 2}),
+        (LETTERS, {"letters": 12}),
+        (LETTERS, {"middle": "A sentence in the middle of the page is text of its own."}),
+    ], ids=["dots", "markers apart", "bars of a chart", "two rows", "short rows", "text between the margins"])
+    def test_other_shapes_say_nothing(self, sizes, more):
+        result = convert(self._page(sizes, **more), "a.pdf")
+
+        assert not result.images and not result.warnings
