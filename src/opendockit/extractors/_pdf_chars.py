@@ -3,6 +3,7 @@ closed up, and superscripts and subscripts marked."""
 
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
+from itertools import pairwise
 import math
 from operator import itemgetter
 import re
@@ -506,7 +507,7 @@ def _positional_scripts(chars: list[dict]) -> list[tuple[dict, str | None]] | No
         return None  # a line of uniform size (most lines)
 
     body_size = statistics.median(char["size"] for char in visible)
-    if min(char["size"] for char in visible) > body_size * _SCRIPT_SIZE_RATIO:
+    if min(char["size"] for char in visible) > body_size * _SCRIPT_SIZE_RATIO and not _sizes_stand_apart(visible):
         # Half the line is small and the size in the middle is between the two: '10' and a raised '−4' were all taken for the
         # body and read '10−4' (Pinned by: test_pdf.py::TestSuperscriptByPosition::test_half_of_a_line_raised)
         body_size = statistics.median_high(char["size"] for char in visible)
@@ -529,6 +530,15 @@ def _positional_scripts(chars: list[dict]) -> list[tuple[dict, str | None]] | No
             mark = SUPERSCRIPT if rise > 0 else SUBSCRIPT
         marked.append((char, mark))
     return marked
+
+
+def _sizes_stand_apart(visible: list[dict]) -> bool:
+    """Whether a character is further than half its size from the next one, which is of another size: the cells of a row and
+    not a base with its exponent (a scan whose text layer has '±' and '0.4' in two sizes)."""
+    placed = sorted(visible, key=lambda char: char["x0"])
+    return any(right["x0"] - left["x1"] > max(left["size"], right["size"]) / 2
+               and min(left["size"], right["size"]) <= max(left["size"], right["size"]) * _SCRIPT_FAR_SIZE_RATIO
+               for left, right in pairwise(placed))
 
 
 # A raised group in a line text as `format_script` writes it (`^1`, `^{12}`, `^{1)}`, `^{2,3}`).
