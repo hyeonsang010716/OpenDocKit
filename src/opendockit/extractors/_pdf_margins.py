@@ -128,7 +128,7 @@ _MARKED_BLOCK_GAP = 1.0
 # The lines of a title that is all the text a document has outside its ruled tables (`_body_font_size`)
 _TITLE_LINES_MAX = 2
 # A size larger than the most frequent one that sets the text of a document (`_size_of_the_text`): its paragraphs of
-# `_TEXT_LINES_MIN` lines or more, of `_TEXT_LINE_CHARS` characters each, stand on `_TEXT_PAGES_MIN` pages and hold
+# `_TEXT_LINES_MIN` lines or more, of `_TEXT_LINE_CHARS` characters on average, stand on `_TEXT_PAGES_MIN` pages and hold
 # `_TEXT_SHARE_MIN` of the characters
 _TEXT_LINES_MIN = 4
 _TEXT_LINE_CHARS = 30
@@ -178,7 +178,8 @@ def _body_font_size(pages: list[_Page]) -> float:
 
 def _size_of_the_text(pages: list[_Page], body: float, characters: int) -> float | None:
     """The size, large enough to be that of a heading over `body`, that sets the text of the document all the same: paragraphs
-    of it stand on several pages and hold a good part of the characters. None when there is no such size.
+    of it stand on several pages that hold more of it than of any other size (an introduction in larger print over the columns of
+    a magazine does not), and hold a good part of the characters. None when there is no such size.
 
     Deliberate: a paper whose appendix prints its prompts and listings holds more characters in their small print than in its
     text. That print was the body, and each line of the text that stood by itself was a heading: 230 headings for 48 (Pinned
@@ -186,11 +187,15 @@ def _size_of_the_text(pages: list[_Page], body: float, characters: int) -> float
     held: Counter[float] = Counter()
     on: dict[float, set[int]] = {}
     for page in pages:
+        sizes_here: Counter[float] = Counter()
+        for line in page.lines:
+            sizes_here[round(line.size * 2) / 2] += len(line.text)
         for paragraph in _runs_of_text(page.lines):
             size = round(paragraph[0].size * 2) / 2
             held[size] += sum(len(line.text) for line in paragraph)
-            on.setdefault(size, set()).add(page.number)
-    sizes = [size for size, count in held.items() if size >= body * _HEADING_SIZE_RATIO and len(on[size]) >= _TEXT_PAGES_MIN
+            if sizes_here[size] == max(sizes_here.values()):
+                on.setdefault(size, set()).add(page.number)
+    sizes = [size for size, count in held.items() if size >= body * _HEADING_SIZE_RATIO and len(on.get(size, ())) >= _TEXT_PAGES_MIN
              and count >= characters * _TEXT_SHARE_MIN]
     return max(sizes, key=lambda size: held[size], default=None)
 
@@ -217,8 +222,9 @@ def _typical_line_gap(pages: list[_Page]) -> _LineGap:
 
     A document may set two texts: a paper its own, and prompts and listings in small print closer together. By the gap of
     the small print, where that is the more frequent, the paragraphs of the text came apart at every line. A size has a gap of
-    its own where it is wider than the common one and seen between lines that surely go on, a full line and one that starts
-    with a small letter. Any two lines, or a narrower gap: the entries of a list of figures were joined, and the lines of a
+    its own where the common one would take its lines apart (`_LineGap.allowed`) and it is seen between lines that surely go
+    on, a full line and one that starts with a small letter. Any two lines, or a narrower gap:
+    the entries of a list of figures were joined, and the lines of a
     title and the values of a table came apart (Pinned by: test_pdf_text_and_small_print.py).
     """
     ratios: Counter[float] = Counter()
@@ -236,7 +242,8 @@ def _typical_line_gap(pages: list[_Page]) -> _LineGap:
     of_size = {}
     for size, counted in going_on.items():
         gap, times = counted.most_common(1)[0]
-        if gap > common and times >= _GOING_ON_MIN and times >= counted.total() * _GOING_ON_SHARE:
+        apart = gap * size > _LineGap(common, {}).allowed(size, size)
+        if apart and times >= _GOING_ON_MIN and times >= counted.total() * _GOING_ON_SHARE:
             of_size[size] = gap
     return _LineGap(common, of_size)
 

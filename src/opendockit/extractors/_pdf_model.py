@@ -671,8 +671,9 @@ class _LineGap:
     common: float
     of_size: dict[float, float]
 
-    def after(self, line: _Line) -> float:
-        return self.of_size.get(round(line.size * 2) / 2, self.common)
+    def allowed(self, size: float, height: float) -> float:
+        """The widest gap (pt) under a line of this size and height that leaves the next one in its paragraph."""
+        return height * (self.of_size.get(round(size * 2) / 2, self.common) or 0.5) * 1.5 + 1.0
 
 
 @dataclass(slots=True)

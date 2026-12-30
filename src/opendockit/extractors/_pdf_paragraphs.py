@@ -823,7 +823,7 @@ def _continues(previous: _Line, line: _Line, line_gap: _LineGap) -> bool:
     if _weight_breaks(previous, line):
         return False
     gap = line.top - previous.bottom
-    allowed = previous.height * (line_gap.after(previous) or 0.5) * 1.5 + 1.0
+    allowed = line_gap.allowed(previous.size, previous.height)
     horizontally_overlaps = line.x0 < previous.x1 and previous.x0 < line.x1
     return -previous.height * 0.3 <= gap <= allowed and horizontally_overlaps
 
