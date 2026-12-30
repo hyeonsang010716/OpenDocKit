@@ -55,6 +55,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: Japanese, Chinese and Korean lines set with character spacing are read without a space after every character when they also
+  hold a comma, a digit or a bracket set close ('保 護 者 の 皆 様 に'). A search did not find the words of such lines.
 - PDF: a page set in three or more columns (newspapers, gazettes, newsletters) is read column by column, between the headings,
   pictures and tables that cross them, and from the right on an Arabic or a Hebrew page. Its columns were read in and out of each
   other, or their lines came out as the rows of a table.

@@ -19,6 +19,7 @@ from pdfminer.psparser import PSLiteral
 from opendockit.extractors._inline import LINK_OPEN, before_mark, link_close, link_target, resolve_inline
 from opendockit.extractors._pdf_chars import _text_from_chars
 from opendockit.extractors._pdf_model import _Line
+from opendockit.extractors._pdf_wide_spacing import _WIDE
 
 
 # The annotations of a page looked at, at most; a page with more web links than `_LINKS_MAX` keeps none (an index or a
@@ -120,7 +121,7 @@ def _attach_links(page: object, lines: list[_Line]) -> list[tuple[str, str, floa
                 return entries
             inside = [char for char in own if x0 <= (char["x0"] + char["x1"]) / 2 <= x1]
             text = _text_from_chars(inside).strip() if inside else ""
-            start = _place_in(line, text, x0) if text else -1
+            start, text = _place_in(line, text, x0) if text else (-1, text)
             if start >= 0:
                 placed.add(number)
             if start >= 0 and _shows_its_address(text, url):
@@ -207,9 +208,9 @@ def relink_lines(lines: list[_Line], entries: list[tuple[str, str, float, float,
         if line.links or not line.text:
             continue
         nearby = entries[bisect_left(middles, line.top - 1):bisect_right(middles, line.bottom + 1)]
-        found = [(text, url, _place_in(line, text, x0)) for text, url, x0, x1, _, _ in nearby
-                 if line.x0 - 1 <= x0 and x1 <= line.x1 + 1]
-        found = [link for link in found if link[2] >= 0]
+        placed = [(url, *_place_in(line, text, x0)) for text, url, x0, x1, _, _ in nearby
+                  if line.x0 - 1 <= x0 and x1 <= line.x1 + 1]
+        found = [(text, url, start) for url, start, text in placed if start >= 0]
         if found:
             line.links = _without_overlaps(found)
 
@@ -263,11 +264,30 @@ def _in_cell_order(links: list[tuple[str, str, float, float, float, float]],
 
 
 # A link's text inside a table: where it stands, not inside a word, a link already written, an address written out or the markup of an HTML table
-def _occurrences(text: str, linked: str) -> list[int]:
-    pattern = re.compile(rf"(?<![\w\[]){re.escape(linked)}(?![\w\]])")
-    spans = [(match.start(), match.end()) for match in re.finditer(r"\[[^\]\n]*\]\([^)\n]*\)|<[^<>\n]*>|&#?\w+;|(?i:https?://|www\.)[^\s|<]+", text)]
-    return [match.start() for match in pattern.finditer(text)
-            if not any(start <= match.start() < end for start, end in spans)]
+def _occurrences(text: str, linked: str) -> list[tuple[int, int]]:
+    """Where the text of a link (`linked`) stands in the text of a table. When it stands nowhere as it is, it is looked for
+    without its spaces, and there an East Asian character beside it is no part of its word: these scripts write their words
+    without a space between (Pinned by: test_pdf_wide_spacing.py::TestLinksOfALine)."""
+    written = [match.span() for match in
+               re.finditer(r"\[[^\]\n]*\]\([^)\n]*\)|<[^<>\n]*>|&#?\w+;|(?i:https?://|www\.)[^\s|<]+", text)]
+    starts = [start for start, _ in written]
+
+    def is_free(start: int) -> bool:
+        before = bisect_right(starts, start) - 1
+        return before < 0 or start >= written[before][1]
+
+    found = [match.span() for match in re.finditer(rf"(?<![\w\[]){re.escape(linked)}(?![\w\]])", text) if is_free(match.start())]
+    if found:
+        return found
+    return [(start, end) for start, end in _spans_without_spaces(text, linked) if is_free(start)
+            and not _is_one_word(text[start - 1:start], text[start]) and not _is_one_word(text[end - 1], text[end:end + 1])]
+
+
+def _is_one_word(left: str, right: str) -> bool:
+    """Whether two neighbouring characters are parts of one word, or the bracket of a link already written stands there."""
+    if left == "[" or right == "]":
+        return True
+    return bool(re.match(r"\w\w", left + right)) and not (_WIDE.match(left) and _WIDE.match(right))
 
 
 def link_table_text(text: str, box: tuple[float, float, float, float],
@@ -305,9 +325,9 @@ def link_table_text(text: str, box: tuple[float, float, float, float],
         ordered = by_cells or _in_cell_order(links, from_the_right)
         if ordered is None or _MARK_CHARACTERS.search(linked):
             continue
-        starts = _occurrences(text, linked)
-        if len(starts) == len(ordered):
-            places += [(start, linked, entry[1]) for start, entry in zip(starts, ordered, strict=True)]
+        found = _occurrences(text, linked)
+        if len(found) == len(ordered):
+            places += [(start, text[start:end], entry[1]) for (start, end), entry in zip(found, ordered, strict=True)]
     if not places:
         return text
     pieces, position = [], 0
@@ -326,15 +346,33 @@ def link_table_text(text: str, box: tuple[float, float, float, float],
     return "".join(pieces)
 
 
-def _place_in(line: _Line, text: str, x0: float) -> int:
-    """Where `text` stands in the line's text: of its occurrences the one nearest to the share of the line's width left of
-    the link (`x0`). -1 when the line does not hold it."""
-    starts = [match.start() for match in re.finditer(re.escape(text), line.text)]
-    if not starts:
-        return -1
+def _place_in(line: _Line, text: str, x0: float) -> tuple[int, str]:
+    """Where `text` stands in the line's text, and as what: of its occurrences the one nearest to the share of the line's
+    width left of the link (`x0`). -1 when the line does not hold it. A space of `text` that was taken out of the line as
+    character spacing is not asked for (`_spans_without_spaces`; Pinned by: test_pdf_wide_spacing.py::TestLinksOfALine)."""
+    found = [match.span() for match in re.finditer(re.escape(text), line.text)] or _spans_without_spaces(line.text, text)
+    if not found:
+        return -1, text
     width = line.x1 - line.x0
     expected = (x0 - line.x0) / width * len(line.text) if width > 0 else 0.0
-    return min(starts, key=lambda start: abs(start - expected))
+    start, end = min(found, key=lambda span: abs(span[0] - expected))
+    return start, line.text[start:end]
+
+
+def _spans_without_spaces(text: str, linked: str) -> list[tuple[int, int]]:
+    """Where `linked`, read from the characters of a link, stands in `text` when the spaces of both are left out: beside an
+    East Asian character a space may have been taken out of the text (`_without_spacing_gaps`). None for a text without such
+    a character. A pattern with a space that may be missing at every letter took quadratic time on a repeated letter."""
+    letters = linked.replace(" ", "")
+    if not letters or not _WIDE.search(letters):
+        return []
+    places = [place for place, letter in enumerate(text) if letter != " "]
+    squeezed = text.replace(" ", "")
+    spans, start = [], squeezed.find(letters)
+    while start >= 0:
+        spans.append((places[start], places[start + len(letters) - 1] + 1))
+        start = squeezed.find(letters, start + len(letters))
+    return spans
 
 
 # Text that is an address: a scheme, 'www.', or a word with a dot or a slash and no space ('appen.com', '2013/258.')
