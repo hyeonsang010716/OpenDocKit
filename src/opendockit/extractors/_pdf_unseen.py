@@ -20,6 +20,7 @@ _FLAT = 16  # of 255: parts of a place whose colours are no further apart look t
 _BAND = (0.15, 0.75)  # of the size, up from the foot of a character's box: where its letters are, clear of the rules of a table
 _WITNESSES = 60  # ordinary characters asked whether they stand where the picture shows something
 _AGREE = 0.8  # of them do
+_FAR = 1e6  # pt: a character with an edge past it (or at no number) is not judged
 
 
 def _drawn_page(open_page: Callable[[], tuple[pdfium.PdfDocument, int] | None]) -> _Drawn:
@@ -77,7 +78,8 @@ def _unseen_chars(page: object, draw: _Drawn | None) -> set[int]:
         return set()
     shift = float(page.mediabox[0])  # pdfplumber moves x by it
     undrawn = {(text, round(x0 + shift, 1), y0) for text, x0, y0 in getattr(page.layout, _UNDRAWN, ())}
-    doubtful = [char for char in page.chars if char["text"].strip() and _may_be_unseen(char, undrawn)]
+    doubtful = [char for char in page.chars if char["text"].strip() and _may_be_unseen(char, undrawn)
+                and all(abs(char[edge]) < _FAR for edge in ("x0", "x1", "top", "bottom"))]
     if not doubtful:
         return set()
     grounds = _BoxIndex([(image["x0"], image["top"], image["x1"], image["bottom"]) for image in page.images]
@@ -102,6 +104,9 @@ def _unseen_chars(page: object, draw: _Drawn | None) -> set[int]:
          and view[0] <= char["x0"] and char["x1"] <= view[2] and view[1] <= char["top"] and char["bottom"] <= view[3]), _WITNESSES)]
     if witnesses.count(False) < _AGREE * len(witnesses) or not witnesses and getattr(page, "rotation", 0) % 360:
         return set()
+    if not witnesses:
+        # the page has no other text: without ink it is the text layer of a scan whose picture is not there, all there is of it
+        doubtful = [char for char in doubtful if _is_light(char)]
     unseen: set[int] = set()
     for run in _runs(doubtful):
         if all(map(flat, run)):
@@ -131,14 +136,13 @@ def _runs(chars: list[dict]) -> list[list[dict]]:
 
 
 def _is_flat(picture: object, scale: float, view: tuple[float, float, float, float], char: dict) -> bool:
-    """Whether the picture has one colour where the letter of the character is. A place outside it is not flat: that is not known."""
+    """Whether the picture has one colour where the letter of the character is, as far as it is on the page: past its edge nothing is
+    seen."""
     size = char["bottom"] - char["top"]
     if _is_sideways(char) or _is_tilted(char):
         top, bottom = char["top"], char["bottom"]
     else:
         top, bottom = char["bottom"] - _BAND[1] * size, char["bottom"] - _BAND[0] * size
-    box = (int((char["x0"] - view[0]) * scale), int((top - view[1]) * scale),
-           int((char["x1"] - view[0]) * scale) + 1, int((bottom - view[1]) * scale) + 1)
-    if box[0] < 0 or box[1] < 0 or box[2] > picture.width or box[3] > picture.height or box[0] >= box[2] or box[1] >= box[3]:
-        return False
-    return all(high - low < _FLAT for low, high in picture.crop(box).getextrema())
+    box = (max(int((char["x0"] - view[0]) * scale), 0), max(int((top - view[1]) * scale), 0),
+           min(int((char["x1"] - view[0]) * scale) + 1, picture.width), min(int((bottom - view[1]) * scale) + 1, picture.height))
+    return box[0] >= box[2] or box[1] >= box[3] or all(high - low < _FLAT for low, high in picture.crop(box).getextrema())

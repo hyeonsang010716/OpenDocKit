@@ -86,6 +86,14 @@ class TestTextNobodySees:
     def test_on_a_page_whose_visible_area_is_off_the_middle(self):
         assert "SECRETWORDS" not in convert(_page(_in_grey(1), box=(30, 100, 595, 800)), "a.pdf").text
 
+    @pytest.mark.parametrize(("x", "y"), [(0.5, -2), (-1, 500), (450, 500), (60, 835)])
+    def test_over_the_edge_of_the_page(self, x, y):
+        def draw(pdf):
+            pdf.setFillGray(1)
+            pdf.drawString(x, y, _ORDER)
+
+        assert "SECRETWORDS" not in convert(_page(draw), "a.pdf").text
+
     def test_a_hidden_value_leaves_its_cell(self):
         """The errors a spreadsheet writes in white."""
         def draw(pdf):
@@ -125,6 +133,9 @@ class TestTextThatIsSeen:
             _in_mode(3)(pdf)
 
         assert "SECRETWORDS" in convert(_page(draw, letter=False), "a.pdf").text
+
+    def test_the_text_layer_of_a_scan_whose_picture_is_not_there(self):
+        assert "SECRETWORDS" in convert(_page(_in_mode(3), letter=False), "a.pdf").text
 
     def test_a_white_text_with_a_dark_edge(self):
         def draw(pdf):
