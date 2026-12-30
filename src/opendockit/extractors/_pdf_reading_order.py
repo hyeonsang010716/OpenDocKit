@@ -103,7 +103,8 @@ def _read_columns_in_turn(page: _Page) -> None:
       horizontally, both wider than a table cell and close in height occur `_COLUMN_MIX_MIN` times or more, and the
       ends of those left lines are all to the left of the starts of the right lines (one gap between columns). Rows
       with a short fragment (page number in a table of contents, bullet, article number) and three or more columns are
-      not touched. Borderless tables and 'label value' rows have already been removed or made into one line.
+      not touched (those of running text are read before this, `_pdf_many_columns`). Borderless tables and 'label
+      value' rows have already been removed or made into one line.
     - On meeting a line that crosses the gap between the columns (full-width heading or paragraph), the left column
       and right column collected so far are emitted and then that line. The order inside a column and what comes
       before and after a crossing line stay as pdfminer decided.

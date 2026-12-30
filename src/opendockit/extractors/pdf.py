@@ -131,6 +131,7 @@ from opendockit.extractors._pdf_group_headers import _join_group_headers
 from opendockit.extractors._pdf_gutter_tables import _extract_gutter_tables
 from opendockit.extractors._pdf_header_bands import _join_headers_between_rules, _may_be_a_header
 from opendockit.extractors._pdf_links import _attach_links
+from opendockit.extractors._pdf_many_columns import _read_many_columns_in_turn, _set_columns_apart
 from opendockit.extractors._pdf_margins import (
     _body_font_size,
     _edge_rows,
@@ -845,9 +846,11 @@ def _find_tables_and_order(page: _Page, stated: Collection[str]) -> None:
     of the outline on the page."""
     _join_ruled_parts_under_titles(page, stated)
     named = _named_regions(page)
+    columns = []
     if named.regions:
         _find_tables_around_named_ones(page, named)
     else:
+        columns = _set_columns_apart(page)
         _find_tables(page)
     # after the regions were looked at: a table the searches found in parts is read whole from its region
     named = _join_names_above(page, stated)
@@ -855,8 +858,11 @@ def _find_tables_and_order(page: _Page, stated: Collection[str]) -> None:
     if named:
         _join_group_headers(page)  # over the names, which are in the table now
     _read_tables_from_the_right(page)
+    in_turn = _read_many_columns_in_turn(page, columns)
     _put_raised_numbers_back(page)
     _join_row_fragments(page)
+    if in_turn:
+        return
     _read_columns_in_turn(page)
     _read_alternating_sides_in_turn(page)
     _read_lone_lines_in_place(page)
