@@ -71,6 +71,7 @@ from opendockit.markdown import (
     restore_spans,
     spans_left,
     table_title,
+    without_highlights,
 )
 
 
@@ -403,7 +404,7 @@ def _render_definitions(node: Tag) -> str | None:
         inline = (len(terms) == 1 and details and "\n" not in terms[0] and not any("\n" in detail for detail in details)
                   and sum(map(len, details)) <= _DEFINITION_CHARS)
         if inline:
-            separator = " " if terms[0].endswith((":", "：")) else ": "
+            separator = " " if without_highlights(terms[0]).endswith((":", "：")) else ": "
             blocks.append(f"{terms[0]}{separator}{'; '.join(details)}")
         else:
             blocks.extend([*terms, *details])

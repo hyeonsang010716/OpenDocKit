@@ -12,7 +12,7 @@ from itertools import groupby
 import re
 import unicodedata
 
-from opendockit.markdown import _SYMBOL_FONT_GLYPHS, without_controls, without_invisible
+from opendockit.markdown import _SYMBOL_FONT_GLYPHS, clean_characters, without_controls, without_invisible
 from opendockit.models import IMAGE_MARKER
 
 
@@ -370,13 +370,18 @@ class Highlight(Enum):
 
 def highlight_of(background: tuple[int, int, int] | None, color: tuple[int, int, int] | None) -> Highlight | None:
     """How a run with this background and text colour is marked. A background counts when it has a hue: white, grey and black
-    behind words are how a label or a heading is set. Of the colours of text only red counts: blue is links and titles, and
-    other colours are the design of the document (Pinned by: test_highlights.py)."""
-    if background is not None and max(background) - min(background) > _HUE_MIN:
+    behind words are how a label or a heading is set, and so are light letters on a dark colour. Of the colours of text only
+    red counts: blue is links and titles, and other colours are the design of the document (Pinned by: test_highlights.py)."""
+    if background is not None and max(background) - min(background) > _HUE_MIN and not _is_label(background, color):
         return Highlight.PEN
     if color is not None and color[0] > 180 and max(color[1:]) < 80:
         return Highlight.RED
     return None
+
+
+def _is_label(background: tuple[int, int, int], color: tuple[int, int, int] | None) -> bool:
+    red, green, blue = background
+    return color is not None and min(color) >= 200 and 0.3 * red + 0.59 * green + 0.11 * blue < 150
 
 
 # A background is coloured when its strongest and weakest component are further apart than this (of 255)
@@ -889,7 +894,7 @@ def _write_tagged(atoms: list[_Atom], tags: list[str | None], write: Callable[[l
     for tag, group in groupby(zip(atoms, tags, strict=True), key=lambda pair: pair[1]):
         text = write([atom for atom, _ in group])
         edges = _without_edge_strike(text.strip()) if tag else None
-        if edges is not None and edges[1]:
+        if edges is not None and clean_characters(edges[1]).strip():  # not a character that cleaning takes away
             before, body, after = edges
             if (len(body) - len(body.rstrip("\\"))) % 2:
                 body += "\\"  # a lone backslash would escape the tag

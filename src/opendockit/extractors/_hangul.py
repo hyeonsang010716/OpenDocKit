@@ -27,7 +27,7 @@ from opendockit.extractors._inline import (
 )
 from opendockit.extractors._lists import _OBJECT_PLACEHOLDERS, BulletNesting, is_placeholder_only, paragraph_head
 from opendockit.extractors._notation import COMMENT_TARGET_MAX
-from opendockit.markdown import TableGrid, escape_block_marks, render_table
+from opendockit.markdown import TableGrid, escape_block_marks, render_table, without_highlights
 
 
 Cell = TypeVar("Cell")
@@ -1007,7 +1007,7 @@ class SizeHeadings:
         # list bullet), and as it stands where it was not (a cell of one figure)
         titles = [part.heading if type(part) is _SizeCandidate else part for part in parts]
         title = " ".join(titles)
-        if len(parts) > 1 and _ATTACHMENT_LABEL.match(titles[0].strip()):
+        if len(parts) > 1 and _ATTACHMENT_LABEL.match(without_highlights(titles[0]).strip()):
             return f"## {title}"
         if not all(type(part) is _SizeCandidate for part in parts):
             return line
@@ -1065,7 +1065,7 @@ class SizeHeadings:
                    for block, size in sequence]
         if not any(numbers):
             return {}
-        texts = [str(block) for block, _ in sequence]
+        texts = [without_highlights(block) for block, _ in sequence]
         return {id(sequence[index][0]): numbered_title_level(numbers[index])
                 for index in titles_among(numbers, [typed_number(text) for text in texts], texts) if index + 1 < len(numbers)}
 
@@ -1091,11 +1091,11 @@ class SizeHeadings:
                 continue
             if index + 1 == len(sequence):
                 continue
-            under = str(sequence[index + 1][0])
+            under = without_highlights(sequence[index + 1][0])
             over = sequence[index - 1][0] if index else ""
             if starts_with_a_box(under) or (type(over) is _SizeCandidate and over.marked):
                 continue
-            if not starts_with_a_box(str(over)) or heads_its_items(under) or _is_object(under):
+            if not starts_with_a_box(without_highlights(over)) or heads_its_items(under) or _is_object(under):
                 found.add(id(block))
         return frozenset(found)
 

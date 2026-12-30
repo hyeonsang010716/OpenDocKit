@@ -2,9 +2,13 @@
 (`ConvertOptions.keep_highlights`, docs/decisions/inline-formatting.md). Every reader dropped it without a word: a form that says
 'fill in what is highlighted in yellow' came out with nothing to tell the blanks by, an amended code without its new text."""
 
+from io import BytesIO
 import re
 import struct
 
+from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
+from docx.enum.text import WD_COLOR_INDEX
 from lxml import etree
 import pytest
 
@@ -148,3 +152,87 @@ class TestTheTagAndTheOtherMarks:
     def test_white_grey_and_black_have_no_hue(self):
         assert [highlight_of(shade, None) for shade in ((255, 255, 255), (217, 217, 217), (0, 0, 0), None)] == [None] * 4
         assert highlight_of((255, 242, 204), (255, 0, 0)) is Highlight.PEN  # pale yellow, before the colour of the letters
+
+    def test_light_letters_on_a_dark_colour_are_a_label(self):
+        assert highlight_of((31, 56, 100), (255, 255, 255)) is None
+        assert highlight_of((255, 255, 0), (255, 255, 255)) is highlight_of((31, 56, 100), None) is Highlight.PEN
+
+    def test_a_character_that_cleaning_takes_away_is_not_marked(self):
+        assert _word(_run("a "), _run("\u200b", _YELLOW), _run("b")) == "a b"
+
+
+def _table(*rows: tuple[str, ...], marked: str) -> bytes:
+    """A table of Word with the cell `marked` highlighted; a row of one cell reaches over all columns."""
+    width = max(map(len, rows))
+    return _docx("<w:tbl>" + "".join("<w:tr>" + "".join(
+        f'<w:tc><w:tcPr><w:gridSpan w:val="{width if len(row) == 1 else 1}"/></w:tcPr><w:p>{_run(cell, _YELLOW if cell == marked else "")}</w:p></w:tc>'
+        for cell in row) + "</w:tr>" for row in rows) + "</w:tbl>")
+
+
+class TestTheTextIsTheSame:
+    """What is decided by what a text says is asked of the text, not of its tags (`markdown.without_highlights`)."""
+
+    @staticmethod
+    def _same(data: bytes, name: str) -> str:
+        text = convert(data, name, _ON).text
+        assert "<mark" in text
+        assert _TAGS.sub("", text) == convert(data, name).text
+        return text
+
+    @pytest.mark.parametrize("marked", ["Budget 2026", "Item", "1,200"])
+    def test_the_title_of_a_table_of_two_columns(self, marked):
+        text = self._same(_table(("Budget 2026",), ("Item", "Amount"), ("Travel", "1,200"), marked=marked), "a.docx")
+
+        assert "<table>" not in text
+
+    def test_the_unit_beside_the_title_of_a_table(self):
+        self._same(_table(("예산", "", "", "(단위: 천원)"), ("a", "b", "c", "d"), ("1", "2", "3", "4"), marked="(단위: 천원)"), "a.docx")
+
+    def test_a_merged_value_is_repeated_by_the_length_of_its_words(self):
+        value = "a value that is repeated " * 3 + "in every row it reaches"
+        assert 90 < len(value) <= 100
+        data = (f"<table><tr><th>A</th><th>B</th></tr><tr><td rowspan=2><mark>{value}</mark></td><td>1</td></tr>"
+                "<tr><td>2</td></tr></table>").encode()
+
+        assert self._same(data, "a.html").count(value) == 2
+
+    @pytest.mark.parametrize("paragraphs", [
+        ("1.1 신청서", "1.2 사본", "신청서는 사본과 함께 제출하여야 합니다.", "끝."),
+        ("□ 추진 배경", "ㅇ 세부 내용을 정하여 시행하기로 하였습니다.", "본문 문장은 길게 이어집니다.", "끝.")])
+    def test_the_headings_of_a_hangul_document(self, paragraphs):
+        head = ('<hh:charProperties itemCnt="2"><hh:charPr id="0" height="1000" textColor="#000000" shadeColor="none"/>'
+                '<hh:charPr id="1" height="1000" textColor="#000000" shadeColor="#FFFF00"/></hh:charProperties>')
+        for marked in range(1, 3):
+            self._same(_hwpx("".join(_runs((int(place == marked), text)) for place, text in enumerate(paragraphs)), head), "a.hwpx")
+
+    def test_a_block_of_code(self):
+        document = Document()
+        style = document.styles.add_style("Source Code", WD_STYLE_TYPE.PARAGRAPH)
+        for line in ("def read(path):", "    return open(path)", "print(read)"):
+            document.add_paragraph(style=style).add_run(line).font.highlight_color = WD_COLOR_INDEX.YELLOW if "return" in line else None
+        stream = BytesIO()
+        document.save(stream)
+
+        assert convert(stream.getvalue(), "a.docx", _ON).text == convert(stream.getvalue(), "a.docx").text == (
+            "```\ndef read(path):\n    return open(path)\nprint(read)\n```")
+
+    def test_the_colon_of_a_definition(self):
+        assert self._same(b"<dl><dt><mark>Name:</mark></dt><dd>Kim</dd></dl>", "a.html") == "<mark>Name:</mark> Kim"
+
+
+class TestChunks:
+    @pytest.mark.parametrize("size", [120, 300, 1000])
+    @pytest.mark.parametrize("cell", [False, True])
+    def test_a_highlight_that_is_cut_is_closed_and_opened_again(self, size, cell):
+        words = " ".join(f"The contractor number {number} must register before work begins." for number in range(60))
+        marked = _run("First. ") + _run(words, _RED) + _run(" Last words, without a mark.")
+        table = "<w:tbl><w:tr><w:tc><w:p>{}</w:p></w:tc><w:tc><w:p>{}</w:p></w:tc></w:tr><w:tr><w:tc><w:p>{}</w:p></w:tc><w:tc><w:p>{}</w:p></w:tc></w:tr></w:tbl>"
+        data = _docx(table.format(_run("Who"), _run("What"), _run("All"), marked) if cell else f"<w:p>{marked}</w:p>")
+        chunks = [chunk.text for chunk in convert(data, "a.docx", _ON).chunks(size)]
+
+        assert len(chunks) > 3
+        assert all(len(chunk) <= size and chunk.count('<mark class="red">') == chunk.count("</mark>") for chunk in chunks)
+        assert not any(re.search(r"<mark[^>]*>\s*</mark>", chunk) for chunk in chunks)
+        assert all('<mark class="red">' in chunk for chunk in chunks if "contractor" in chunk)
+        told = " ".join(chunks)
+        assert all(f"number {number} " in " ".join(_TAGS.sub("", told).split()) for number in range(60))
