@@ -6,6 +6,7 @@ from itertools import islice
 from pdfminer.pdftypes import resolve1
 import pypdfium2 as pdfium
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_artifacts import _view_box
 from opendockit.extractors._pdf_model import _PDFIUM_LOCK, _BoxIndex, _fill_colour
 from opendockit.extractors._pdf_pdfminer import _UNDRAWN
