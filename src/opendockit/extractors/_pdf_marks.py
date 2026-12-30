@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import math
 
 from opendockit._compat import sum
+from opendockit.extractors._pdf_box_stacks import stacks
 from opendockit.extractors._pdf_model import (
     _BULLET_START,
     _CHECKBOX_GAP_RATIO,
@@ -46,6 +47,7 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
     boxes = [rect for rect in rects
              if rect.get("stroke") and not rect.get("fill") and _CHECKBOX_SIDE[0] <= rect["width"] <= _CHECKBOX_SIDE[1]
              and abs(rect["width"] - rect["height"]) <= 1.5 and not _inside_any(rect, tables)]
+    boxes += _stacked_boxes(page, tables)
     curve_boxes = _curve_boxes(page.curves, tables)
     typed = getattr(getattr(getattr(page, "root_page", page), "layout", None), _WRITTEN_BOXES, ())
     if not (boxes or curve_boxes or typed) or not lines:
@@ -110,6 +112,14 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
         _put_checkbox_mark(box, ticked, chars, spanning, before, after)
     if moved:
         lines[:] = [line for line in lines if id(line) not in moved]
+
+
+def _stacked_boxes(page: object, tables: list[tuple[float, float, float, float]]) -> list[dict]:
+    """The boxes of the stacks outside the tables, each as a rectangle of its own (`_pdf_box_stacks`)."""
+    outlines = [rect for rect in page.rects if rect.get("stroke") and not rect.get("fill") and not _inside_any(rect, tables)]
+    lines = [_bbox(line) for line in (*page.lines, *page.rects)]
+    return [{"x0": x0, "top": top, "x1": x1, "bottom": bottom, "width": x1 - x0, "height": bottom - top}
+            for _, squares in stacks([_bbox(rect) for rect in outlines], lines) for x0, top, x1, bottom in squares]
 
 
 def _mark_circle_bullets(page: object, lines: list[_Line], drawings: list[tuple[float, float, float, float]] | None = None) -> None:

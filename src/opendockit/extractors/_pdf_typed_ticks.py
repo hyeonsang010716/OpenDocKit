@@ -8,6 +8,7 @@ from pdfminer.layout import LTAnno, LTChar, LTContainer, LTCurve, LTLine, LTRect
 from pdfminer.pdftypes import resolve1
 
 from opendockit._compat import sum
+from opendockit.extractors._pdf_box_stacks import stacks
 from opendockit.extractors._pdf_forms import _inherited, _is_unseen, _name_of, _page_box
 from opendockit.extractors._pdf_model import _CHECKBOX_GAP_RATIO, _CHECKBOX_MARK_OVERFLOW_RATIO, _CHECKBOX_SIDE, _fill_colour, _is_white
 
@@ -35,6 +36,7 @@ _WRITTEN_BOXES = "_opendockit_written_boxes"  # on the layout of a page: what `_
 
 _ONLY_DRAWN = "_opendockit_only_drawn_boxes"  # on the layout of a page: its boxes were all written by `_drawn_boxes`
 
+_STACK = "_opendockit_stack"  # on a box of a stack: which one
 _TICKED = "\u2611"
 _FILLED = "filled"  # of a box filled with a colour
 
@@ -81,7 +83,7 @@ def _read_typed_ticks(page: object) -> None:
             (letters if isinstance(item, LTChar) else shapes).append(item)
     marks = [letter for letter in letters if _ticked(letter) and _is_placed(letter) and _is_level(letter)]
     placed = [shape for shape in shapes if _is_placed(shape)]
-    boxes = _by_middle([shape for shape in placed if _is_box(shape)])
+    boxes = _by_middle([shape for shape in placed if _is_box(shape)] + _stacked(placed))
     written = _by_middle([letter for letter in letters if letter.get_text().strip() and _is_placed(letter)])
     drawn = _by_middle(placed)
     if any(len(cell) > _CROWDED for cells in (boxes, written, drawn) for cell in cells.values()):
@@ -103,6 +105,20 @@ def _read_typed_ticks(page: object) -> None:
         empty += [box for box in kind.others if not any(_holds(box, letter) for letter in _around(box, written))
                   and not _is_letter_cell(box, boxes) and not any(_is_drawn_in(box, shape) for shape in _around(box, drawn))]
     _write_boxes(page, ticks, [(_empty_mark(template, box), box) for box in empty], written)
+
+
+def _stacked(shapes: list[LTCurve]) -> list[LTCurve]:
+    """The boxes of the stacks among the shapes, each as a rectangle of its own (`_pdf_box_stacks`)."""
+    outlines = [shape for shape in shapes if isinstance(shape, LTRect) and shape.stroke and not shape.fill]
+    lines = [shape.bbox for shape in shapes if isinstance(shape, (LTLine, LTRect))]
+    found = []
+    for number, squares in stacks([shape.bbox for shape in outlines], lines):
+        for square in squares:
+            box = copy.copy(outlines[number])
+            box.set_bbox(square)
+            box.__dict__[_STACK] = number
+            found.append(box)
+    return found
 
 
 def _write_boxes(page: object, ticks: list[tuple[LTChar, LTCurve]], added: list[tuple[LTChar, LTCurve]],
@@ -438,6 +454,8 @@ def _is_letter_cell(box: LTCurve, boxes: dict[tuple[int, int], list]) -> bool:
     for other in _around(box, boxes):
         if abs(other.width - box.width) > 1.5 or _is_same_spot(box, other):
             continue
+        if vars(box).get(_STACK) is not None and vars(box).get(_STACK) == vars(other).get(_STACK):
+            continue  # one over the other, not the cells of a word
         across, down = max(box.x0, other.x0) - min(box.x1, other.x1), max(box.y0, other.y0) - min(box.y1, other.y1)
         if across <= _TOUCHES and down <= _TOUCHES:
             return True
