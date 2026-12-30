@@ -31,7 +31,7 @@ def _text(names: list[list], rows: list[list[str]] = _ROWS) -> str:
     return convert(buffer.getvalue(), "a.pdf", ConvertOptions(page_markers=False)).text
 
 
-_IN_TWO_LINES = [["", "Line of the", "Fiscal", "Fiscal"], ["", "statement", "2025", "2024"]]
+_IN_TWO_LINES = [["", (176, "Line of the"), (314, "Fiscal"), (374, "Fiscal")], ["", (180, "statement"), (316, "2025"), (376, "2024")]]
 
 
 def test_names_in_two_lines_over_a_column_of_texts():
@@ -49,10 +49,20 @@ def test_a_column_of_texts_without_a_name_keeps_them_all_out():
     assert "| Operating leases | Other assets | 11,205 | 10,234 |\n| --- |" in text
 
 
-def test_a_name_set_with_its_words_apart_keeps_their_order():
-    text = _text([["", (170, "Line"), (230, "Fiscal"), (300, "Fiscal")][:2] + [(215, "item"), (300, "Fiscal"), (360, "Fiscal")],
-                  ["", "of the statement", "2025", "2024"]], [[row[0], row[1] + " of the group", *row[2:]] for row in _ROWS])
-    assert "item Line" not in text
+_SPANS = ((18, 150), (235, 262), (332, 470), (549, 575))
+_CODES = [["Tirol - Chaco", "03722", "Nogoya - Entre Rios", "03436"], ["Vilelas - Chaco", "0362", "Roca - Cordoba", "03385"]]
+
+
+def _line(row: list[str], top: float) -> list[_Line]:
+    return [_Line(top, top + 10, start, end, text, 10) for (start, end), text in zip(_SPANS, row, strict=True)]
+
+
+def _page(over: list[list[_Line]]) -> tuple[_Page, _Table]:
+    """A page with these rows of lines over a table of two rows."""
+    table = _Table(top=100, text="", bottom=122, x0=18, x1=575, rows=[list(row) for row in _CODES], spans=_SPANS,
+                   lines=[_line(row, 100 + 12 * place) for place, row in enumerate(_CODES)])
+    return _Page(number=1, width=600, height=800, lines=[line for row in over for line in row], tables=[table], has_images=False,
+                 view=(0, 0, 600, 800)), table
 
 
 @pytest.mark.parametrize(("over", "named"), [
@@ -62,21 +72,26 @@ def test_a_name_set_with_its_words_apart_keeps_their_order():
     ([["Place", "Code", "Other place", "Its code"]], True),
 ])
 def test_rows_of_the_table_over_it_are_not_its_names(over: list[list[str]], named: bool):
-    spans = ((18, 150), (235, 262), (332, 470), (549, 575))
-
-    def line(row: list[str], top: float) -> list[_Line]:
-        return [_Line(top, top + 10, start, end, text, 10) for (start, end), text in zip(spans, row, strict=True)]
-
-    rows = [["Tirol - Chaco", "03722", "Nogoya - Entre Rios", "03436"], ["Vilelas - Chaco", "0362", "Roca - Cordoba", "03385"]]
-    lines = [line(row, 100 + 12 * place) for place, row in enumerate(rows)]
-    table = _Table(top=100, text="", bottom=122, x0=18, x1=575, rows=[list(row) for row in rows], spans=spans, lines=lines)
-    page = _Page(number=1, width=600, height=800, lines=[piece for place, row in enumerate(over) for piece in line(row, 100 - 12 * (len(over) - place))],
-                 tables=[table], has_images=False, view=(0, 0, 600, 800))
+    page, table = _page([_line(row, 100 - 12 * (len(over) - place)) for place, row in enumerate(over)])
     assert _join_names_above(page) is named
-    assert table.rows == ([over[0], *rows] if named else rows)
+    assert table.rows == ([over[0], *_CODES] if named else _CODES)
 
 
-@pytest.mark.parametrize("first", [["Kind of lease", "Line", "Amount", "Before"], ["Kind of lease", "Line", "2025", "2024"]])
-def test_a_table_that_has_names_gets_no_others(first: list[str]):
-    text = _text([["", "Office", "Rent", "Value"], ["", "of the city", "paid", "stated"]], [first, *_ROWS])
-    assert " | ".join(first) + " |\n| Operating leases |" in text or "| " + " | ".join(first) + " |\n| --- |" in text
+def test_a_name_set_with_its_words_apart_keeps_their_order():
+    """Each word is a line of its own, as the letters of a name spread over a wide column are."""
+    names = _line(["", "Code", "Other place", "Its code"], 88)[1:]
+    page, table = _page([[*names, *(_Line(88, 98, start, start + 20, text, 10) for start, text in ((20, "Name"), (60, "of"), (100, "place")))]])
+    assert _join_names_above(page) and table.rows[0] == ["Name of place", "Code", "Other place", "Its code"]
+
+
+def test_the_text_of_the_column_of_the_page_beside_the_names_is_none():
+    names = _line(["", "Code", "Other place", "Its code"], 88)[1:]
+    page, table = _page([[*names, _Line(88.6, 98.6, 18, 100, "[27] All you need is a good start,", 10), _Line(88, 98, 120, 145, "Place", 10)]])
+    assert not _join_names_above(page) and table.rows == _CODES
+
+
+@pytest.mark.parametrize("over", [["Trade", "Unit", "Pieces"], ["Berg", "Office", "Paris"]])
+@pytest.mark.parametrize("beside", [3, 6, 10])
+def test_a_table_that_has_names_keeps_them_as_its_header(over: list[str], beside: int):
+    text = _text([["", *((x + beside, name) for x, name in zip(_AT[1:], over, strict=True))], ["Part", "name", "price", "stock"]])
+    assert "| Part | name | price | stock |\n| --- |" in text
