@@ -32,7 +32,7 @@ from opendockit.extractors._pdf_model import (
     _Table,
     _text_by_middle,
 )
-from opendockit.extractors._pdf_open_tables import _merge_split_header, _open_sided_tables
+from opendockit.extractors._pdf_open_tables import _merge_split_header, _open_sided_tables, _without_parts_between_rules
 from opendockit.extractors._pdf_overlapping_tables import _one_table_for_each_text
 from opendockit.extractors._pdf_pdfminer import _CELL_CLIPS, _INFLATE_BUDGET
 from opendockit.extractors._pdf_shaded_tables import _column_edges, _is_inner_part, _mark_filled_cells, _rule_line, _with_shaded_rows
@@ -478,6 +478,7 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
     found = [_closed_above_open_header(page, table) for table in found]
     found = [_with_rows_between_breaks(page, table, lambda: _verticals_by_x(page)[1]) for table in found]
     found = [_with_rows_of_values(page, table) for table in found]
+    found = _without_parts_between_rules(page, found)
     if clipped is not stated:
         read = [table for table in found if _read_as_a_table(page, table, page_area) is not None]
         stated = _not_ruled_beyond(page, [table for table in clipped

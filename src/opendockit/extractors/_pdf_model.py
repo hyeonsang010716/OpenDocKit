@@ -669,6 +669,19 @@ class _Page:
     unshown_marks: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class _LineGap:
+    """The usual gap between two lines of a paragraph ÷ the line height: of the document, and of a size (in half points) that is
+    set wider (`_pdf_margins._typical_line_gap`)."""
+
+    common: float
+    of_size: dict[float, float]
+
+    def allowed(self, size: float, height: float) -> float:
+        """The widest gap (pt) under a line of this size and height that leaves the next one in its paragraph."""
+        return height * (self.of_size.get(round(size * 2) / 2, self.common) or 0.5) * 1.5 + 1.0
+
+
 @dataclass(slots=True)
 class _Paragraph:
     lines: list[_Line] = field(default_factory=list)

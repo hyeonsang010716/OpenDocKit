@@ -28,6 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- PPTX: the lines between the boxes of a flow chart or an organization chart are written after the shapes of the slide: `[Connections]`
+  and an item for each, `A → B`, where lines are glued to the boxes. The boxes were read, and nothing said which leads to which.
 - PDF: text struck through by a line is written `~~text~~`, in paragraphs and in tables, as for the other formats. A deleted price, rate or
   clause was read as one still in force.
 - PDF: drawn check boxes in the cells of a table and between the words of a line are written ☐ or ☑ on pages without a tick typed into a
@@ -39,6 +41,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   empty. An 'X' counts only where the page has an empty box of the kind and no letters in the others.
 - `chunks()`: each piece of a table that is cut has the short line above the table, such as a caption or "(unit: won)", as it has
   the header. Only the first one had it, and half of the pieces of such tables held numbers without their unit.
+- PDF: the text of a paper is read as text where its appendix (prompts, listings, the names of hundreds of authors) holds more
+  characters in small print. The small print passed for the text, so that hundreds of lines of the text were written as headings
+  and its paragraphs came apart at every line.
 - PDF: the bold faces of Linux Libertine and Biolinum, the fonts of the papers of the ACM, and the bold italic of Nimbus Roman are
   read as bold. The section titles of such a paper without an outline were written as text.
 - PDF: the titles of an IEEE paper without an outline ('I. INTRODUCTION', 'A. System Model', '1) ...') are found more often, also
@@ -53,13 +58,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   as large as they are stands where the numbered headings of the outline put it. The title and the sections of a paper made
   with hyperref were all `#`, 'References' stood one level under the sections, and `3.3` left out of the outline could stand
   two levels under `3.2`.
+- PDF: a table with lines down only between the groups of its columns, as papers have them, is one table with each value under its
+  name. The part between those lines was a table of its own, with several values in a cell, beside the names of the rows.
 - PDF: a listing of code set in a font of fixed pitch is a code block with its indentation and blank lines. The indentation was
   lost, `# comments` became headings, and comments under one another a table. Line numbers beside a listing are left out.
 - DOCX and ODT: paragraphs in a style for code (`Source Code`, or `HTML Preformatted`, `Preformatted Text` and the like when they
   read as code) are one code block with their indentation. Each line was a paragraph without its spaces.
-- PDF: the minus signs, Greek letters and arrows of a chart made with matplotlib are read. '−1.5' on an axis was read as '1.5'.
 - PDF: the letters and digits in the labels of a chart made with matplotlib are read. In some papers they were other letters ('7;7' for
   'TXT'), and the numbers of the axes were missing.
+- PDF: the minus signs, Greek letters and arrows of a chart made with matplotlib are read. '−1.5' on an axis was read as '1.5'.
 - PDF: the values of a filled form are read where the page shows them, in the cells of its tables and beside their labels. They
   stood at the end of the page as `name: value`, under tables with empty cells. A value the page prints no label for, or that
   the form does not draw as it is stored, stays in that list, as do check boxes and radio buttons.
