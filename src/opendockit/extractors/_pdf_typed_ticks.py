@@ -5,8 +5,11 @@ import copy
 import math
 
 from pdfminer.layout import LTAnno, LTChar, LTContainer, LTCurve, LTLine, LTRect, LTTextLineHorizontal
+from pdfminer.pdftypes import resolve1
 
-from opendockit.extractors._pdf_model import _is_white
+from opendockit._compat import sum
+from opendockit.extractors._pdf_forms import _inherited, _is_unseen, _name_of, _page_box
+from opendockit.extractors._pdf_model import _CHECKBOX_GAP_RATIO, _CHECKBOX_MARK_OVERFLOW_RATIO, _CHECKBOX_SIDE, _fill_colour, _is_white
 
 
 # What is typed into a box to tick it, and the ticked box it is written as. The cross stays a cross: beside a list of what is
@@ -29,6 +32,13 @@ _TOUCHES = 1.0
 # The kinds of ticked boxes looked at: a form has one or two
 _KINDS = 8
 _WRITTEN_BOXES = "_opendockit_written_boxes"  # on the layout of a page: what `_read_typed_ticks` wrote and `_mark_checkboxes` places
+
+_ONLY_DRAWN = "_opendockit_only_drawn_boxes"  # on the layout of a page: its boxes were all written by `_drawn_boxes`
+
+_TICKED = "\u2611"
+_FILLED = "filled"  # of a box filled with a colour
+
+_DARK = 0.6  # the brightest part of the colour a box is ticked with by filling it; a box not to be used is filled with a light grey
 
 
 class _Kind:
@@ -70,8 +80,6 @@ def _read_typed_ticks(page: object) -> None:
         if not isinstance(item, LTTextLineHorizontal):
             (letters if isinstance(item, LTChar) else shapes).append(item)
     marks = [letter for letter in letters if _ticked(letter) and _is_placed(letter) and _is_level(letter)]
-    if not marks:
-        return
     placed = [shape for shape in shapes if _is_placed(shape)]
     boxes = _by_middle([shape for shape in placed if _is_box(shape)])
     written = _by_middle([letter for letter in letters if letter.get_text().strip() and _is_placed(letter)])
@@ -84,6 +92,8 @@ def _read_typed_ticks(page: object) -> None:
     kinds = [kind for kind in kinds if kind.ticks()]
     ticks = [tick for kind in kinds for tick in kind.ticks()]
     if not ticks:
+        _write_boxes(page, [], _drawn_boxes(page, boxes, written, drawn), written)
+        page.layout.__dict__[_ONLY_DRAWN] = True
         return
     for mark, _ in ticks:
         mark._text = _ticked(mark)
@@ -92,17 +102,182 @@ def _read_typed_ticks(page: object) -> None:
     for kind in kinds:
         empty += [box for box in kind.others if not any(_holds(box, letter) for letter in _around(box, written))
                   and not _is_letter_cell(box, boxes) and not any(_is_drawn_in(box, shape) for shape in _around(box, drawn))]
-    added = [(_empty_mark(template, box), box) for box in empty]
+    _write_boxes(page, ticks, [(_empty_mark(template, box), box) for box in empty], written)
+
+
+def _write_boxes(page: object, ticks: list[tuple[LTChar, LTCurve]], added: list[tuple[LTChar, LTCurve]],
+                 written: dict[tuple[int, int], list]) -> None:
+    """Puts the marks in `added` on the page and notes for `_mark_checkboxes` where those stand that are in no line."""
+    if not ticks and not added:
+        return
     inside_lines = _put_between_words(added, written, page.layout)
     for mark, _ in added:
         if id(mark) not in inside_lines:
             page.layout.add(mark)
     left, top = page.mediabox[:2]
     page.layout.__dict__[_WRITTEN_BOXES] = [
-        {"text": mark.get_text(), **_letters_beside(mark, box, written, left),
+        {"text": mark.get_text(), "between": id(mark) in inside_lines, **_letters_beside(mark, box, written, left),
          "mark": (_middle(mark)[0] + left, float(page.height) - _middle(mark)[1] + top), "x0": box.x0 + left, "x1": box.x1 + left, "width": box.width,
          "top": float(page.height) - box.y1 + top, "bottom": float(page.height) - box.y0 + top}
-        for mark, box in [*ticks, *added] if id(mark) not in inside_lines]
+        for mark, box in [*ticks, *added]]
+
+
+def _drawn_boxes(page: object, boxes: dict[tuple[int, int], list], written: dict[tuple[int, int], list],
+                 drawn: dict[tuple[int, int], list]) -> list[tuple[LTChar, LTCurve]]:
+    """The boxes of a page without a typed tick as characters (\u2610, or \u2611 for a ticked one), for the cells of tables and for those
+    between two words of a line, where `_mark_checkboxes` puts none.
+
+    A box without a letter near it is one where a box drawn alike in its row has one: of a scale from 'poor' to 'good' the boxes in the
+    middle were left out, the ticked one among them. A box filled with a dark colour is ticked where more of those drawn
+    alike are empty, and else the square of a legend or a lamp of a panel."""
+    kinds: list[tuple[LTCurve, list[tuple[LTCurve, LTChar | None]]]] = []
+    seen: dict[tuple[int, int], list] = {}
+    for box in [box for cell in boxes.values() for box in cell]:
+        if not (box.stroke and _CHECKBOX_SIDE[0] <= box.width <= _CHECKBOX_SIDE[1] and abs(box.width - box.height) <= 1.5):
+            continue
+        if any(_is_same_spot(box, other) or math.dist(_middle(box), _middle(other)) < 2 for other in _around(box, seen)):
+            continue
+        seen.setdefault(_cell_of(box), []).append(box)
+        if not _is_square(box) or any(_holds(box, letter) for letter in _around(box, written)) or _is_letter_cell(box, boxes):
+            continue
+        kind = next((kind for kind in kinds if abs(box.width - kind[0].width) <= 1.0 and abs(box.height - kind[0].height) <= 1.0), None)
+        if kind is None:
+            if len(kinds) == _KINDS:
+                continue
+            kinds.append(kind := (box, []))
+        kind[1].append((box, _label_letter(box, written)))
+    if not any(label for _, items in kinds for _, label in items):
+        return []
+    fields = _ticked_fields(page)
+    added = []
+    for _, items in kinds:
+        rows = {round(_middle(box)[1] / 2): label for box, label in items if label is not None}
+        stated = []
+        for box, label in items:
+            row = round(_middle(box)[1] / 2)
+            label = label or rows.get(row) or rows.get(row - 1) or rows.get(row + 1)
+            if label is not None:
+                stated.append((box, label, _drawn_state(box, drawn, fields)))
+        if len(stated) < 2:
+            continue
+        empty, filled = (sum(state == wanted for _, _, state in stated) for wanted in (_EMPTY, _FILLED))
+        for box, label, state in stated:
+            if state == _FILLED:
+                state = _TICKED if empty > filled else ""
+            if state:
+                mark = _empty_mark(label, box)
+                mark._text = state
+                added.append((mark, box))
+    return added
+
+
+def _drawn_state(box: LTCurve, drawn: dict[tuple[int, int], list], fields: dict[tuple[int, int], list]) -> str:
+    """What is drawn in a box: \u2611, \u2610, `_FILLED`, or '' where something is that may be a tick or not. It is left as it is then: an
+    \u2610 for a box that is ticked is worse than none, and `_mark_checkboxes` looks at those beside a label."""
+    if any(_holds(box, field) for field in _around(box, fields)):
+        return _TICKED
+    grounds = [shape.non_stroking_color for shape in _around(box, drawn) if _is_ground(box, shape)]
+    if grounds:
+        return _FILLED if all(max(_fill_colour(colour) or (1.0,)) <= _DARK for colour in grounds) else ""
+    state = _EMPTY
+    for shape in _around(box, drawn):
+        if shape is box or not _holds(box, shape):
+            continue
+        if not _is_drawn_in(box, shape):
+            # Strokes too small for a tick: dashes, or a small cross
+            state = "" if not _is_outline(shape) and _is_slanted(shape, 0.3) and shape.width < box.width * 0.4 else state
+            continue
+        # The ground of a cell painted in pieces around the box, some of which reach into it; the strips of an edge drawn as if raised; a
+        # rule along a side of the box
+        slanted = _is_slanted(shape, box.width * 0.2)
+        if not slanted and (math.dist(_middle(box), _middle(shape)) > box.width * 0.3 or shape.fill and not _is_within(shape, box, 0.5)):
+            continue
+        if _is_within(shape, box, box.width * _CHECKBOX_MARK_OVERFLOW_RATIO):
+            return _TICKED
+        state = ""
+    return state
+
+
+def _is_within(shape: LTCurve, box: LTCurve, slack: float) -> bool:
+    return shape.x0 >= box.x0 - slack and shape.x1 <= box.x1 + slack and shape.y0 >= box.y0 - slack and shape.y1 <= box.y1 + slack
+
+
+def _ticked_fields(page: object) -> dict[tuple[int, int], list]:
+    """The places of the check boxes and radio buttons of the page's form that are on, in the coordinates of its layout. The page draws the
+    empty box, and the tick is in the field alone: '\u2610 Yes \u2610 No' spoke against the value of the field."""
+    try:
+        references = list(resolve1(page.page_obj.annots) or [])
+    except Exception:  # noqa: BLE001 — without fields the page is read from what is drawn
+        return {}
+    found = []
+    for reference in references:
+        try:  # each on its own: one that cannot be read does not take the others with it
+            widget = resolve1(reference)
+            if not isinstance(widget, dict) or _name_of(widget.get("Subtype")) != "Widget" or _is_unseen(widget):
+                continue
+            if _name_of(_inherited(widget, "FT")) != "Btn" or (_name_of(widget.get("AS")) or _name_of(_inherited(widget, "V")) or "Off") == "Off":
+                continue
+            x0, y0, x1, y1 = (float(resolve1(value)) for value in resolve1(widget["Rect"]))
+            place = _page_box(page, (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)))
+            if place is not None:
+                left, top, bottom = place
+                across = abs(x1 - x0) if page.page_obj.rotate in (0, 180) else abs(y1 - y0)
+                left, high = left - float(page.mediabox[0]), float(page.height) + float(page.mediabox[1])
+                found.append(LTRect(0, (left, high - bottom, left + across, high - top)))
+        except Exception:  # noqa: BLE001 — a field that cannot be read ticks nothing
+            continue
+    return _by_middle([field for field in found if _is_placed(field)])
+
+
+def _without_drawn_boxes(page: object, rows: list[list]) -> list[list]:
+    """The cells of a found table as they are without the boxes `_drawn_boxes` wrote: a frame with nothing else in it is no table."""
+    if not getattr(getattr(getattr(page, "root_page", page), "layout", None), _ONLY_DRAWN, False):
+        return rows
+    return [[cell and cell.strip(" \n\u2610\u2611") for cell in row] for row in rows]
+
+
+def _is_square(box: LTCurve) -> bool:
+    """Whether a shape has four straight sides. The circles and polygons of maps, drawings and charts have the size of a check box too."""
+    return isinstance(box, LTRect) or len(box.pts) in (4, 5) and _is_outline(box) and not _is_slanted(box, 0.5)
+
+
+def _is_slanted(shape: LTCurve, least: float) -> bool:
+    """Whether a side of a shape goes both across and up by more than `least`."""
+    return any(abs(x - other_x) > least and abs(y - other_y) > least for (x, y), (other_x, other_y) in zip(shape.pts, shape.pts[1:], strict=False))
+
+
+def _is_outline(shape: LTCurve) -> bool:
+    """Whether a shape goes once around, without a corner that turns back: a square, a circle, the ground of a box. A tick or a cross drawn as
+    one path is none, even where it is as large as its box."""
+    if isinstance(shape, LTRect):
+        return True
+    points = [point for number, point in enumerate(shape.pts) if number == 0 or math.dist(point, shape.pts[number - 1]) > 0.1]
+    steps = "".join(str(step[0]) for step in shape.original_path or ())
+    if len(points) > 1 and math.dist(points[0], points[-1]) <= 1.0:
+        points.pop()
+    elif not shape.fill and "h" not in steps:
+        return False
+    if len(points) < 4:
+        return len(points) > 1 and any(step in "cvy" for step in steps)  # a circle of two or three arcs
+    turns = [(b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+             for a, b, c in zip(points, points[1:] + points[:1], points[2:] + points[:2], strict=True)]
+    return all(turn > -0.5 for turn in turns) or all(turn < 0.5 for turn in turns)
+
+
+def _is_ground(box: LTCurve, shape: LTCurve) -> bool:
+    """Whether a shape fills most of a box with a colour."""
+    return bool(shape.fill and not _is_white(shape.non_stroking_color) and shape.width * shape.height > 0.6 * box.width * box.height
+                and shape.width < 1.5 * box.width and shape.height < 1.5 * box.height and math.dist(_middle(shape), _middle(box)) < 2
+                and _is_outline(shape))
+
+
+def _label_letter(box: LTCurve, written: dict[tuple[int, int], list]) -> LTChar | None:
+    """The nearest letter beside a box, no farther than `_mark_checkboxes` looks for its label."""
+    y = _middle(box)[1]
+    beside = [(max(letter.x0 - box.x1, box.x0 - letter.x1), letter) for letter in _around(box, written)
+              if letter.y0 <= y <= letter.y1 and _is_level(letter)]
+    gap, letter = min(beside, key=lambda item: item[0], default=(math.inf, None))
+    return letter if gap <= box.width * _CHECKBOX_GAP_RATIO else None
 
 
 def _kinds(ticked: list[tuple[LTChar, LTCurve]], boxes: dict[tuple[int, int], list], written: dict[tuple[int, int], list]) -> list[_Kind]:
@@ -293,6 +468,10 @@ def _is_same_spot(box: LTCurve, other: LTCurve) -> bool:
 
 
 def _is_drawn_in(box: LTCurve, shape: LTCurve) -> bool:
-    """Whether a shape is a tick or the dot of a radio button in the box: `_mark_checkboxes` reads those."""
-    return (_holds(box, shape) and not _is_same_spot(box, shape) and max(shape.width, shape.height) >= box.width * 0.4
-            and max(shape.width, shape.height) <= box.width * 1.6 and (isinstance(shape, LTLine) or shape.fill or not _is_box(shape)))
+    """Whether a shape is a tick or the dot of a radio button in the box: `_mark_checkboxes` reads those. A tick can be as large as the box, and
+    so is the outline of one drawn twice."""
+    if not _holds(box, shape) or not box.width * 0.4 <= max(shape.width, shape.height) <= box.width * 1.6:
+        return False
+    return (isinstance(shape, LTLine) or not _is_outline(shape)
+            or bool(shape.fill) and not _is_white(shape.non_stroking_color)
+            and max(shape.width, shape.height) < box.width - 0.8)
