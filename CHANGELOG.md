@@ -53,6 +53,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   lost, `# comments` became headings, and comments under one another a table. Line numbers beside a listing are left out.
 - DOCX and ODT: paragraphs in a style for code (`Source Code`, or `HTML Preformatted`, `Preformatted Text` and the like when they
   read as code) are one code block with their indentation. Each line was a paragraph without its spaces.
+- PDF: the minus signs, Greek letters and arrows of a chart made with matplotlib are read. '−1.5' on an axis was read as '1.5'.
 - PDF: the letters and digits in the labels of a chart made with matplotlib are read. In some papers they were other letters ('7;7' for
   'TXT'), and the numbers of the axes were missing.
 - PDF: the values of a filled form are read where the page shows them, in the cells of its tables and beside their labels. They

@@ -58,6 +58,7 @@ from opendockit._compat import sum, sum_as_from_3_12
 from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors import _pdf_rewrites  # installs the faster equals of three library functions
 from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT, _is_mark
+from opendockit.extractors._pdf_drawn_glyphs import draw_glyph, drawn_glyph
 from opendockit.extractors._pdf_model import _ARTIFACT, _SYMBOL_BULLETS
 from opendockit.extractors._symbols import symbol_glyph
 
@@ -2071,14 +2072,16 @@ def _state_inside_the_clip(self: PDFPageInterpreter, ctm: object) -> None:
 
 def _form_inside_its_clip(self: PDFPageInterpreter, xobjid_arg: object) -> None:
     """`Do`: a form XObject is drawn inside the clip in force cut to its own /BBox, and a picture that is a rule as
-    that rule (`_draws_a_rule`)."""
+    that rule (`_draws_a_rule`). A form that is the picture of one character is that character (`_pdf_drawn_glyphs`)."""
     device = self.device
     before = getattr(device, _FORM_CLIP, None)
     clip = getattr(self.graphicstate, _CLIP, None)
     pixel = False
+    glyph = None
     try:
         xobj = resolve1(self.xobjmap.get(literal_name(xobjid_arg)))
         if isinstance(xobj, PDFStream):
+            glyph = drawn_glyph(self, literal_name(xobjid_arg), xobj)
             # (what pdfminer draws as a picture: `do_Do`)
             pixel = (xobj.get("Subtype") is LITERAL_IMAGE and "Width" in xobj and "Height" in xobj
                      and _draws_a_rule(self, xobj))
@@ -2097,6 +2100,9 @@ def _form_inside_its_clip(self: PDFPageInterpreter, xobjid_arg: object) -> None:
                     clip = _cut_to(clip, box)
     except Exception:  # noqa: BLE001 — a box that cannot be measured clips nothing
         pass
+    if glyph is not None:
+        draw_glyph(self, glyph)
+        return
     if pixel:
         _fill_unit_square(self)  # a rule drawn as a picture (`_is_painted_pixel`)
         return
