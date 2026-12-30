@@ -175,4 +175,4 @@ def _is_a_minus(points: list[_Point]) -> bool:
     across, up = {x for x, _ in points}, {y for _, y in points}
     long, thick = max(across) - min(across), max(up) - min(up)
     flat = len(points) <= 5 and len(across) == len(up) == 2
-    return flat and _MINUS_LEAST * thick <= long <= _MINUS_LONGEST and _MINUS_HEIGHTS[0] <= sum(up) / 2 <= _MINUS_HEIGHTS[1]
+    return flat and _MINUS_LEAST * thick <= long <= _MINUS_LONGEST and _MINUS_HEIGHTS[0] <= (min(up) + max(up)) / 2 <= _MINUS_HEIGHTS[1]
