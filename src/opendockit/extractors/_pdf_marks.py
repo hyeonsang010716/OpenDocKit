@@ -1,6 +1,8 @@
 """Marks drawn as shapes beside text: check boxes with their ticks, and circles used as bullets."""
 
 from bisect import bisect_left, bisect_right
+from collections.abc import Callable
+from dataclasses import dataclass
 import math
 
 from opendockit.extractors._pdf_model import (
@@ -15,6 +17,7 @@ from opendockit.extractors._pdf_model import (
     _Line,
     _PointGrid,
 )
+from opendockit.extractors._pdf_typed_ticks import _WRITTEN_BOXES
 
 
 _CHECKBOX_GAP_RATIO = 2.0
@@ -23,7 +26,8 @@ _CHECKBOX_GAP_RATIO = 2.0
 _CHECKBOX_MARK_OVERFLOW_RATIO = 0.3
 
 
-def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float, float, float, float]]) -> None:
+def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float, float, float, float]],
+                     in_cells: Callable[[dict], bool] = lambda box: False) -> None:
     """When a check box drawn as a rectangle sits right beside text, puts ☑ (a line or filled rectangle inside) or ☐ (empty box)
     on that line.
 
@@ -46,7 +50,8 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
              if rect.get("stroke") and not rect.get("fill") and _CHECKBOX_SIDE[0] <= rect["width"] <= _CHECKBOX_SIDE[1]
              and abs(rect["width"] - rect["height"]) <= 1.5 and not _inside_any(rect, tables)]
     curve_boxes = _curve_boxes(page.curves, tables)
-    if not (boxes or curve_boxes) or not lines:
+    typed = getattr(getattr(getattr(page, "root_page", page), "layout", None), _WRITTEN_BOXES, ())
+    if not (boxes or curve_boxes or typed) or not lines:
         return
 
     marks = _MarkIndex([*page.curves, *page.lines, *(rect for rect in rects if rect.get("fill"))])
@@ -73,7 +78,11 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
                  and rect["x1"] - rect["x0"] <= cell and rect["bottom"] - rect["top"] <= cell)
         (near.setdefault((math.floor(rect["x0"] / cell), math.floor(rect["top"] / cell)), []) if small else far).append(rect)
 
+    written = _MarkIndex([char for char in page.chars if char["text"] in ("\u2610", "\u2611", "\u2612")]) if typed else None
+    moved = _place_typed(typed, spanning, written, in_cells, (before, after)) if typed else set()
     for box in boxes:
+        if written and _is_written(box, written):
+            continue
         around = rects
         if all(abs(box[side]) < 1e9 for side in ("x0", "top", "x1", "bottom")):
             cells = [near.get((column, row), ())
@@ -94,11 +103,15 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
     rows = _GroupRows(curve_boxes)
     for group in curve_boxes:
         box = group[0]
+        if written and _is_written(box, written):
+            continue
         ticked = any(all(mark is not member for member in group) and _ticks(box, mark) for mark in marks.around(box))
         if not ticked and not (any(member.get("stroke") for member in group)
                                and rows.has_other(group, (box["top"] + box["bottom"]) / 2)):
             continue
         _put_checkbox_mark(box, ticked, chars, spanning, before, after)
+    if moved:
+        lines[:] = [line for line in lines if id(line) not in moved]
 
 
 def _mark_circle_bullets(page: object, lines: list[_Line], drawings: list[tuple[float, float, float, float]] | None = None) -> None:
@@ -130,7 +143,7 @@ def _mark_circle_bullets(page: object, lines: list[_Line], drawings: list[tuple[
         line = min((line for line in spanning.at(middle) if line.top <= middle <= line.bottom and width <= line.height * 0.6
                     and curve["x1"] - 0.5 <= line.x0 <= curve["x1"] + line.height * _MARKER_GAP_RATIO),
                    key=lambda line: line.x0, default=None)
-        if line is None or _BULLET_START.match(line.text) or line.text[:1] in "☐☑■□":
+        if line is None or _BULLET_START.match(line.text) or line.text[:1] in "☐☑☒■□":
             continue
         filled = curve.get("fill") and not _is_white(curve.get("non_stroking_color"))
         square = curve.get("object_type") == "rect"
@@ -153,12 +166,15 @@ class _LinesSpanning:
         self._tall = [index for index in range(len(lines)) if index not in kept]
         self._tops = [top for top, _ in short]
         self._order = [index for _, index in short]
+        self._last: tuple[float, list[_Line]] | None = None  # boxes of one row ask for the same height
 
     def at(self, y: float) -> list[_Line]:
         if not _ordinary(y):
             return self._lines
-        start, end = bisect_left(self._tops, y - self._TALL - 1.0), bisect_right(self._tops, y)
-        return [self._lines[index] for index in sorted([*self._order[start:end], *self._tall])]
+        if self._last is None or self._last[0] != y:
+            start, end = bisect_left(self._tops, y - self._TALL - 1.0), bisect_right(self._tops, y)
+            self._last = y, [self._lines[index] for index in sorted([*self._order[start:end], *self._tall])]
+        return self._last[1]
 
 
 def _curve_boxes(curves: list[dict], tables: list[tuple[float, float, float, float]]) -> list[list[dict]]:
@@ -269,20 +285,119 @@ class _MarkIndex:
                 for mark in self._cells.get((column, row), ())]
 
 
+def _is_written(box: dict, marks: "_MarkIndex") -> bool:
+    return any(box["x0"] <= (mark["x0"] + mark["x1"]) / 2 <= box["x1"] and box["top"] <= (mark["top"] + mark["bottom"]) / 2 <= box["bottom"]
+               for mark in marks.around(box))
+
+
 def _put_checkbox_mark(box: dict, ticked: bool, chars: _PointGrid, lines: "_LinesSpanning", before: set[int], after: set[int]) -> None:
     """Puts ☑ (`ticked`) or ☐ on the label line of the box `box`. A box with characters inside or without a label is left alone.
     A character inside the box has its top-left corner inside it, so only those `chars` gives for the box are tested."""
     if any(box["x0"] < char["x0"] and char["x1"] < box["x1"] and box["top"] < char["top"] and char["bottom"] < box["bottom"]
            for char in chars.within(box["x0"], box["top"], box["x1"], box["bottom"])):
         return
+    _put_beside_label(box, "☑" if ticked else "☐", lines, before, after)
+
+
+@dataclass
+class _Typed:
+    """A box `_read_typed_ticks` wrote, while it is placed: the lines that hold its tick alone, the line it was put into and at which end."""
+
+    box: dict
+    own: list[_Line]
+    line: _Line | None = None
+    at_start: bool = False
+
+
+def _place_typed(typed: list[dict], spanning: "_LinesSpanning", written: "_MarkIndex", in_cells: Callable[[dict], bool],
+                 placed: tuple[set[int], set[int]]) -> set[int]:
+    """Puts the boxes `_read_typed_ticks` wrote beside their labels, those the cells of tables hold apart, and those left without one
+    beside the marks next to them (`_join_marks`). Gives the `id` of the lines that were ticks alone and are to be left out, as these
+    stand elsewhere now."""
+    moved: set[int] = set()
+    boxes: list[_Typed] = []
+    texts: dict[int, str] = {}  # of the lines that were given a mark, without it: another box may stand in the blanks at their ends
+    for box in typed:
+        if in_cells(box) or not _is_written(box, written):  # (not on the page as it is read: turned, or outside what is seen)
+            continue
+        # By the letter and not by its box: a small one near the edge of the box is on a line that misses the middle of it
+        x, y = box["mark"]
+        on = [line for line in spanning.at(y) if line.top <= y <= line.bottom and line.x0 <= x <= line.x1
+              and box["text"] in texts.get(id(line), line.text)]
+        own = [line for line in on if not line.text.strip("\u2610\u2611\u2612 ")]
+        if on and not own:
+            # Grouped with its label by the layout already, or read with it from the characters
+            text = on[0].text.strip()
+            if text.startswith(box["text"]) or text.endswith(box["text"]):
+                boxes.append(_Typed(box, [], on[0], text.startswith(box["text"])))
+            continue
+        entry = _Typed(box, own)
+        boxes.append(entry)
+        if all(line.text.strip() == box["text"] for line in own):  # (ticks side by side can be one line)
+            label = _put_beside_label(box, box["text"], spanning, *placed)
+            if label is not None:
+                entry.line, entry.at_start = label
+                texts[id(entry.line)] = entry.line.text[2:] if entry.at_start else entry.line.text[:-2]
+                moved.update(id(line) for line in own)
+    _join_marks(boxes, moved)
+    return moved
+
+
+def _join_marks(boxes: list[_Typed], moved: set[int]) -> None:
+    """Puts each box without a label beside its neighbour in the row, at most twice its width away: at the end of the label that has the
+    one before it, at the start of the label that has the one after it, or else into one line with the ticks next to it. In the
+    columns 'Yes' and 'No' of a list of questions the two boxes stand far from any words, and '\u2612' alone did not say which
+    one was ticked ('\u2612 \u2610')."""
+    for row in _rows_of(boxes):
+        for entries, at_start in ((row, False), (row[::-1], True)):
+            for last, entry in zip(entries, entries[1:], strict=False):
+                if entry.line is None and last.line is not None and last.at_start is at_start and len({id(line) for line in entry.own}) <= 1 and all(
+                        line.text.strip() == entry.box["text"] for line in entry.own):
+                    entry.line, entry.at_start = last.line, at_start
+                    text = entry.box["text"]
+                    entry.line.text = f"{text} {entry.line.text}" if at_start else f"{entry.line.text} {text}"
+                    moved.update(id(line) for line in entry.own)
+        run: list[_Typed] = []
+        for entry in [*row, None]:
+            if entry is not None and entry.line is None:
+                run.append(entry)
+                continue
+            own = list({id(line): line for member in run for line in member.own}.values())
+            if own and len(run) > 1:
+                own[0].text = " ".join(member.box["text"] for member in run)
+                own[0].parts = own[0].fine_parts = ()
+                moved.update(id(line) for line in own[1:])
+            run = []
+
+
+def _rows_of(boxes: list[_Typed]) -> list[list[_Typed]]:
+    """The boxes in runs from left to right, each at the height of the one before it and at most twice its width away."""
+    heights: list[list[_Typed]] = []
+    for entry in sorted(boxes, key=lambda entry: entry.box["top"]):
+        if not heights or entry.box["top"] - heights[-1][0].box["top"] > entry.box["width"] / 4:
+            heights.append([])
+        heights[-1].append(entry)
+    rows: list[list[_Typed]] = []
+    for height in heights:
+        height.sort(key=lambda entry: entry.box["x0"])
+        for number, entry in enumerate(height):
+            if number == 0 or entry.box["x0"] - height[number - 1].box["x1"] > entry.box["width"] * _CHECKBOX_GAP_RATIO:
+                rows.append([])
+            rows[-1].append(entry)
+    return rows
+
+
+def _put_beside_label(box: dict, mark: str, lines: "_LinesSpanning", before: set[int],
+                      after: set[int]) -> tuple[_Line, bool] | None:
+    """Puts `mark` on the label line of the box; that line and whether at its start, None without a label."""
     label = _checkbox_label(box, lines, before, after)
     if label is None:
-        return
+        return None
     line, on_right = label
-    mark = "☑" if ticked else "☐"
     line.text = f"{mark} {line.text}" if on_right else f"{line.text} {mark}"
     line.parts = line.fine_parts = ()  # the split pieces do not carry the mark
     (before if on_right else after).add(id(line))
+    return line, on_right
 
 
 def _checkbox_label(box: dict, lines: "_LinesSpanning", before: set[int], after: set[int]) -> tuple[_Line, bool] | None:
@@ -296,16 +411,31 @@ def _checkbox_label(box: dict, lines: "_LinesSpanning", before: set[int], after:
         if not line.top <= middle <= line.bottom:
             continue
         reach = max(box["width"], line.size) * _CHECKBOX_GAP_RATIO
-        right_gap, left_gap = line.x0 - box["x1"], box["x0"] - line.x1
-        if 0 <= right_gap <= reach and id(line) not in before and not line.text.startswith(("☐", "☑", "■", "□")):
+        start, end = line.x0, line.x1
+        if "after" in box and start <= box["x1"] + reach and box["x0"] - reach <= end:
+            start, end = _written_part(line, box)
+        right_gap, left_gap = start - box["x1"], box["x0"] - end
+        if 0 <= right_gap <= reach and id(line) not in before and not line.text.startswith(("☐", "☑", "☒", "■", "□")):
             found.append((right_gap, False, line.x0, line))
-        elif 0 <= left_gap <= reach and id(line) not in after and not line.text.endswith(("☐", "☑", "■", "□")):
+        elif 0 <= left_gap <= reach and id(line) not in after and not line.text.endswith(("☐", "☑", "☒", "■", "□")):
             found.append((left_gap, True, -line.x1, line))
 
     if not found:
         return None
     _, on_left, _, line = min(found, key=lambda item: item[:3])
     return line, not on_left
+
+
+def _written_part(line: _Line, box: dict) -> tuple[float, float]:
+    """Where a line beside a box of `_read_typed_ticks` starts and ends without the blanks at its ends, by the nearest letters of the page
+    before and after the box. A label begun with blanks starts in its box: passed over for that, its tick went to the label on the
+    other side ('Par mail ? ☒', 'Oui')."""
+    before, after = (edge if line.x0 - 1 <= edge <= line.x1 + 1 else None for edge in (box["before"], box["after"]))
+    if before is None and after is not None:
+        return max(line.x0, after), line.x1
+    if after is None and before is not None:
+        return line.x0, min(line.x1, before)
+    return line.x0, line.x1
 
 
 def _ticks(box: dict, mark: dict) -> bool:

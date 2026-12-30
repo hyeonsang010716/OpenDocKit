@@ -234,6 +234,7 @@ from opendockit.extractors._pdf_tagged_tables import (
     _tagged_tables,
 )
 from opendockit.extractors._pdf_titled_parts import _join_ruled_parts_under_titles
+from opendockit.extractors._pdf_typed_ticks import _read_typed_ticks
 from opendockit.extractors._pdf_unmapped import _CID, _is_lost_table, _leave_out_lost_pieces, _unmapped_glyphs
 from opendockit.extractors._pdf_vertical import _turned_page
 from opendockit.extractors._properties import moment
@@ -1762,6 +1763,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     _normalize_page_boxes(page)
     _repair_cid_system_info(page)
     _repair_replacement_chars(page, _PAGE_GLYPHS.get())  # pdfium's character where pdfminer read U+FFFD
+    _read_typed_ticks(page)
     layout_page = page  # the layout of a derived page (FilteredPage) redoes layout analysis from scratch, so read from the original page
     unmeasured = _unmeasured(page.chars)
     drawn_fields = getattr(page.page_obj, "fields_in_place", frozenset())  # set as the layout is made (`_pdf_form_drawing`)
@@ -1925,7 +1927,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     lines = _place_xobject_lines(lines, line_owners)
     # The squares and dots in the grid of a named figure are parts of the drawing, as they were while the grid was a table
     # (Pinned by: test_pdf_named_figures.py::TestShapesOfAFigure)
-    _mark_checkboxes(page, lines, [*(bbox for bbox, _, _, _ in tables), *label_grids])
+    _mark_checkboxes(page, lines, [*(bbox for bbox, _, _, _ in tables), *label_grids], in_cells)
     _mark_circle_bullets(page, lines, label_grids)
 
     if not lines and chars:
