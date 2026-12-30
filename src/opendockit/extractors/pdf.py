@@ -182,6 +182,7 @@ from opendockit.extractors._pdf_paragraphs import (
     _render_page,
     _Words,
 )
+from opendockit.extractors._pdf_parts_in_step import _join_parts_in_step
 from opendockit.extractors._pdf_pdfium_pages import _PAGES_FOLLOWED, _pdfium_slots, _PdfiumPages, _resolved
 from opendockit.extractors._pdf_pdfminer import (
     _CELL_CLIPS,
@@ -849,7 +850,9 @@ def _find_tables_and_order(page: _Page, stated: Collection[str]) -> None:
     else:
         _find_tables(page)
     # after the regions were looked at: a table the searches found in parts is read whole from its region
-    if _join_names_above(page, stated):
+    named = _join_names_above(page, stated)
+    _join_parts_in_step(page, stated)
+    if named:
         _join_group_headers(page)  # over the names, which are in the table now
     _read_tables_from_the_right(page)
     _put_raised_numbers_back(page)

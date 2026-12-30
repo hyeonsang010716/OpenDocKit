@@ -282,6 +282,19 @@ def _is_title(table: _Table, row: list[_Line]) -> bool:
             and row[0].x1 < table.spans[1][0] and not _OVER_A_TABLE.match(row[0].text))
 
 
+def _is_a_title_of_rows(table: _Table, line: _Line, size: float) -> bool:
+    """Whether a line right over a part of a table, whose text has this size, may be the title of its rows."""
+    return ((_is_title(table, [line]) or _is_in_the_middle_of_the_names(table, line)) and _says_of_rows(line.text.strip())
+            and line.size <= size * _LARGER_THAN_THE_TABLE and not (line.gone or line.code))
+
+
+def _is_in_the_middle_of_the_names(table: _Table, line: _Line) -> bool:
+    """Whether a line is one text in the middle of the first column, where a statement sets the titles of its sections."""
+    start, end = table.spans[0]
+    return (len(_names_of(line)) == 1 and line.x0 >= start - _RULE_SLACK and line.x1 < table.spans[1][0] and line.text.isupper()
+            and not _OVER_A_TABLE.match(line.text) and (line.x0 + line.x1) / 2 < max(end, (start + table.spans[1][0]) / 2))
+
+
 def _says_of_rows(text: str) -> bool:
     """Whether a text between two tables may be a title of rows: no sentence or its end, note, number, date or numbered heading."""
     return not (_is_amount(text) or _NO_TITLE.search(text) or _NOTE.search(text) or _IS_A_NOTE.search(text)
@@ -463,21 +476,26 @@ def _titles_between(page: _Page, upper: _Table, lower: _Table, stated: Collectio
     if (len(upper.spans) != len(lower.spans) or not _is_plain(upper) or upper.merges and not upper.unmerged_header
             or not _has_names(upper) or not _is_of_values(upper.rows[-1]) or not _same_columns(upper.spans, lower.spans)):
         return None
+    between = _titles_between_parts(page, upper, lower, stated)
+    return between if between or between is not None and _ends_with_subtotals(page, upper, lower) else None
+
+
+def _titles_between_parts(page: _Page, upper: _Table, lower: _Table, stated: Collection[str]) -> list[_Line] | None:
+    """The titles of rows between two tables with the same columns; None where something else stands there, or they are told apart."""
     left, right = min(upper.x0, lower.x0), max(upper.x1, lower.x1)
     between = sorted((line for line in page.lines if upper.bottom - _RULE_SLACK < (line.top + line.bottom) / 2 < lower.top + _RULE_SLACK
                       and line.x0 < right and line.x1 > left), key=lambda line: line.top)
     size = statistics.median(line.size for row in lower.lines for line in row)
     height = statistics.median(line.height for row in lower.lines for line in row)
-    if len(between) > _TITLES_MAX or any(not _is_title(lower, [line]) or not _says_of_rows(line.text.strip())
-                                         or line.size > size * _LARGER_THAN_THE_TABLE or line.gone or line.code
-                                         for line in between) or _are_stated(between, stated):
+    if (len(between) > _TITLES_MAX or not all(_is_a_title_of_rows(lower, line, size) for line in between)
+            or _are_stated(between, stated)):
         return None
     bottom = upper.bottom
     for top, end in [*((line.top, line.bottom) for line in between), (lower.top, lower.top)]:
         if top - bottom > height * _TITLE_GAP:
             return None
         bottom = end
-    return between if _are_of_one_table(page, upper, lower, bool(between)) and not (
+    return between if _are_of_one_table(page, upper, lower) and not (
         between and _has_a_title_like(page, upper, between[0], height)) else None
 
 
@@ -488,13 +506,11 @@ def _has_a_title_like(page: _Page, table: _Table, title: _Line, height: float) -
                and line.bold == title.bold and abs(line.size - title.size) < 0.5 and line.x1 < table.spans[1][0] for line in page.lines)
 
 
-def _are_of_one_table(page: _Page, upper: _Table, lower: _Table, titled: bool) -> bool:
+def _are_of_one_table(page: _Page, upper: _Table, lower: _Table) -> bool:
     """Whether nothing drawn or written about two parts tells them apart: two rules between them (the last of one table and the first
-    of the next), a line down the page or a text beside them (`_pdf_banded_tables._are_one_table`). Without a title between them
-    they are of one table where the upper ends with a line under each amount, as a subtotal does."""
+    of the next), a line down the page or a text beside them (`_pdf_banded_tables._are_one_table`)."""
     left, right = min(upper.x0, lower.x0), max(upper.x1, lower.x1)
-    between = [(y, start, end) for y, start, end in page.rules
-               if upper.lines[-1][0].top < y < lower.top + _RULE_SLACK and start < right and end > left]
+    between = _rules_between(page, upper, lower)
     whole = dict.fromkeys((round(y) for y, _, _ in between), 0.0)
     for y, start, end in between:
         whole[round(y)] += min(end, right) - max(start, left)
@@ -503,12 +519,22 @@ def _are_of_one_table(page: _Page, upper: _Table, lower: _Table, titled: bool) -
     if sum(length >= (right - left) / 2 and any(round(y) == at and start <= first <= end for y, start, end in between)
            for at, length in whole.items()) > 1:
         return False
-    if (_has_uprights(page, left, right, [upper.top, lower.bottom])
-            or any(upper.top < (line.top + line.bottom) / 2 < lower.bottom and (line.x0 >= right or line.x1 <= left)
-                   and min(abs(line.x0 - right), abs(left - line.x1)) < line.height * _BESIDE_THE_TABLE for line in page.lines)):
-        return False
-    return titled or all(any(start <= (low + high) / 2 <= end and end - start < (right - left) / 2 for _, start, end in between)
-                         for low, high in lower.spans[1:])
+    return not (_has_uprights(page, left, right, [upper.top, lower.bottom])
+                or any(upper.top < (line.top + line.bottom) / 2 < lower.bottom and (line.x0 >= right or line.x1 <= left)
+                       and min(abs(line.x0 - right), abs(left - line.x1)) < line.height * _BESIDE_THE_TABLE for line in page.lines))
+
+
+def _ends_with_subtotals(page: _Page, upper: _Table, lower: _Table) -> bool:
+    """Whether the upper of two parts ends with a line under each amount, as a subtotal does: they are of one table without a title."""
+    half = (max(upper.x1, lower.x1) - min(upper.x0, lower.x0)) / 2
+    between = _rules_between(page, upper, lower)
+    return all(any(start <= (low + high) / 2 <= end and end - start < half for _, start, end in between) for low, high in lower.spans[1:])
+
+
+def _rules_between(page: _Page, upper: _Table, lower: _Table) -> list[tuple[float, float, float]]:
+    left, right = min(upper.x0, lower.x0), max(upper.x1, lower.x1)
+    return [(y, start, end) for y, start, end in page.rules
+            if upper.lines[-1][0].top < y < lower.top + _RULE_SLACK and start < right and end > left]
 
 
 def _has_names(table: _Table) -> bool:
