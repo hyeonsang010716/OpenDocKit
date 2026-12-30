@@ -10,9 +10,8 @@ _Box = tuple[float, float, float, float]  # x0, top, x1, bottom
 _LEVEL = 2.0
 # Characters whose tops differ by this much at most (points) are one row of a cell (`_pdf_cell_text`)
 _ONE_ROW = 3.0
-# A mark whose top is this near (points) to that of its words is left where it is: less than `_ONE_ROW`, as the words of another row can
-# be as near on its other side
-_IN_ROW = 2.0
+# With more letters than this at the height of a box nothing is looked for: no cell of a form has them
+_CROWDED = 300
 
 
 class _Letters:
@@ -47,17 +46,20 @@ def _with_marks_in_rows(page: object, chars: list[dict]) -> list[dict]:
     if not marks:
         return chars
     of_marks = {index for index, _ in marks}
-    letters = _Letters([char for index, char in enumerate(chars) if index not in of_marks and char["text"].strip()])
+    letters = _Letters([char for index, char in enumerate(chars) if index not in of_marks and char["text"].strip() and char.get("upright", True)])
     chars = list(chars)
     for index, box in marks:
-        mark, label = chars[index], _label(box, letters)
-        if label is not None and abs(mark["top"] - label["top"]) > _IN_ROW and not _is_taken(box, label, letters):
-            chars[index] = {**mark, "top": label["top"], "bottom": label["bottom"], "doctop": mark["doctop"] + label["top"] - mark["top"]}
+        mark, labels = chars[index], _labels(box, letters)
+        if any(abs(mark["top"] - label["top"]) <= _ONE_ROW for label in labels):
+            continue  # it is in the row of the words on one side: larger ones on the other, a question before its answers, have another top
+        if labels and not _is_taken(box, labels[0], letters):
+            top, bottom = labels[0]["top"], labels[0]["bottom"]
+            chars[index] = {**mark, "top": top, "bottom": bottom, "doctop": mark["doctop"] + top - mark["top"]}
     return chars
 
 
-def _label(box: _Box, letters: _Letters) -> dict | None:
-    """The letter beside a box that says in what row its mark is, however far away in the cell.
+def _labels(box: _Box, letters: _Letters) -> list[dict]:
+    """The nearest letter on either side of a box, however far away in the cell. The first says in what row its mark is.
 
     Where there is one on either side, the one level with the box (`_LEVEL`) is before a nearer one that is not: that is of another line,
     as a question in two lines before the box. Of the lines of a label it is the one the mark is read with: the first after the box,
@@ -65,7 +67,10 @@ def _label(box: _Box, letters: _Letters) -> dict | None:
     x0, top, x1, bottom = box
     x, y = (x0 + x1) / 2, (top + bottom) / 2
     before, after = [], []
-    for letter in letters.near(top, bottom):
+    near = letters.near(top, bottom)
+    if len(near) > _CROWDED:
+        return []
+    for letter in near:
         if letter["top"] <= y <= letter["bottom"] or top <= _middle(letter) <= bottom:
             (before if letter["x0"] + letter["x1"] < 2 * x else after).append(letter)
     found = []
@@ -77,7 +82,7 @@ def _label(box: _Box, letters: _Letters) -> dict | None:
         start = min(letter["x0"] for letter in after)
         label = min((letter for letter in after if letter["x0"] <= start + letter["size"] / 4), key=_middle)
         found.append((abs(_middle(label) - y) > _LEVEL, start - x1, label))
-    return min(found, key=lambda side: side[:2], default=(False, 0.0, None))[2]
+    return [label for _, _, label in sorted(found, key=lambda side: side[:2])]
 
 
 def _is_taken(box: _Box, label: dict, letters: _Letters) -> bool:
