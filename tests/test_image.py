@@ -3527,7 +3527,8 @@ class TestTextDrawnAsOutlines:
     article between them is drawn as shapes. It came out as its margins, with no warning."""
 
     @staticmethod
-    def _page(sizes, *, rows: int = 12, letters: int = 40, middle: str = "", pages: int = 1) -> bytes:
+    def _page(sizes, *, rows: int = 12, letters: int = 40, pitch: float = 7.5, middle: str = "",
+              pages: int = 1) -> bytes:
         """A head and a foot of characters, and between them rows of filled shapes, their widths and heights from `sizes`."""
         from reportlab.pdfgen import canvas
 
@@ -3540,7 +3541,7 @@ class TestTextDrawnAsOutlines:
             for row in range(rows):
                 for letter in range(letters):
                     width, height = sizes[(letter * 3 + row) % len(sizes)]
-                    x, y = 60 + letter * 10, 700 - row * 20
+                    x, y = 60 + letter * pitch, 700 - row * 20
                     path = pdf.beginPath()
                     path.moveTo(x, y)
                     path.curveTo(x, y + height / 2, x + width / 2, y + height, x + width, y + height)
@@ -3551,19 +3552,43 @@ class TestTextDrawnAsOutlines:
         pdf.save()
         return buffer.getvalue()
 
-    LETTERS = ((4, 5), (5, 7), (2, 7), (6, 5), (5, 5), (3, 6.5), (7, 5))
+    LETTERS = ((4, 5), (5, 7), (2, 7), (6, 5), (5.5, 5), (3, 6.5), (7, 5))
+    SENTENCE = "have their text drawn as shapes, so it was not read: they need OCR."
+
+    def _named(self, data: bytes, **options) -> list[int]:
+        result = convert(data, "a.pdf", ConvertOptions(**options))
+        return [page for detail in result.warning_details if self.SENTENCE in detail.message for page in detail.pages]
 
     def test_the_page_is_handed_over_whole(self):
         result = described(self._page(self.LETTERS), "a.pdf")
 
         assert [image.kind for image in result.images] == [ImageKind.PAGE]
-        assert "New initiatives for members" in result.text
+        assert "New initiatives for members" in result.text and not result.warnings
+
+    def test_syllables_of_hangul_drawn_in_pieces_are_letters(self):
+        """Three shapes to a syllable, side by side and under each other: no two of a line need share a baseline."""
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        pdf.drawString(40, 815, "4/22/25  3")
+        for row in range(6):
+            for letter in range(24):
+                x, y, more = 60 + letter * 10, 700 - row * 18, (letter * 5 + row) % 7 / 5
+                for left, low, width, height in ((0, 4 + more, 4 + more, 4 + more / 2), (6 + more / 2, 3, 1.5 + more / 2, 6), (2, more / 2, 5 + more, 2)):
+                    pdf.ellipse(x + left, y + low, x + left + width, y + low + height, stroke=0, fill=1)
+        pdf.save()
+
+        assert self._named(buffer.getvalue(), extract_images=False) == [1]
 
     def test_without_pictures_the_page_is_named(self):
-        result = convert(self._page(self.LETTERS), "a.pdf", ConvertOptions(extract_images=False))
+        data = self._page(self.LETTERS)
 
-        assert result.warning_codes == ["needs_ocr"]
-        assert result.warning_details[0].pages == (1,)
+        assert self._named(data, extract_images=False) == [1]
+        assert convert(data, "a.pdf", ConvertOptions(extract_images=False)).warning_codes == ["needs_ocr"]
+
+    def test_past_the_number_of_pictures_the_page_is_named(self):
+        assert self._named(self._page(self.LETTERS), max_images=0) == [1]
 
     def test_a_page_whose_page_number_is_taken_off_is_named(self):
         """Nothing is left of it once its running lines are gone."""
@@ -3573,10 +3598,12 @@ class TestTextDrawnAsOutlines:
 
     @pytest.mark.parametrize(("sizes", "more"), [
         (((5, 5),), {}),
+        (LETTERS, {"pitch": 13}),
+        (((6, 5), (6, 9), (6, 14), (6, 7)), {}),
         (LETTERS, {"rows": 2}),
-        (LETTERS, {"letters": 8}),
+        (LETTERS, {"letters": 12}),
         (LETTERS, {"middle": "A sentence in the middle of the page is text of its own."}),
-    ], ids=["rows of dots", "two rows of a logo", "short rows", "text between the margins"])
+    ], ids=["dots", "markers apart", "bars of a chart", "two rows", "short rows", "text between the margins"])
     def test_other_shapes_say_nothing(self, sizes, more):
         result = convert(self._page(sizes, **more), "a.pdf")
 

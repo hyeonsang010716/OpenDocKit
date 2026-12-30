@@ -947,6 +947,7 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
     undrawable: list[int] = []  # the same, where the page could not be rendered at all
     left_out: dict[int, int] = {}  # page → its glyphs without a Unicode mapping (`_CID`), which are left out of its text
     unread: list[int] = []  # pages that have lost their text so (`_Page.lost_text`) and are not handed over as a picture
+    drawn: list[int] = []  # pages whose text is drawn as shapes (`_Page.outlined_text`) and that are not handed over either
     # Without pictures nobody is handed the pages whose text is in their picture, so they are named: a scan of which the file
     # number alone is text came out as that number, with no warning
     # (Pinned by: test_image.py::TestScansReadWithoutPictures).
@@ -967,6 +968,8 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
                     unread.append(page.number)
             elif page.text_untrusted and not images:
                 (unrendered if renderer.skipped > skipped else undrawable).append(page.number)
+            elif page.outlined_text and not images and _is_scanned(page):
+                drawn.append(page.number)
             text = _render_page(page, heading_levels, line_gap, images, body_size,
                                 pages[index + 1] if index + 1 < len(pages) else None)
             text, unmapped = _CID.subn("", text)
@@ -1017,7 +1020,12 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
         extraction.warnings.append(
             f"{len(scanned)} page(s) ({_page_list(scanned)}) whose text exists only as images are empty because they need OCR.")
         extraction.note_pages(scanned)
-    unseen = [number for number in unseen if number not in scanned]  # (a page without any text is named above)
+    drawn = [number for number in drawn if number not in scanned]  # (a page without any text is named above)
+    if drawn:
+        extraction.warnings.append(
+            f"{len(drawn)} PDF page(s) ({_page_list(drawn)}) have their text drawn as shapes, so it was not read: they need OCR.")
+        extraction.note_pages(drawn)
+    unseen = [number for number in unseen if number not in scanned and number not in drawn]
     if unseen:
         extraction.warnings.append(
             f"{len(unseen)} PDF page(s) ({_page_list(unseen)}) hold little text besides pictures, and what the pictures show "

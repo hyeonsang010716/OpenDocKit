@@ -4,7 +4,7 @@ pdfium within the pixel budget, and the pages that are a scan or whose text laye
 
 from bisect import bisect_left, bisect_right, insort
 from io import BytesIO
-from itertools import chain, islice
+from itertools import chain, islice, pairwise
 import math
 import re
 import statistics
@@ -37,9 +37,11 @@ _SCAN_MAX_TEXT_CHARS = 100
 _UNTRUSTED_LAYER_MAX_TEXT_AREA = 0.05
 # The part of the page's height at its top and at its bottom where a stamp stands (`_pages_of_unread_pictures`)
 _STAMP_MARGIN = 0.12
-# Text drawn as outlines (`_has_outlined_rows`): this many rows of this many filled curves no larger than this (pt), of this many
-# sizes. On the pages found among 5,000 PDFs three rows had 27 to 129 curves, on those with a logo or a drawing alone 0 to 5
-_OUTLINED_ROWS, _OUTLINED_LETTERS, _OUTLINED_SIZE_MAX, _OUTLINED_SIZES = 3, 15, 20.0, 5
+# Text drawn as outlines (`_has_outlined_rows`, `_is_outlined_row`): this many rows of this many filled curves no larger than this
+# (pt), of this many widths and heights, half of them no further apart than this share of their height. On eight pages of such text
+# the gap is 0.11 to 0.38 of the height, in the logo of small signs and the two charts that come nearest 0.74 and more
+_OUTLINED_ROWS, _OUTLINED_LETTERS, _OUTLINED_SIZE_MAX, _OUTLINED_LINE_MAX = 3, 15, 20.0, 25.0
+_OUTLINED_WIDTHS, _OUTLINED_HEIGHTS, _OUTLINED_GAP = 6, 3, 0.5
 # More text than this on a page is not little: what fills `_UNTRUSTED_LAYER_MAX_TEXT_AREA` of an A4 page at 10 pt
 _LITTLE_TEXT_CHARS = 500
 _HANGUL = re.compile(r"[가-힣]")
@@ -473,20 +475,41 @@ def _page_images(page: _Page, renderer: _PageRenderer, extraction: Extraction) -
 
 
 def _has_outlined_rows(curves: list[dict], view: tuple[float, float, float, float]) -> bool:
-    """Whether text drawn as outlines stands between the top and the bottom margin of the page (`view`): filled `curves` of
-    the size of a letter in rows, `_OUTLINED_ROWS` or more with `_OUTLINED_LETTERS` curves on one baseline, whose sizes differ
-    as those of letters do. A row of dots, a logo, a drawing or a map has none."""
+    """Whether text drawn as outlines stands between the top and the bottom margin of the page (`view`): rows of filled
+    `curves` of the size of letters, `_OUTLINED_ROWS` or more that read as a line of text (`_is_outlined_row`)."""
     margin = (view[3] - view[1]) * _STAMP_MARGIN
-    letters = sorted((curve["bottom"], round(curve["width"], 1), round(curve["height"], 1)) for curve in curves
-                     if curve.get("fill") and max(curve["width"], curve["height"]) <= _OUTLINED_SIZE_MAX and curve["height"] >= 1
-                     and view[1] + margin < (curve["top"] + curve["bottom"]) / 2 < view[3] - margin)
-    rows, row = 0, []
-    for letter in [*letters, (math.inf, 0, 0)]:
-        if row and not letter[0] - row[0][0] <= 1:
-            rows += len(row) >= _OUTLINED_LETTERS and len({size[1:] for size in row}) >= _OUTLINED_SIZES
-            row = []
-        row.append(letter)
-    return rows >= _OUTLINED_ROWS
+    shapes = sorted((curve for curve in curves
+                     if curve.get("fill") and curve["width"] <= _OUTLINED_SIZE_MAX and curve["height"] <= _OUTLINED_SIZE_MAX
+                     and view[1] + margin < (curve["top"] + curve["bottom"]) / 2 < view[3] - margin),
+                    key=lambda curve: curve["top"])
+    rows, row, bottom = 0, [], -math.inf
+    for shape in shapes:
+        if (shape["top"] + shape["bottom"]) / 2 > bottom or shape["bottom"] - row[0]["top"] > _OUTLINED_LINE_MAX:
+            rows += _is_outlined_row(row)
+            row, bottom = [], -math.inf
+        row.append(shape)
+        bottom = max(bottom, shape["bottom"])
+    return rows + _is_outlined_row(row) >= _OUTLINED_ROWS
+
+
+def _is_outlined_row(row: list[dict]) -> bool:
+    """Whether filled shapes beside each other are the letters of a line: `_OUTLINED_LETTERS` or more, their shapes of several
+    widths and heights, half of them no further apart than `_OUTLINED_GAP` of their height. Shapes that lie over each other
+    are one letter: a syllable of Hangul is drawn in three or four, each at a height of its own. The bars of a chart have one
+    width, and dots, markers and icons stand further apart."""
+    if len(row) < _OUTLINED_LETTERS or len({round(shape["width"], 1) for shape in row}) < _OUTLINED_WIDTHS \
+            or len({round(shape["height"], 1) for shape in row}) < _OUTLINED_HEIGHTS:
+        return False
+    letters: list[list[float]] = []  # [x0, x1, top, bottom]
+    for shape in sorted(row, key=lambda shape: shape["x0"]):
+        if letters and shape["x0"] < letters[-1][1]:
+            last = letters[-1]
+            letters[-1] = [last[0], max(last[1], shape["x1"]), min(last[2], shape["top"]), max(last[3], shape["bottom"])]
+        else:
+            letters.append([shape["x0"], shape["x1"], shape["top"], shape["bottom"]])
+    gaps = [following[0] - letter[1] for letter, following in pairwise(letters)]
+    return (len(letters) >= _OUTLINED_LETTERS
+            and statistics.median(gaps) <= _OUTLINED_GAP * statistics.median(bottom - top for _, _, top, bottom in letters))
 
 
 def _is_scanned(page: _Page) -> bool:
