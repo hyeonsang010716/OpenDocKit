@@ -46,6 +46,8 @@ _IS_A_NOTE = re.compile(r"^[(\[\uff08].*[)\]\uff09]$|[:\uff1a]\s*\S|^(?i:un)?(?i
 _STEP = re.compile(r"\(?(\d+(?:[.,]\d+)?)(?:st|nd|rd|th|\)|\s?[A-Za-z%]{1,2})?$")
 # A text this near (line heights) to the side of two parts is of their table.
 _BESIDE_THE_TABLE = 4.0
+# A name set with its words or letters apart has none longer than this.
+_WORD_MAX = 20
 # The titles between two parts of a table at most, and how far (line heights) one line stands from the next.
 _TITLES_MAX = 3
 _TITLE_GAP = 4.0
@@ -65,9 +67,10 @@ def _join_names_above(page: _Page, stated: Collection[str] = ()) -> bool:
         return False
     named = False
     for table in page.tables:
-        if _begins_with_values(table):
+        if _begins_with_values(table) or _begins_with_a_row_like_the_next(table):
             found = _names_over(page, table, stated) or _names_over_the_rows_above(page, table, stated)
-            if found is not None and _is_under_names(table.rows[0], found[1]):
+            if found is not None and _is_under_names(table.rows[0], found[1]) and (
+                    _is_of_values(table.rows[0]) or _are_names_over_texts(table, *found[:2])):
                 _put_names(page, table, *found)
                 named = True
         elif _is_plain(table) and not table.merges and _has_names(table) and _is_of_values(table.rows[1]):
@@ -108,6 +111,28 @@ def _is_plain(table: _Table) -> bool:
 def _begins_with_values(table: _Table) -> bool:
     """Whether the first row of a table is one of values: an amount in two columns or more, nothing else but in the first."""
     return _is_plain(table) and not table.merges and _is_of_values(table.rows[0])
+
+
+def _begins_with_a_row_like_the_next(table: _Table) -> bool:
+    """Whether the first row of a table with texts among its values is a row of it as the second is, and none of names."""
+    return _is_plain(table) and not table.merges and _goes_on_in_kind(table.rows[1:2], table.rows[0])
+
+
+def _are_names_over_texts(table: _Table, header: list[str], band: list[_Line]) -> bool:
+    """Whether what was found over a table with texts is names: none of them an amount, as in a row of the table that lines up with no
+    other, and no longer text beside the name of the first column, as the text of the column of the page next to it."""
+    first = sorted((line for line in band if line.x1 < table.spans[1][0]), key=lambda line: line.x0)
+    return not any(map(_is_amount, header[1:])) and not any(
+        _side_by_side([one], [other]) and max(len(one.text), len(other.text)) > _WORD_MAX for one, other in pairwise(first))
+
+
+def _goes_on_in_kind(rows: list[list[str]], row: list[str]) -> bool:
+    """Whether a row may be the next of these rows: a name, an amount under an amount, and no amount under a text or a text under an
+    amount. A row of names is none, nor one of numbers that name columns, nor one that leaves more than half of them empty."""
+    if not row[0] or row == rows[0] or _steps_up(row) or sum(not cell for cell in row) * 2 > len(row):
+        return False
+    pairs = [(_is_amount(above), _is_amount(cell)) for above, cell in zip(rows[-1][1:], row[1:], strict=True) if above and cell]
+    return (True, True) in pairs and all(above == below for above, below in pairs)
 
 
 def _is_of_values(row: list[str]) -> bool:
@@ -161,7 +186,8 @@ def _read_names_over(page: _Page, table: _Table, stated: Collection[str], in_tur
                 break
             if loose and _may_name_groups(names, columns, pieces) or not _goes_on_in_the_names(names, columns, pieces, row, band):
                 return None  # half a name is worse than none
-        for column, piece in zip(columns, pieces, strict=True):
+        # each before the lines under it: the last of the row first, where several stand over one column (a name with its letters apart)
+        for column, piece in sorted(zip(columns, pieces, strict=True), key=lambda named: named[1][0][0], reverse=True):
             names[column or 0].insert(0, piece)
         band = [*row, *band]
     if not all(names[1:]) or _goes_on_above(page, table, names if loose else None, band, left_out):

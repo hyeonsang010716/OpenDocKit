@@ -57,6 +57,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   outside the table. A table whose first row on the next page has such signs gets its header there too.
 - PDF: the names of the columns of a table without rules are in it when they are set in the middle of columns wider than their
   amounts ('2025 | Change | 2024'). They stand beside the amounts there, and came out as paragraphs over the table.
+- PDF: the names of the columns of a table without rules are in it also when one of its columns holds texts (a plan number, a
+  line of a statement). They came out as paragraphs over the table.
 - PDF: the first rows of a table without rules, and a title its rows are indented under ('Net sales:'), are in the table when the
   names of its columns stand over them. The table began under them, and the names, the title and those rows were paragraphs.
 - PDF: the rows of a table ruled only between its columns, or under every few rows, are rows where figures stand side by side in
