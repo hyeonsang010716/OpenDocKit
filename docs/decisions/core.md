@@ -59,6 +59,7 @@ src/opendockit/
     ├── _pdf_rows_above.py # the first rows of such a table that were left between it and its names
     ├── _pdf_broken_rules.py # rows of a ruled table read from the breaks of its vertical rules
     ├── _pdf_value_rows.py # rows of a ruled table that nothing drawn parts, read from its values side by side
+    ├── _pdf_value_columns.py # columns of a ruled table that nothing drawn parts, read from its figures
     ├── _pdf_sign_columns.py # currency signs of a table without a grid that stand apart from their amounts
     ├── _pdf_shaded_tables.py # tables marked by shading, with or without rules
     ├── _pdf_open_tables.py # tables open at the sides, rules drawn in pieces, split headers
