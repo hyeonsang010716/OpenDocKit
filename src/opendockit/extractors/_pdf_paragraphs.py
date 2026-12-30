@@ -61,6 +61,7 @@ from opendockit.extractors._pdf_model import (
 )
 from opendockit.extractors._pdf_paper_title import _title_of_the_paper
 from opendockit.extractors._pdf_ruled_tables import _in_cell, _spanned_text
+from opendockit.extractors._pdf_strikes import restrike_lines, strike_table_text, strike_text
 from opendockit.markdown import escape_block_marks, render_table
 
 
@@ -98,6 +99,15 @@ def _link_cells(table: _Table) -> tuple[tuple[int, float, float, float, float], 
     return tuple(found)
 
 
+def _marked_table_text(table: _Table, page: _Page) -> str:
+    """The text of a table with the web links and the struck-through text of the page that lie in it."""
+    text = _authors_text(table) or _spanned_text(table)
+    box = (table.x0, table.top, table.x1, table.bottom)
+    cells = _link_cells(table) if page.link_entries or page.strike_entries else ()
+    text = link_table_text(text, box, page.link_entries, from_the_right=table.from_the_right, cells=cells)
+    return strike_table_text(text, box, page.strike_entries, from_the_right=table.from_the_right, cells=cells)
+
+
 def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], line_gap: float,
                  images: list[tuple[tuple[float, ...], str]] | None = None, body_size: float = 0.0,
                  following: _Page | None = None) -> str:
@@ -108,6 +118,7 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
     spans: list[tuple[float, float]] = []  # horizontal ranges (x0, x1) in the same order as items
     sizes: list[tuple[float, int]] = []  # (bottom coordinate, line count) in the same order as items. Tables and pictures are (bottom, 0)
     boxes: list[tuple[float, float, float, float]] = []  # (top, bottom, x0, x1) of paragraphs. Tables and pictures are not included
+    restrike_lines(page.lines, page.strike_entries)
     relink_lines(page.lines, page.link_entries)  # lines made after the links were set (`_pdf_links.relink_lines`)
     paragraphs, marked, raised = _paragraphs_with_heads(page, line_gap, body_size, following)
     side_by_side = _side_by_side_lines(page.lines, paragraphs, body_size) if heading_levels else frozenset()
@@ -179,9 +190,7 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
     # cell is put in that cell.
     images = _place_images_in_cells(page.tables, images or [])
     blocks = [((table.top, table.x0, table.x1, table.bottom),
-               _formula_text(table) or _bar_of_table(table) or link_table_text(
-                   _authors_text(table) or _spanned_text(table), (table.x0, table.top, table.x1, table.bottom),
-                   page.link_entries, from_the_right=table.from_the_right, cells=_link_cells(table)))
+               _formula_text(table) or _bar_of_table(table) or _marked_table_text(table, page))
               for table in page.tables]
     page.headings += sum(1 for table in page.tables if _bar_of_table(table))
     blocks += images
@@ -848,9 +857,10 @@ def _linked(text: str, paragraph: _Paragraph, *, escape: bool = False) -> str:
     """`text` with the web links of the paragraph's lines written as `[text](address)` (`_pdf_links`), and with `escape`
     its block marks escaped (`escape_block_marks`) after the links are marked, so a link at the start of a line ('# not')
     opens before the mark it holds."""
-    if not any(line.links for line in paragraph.lines):
-        return escape_block_marks(text) if escape else text
-    marked = _mark_links(text, paragraph.lines)
+    linked = any(line.links for line in paragraph.lines)
+    marked = strike_text(_mark_links(text, paragraph.lines) if linked else text, paragraph.lines)
+    if not linked:
+        return escape_block_marks(marked) if escape else marked
     return resolve_inline(escape_block_marks(marked) if escape else marked, emphasis=False)
 
 
