@@ -3,6 +3,8 @@
 import pytest
 
 from opendockit import ConvertOptions, convert
+from opendockit.extractors._pdf_answer_columns import _extract_answer_columns
+from opendockit.extractors._pdf_model import _Line, _Page
 from tests.test_pdf import _FONT, _korean_pdf
 
 
@@ -65,16 +67,16 @@ class TestAnswersUnderHeads:
     def test_a_question_on_two_lines(self):
         def draw(pdf):
             _heads(pdf, 330, 713)
-            pdf.drawString(60, 700, "Homeowner responsible for all exterior")
+            pdf.drawString(60, 700, "Homeowner responsible for all exterior and interior")
             pdf.drawString(60, 689, "maintenance of the dwelling")
             _answers(pdf, 330, 700, "■□")
-            pdf.drawString(60, 670, "New Construction")
+            pdf.drawString(60, 670, "Is it a new construction?")
             _answers(pdf, 330, 670, "□■")
             pdf.drawString(60, 640, "Ownership Rights")
 
         text = _text(draw)
 
-        assert ("| Homeowner responsible for all exterior maintenance of the dwelling | ■ | □ |\n| New Construction | □ | ■ |" in text)
+        assert ("| Homeowner responsible for all exterior and interior maintenance of the dwelling | ■ | □ |\n| Is it a new construction? | □ | ■ |" in text)
         assert text.endswith("Ownership Rights")
 
     def test_a_single_question(self):
@@ -88,9 +90,9 @@ class TestAnswersUnderHeads:
 
     def test_three_heads(self):
         def draw(pdf):
-            _heads(pdf, 330, 713, ("Yes", "No", "N/A"), step=40)
+            _heads(pdf, 230, 713, ("Yes", "No", "N/A"), step=40)
             pdf.drawString(60, 700, "Was the contract analysed?")
-            _answers(pdf, 330, 700, "□□■", step=40)
+            _answers(pdf, 230, 700, "□□■", step=40)
 
         assert "| | Yes | No | N/A |\n| --- | --- | --- | --- |\n| Was the contract analysed? | □ | □ | ■ |" in _text(draw)
 
@@ -104,6 +106,21 @@ class TestAnswersUnderHeads:
         text = _text(draw)
 
         assert text.count("| | Yes | No |") == 2 and _TABLE in text and "| Is the present use the best one? | ■ | □ |" in text
+
+
+def _line(text, x0, x1, top):
+    return _Line(top=top, bottom=top + 10, x0=x0, x1=x1, text=text, size=10.0)
+
+
+def _rows(boxes, x0, x1, *, questions=True):
+    return [line for row, question in enumerate(_QUESTIONS)
+            for line in ([_line(question, 60, 180, 103 + row * 14)] * questions + [_line(boxes, x0, x1, 103 + row * 14)])]
+
+
+def _tables(lines):
+    page = _Page(number=1, width=595.0, height=842.0, lines=lines, tables=[], has_images=False, view=(0.0, 0.0, 595.0, 842.0), figures=[])
+    _extract_answer_columns(page)
+    return page.tables
 
 
 class TestWhatIsLeftAlone:
@@ -145,6 +162,58 @@ class TestWhatIsLeftAlone:
         text = _text(draw)
 
         assert "No. 1 | □ | ■ | Condominium |" in text and "| No. 1 | □ | ■ |\n" not in text
+
+    def test_a_column_behind_the_boxes_stays_in_the_table(self):
+        """A checklist with comments was read whole before; made here first, its table lost them."""
+        def draw(pdf):
+            _form(pdf)
+            pdf.setFont("Helvetica", 7)
+            pdf.drawString(330, 713, "Comments")
+            pdf.setFont(_FONT, 10)
+            for row in range(4):
+                pdf.drawString(330, 700 - row * 14, f"Remark number {row}")
+
+        text = _text(draw)
+
+        assert "| Condominium | ■ | □ | Remark number 1 |" in text and "| Yes | No | Comments |" in text
+
+    @pytest.mark.parametrize("top", [73, 114])
+    def test_text_of_the_other_half_of_the_page(self, top):
+        """The address stands at the height of the boxes, and their question over the heads or under the boxes."""
+        lines = [_line("Property address: 12 Elm Street, Springfield", 60, 280, 103), _line("Is the owner a resident?", 330, 450, top)]
+
+        assert not _tables([*lines, _line("Yes No", 340, 366, 90), _line("□ ■", 340, 366, 103)])
+
+    def test_a_value_behind_its_name(self):
+        def draw(pdf):
+            pdf.drawString(60, 700, "Building permit number")
+            pdf.drawString(200, 700, "A-1182")
+            _heads(pdf, 260, 713)
+            _answers(pdf, 260, 700, "□■")
+
+        assert "| A-1182 | □" not in _text(draw)
+
+    @pytest.mark.parametrize("below", ["If yes, describe the conditions below.", "2. HEATING", "Part B: Heating"])
+    def test_text_right_under_a_question_is_not_part_of_it(self, below):
+        def draw(pdf):
+            _form(pdf)
+            pdf.drawString(60, 700 - 3 * 14 - 12, below)
+
+        text = _text(draw)
+
+        assert "| New Construction | ■ | □ |" in text and text.endswith(below)
+
+    @pytest.mark.parametrize("over", ["", "Not"])
+    def test_heads_on_two_lines(self, over):
+        """'Not' over 'met': the lower word alone says the opposite."""
+        heads = [_line("Met", 250, 262, 90), _line("met", 290, 302, 90)] + [_line(over, 290, 302, 79)] * bool(over)
+
+        assert bool(_tables([*heads, *_rows("□", 251, 261), *_rows("■", 291, 301, questions=False)])) is not bool(over)
+
+    @pytest.mark.parametrize("heads", ["Yes No", "\u05db\u05df \u05dc\u05d0"])
+    def test_heads_that_run_from_the_right(self, heads):
+        """The words of such a line are in the order they are read, not in that of the page."""
+        assert bool(_tables([_line(heads, 250, 276, 90), *_rows("□ ■", 250, 276)])) is heads.isascii()
 
     def test_a_line_across_the_columns(self):
         def draw(pdf):

@@ -1,6 +1,8 @@
 """Questions whose answers are boxes under the heads of columns, 'Yes' and 'No', on a page without a grid."""
 
 from dataclasses import dataclass, field
+import re
+import unicodedata
 
 from opendockit.extractors._pdf_model import _Line, _Page, _Table
 from opendockit.markdown import render_table
@@ -14,8 +16,14 @@ _ASIDE = 0.9  # of the size of a letter: how far the middle of a box may stand f
 _WRAPPED = 0.35  # of the height of a line: the white between two lines of one question
 _NEXT = 4.0  # heights of a line between two rows of boxes
 _HEAD_ABOVE = 1.5  # heights of a line between the heads and the first row
-_BESIDE = 3.0  # sizes of a letter: text this near behind the boxes may be what they stand for
+_HEAD_LEADING = 0.6  # of the height of a line: the white over the heads, unless they are on two lines
+_BESIDE = 2.0  # sizes of a letter: text this near behind the boxes may be what they stand for
 _MAX_WRAPPED = 4  # lines of one question
+_FAR = 8.0  # sizes of a letter: a question farther from its boxes needs other rows that agree
+_SURE_ROWS = 3
+_WORDS = 3  # of a question that stands with fewer rows
+_ENDED = re.compile(r"[?!.:;]$")
+_NUMBERED = re.compile(r"(\d+|[A-Za-z])[.)]\s")
 
 
 @dataclass
@@ -44,7 +52,9 @@ def _extract_answer_columns(page: _Page) -> None:
     Every part has to be there: two boxes or more in a row and nothing else in their line, a head of one word over each of
     them, and a question to the left in each row. The lines of a question on two lines are told by the white between them. Where
     a line could belong to two questions, or other text stands in the way, the lines stay as they are: a box written beside
-    another question is worse than one that stands alone. Boxes with a word of their own ('\u2610 Yes \u2611 No') are not these.
+    another question is worse than one that stands alone. So a table with a column behind the boxes ('Comments') is left to the
+    other searches, and so are heads on two lines and text that runs from the right. Boxes with a word of their own
+    ('\u2610 Yes \u2611 No') are not these.
     Pinned by: test_pdf_answer_columns.py
     """
     if page.simple or not 3 <= len(page.lines) <= _MAX_LINES:
@@ -75,6 +85,10 @@ def _signs(text: str) -> list[str]:
     return signs if signs and all(len(sign) == 1 and sign in _MARKS for sign in signs) else []
 
 
+def _runs_leftwards(text: str) -> bool:
+    return any(unicodedata.bidirectional(letter) in ("R", "AL") for letter in text)
+
+
 def _middles(line: _Line, words: list[str]) -> list[float]:
     """About where the middle of each of the words of a line is."""
     if len(words) == 1:
@@ -95,6 +109,12 @@ def _level(line: _Line, other: _Line) -> bool:
     """Whether two lines stand at one height."""
     middle, beside = (line.top + line.bottom) / 2, (other.top + other.bottom) / 2
     return other.top <= middle <= other.bottom and line.top <= beside <= line.bottom
+
+
+def _in_row(line: _Line, other: _Line) -> bool:
+    """Whether two lines are set alike and at the same height to a hair: the cells of one row, and not a line of the other half of
+    the page, which has a pace of its own."""
+    return abs(line.size - other.size) <= 0.3 and abs(line.bottom - other.bottom) <= 0.6
 
 
 def _rows(lines: list[_Line], bare: list[_Line]) -> list[_Row]:
@@ -127,11 +147,14 @@ def _heads(lines: list[_Line], first: _Row) -> list[tuple[_Line, list[str]]]:
     if not over:
         return []
     lowest = max(over, key=lambda line: line.bottom)
+    reach = _FAR * size
+    if any(not _level(line, lowest) and abs(line.size - lowest.size) <= 0.3 and lowest.top - line.bottom < _HEAD_LEADING * (lowest.bottom - lowest.top) for line in over):
+        return []  # 'Not' over 'met'
     heads = [(line, line.text.split()) for line in sorted(over, key=lambda line: line.x0) if _level(line, lowest)]
     words = [word for _, held in heads for word in held]
     middles = [middle for line, held in heads for middle in _middles(line, held)]
     if (len(words) != len(first.marks) or len(set(words)) < len(words)
-            or not all(len(word) <= _MAX_HEAD and any(map(str.isalpha, word)) for word in words)
+            or not all(len(word) <= _MAX_HEAD and any(map(str.isalpha, word)) and not _runs_leftwards(word) for word in words)
             or any(abs(middle - box) > _ASIDE * lowest.size for middle, box in zip(middles, first.middles, strict=True))):
         return []
     return heads
@@ -176,6 +199,8 @@ def _table(lines: list[_Line], heads: list[tuple[_Line, list[str]]], rows: list[
             row.label = [before.pop()]
             row.label_text = row.label[0].text.strip()
         behind.append(bool(before))
+    if not all(_is_question(row.label_text) for row in rows) or not _belong_together(lines, heads, rows):
+        return None
     left = min(row.label[0].x0 for row in rows)
     if len(rows) > 1 and all(behind) or any(row.label[0].x0 > rows[0].x0 - 2 * row.label[0].size for row in rows):
         return None
@@ -189,6 +214,48 @@ def _table(lines: list[_Line], heads: list[tuple[_Line, list[str]]], rows: list[
         return None
     grid = [["", *(word for _, words in heads for word in words)], *([row.label_text, *row.marks] for row in rows)]
     return _Table(top=top, text=render_table(grid), bottom=bottom, x0=left, x1=right, rows=grid), taken
+
+
+def _is_question(text: str) -> bool:
+    """Whether a text can be what is asked: words, and none of a script that runs from the right."""
+    return any(map(str.isalpha, text)) and not _runs_leftwards(text)
+
+
+def _belong_together(lines: list[_Line], heads: list[tuple[_Line, list[str]]], rows: list[_Row]) -> bool:
+    """Whether the text to the left of the boxes is their question, and the boxes are the last column.
+
+    In a form set in two halves the address in the left one can stand at the height of boxes in the right one, whose question
+    is over the heads or under the boxes. A few rows need their question near, then, and no text of the right half next to
+    the boxes that could be it."""
+    first, last = rows[0], rows[-1]
+    end = max(line.x1 for line, _ in heads)
+    behind_heads = [line for line in lines if line.x0 >= end and any(_in_row(line, head) for head, _ in heads)]
+    if any(line.x0 >= row.x1 and _level(line, row.lines[0]) and line.x0 < head.x1 and head.x0 < line.x1
+           for head in behind_heads for row in rows for line in lines):
+        return False
+    size = first.lines[0].size
+    if len(rows) > 1 and all(any(row.x1 <= line.x0 <= row.x1 + _FAR * size and _in_row(line, row.label[0]) for line in lines) for row in rows):
+        return False
+    if len(rows) >= _SURE_ROWS:
+        return True
+    if any(len(row.label_text.split()) < _WORDS for row in rows):
+        return False  # a value behind its name
+    if all(row.x0 - row.label[0].x1 > _FAR * size for row in rows if row.label[0] is not row.lines[0]):
+        return False
+    start = max(row.label[0].x1 for row in rows)
+    top, height = min(line.top for line, _ in heads), last.bottom - last.top
+    return not any(line.x0 >= start and line.x1 > first.x0 and line.x0 < first.x1
+                   and (0 <= top - line.bottom < height or 0 <= line.top - last.bottom < height) for line in lines)
+
+
+def _goes_on(row: _Row, line: _Line) -> bool:
+    """Whether a line right under a question is more of it: the question broke because its next word had no room before the boxes."""
+    last = row.label[-1]
+    word = line.text.split()[0]
+    width = (line.x1 - line.x0) * len(word) / len(line.text)
+    return (not _ENDED.search(last.text.strip()) and line.bold == last.bold and abs(line.size - last.size) <= 0.5
+            and abs(line.x0 - row.label[0].x0) <= 2 * last.size and not _NUMBERED.match(line.text)
+            and last.x1 + width >= row.x0 - 2 * last.size)
 
 
 def _wrap(lines: list[_Line], heads: list[tuple[_Line, list[str]]], rows: list[_Row], left: float) -> bool:
@@ -206,7 +273,7 @@ def _wrap(lines: list[_Line], heads: list[tuple[_Line, list[str]]], rows: list[_
             if line.top < last.top or line is last or _level(line, last) or following is not None and line.top >= following.label[0].top:
                 continue
             gap, height = line.top - last.bottom, last.bottom - last.top
-            if gap > _WRAPPED * height:
+            if gap > _WRAPPED * height or not _goes_on(row, line):
                 if following is None:
                     break
                 return False
