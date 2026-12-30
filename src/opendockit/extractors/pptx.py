@@ -418,7 +418,7 @@ def _render_slide(slide: object, index: int, options: ConvertOptions, extraction
     written = _SlideText()
     blocks = _render_shapes(slide.shapes, options, extraction, skipped, unread_ole, written, exclude=title_shape)
     # Which box leads to which, after the boxes (Pinned by: test_pptx_connections.py)
-    blocks.append(render_connections(slide.shapes._spTree, written.room(extraction, options)))
+    blocks.append(render_connections(slide.shapes._spTree, _box_words, written.room(extraction, options)))
     if unreadable or skipped:
         extraction.warnings.append(f"Slide {index}: skipped {unreadable + len(skipped)} unreadable shape(s).")
 
@@ -1357,6 +1357,19 @@ def _inline_parts(container: object, inline: _Inline | None = None) -> list[str]
                     parts.extend(branch_parts)
                     break
     return parts
+
+
+def _box_words(shape: object) -> str:
+    """The words of a shape (p:sp) that name it in the connections of the slide, written as in its text but for bold, italic and links:
+    `10^6 cells` was named '106 cells'."""
+    body = shape.find(f"{{{_PRESENTATION}}}txBody")
+    if body is None:
+        return ""
+    try:
+        return "\n".join(resolve_scripts(resolve_strikes("".join(_inline_parts(paragraph))))
+                         for paragraph in body.iterchildren(f"{{{_DRAWING}}}p"))
+    except (ValueError, AttributeError, InvalidXmlError):  # the shape is left out of the slide too
+        return ""
 
 
 def _symbol_font(properties: object | None) -> str | None:

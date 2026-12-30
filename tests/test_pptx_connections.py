@@ -4,13 +4,14 @@ said it nowhere: three sizes in one row and three intervals in the next came out
 from collections.abc import Callable
 from io import BytesIO
 
+from PIL import Image
 from pptx import Presentation
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
 from pptx.oxml.ns import qn
 from pptx.util import Pt
 import pytest
 
-from opendockit import ConvertOptions, convert
+from opendockit import ConversionResult, ConvertOptions, convert
 
 
 class _Slide:
@@ -19,7 +20,7 @@ class _Slide:
         self.shapes = self._deck.slides.add_slide(self._deck.slide_layouts[6]).shapes
 
     def box(self, text: str, left: int, top: int, shapes=None):
-        shape = (shapes or self.shapes).add_shape(MSO_SHAPE.RECTANGLE, Pt(left), Pt(top), Pt(100), Pt(40))
+        shape = (self.shapes if shapes is None else shapes).add_shape(MSO_SHAPE.RECTANGLE, Pt(left), Pt(top), Pt(100), Pt(40))
         shape.text_frame.text = text
         return shape
 
@@ -35,13 +36,16 @@ class _Slide:
                 stroke.append(stroke.makeelement(qn(f"a:{name}"), {"type": kind}))
         return line
 
-    def text(self, **options) -> str:
+    def convert(self, **options) -> ConversionResult:
         stream = BytesIO()
         self._deck.save(stream)
-        return convert(stream.getvalue(), "a.pptx", ConvertOptions(**options)).sections[0].text
+        return convert(stream.getvalue(), "a.pptx", ConvertOptions(**options))
+
+    def text(self, **options) -> str:
+        return self.convert(**options).sections[0].text
 
     def connections(self) -> list[str]:
-        _, found, listed = self.text().partition("[Connections]\n\n")
+        _, found, listed = self.text().partition("[Connections]\n")
         return listed.split("\n") if found else []
 
 
@@ -59,12 +63,13 @@ class TestGlued:
             slide.line(one, two)
             slide.line(root, one)
 
-        assert slide.text() == ("Aneurysm\n\n3.0 cm\n\n4.0 cm\n\nevery 3 years\n\nevery year\n\n[Connections]\n\n- 3.0 cm → every 3 years\n"
+        assert slide.text() == ("Aneurysm\n\n3.0 cm\n\n4.0 cm\n\nevery 3 years\n\nevery year\n\n[Connections]\n- 3.0 cm → every 3 years\n"
                                 "- Aneurysm → 3.0 cm\n- Aneurysm → 4.0 cm\n- 4.0 cm → every year")
 
     @pytest.mark.parametrize(("head", "tail", "written"), [
         (None, "triangle", "- Order → Stock"), ("triangle", None, "- Stock → Order"), ("arrow", "arrow", "- Order ↔ Stock"),
-        (None, None, "- Order — Stock"), ("none", "none", "- Order — Stock")])
+        (None, None, "- Order — Stock"), ("none", "none", "- Order — Stock"),
+        ("oval", "triangle", "- Order → Stock"), ("stealth", "oval", "- Stock → Order"), ("oval", "diamond", "- Order — Stock")])
     def test_the_arrow_gives_the_direction(self, head, tail, written):
         slide, one, two = _with_two_boxes()
         slide.line(one, two, head=head, tail=tail)
@@ -83,6 +88,7 @@ class TestGlued:
         inner = slide.box("Inner", 50, 50, slide.shapes.add_group_shape().shapes)
         slide.line(inner, slide.box("Outer", 50, 200))
 
+        assert inner._element.getparent().tag == qn("p:grpSp")
         assert slide.connections() == ["- Inner → Outer"]
 
     def test_long_words_are_cut_and_a_mark_in_front_is_text(self):
@@ -91,6 +97,28 @@ class TestGlued:
         line, = slide.connections()
 
         assert line.startswith("- \\> 5.0 cm → a word a word") and line.endswith("…") and len(line) < 100
+
+
+    def test_a_box_is_named_as_its_text_is_written(self):
+        """`10^6 cells` was named '106 cells', and a struck value read like the one that holds."""
+        slide, one, two = _with_two_boxes()
+        paragraph = one.text_frame.paragraphs[0]
+        paragraph.runs[0].text = "10"
+        paragraph.add_run().text = "6"
+        paragraph.runs[1]._r.get_or_add_rPr().set("baseline", "30000")
+        two.text_frame.paragraphs[0].runs[0]._r.get_or_add_rPr().set("strike", "sngStrike")
+        slide.line(one, two)
+
+        assert slide.connections() == ["- 10^6 → ~~Stock~~"]
+
+    def test_the_heading_of_the_list_is_in_the_chunk_of_its_items(self):
+        slide = _Slide()
+        boxes = [slide.box(f"Step {number} of the way an order goes", 50, 50 * number) for number in range(12)]
+        for one, two in zip(boxes, boxes[1:], strict=False):
+            slide.line(one, two)
+
+        for size in (400, 500, 600, 700):
+            assert not any(chunk.text.endswith("[Connections]") for chunk in slide.convert().chunks(size))
 
 
 class TestNothingIsSaid:
@@ -113,6 +141,7 @@ class TestNothingIsSaid:
         slide, one, _ = _with_two_boxes()
         slide.line(one, slide.box("", 300, 50))
         slide.line(one, one)
+        slide.line(one, slide.box("\u200b", 300, 200))
 
         assert slide.connections() == []
 
@@ -154,6 +183,34 @@ class TestEndsThatAreNotGlued:
         assert self._slide(places=(300, 90, 300, 150)) == ["- Order → Stock"]
         assert self._slide(places=(300, 90, 300, 91)) == ["- Order → Stock"]   # both ends at one box
 
+    @pytest.mark.parametrize("target", ["group", "picture", "turned"])
+    def test_an_end_at_a_shape_on_a_panel_is_not_at_the_panel(self, target):
+        """The arrows of a drawing to the parts of a program, each a group on one panel, were all written as arrows to the panel."""
+        slide, one, two = _with_two_boxes()
+        slide.line(one, two)
+        slide.box("Pay", 250, 20)
+        panel = slide.box("Panel", 220, 120)
+        panel.width, panel.height = Pt(300), Pt(300)
+        if target == "picture":
+            stream = BytesIO()
+            Image.new("RGB", (4, 4)).save(stream, "PNG")
+            slide.shapes.add_picture(stream, Pt(250), Pt(200), Pt(100), Pt(40))
+        else:
+            inner = slide.box("Part", 250, 200, slide.shapes.add_group_shape().shapes if target == "group" else None)
+            inner.rotation = 1 if target == "turned" else 0
+        slide.line(places=(300, 60, 300, 200))
+
+        assert slide.connections() == ["- Order → Stock"]
+
+    @pytest.mark.parametrize("value", ["1" + "0" * 400, "-" + "9" * 30, "1.5", ""])
+    @pytest.mark.parametrize("place", ["off", "ext"])
+    def test_a_place_that_is_none_is_no_reason_to_refuse_the_deck(self, value, place):
+        def change(frame):
+            for name in frame.find(qn(f"a:{place}")).attrib:
+                frame.find(qn(f"a:{place}")).set(name, value)
+
+        assert self._slide(change) == ["- Order → Stock"]
+
     def test_nothing_is_guessed_on_a_slide_without_a_glued_one(self):
         assert self._slide(glued=False) == []
 
@@ -164,7 +221,8 @@ def test_the_character_limit_holds():
     for one in boxes:
         for two in boxes:
             slide.line(one, two)
-    text = slide.text(max_chars=2000)
+    result = slide.convert(max_chars=2000)
 
-    assert "[Connections]" in text and len(text) < 2200
+    assert "[Connections]" in result.text and len(result.text) < 2300
+    assert any("stopped" in warning for warning in result.warnings)
     assert len(slide.connections()) == 132
