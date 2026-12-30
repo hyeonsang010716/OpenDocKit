@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import math
 
 from opendockit._compat import sum
-from opendockit.extractors._pdf_box_stacks import stacks
+from opendockit.extractors._pdf_box_stacks import may_be_stack, stacks
 from opendockit.extractors._pdf_model import (
     _BULLET_START,
     _CHECKBOX_GAP_RATIO,
@@ -116,7 +116,10 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
 
 def _stacked_boxes(page: object, tables: list[tuple[float, float, float, float]]) -> list[dict]:
     """The boxes of the stacks outside the tables, each as a rectangle of its own (`_pdf_box_stacks`)."""
-    outlines = [rect for rect in page.rects if rect.get("stroke") and not rect.get("fill") and not _inside_any(rect, tables)]
+    outlines = [rect for rect in page.rects if rect.get("stroke") and not rect.get("fill") and may_be_stack(_bbox(rect))
+                and not _inside_any(rect, tables)]
+    if not outlines:
+        return []
     lines = [_bbox(line) for line in (*page.lines, *page.rects)]
     return [{"x0": x0, "top": top, "x1": x1, "bottom": bottom, "width": x1 - x0, "height": bottom - top}
             for _, squares in stacks([_bbox(rect) for rect in outlines], lines) for x0, top, x1, bottom in squares]

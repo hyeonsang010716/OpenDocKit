@@ -39,20 +39,39 @@ class TestStacksBesideTheirLabels:
 
         assert "☑ Primary" in text and "☐ General" in text and "☐ Other (specify)" in text
 
-    def test_stacks_between_the_labels_of_one_line(self):
-        """'11a', '11b' and '11c' are read as one line, and their boxes stand between its words."""
+    def test_stacks_in_a_cell_of_a_table(self):
+        """The line numbers of the same report, between the words of a cell: `_mark_checkboxes` puts no box there."""
         def draw(pdf, index):
             pdf.setFont("Helvetica", 9)
-            pdf.drawString(60, 730, "FOR LINE NUMBER (check only one)")
+            pdf.grid([50, 170, 330], [680, 745, 765])
+            for x, y, words in ((54, 751, "Schedule"), (174, 751, "Page"), (54, 730, "Receipts"), (174, 730, "FOR LINE NUMBER")):
+                pdf.drawString(x, y, words)
             for place, labels in enumerate((("11a", "12"), ("11b", "13a"), ("11c", "13b"))):
-                x = 60 + place * 30
+                x = 180 + place * 38
                 _stack(pdf, x, 720, 2, ticked=[1] if place == 1 else [])
                 for row, label in enumerate(labels):
                     pdf.drawString(x + 15, 711 - row * 12, label)
 
         text = _text(draw)
 
-        assert "☐ 11a ☐ 11b ☐ 11c" in text and "☐ 12 ☑ 13a ☐ 13b" in text
+        assert "| Receipts | FOR LINE NUMBER<br>☐ 11a ☐ 11b ☐ 11c<br>☐ 12 ☑ 13a ☐ 13b |" in text
+
+    def test_a_stack_on_a_page_whose_other_boxes_are_ticked_with_a_letter(self):
+        """There only the boxes drawn like the one with the letter are written as characters, and the stack is left to
+        `_mark_checkboxes`."""
+        def draw(pdf, index):
+            pdf.setFont("Helvetica", 9)
+            for place, (label, mark) in enumerate((("Yes", "X"), ("No", ""))):
+                pdf.rect(60 + place * 60, 760, 8, 8)
+                pdf.drawString(61 + place * 60, 761, mark)
+                pdf.drawString(72 + place * 60, 761, label)
+            _stack(pdf, 60, 720, 2, ticked=[0])
+            pdf.drawString(78, 711, "Primary")
+            pdf.drawString(78, 699, "Other (specify)")
+
+        text = _text(draw)
+
+        assert "☒ Yes" in text and "☐ No" in text and "☑ Primary" in text and "☐ Other (specify)" in text
 
     @pytest.mark.parametrize("count", [3, 5])
     def test_a_longer_stack_with_its_lines_drawn_twice(self, count):

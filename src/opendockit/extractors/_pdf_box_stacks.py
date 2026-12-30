@@ -25,7 +25,7 @@ def stacks(rectangles: list[Box], lines: list[Box]) -> list[tuple[int, list[Box]
     end a little before the lines between them, which would else lie on their edges and pass for ticks.
     Pinned by: test_pdf_box_stacks.py
     """
-    tall = [(number, box) for number, box in enumerate(rectangles) if _is_tall(box)]
+    tall = [(number, box) for number, box in enumerate(rectangles) if may_be_stack(box)]
     if not tall:
         return []
     starts: dict[tuple[int, int], list[Box]] = {}
@@ -40,7 +40,8 @@ def stacks(rectangles: list[Box], lines: list[Box]) -> list[tuple[int, list[Box]
     return found
 
 
-def _is_tall(box: Box) -> bool:
+def may_be_stack(box: Box) -> bool:
+    """Whether a rectangle has the width of a check box and the height of several."""
     if not all(abs(side) < 1e9 for side in box):
         return False
     width, height = box[2] - box[0], box[3] - box[1]

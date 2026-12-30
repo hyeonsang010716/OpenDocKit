@@ -8,7 +8,7 @@ from pdfminer.layout import LTAnno, LTChar, LTContainer, LTCurve, LTLine, LTRect
 from pdfminer.pdftypes import resolve1
 
 from opendockit._compat import sum
-from opendockit.extractors._pdf_box_stacks import stacks
+from opendockit.extractors._pdf_box_stacks import may_be_stack, stacks
 from opendockit.extractors._pdf_forms import _inherited, _is_unseen, _name_of, _page_box
 from opendockit.extractors._pdf_model import _CHECKBOX_GAP_RATIO, _CHECKBOX_MARK_OVERFLOW_RATIO, _CHECKBOX_SIDE, _fill_colour, _is_white
 
@@ -109,7 +109,7 @@ def _read_typed_ticks(page: object) -> None:
 
 def _stacked(shapes: list[LTCurve]) -> list[LTCurve]:
     """The boxes of the stacks among the shapes, each as a rectangle of its own (`_pdf_box_stacks`)."""
-    outlines = [shape for shape in shapes if isinstance(shape, LTRect) and shape.stroke and not shape.fill]
+    outlines = [shape for shape in shapes if isinstance(shape, LTRect) and shape.stroke and not shape.fill and may_be_stack(shape.bbox)]
     lines = [shape.bbox for shape in shapes if isinstance(shape, (LTLine, LTRect))]
     found = []
     for number, squares in stacks([shape.bbox for shape in outlines], lines):
