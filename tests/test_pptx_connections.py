@@ -15,9 +15,9 @@ from opendockit import ConversionResult, ConvertOptions, convert
 
 
 class _Slide:
-    def __init__(self) -> None:
+    def __init__(self, layout: int = 6) -> None:
         self._deck = Presentation()
-        self.shapes = self._deck.slides.add_slide(self._deck.slide_layouts[6]).shapes
+        self.shapes = self._deck.slides.add_slide(self._deck.slide_layouts[layout]).shapes
 
     def box(self, text: str, left: int, top: int, shapes=None):
         shape = (self.shapes if shapes is None else shapes).add_shape(MSO_SHAPE.RECTANGLE, Pt(left), Pt(top), Pt(100), Pt(40))
@@ -111,6 +111,17 @@ class TestGlued:
 
         assert slide.connections() == ["- 10^6 → ~~Stock~~"]
 
+    @pytest.mark.parametrize(("words", "written"), [
+        ("$5 million and more " + "words " * 20, "- $5 million and more words"), ("Budget of $5 " + "words " * 20, "- Budget of $5 words"),
+        ("$5 or $6 " + "words " * 20, "- $5 or $6 words")])
+    def test_the_sign_of_a_price_does_not_cut_a_name(self, words, written):
+        slide, one, two = _with_two_boxes()
+        one.text_frame.text = words
+        slide.line(one, two)
+        line, = slide.connections()
+
+        assert line.startswith(written) and line.endswith("words… → Stock")
+
     def test_the_heading_of_the_list_is_in_the_chunk_of_its_items(self):
         slide = _Slide()
         boxes = [slide.box(f"Step {number} of the way an order goes", 50, 50 * number) for number in range(12)]
@@ -183,7 +194,7 @@ class TestEndsThatAreNotGlued:
         assert self._slide(places=(300, 90, 300, 150)) == ["- Order → Stock"]
         assert self._slide(places=(300, 90, 300, 91)) == ["- Order → Stock"]   # both ends at one box
 
-    @pytest.mark.parametrize("target", ["group", "picture", "turned"])
+    @pytest.mark.parametrize("target", ["group", "picture", "turned", "inherited", "wide group"])
     def test_an_end_at_a_shape_on_a_panel_is_not_at_the_panel(self, target):
         """The arrows of a drawing to the parts of a program, each a group on one panel, were all written as arrows to the panel."""
         slide, one, two = _with_two_boxes()
@@ -196,11 +207,28 @@ class TestEndsThatAreNotGlued:
             Image.new("RGB", (4, 4)).save(stream, "PNG")
             slide.shapes.add_picture(stream, Pt(250), Pt(200), Pt(100), Pt(40))
         else:
-            inner = slide.box("Part", 250, 200, slide.shapes.add_group_shape().shapes if target == "group" else None)
+            group = slide.shapes.add_group_shape().shapes if "group" in target else None
+            if target == "wide group":
+                slide.box("Far", 0, 160, group)
+                slide.box("Farther", 620, 480, group)
+            inner = slide.box("Part", 250, 200, group)
             inner.rotation = 1 if target == "turned" else 0
+            if target == "inherited":   # as a placeholder that has its place from the layout
+                inner._element.spPr.remove(inner._element.spPr.find(qn("a:xfrm")))
         slide.line(places=(300, 60, 300, 200))
 
         assert slide.connections() == ["- Order → Stock"]
+
+    def test_a_placeholder_stands_where_its_layout_puts_it(self):
+        slide = _Slide(layout=1)
+        body = next(shape for shape in slide.shapes if shape.placeholder_format.idx == 1)
+        body.text_frame.text = "Body"
+        one, two = slide.box("Order", 0, 0), slide.box("Stock", 200, 0)
+        slide.line(one, two)
+        x, y = body.left.pt + 60, body.top.pt
+        slide.line(two, places=(250, 40, x, y))
+
+        assert slide.connections() == ["- Order → Stock", "- Stock → Body"]
 
     @pytest.mark.parametrize("value", ["1" + "0" * 400, "-" + "9" * 30, "1.5", ""])
     @pytest.mark.parametrize("place", ["off", "ext"])
