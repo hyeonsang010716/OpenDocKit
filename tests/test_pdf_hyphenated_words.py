@@ -172,7 +172,7 @@ class TestLinksOfAJoinedLine:
 
 
 class TestPagesReadWithoutTheirStructure:
-    """The pages past the time budget are read with pdfium, which writes U+FFFE for the hyphen a line ends in and goes on with
+    """The pages past the time budget are read with pdfium, which writes U+FFFE (U+0002 before) for the hyphen a line ends in and goes on with
     the next line: every divided word of the later pages of a long book was cut in two by a character nobody sees."""
 
     @staticmethod
