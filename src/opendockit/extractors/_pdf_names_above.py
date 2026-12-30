@@ -65,12 +65,13 @@ def _join_names_above(page: _Page, stated: Collection[str] = ()) -> bool:
         return False
     named = False
     for table in page.tables:
-        if _begins_with_values(table):
+        if _is_plain(table) and not table.merges and _is_a_row_of_values(table, 0):
             found = _names_over(page, table, stated) or _names_over_the_rows_above(page, table, stated)
-            if found is not None and _is_under_names(table.rows[0], found[1]):
+            if found is not None and _is_under_names(table.rows[0], found[1]) and (
+                    _is_of_values(table.rows[0]) or not any(map(_is_amount, found[0][1:]))):  # else a row of the table, with its texts
                 _put_names(page, table, *found)
                 named = True
-        elif _is_plain(table) and not table.merges and _has_names(table) and _is_of_values(table.rows[1]):
+        elif _is_plain(table) and not table.merges and _has_names(table) and _is_a_row_of_values(table, 1):
             named = _put_the_upper_lines(page, table, stated) or named
     _join_parts_under_titles(page, stated)
     return named
@@ -108,6 +109,20 @@ def _is_plain(table: _Table) -> bool:
 def _begins_with_values(table: _Table) -> bool:
     """Whether the first row of a table is one of values: an amount in two columns or more, nothing else but in the first."""
     return _is_plain(table) and not table.merges and _is_of_values(table.rows[0])
+
+
+def _is_a_row_of_values(table: _Table, at: int) -> bool:
+    """Whether a row is one of values and none of names: of amounts alone, or with texts where the next row has them too."""
+    return _is_of_values(table.rows[at]) or _goes_on_in_kind(table.rows[at + 1:at + 2], table.rows[at])
+
+
+def _goes_on_in_kind(rows: list[list[str]], row: list[str]) -> bool:
+    """Whether a row may be the next of these rows: a name, an amount under an amount, and no amount under a text or a text under an
+    amount. A row of names is none, nor one of numbers that name columns, nor one that leaves more than half of them empty."""
+    if not rows or not row[0] or row == rows[0] or _steps_up(row) or sum(not cell for cell in row) * 2 > len(row):
+        return False
+    pairs = [(_is_amount(above), _is_amount(cell)) for above, cell in zip(rows[-1][1:], row[1:], strict=True) if above and cell]
+    return (True, True) in pairs and all(above == below for above, below in pairs)
 
 
 def _is_of_values(row: list[str]) -> bool:
@@ -161,7 +176,8 @@ def _read_names_over(page: _Page, table: _Table, stated: Collection[str], in_tur
                 break
             if loose and _may_name_groups(names, columns, pieces) or not _goes_on_in_the_names(names, columns, pieces, row, band):
                 return None  # half a name is worse than none
-        for column, piece in zip(columns, pieces, strict=True):
+        # each before the lines under it: the last of the row first, where several stand over one column (a name with its letters apart)
+        for column, piece in sorted(zip(columns, pieces, strict=True), key=lambda named: named[1][0][0], reverse=True):
             names[column or 0].insert(0, piece)
         band = [*row, *band]
     if not all(names[1:]) or _goes_on_above(page, table, names if loose else None, band, left_out):
