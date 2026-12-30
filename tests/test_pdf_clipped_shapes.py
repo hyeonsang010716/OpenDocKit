@@ -1,4 +1,4 @@
-"""Lines and boxes are read as far as the clipping path shows them."""
+"""Lines and boxes outside the clipping path are not read, and those that run off the page are cut to it."""
 
 from io import BytesIO
 
@@ -72,8 +72,31 @@ class TestShapesAndTheirClip:
     def test_the_white_ground_of_the_page_gets_no_sides_around_the_text(self):
         assert _boxes(_CLIP + b"1 g -50 -50 700 942 re f Q") == [(-50, -50, 650, 892)]
 
-    def test_the_white_ground_of_a_part_of_the_page_goes_and_a_white_line_is_cut(self):
-        assert _boxes(_CLIP + b"1 g 100 -500 200 900 re f 100 -500 2 900 re f Q") == [(100, 100, 102, 400)]
+    def test_a_white_box_that_runs_off_the_page_stays_as_it_was_drawn_and_a_white_line_is_cut(self):
+        assert _boxes(_CLIP + b"1 g 100 -500 200 900 re f 100 -500 2 900 re f Q") == [(100, -500, 300, 400), (100, 100, 102, 400)]
+
+    @pytest.mark.parametrize("lines", [
+        b"100 -500 1 900 re 299 -500 1 900 re f", b"100 -500 1 900 re f 299 -500 1 900 re f", b"1 w 100 -500 m 100 400 l S 300 -500 m 300 400 l S"])
+    def test_a_white_box_goes_when_both_its_sides_are_drawn_as_lines(self, lines):
+        content = _CLIP + b"0 g 60 300 9 9 re f 1 g 100 -500 200 900 re f 0.8 g " + lines + b" 0 g 70 300 9 9 re f Q"
+        boxes = [*_boxes(content), *_boxes(content, "lines")]
+
+        assert (100, -500, 300, 400) not in boxes
+        assert len(boxes) == len(set(boxes)) == 4
+        assert {box[1] for box in boxes} == {100, 300}
+
+    @pytest.mark.parametrize("lines", [
+        b"100 -500 1 900 re f", b"100 -500 1 900 re f 200 -500 1 900 re f", b"100 300 200 1 re f 100 350 200 1 re f",
+        b"100 -500 1 900 re f -20 399 700 1 re f"])
+    def test_a_white_box_with_one_side_drawn_stays(self, lines):
+        assert (100, -500, 300, 400) in _boxes(_CLIP + b"1 g 100 -500 200 900 re f 0.8 g " + lines + b" Q")
+
+    def test_white_cells_that_run_off_the_page_are_a_table(self):
+        rows = b"".join(b"-10 %d 229 29 re f 220 %d 320 29 re f " % (y, y) for y in (600, 570, 540))
+        words = b"".join(_at(60, y + 10, b"Name %d" % y) + _at(230, y + 10, b"%d.5" % y) for y in (600, 570, 540))
+        text = convert(_page(b"q 50 100 500 600 re W n 0.2 g -10 539 550 91 re f 1 g " + rows + b"0 g " + words + b"Q"), "a.pdf").text
+
+        assert "| Name 570 | 570.5 |" in text
 
     def test_a_coloured_ground_and_one_with_a_line_around_it_are_cut(self):
         assert _boxes(_CLIP + b"0.9 g -50 -50 700 942 re f 1 g -50 -50 700 942 re B Q") == [(50, 100, 450, 700)] * 2
@@ -83,6 +106,15 @@ class TestShapesAndTheirClip:
 
     def test_a_clip_that_shows_nothing_cuts_nothing(self):
         assert _boxes(b"q 50 100 50 50 re W n 300 300 50 50 re W n 0 g 60 -10 20 200 re f Q") == [(60, -10, 80, 190)]
+
+    def test_the_path_of_a_cut_shape_is_that_of_what_is_left(self):
+        with pdfplumber.open(BytesIO(_page(_CLIP + b"0.5 g 100 -500 200 900 re f Q"))) as pdf:
+            box = pdf.pages[0].rects[0]
+
+        assert [round(value) for value in (box["top"], box["bottom"], box["height"], box["width"])] == [442, 742, 300, 200]
+        assert sorted({(round(x), round(y)) for x, y in box["pts"]}) == [(100, 442), (100, 742), (300, 442), (300, 742)]
+        assert [step[0] for step in box["path"]] == ["m", "l", "l", "l", "h"]
+        assert {round(y) for step in box["path"] for _, y in step[1:]} == {442, 742}
 
     def test_a_shape_in_a_form_is_cut_to_the_box_of_the_form(self):
         content = b"q 1 0 0 1 100 200 cm /Fm Do Q"
@@ -117,12 +149,3 @@ class TestAPageDrawnInParts:
         content = _CLIP + b"1 g 0 -2000 200 4000 re f 200 -2000 395 4000 re f 0 g " + words + b"Q"
 
         assert "|" not in convert(_page(content), "a.pdf").text
-
-    def test_the_path_of_a_cut_shape_is_that_of_what_is_left(self):
-        with pdfplumber.open(BytesIO(_page(_CLIP + b"0.5 g 100 -500 200 900 re f Q"))) as pdf:
-            box = pdf.pages[0].rects[0]
-
-        assert [round(value) for value in (box["top"], box["bottom"], box["height"], box["width"])] == [442, 742, 300, 200]
-        assert sorted({(round(x), round(y)) for x, y in box["pts"]}) == [(100, 442), (100, 742), (300, 442), (300, 742)]
-        assert [step[0] for step in box["path"]] == ["m", "l", "l", "l", "h"]
-        assert {round(y) for step in box["path"] for _, y in step[1:]} == {442, 742}
