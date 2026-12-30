@@ -57,6 +57,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   lost, `# comments` became headings, and comments under one another a table. Line numbers beside a listing are left out.
 - DOCX and ODT: paragraphs in a style for code (`Source Code`, or `HTML Preformatted`, `Preformatted Text` and the like when they
   read as code) are one code block with their indentation. Each line was a paragraph without its spaces.
+- PDF: an exponent as long as its base is marked: '10−4' in a table or on an axis is `10^{−4}`.
 - PDF: the values of a filled form are read where the page shows them, in the cells of its tables and beside their labels. They
   stood at the end of the page as `name: value`, under tables with empty cells. A value the page prints no label for, or that
   the form does not draw as it is stored, stays in that list, as do check boxes and radio buttons.

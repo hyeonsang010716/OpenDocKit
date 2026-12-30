@@ -506,6 +506,10 @@ def _positional_scripts(chars: list[dict]) -> list[tuple[dict, str | None]] | No
         return None  # a line of uniform size (most lines)
 
     body_size = statistics.median(char["size"] for char in visible)
+    if min(char["size"] for char in visible) > body_size * _SCRIPT_SIZE_RATIO:
+        # Half the line is small and the size in the middle is between the two: '10' and a raised '−4' were all taken for the
+        # body and read '10−4' (Pinned by: test_pdf.py::TestSuperscriptByPosition::test_half_of_a_line_raised)
+        body_size = statistics.median_high(char["size"] for char in visible)
     body = [char for char in visible if char["size"] > body_size * _SCRIPT_SIZE_RATIO]
     if len(body) * 2 < len(visible):
         return None
