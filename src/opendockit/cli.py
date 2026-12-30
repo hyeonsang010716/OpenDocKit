@@ -267,6 +267,7 @@ _SWITCHES = (
     ("--no-page-markers", "page_markers", False, "leave out the <!-- Page N --> markers between the pages of the text"),
     ("--no-links", "keep_links", False, "write the text of a link without its address"),
     ("--no-emphasis", "keep_emphasis", False, "write bold and italic text without ** and *"),
+    ("--highlights", "keep_highlights", True, "write highlighted text as <mark>...</mark> and red text as <mark class=\"red\">...</mark>"),
     ("--headers-footers", "include_headers_footers", True,
      "also convert the headers and footers of Word, Hangul and OpenDocument documents"),
     ("--hidden-sheets", "include_hidden_sheets", True, "also convert the hidden sheets of a workbook"),

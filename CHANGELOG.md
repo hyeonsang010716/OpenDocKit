@@ -23,11 +23,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `metadata` of XLSX has the author, and that of XLS, and of DOC and PPT without LibreOffice, the title and the author.
 - DOCX: a warning when the document has tracked changes nobody accepted or rejected yet, with how many (new code `changes_accepted`).
   The text is the final version, as before.
+- `keep_highlights` (`--highlights`): text the author highlighted is written `<mark>…</mark>` and red text `<mark class="red">…</mark>`, in
+  Word, PowerPoint, Hangul, OpenDocument and HTML files. Off by default. "Fill in what is highlighted" said nothing once converted.
 
 ### Changed
 
 - PPTX: the lines between the boxes of a flow chart or an organization chart are written after the shapes of the slide: `[Connections]`
   and an item for each, `A → B`, where lines are glued to the boxes. The boxes were read, and nothing said which leads to which.
+- PDF: text struck through by a line is written `~~text~~`, in paragraphs and in tables, as for the other formats. A deleted price, rate or
+  clause was read as one still in force.
 - PDF: drawn check boxes in the cells of a table and between the words of a line are written ☐ or ☑ on pages without a tick typed into a
   box too, so that a blank form no longer says 'Yes No'. A box ticked only in the form field over it is ☑.
 - PDF: an empty check box drawn as a white square with an outline is written ☐. It was written ☑, so that a form nobody had filled in
@@ -72,6 +76,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   outside the table. A table whose first row on the next page has such signs gets its header there too.
 - PDF: the names of the columns of a table without rules are in it when they are set in the middle of columns wider than their
   amounts ('2025 | Change | 2024'). They stand beside the amounts there, and came out as paragraphs over the table.
+- PDF: a page whose text is drawn as shapes between a head and a foot of characters (a web page printed without its fonts, a slide
+  with a page number) is handed over whole, and named in a warning where no pictures are. It came out as its margins alone.
 - PDF: a table with shaded rows of different widths, or with rules open at one side, is written once. It came out as two tables that
   lay across each other, with the rows or columns they share in both.
 - PDF: a table without rules that is parted by titles of its rows ('LIABILITIES', 'Lease liabilities:') is one table also when it has
@@ -80,6 +86,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   line of a statement). They came out as paragraphs over the table.
 - PDF: the first rows of a table without rules, and a title its rows are indented under ('Net sales:'), are in the table when the
   names of its columns stand over them. The table began under them, and the names, the title and those rows were paragraphs.
+- PDF: a page that names a colour profile without its number of components keeps its headings, tables and links. It was read with
+  simple extraction for the sake of a colour.
 - PDF: the rows of a table ruled only between its columns, or under every few rows, are rows where figures stand side by side in
   it, line for line, each beside its own name, as in rate tables, statistics and statements. They were one row whose cells held
   a list of figures each, and nothing said which figure belongs to which name.
@@ -89,6 +97,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   formula. Markdown reads those delimiters as escaped brackets, so the formulas were shown as text.
 - Tables with merged cells, in every format: the name over the last columns of a table ('2024' over 'Q1', 'Q2' and 'Q3', with the
   corner over the names of the rows left empty) stays over them. It was taken for the title of the table and written above it.
+- PDF: an accent drawn after its letter, and one over an `i` without its dot, are read as the accented letter ('García', 'François',
+  'Evolução'). The names of authors in many papers came out in two pieces ('Garc´ıa') that a search did not find.
 - DOCX: of alternate content (`mc:AlternateContent`, one content for the programs that know a feature and another for those
   that do not) the branch Word shows is read. The first choice was read whatever it required, so a document could show one
   amount to the person who opens it and give another to the program that reads it; a paragraph or table inside alternate

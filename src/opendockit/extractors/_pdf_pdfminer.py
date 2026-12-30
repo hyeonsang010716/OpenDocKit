@@ -38,6 +38,7 @@ from pdfminer.layout import (
     LTTextGroup,
     LTTextLineHorizontal,
 )
+from pdfminer.pdfcolor import PREDEFINED_COLORSPACE
 from pdfminer.pdfdevice import PDFTextDevice
 from pdfminer.pdfinterp import LITERAL_FORM, LITERAL_IMAGE, PDFContentParser, PDFGraphicState, PDFPageInterpreter
 from pdfminer.pdftypes import (
@@ -49,7 +50,7 @@ from pdfminer.pdftypes import (
     list_value,
     resolve1,
 )
-from pdfminer.psparser import literal_name
+from pdfminer.psparser import LIT, PSLiteral, literal_name
 from pdfminer.utils import MATRIX_IDENTITY, Plane, choplist, decode_text, mult_matrix
 from pdfplumber.page import PDFPageAggregatorWithMarkedContent
 from pdfplumber.utils import geometry as pdfplumber_geometry
@@ -986,6 +987,9 @@ def _set_on_its_letter(objs: list) -> None:
         _under_its_accent(objs)  # the other way round: an accent, then the letter under it
         return
     text = mark.get_text()
+    if text in _ACCENT_MARKS:
+        _over_its_letter(objs)
+        return
     if not isinstance(letter, LTChar) or not _is_mark(text) or _RIGHT_TO_LEFT.search(text) or not letter.get_text().strip():
         return
     size = max(mark.size, 1.0)
@@ -1003,6 +1007,13 @@ _ACCENT_MARKS = {"\u00b4": "\u0301", "\u0060": "\u0300", "\u02c6": "\u0302", "^"
                  "\u00af": "\u0304", "\u02d9": "\u0307", "\u02da": "\u030a", "\u02dd": "\u030b", "\u02db": "\u0328"}
 
 
+# The letters a font sets under an accent in place of `i` and `j`: they have no dot, and Unicode no accented form of them
+_DOTLESS = {"\u0131": "i", "\u0237": "j"}
+# An accent stands at most this share of the size higher or lower than its letter: TeX raises it by a quarter over a capital.
+# The sign of an integral that a font calls a circumflex stood under the last letter of the line above by 0.72
+_ACCENT_RISE_RATIO = 0.5
+
+
 def _under_its_accent(objs: list) -> None:
     """Joins the letter that was just drawn to the accent drawn right before it at the same place: the letter becomes
     the accented letter and the accent is taken out.
@@ -1010,27 +1021,44 @@ def _under_its_accent(objs: list) -> None:
     TeX sets a letter with an accent as two glyphs where its font has no glyph for both (the fonts it uses by default):
     the accent, then the letter under it. Read one after the other, every such letter of a French, Spanish or German
     text came out as the accent and the letter ('autoris\u00b4e' for 'autoris\u00e9', 't\u00b4el\u00b4ephones'), where
-    `pdftotext` writes the letter. They are one letter when the accent is of the letter's size, its middle lies within the
-    letter, the two share a line, and Unicode has that letter with that accent as one character — an accent before a
-    letter it does not stand over, or over a letter that takes no such accent, stays as it was drawn
+    `pdftotext` writes the letter
     (Pinned by: test_pdf_actual_text.py::TestAccentsDrawnBeforeTheirLetter)."""
-    if len(objs) < 2:
-        return
-    letter, accent = objs[-1], objs[-2]
-    if not isinstance(accent, LTChar):
-        return
+    if len(objs) >= 2 and (joined := _accented(objs[-1], objs[-2])):
+        objs[-1]._text = joined
+        del objs[-2]
+
+
+def _over_its_letter(objs: list) -> None:
+    """Joins the accent that was just drawn to the letter drawn right before it at the same place, the other way round:
+    the typesetting programs of some publishers of journals draw the letter, then the accent over it ('Evolu\u00e7a\u02dco' for
+    'Evolu\u00e7\u00e3o'), and the accent cut the word in two where it stood a little higher
+    (Pinned by: test_pdf_actual_text.py::TestAccentsDrawnAfterTheirLetter)."""
+    if joined := _accented(objs[-2], objs[-1]):
+        objs[-2]._text = joined
+        objs.pop()
+
+
+def _accented(letter: object, accent: object) -> str | None:
+    """The letter with the accent as one character. None when they are not one letter.
+
+    They are when the accent is of the letter's size, its middle lies within the letter, the two are on one line, and
+    Unicode has that letter with that accent as one character: an accent beside a letter it does not stand over, or
+    over a letter that takes no such accent, stays as it was drawn. The letter under an accent may be an `i` without its
+    dot ('Garc\u00b4\u0131a'), which is the letter `i` ('Garc\u00eda')."""
+    if not isinstance(accent, LTChar) or not isinstance(letter, LTChar):
+        return None
     mark = _ACCENT_MARKS.get(accent.get_text())
     if mark is None:
-        return
+        return None
     text = letter.get_text()
     if len(text) != 1 or not text.isalpha():
-        return
-    joined = unicodedata.normalize("NFC", text + mark)
+        return None
+    joined = unicodedata.normalize("NFC", _DOTLESS.get(text, text) + mark)
     if (len(joined) == 1 and abs(accent.size - letter.size) <= 0.1
             and letter.x0 <= (accent.x0 + accent.x1) / 2 <= letter.x1
-            and min(accent.y1, letter.y1) - max(accent.y0, letter.y0) > 0):
-        letter._text = joined
-        del objs[-2]
+            and abs(accent.y0 - letter.y0) <= letter.size * _ACCENT_RISE_RATIO):
+        return joined
+    return None
 
 
 # Symbol font PostScript name (subset prefix, ',Bold' and '-Regular' removed; lower case without spaces) → font name in
@@ -2029,6 +2057,69 @@ def _clipping(paint: Callable[..., None]) -> Callable[..., None]:
     return painted
 
 
+_init_resources = PDFPageInterpreter.init_resources
+# How many numbers a colour of a space takes where nothing says it: more than an operator can have, so that pdfminer leaves
+# the colour as it was. Any guess would read black as white (`0 0 0 1` of a print profile, taken for a grey), and large white
+# letters across other text are taken out as a watermark
+_UNKNOWN_COUNT = 1000
+
+
+def _resources_with_sound_colours(self: PDFPageInterpreter, resources: dict) -> None:
+    """The resources of a content stream, with a colour space pdfminer can read in place of each one it cannot.
+
+    An ICC profile has to say how many components it has (/N). A profile for print without it (/Alternate and /Range are
+    there) raised in pdfminer, and the whole page was read without its tables, headings and accents for the sake of a
+    colour. The number is read from what else the profile says; where nothing does, the colours of the space are passed
+    over (Pinned by: test_pdf_colour_spaces.py)."""
+    named = resolve1(resources)
+    spaces = resolve1(named.get("ColorSpace")) if isinstance(named, dict) else None
+    if isinstance(spaces, dict):
+        sound = {key: _sound_space(spec) for key, spec in spaces.items()}
+        if any(sound[key] is not spec for key, spec in spaces.items()):
+            resources = {**named, "ColorSpace": sound}
+    _init_resources(self, resources)
+
+
+def _sound_space(spec: object) -> object:
+    """`spec`, or the colour space to read in its place."""
+    space = resolve1(spec)
+    if not isinstance(space, list) or space and literal_name(resolve1(space[0])) != "ICCBased":
+        return spec if space != [] else _space_of(None)
+    profile = resolve1(space[1]) if len(space) > 1 else None
+    if isinstance(profile, PDFStream) and type(profile.get("N")) is int and profile["N"] > 0:
+        return spec
+    return _space_of(_components(profile))
+
+
+def _space_of(count: int | None) -> list:
+    return [LIT("ICCBased"), PDFStream({"N": count or _UNKNOWN_COUNT}, b"")]
+
+
+def _components(profile: object, *, nested: bool = False) -> int | None:
+    """How many components an ICC profile has: its /N wherever it is written, else those of its /Alternate (a space, or
+    a profile that says it: one step, as a profile may name itself), else half the numbers of its /Range. None if
+    nothing says it."""
+    if not isinstance(profile, PDFStream):
+        return None
+    count = resolve1(profile.get("N"))
+    if type(count) is int and count > 0:
+        return count
+    other = resolve1(profile.get("Alternate"))
+    parts = other if isinstance(other, list) else [other]
+    name = resolve1(parts[0]) if parts else None
+    if isinstance(name, PSLiteral):
+        if name.name in _ALTERNATES:
+            return PREDEFINED_COLORSPACE[name.name].ncomponents
+        if name.name == "ICCBased" and len(parts) > 1 and not nested and (count := _components(resolve1(parts[1]), nested=True)):
+            return count
+    extent = resolve1(profile.get("Range"))
+    return len(extent) // 2 or None if isinstance(extent, list) else None
+
+
+# The spaces that say by their name how many components they have
+_ALTERNATES = frozenset(("DeviceGray", "DeviceRGB", "DeviceCMYK", "CalGray", "CalRGB", "Lab"))
+
+
 _init_state = PDFPageInterpreter.init_state
 _do_xobject = PDFPageInterpreter.do_Do
 
@@ -2280,6 +2371,7 @@ PDFPageInterpreter.do_W = _clip_wanted
 PDFPageInterpreter.do_W_a = _clip_wanted
 for _operator in ("do_n", "do_S", "do_f", "do_F", "do_f_a", "do_B", "do_B_a"):  # `s`, `b` and `b*` go through these
     setattr(PDFPageInterpreter, _operator, _clipping(getattr(PDFPageInterpreter, _operator)))
+PDFPageInterpreter.init_resources = _resources_with_sound_colours
 PDFPageInterpreter.init_state = _state_inside_the_clip
 PDFPageInterpreter.do_Do = _form_inside_its_clip
 

@@ -28,9 +28,11 @@ from opendockit.extractors._equation import render_equation
 from opendockit.extractors._hancom_symbols import FRAME_GLYPHS, framed_number, hancom_symbols, unfold
 from opendockit.extractors._hangul import (
     FRAME_MAX_CELLS,
+    NO_MARKS,
     AfterTheText,
     CommentRanges,
     ParagraphPieces,
+    RunMarks,
     SizeHeadings,
     bottom_of_the_lines,
     click_here_guide,
@@ -46,7 +48,7 @@ from opendockit.extractors._hangul import (
     link_start,
     preview_has_words,
 )
-from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, mark_script, mark_strike
+from opendockit.extractors._inline import SUBSCRIPT, SUPERSCRIPT, Highlight, highlight_of, mark_script, mark_strike
 from opendockit.extractors._lists import NUMBER_SHAPES, BulletNesting, Numbering, NumberLevel, format_number
 from opendockit.extractors._notation import (
     TableBudget,
@@ -269,11 +271,12 @@ _CHAR_CONTROLS = tuple((chr(unit), _CHAR_REPLACEMENTS.get(unit, "")) for unit in
 _CHAR_CONTROL_TEXT = re.compile("[" + "".join(control for control, _ in _CHAR_CONTROLS) + "]")
 # Characters that are nothing but char controls that are dropped (0, 13, 24-29).
 _DROPPED_CONTROLS_ONLY = re.compile(rb"(?:[\x00\x0d\x18-\x1d]\x00)*+")
-# Character shape runs of a paragraph: (start character position, (super/subscript mark, struck through or not, bold, italic)).
+# Character shape runs of a paragraph: (start character position, (super/subscript mark, struck through or not, bold, italic,
+# highlight)).
 # Ascending by position, and neighboring runs have different values.
-RunShape = tuple[str | None, bool, bool, bool]
+RunShape = tuple[str | None, bool, bool, bool, Highlight | None]
 ShapeRuns = list[tuple[int, RunShape]]
-_PLAIN_RUN: RunShape = (None, False, False, False)
+_PLAIN_RUN: RunShape = (None, False, *NO_MARKS)
 
 
 def decode_para_text(payload: bytes, shape_runs: ShapeRuns | None = None) -> list[str | int]:
@@ -294,13 +297,13 @@ def decode_para_text(payload: bytes, shape_runs: ShapeRuns | None = None) -> lis
     view = memoryview(payload)
     parts: list[str | int] = []
     pieces: list[bytes | memoryview] = []  # text being gathered now (UTF-16 bytes)
-    shape: RunShape = _PLAIN_RUN  # (script mark, struck through, bold, italic) of the text being gathered now
+    shape: RunShape = _PLAIN_RUN  # (script mark, struck through, bold, italic, highlight) of the text being gathered now
     runs = shape_runs or []
     run = -1  # index of the run covering the current position (-1 is before the first run)
 
     def flush() -> None:
         if pieces:
-            script, struck, bold, italic = shape
+            script, struck, *marks = shape
             decoded = b"".join(pieces).decode("utf-16-le", errors="replace")
             pieces.clear()
             if _CHAR_CONTROL_TEXT.search(decoded):
@@ -311,7 +314,7 @@ def decode_para_text(payload: bytes, shape_runs: ShapeRuns | None = None) -> lis
             decoded = hancom_symbols(unfold(decoded))
             if decoded:  # nothing but controls that are dropped
                 decoded = mark_script(decoded, script) if script else decoded
-                parts.extend(emphasis_pieces(mark_strike(decoded) if struck else decoded, bold, italic))
+                parts.extend(emphasis_pieces(mark_strike(decoded) if struck else decoded, *marks))
 
     def add(start: int, stop: int, piece: bytes | None = None) -> None:
         """Gather the text at character positions [start, stop) (that one character if `piece` is given), split per run mark."""
@@ -392,7 +395,7 @@ class HwpRenderer:
     def __init__(self, styles: list[str], options: ConvertOptions, extraction: Extraction | None = None,
                  load_bin: Callable[[int], bytes | None] | None = None, heads: ParagraphHeads | None = None,
                  scripts: dict[int, str] | None = None, struck: frozenset[int] = frozenset(),
-                 sizes: list[int] | None = None, emphasis: dict[int, tuple[bool, bool]] | None = None,
+                 sizes: list[int] | None = None, emphasis: dict[int, RunMarks] | None = None,
                  boxed_fills: Callable[[], list[bool]] | None = None,
                  picture_fills: dict[int, int] | None = None) -> None:
         self._styles = styles
@@ -402,7 +405,7 @@ class HwpRenderer:
         # looked at as a frame (`_is_frame`): most documents never ask
         self._load_boxed_fills = boxed_fills
         self._boxed_fills: list[bool] | None = None
-        # Character shape ID → (bold, italic) for the shapes that have either (parse_char_emphasis; empty without `keep_emphasis`)
+        # Character shape ID → (bold, italic, highlight) for the shapes that have one (parse_char_emphasis: what the options keep)
         self._emphasis = emphasis or {}
         # Character shape ID → base size (parse_char_sizes), and the headings told by size (`_hangul.SizeHeadings`; the body
         # blocks go through `size_headings.resolve` once everything is read)
@@ -696,7 +699,7 @@ class HwpRenderer:
                 break
             if runs and runs[-1][0] == start:
                 runs.pop()
-            shape = (self._scripts.get(shape_id), shape_id in self._struck, *self._emphasis.get(shape_id, (False, False)))
+            shape = (self._scripts.get(shape_id), shape_id in self._struck, *self._emphasis.get(shape_id, NO_MARKS))
             if (runs[-1][1] if runs else _PLAIN_RUN) != shape:
                 runs.append((start, shape))
         return runs
@@ -1511,16 +1514,36 @@ def parse_char_sizes(doc_info: list[Record]) -> list[int]:
 _CHAR_SHAPE_ITALIC, _CHAR_SHAPE_BOLD = 1 << 0, 1 << 1
 
 
-def parse_char_emphasis(doc_info: list[Record]) -> dict[int, tuple[bool, bool]]:
-    """CHAR_SHAPE records of DocInfo (index is the character shape ID) that are bold or italic → (bold, italic)."""
-    emphasis = {}
+# The colour of the letters and that behind them in a character shape (COLORREF: red, green, blue, and a byte that is not zero for
+# 'none')
+_CHAR_SHAPE_TEXT_COLOR_OFFSET, _CHAR_SHAPE_SHADE_COLOR_OFFSET = 52, 60
+
+
+def _char_shape_highlight(payload: bytes) -> Highlight | None:
+    """How the text of a character shape is marked (`_inline.highlight_of`)."""
+    def components(offset: int) -> tuple[int, int, int] | None:
+        color = payload[offset:offset + 4]
+        return (color[0], color[1], color[2]) if len(color) == 4 and not color[3] else None
+
+    return highlight_of(components(_CHAR_SHAPE_SHADE_COLOR_OFFSET), components(_CHAR_SHAPE_TEXT_COLOR_OFFSET))
+
+
+def parse_char_emphasis(doc_info: list[Record], options: ConvertOptions) -> dict[int, RunMarks]:
+    """CHAR_SHAPE records of DocInfo (index is the character shape ID) that are bold, italic or highlighted → (bold, italic,
+    highlight), as far as the options keep them."""
+    emphasis: dict[int, RunMarks] = {}
+    if not (options.keep_emphasis or options.keep_highlights):
+        return emphasis
     shapes = (record for record in doc_info if record.tag == TAG_CHAR_SHAPE)
     for shape_id, record in enumerate(shapes):
         if len(record.payload) < _CHAR_SHAPE_ATTRIBUTE_OFFSET + 4:
             continue
         (attribute,) = struct.unpack_from("<I", record.payload, _CHAR_SHAPE_ATTRIBUTE_OFFSET)
-        if attribute & (_CHAR_SHAPE_BOLD | _CHAR_SHAPE_ITALIC):
-            emphasis[shape_id] = (bool(attribute & _CHAR_SHAPE_BOLD), bool(attribute & _CHAR_SHAPE_ITALIC))
+        bold = options.keep_emphasis and bool(attribute & _CHAR_SHAPE_BOLD)
+        italic = options.keep_emphasis and bool(attribute & _CHAR_SHAPE_ITALIC)
+        highlight = _char_shape_highlight(record.payload) if options.keep_highlights else None
+        if bold or italic or highlight:
+            emphasis[shape_id] = (bold, italic, highlight)
     return emphasis
 
 
@@ -1837,7 +1860,7 @@ def extract_hwp(data: bytes, options: ConvertOptions) -> Extraction:  # noqa: C9
 
         renderer = HwpRenderer(parse_styles(doc_info), options, extraction, load_bin, parse_paragraph_heads(doc_info),
                                parse_char_scripts(doc_info), parse_struck_shapes(doc_info), parse_char_sizes(doc_info),
-                               parse_char_emphasis(doc_info) if options.keep_emphasis else None,
+                               parse_char_emphasis(doc_info, options),
                                lambda: parse_boxed_fills(doc_info),
                                parse_picture_fills(doc_info) if options.extract_images else None)
         renderer.load_ole = load_ole

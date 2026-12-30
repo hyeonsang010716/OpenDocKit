@@ -230,6 +230,8 @@ class _Line:
     outline_entry: int = -1
     # The (text, address, place in the text) of the web links over the line (`_pdf_links._attach_links`)
     links: tuple[tuple[str, str, int], ...] = ()
+    # The (text, place in the text) of the struck-through text of the line (`_pdf_strikes._attach_strikes`)
+    strikes: tuple[tuple[str, int], ...] = ()
     # Whether the last glyph drawn on the line is a space: True when it is, False when the line draws its spaces as glyphs and
     # ends without one, None when it draws none or was built from other lines. A generator that writes the space a line was
     # broken at leaves none where it broke the line inside a word (`_pdf_paragraphs._breaks_inside_a_word`).
@@ -563,6 +565,8 @@ class _Page:
     headings_stated: int = 0
     # Has many curves that look like characters converted to outlines (_OUTLINE_MIN_POINTS).
     has_outlines: bool = False
+    # Rows of letters drawn as outlines stand between the margins of a page with little text (`_pdf_figures._has_outlined_rows`).
+    outlined_text: bool = False
     # Page read with pdfium's simple extraction. It has no line positions or font sizes, so it is left out of header removal and
     # line gap statistics.
     simple: bool = False
@@ -597,6 +601,8 @@ class _Page:
     # The web links found on the page's lines as it was read: (text, address, x0, x1 of the text, top, bottom of its line)
     # (`_pdf_links._attach_links`), for the lines and tables made from those lines later
     link_entries: list[tuple[str, str, float, float, float, float]] = field(default_factory=list)
+    # The struck-through texts of the page and where else they stand (`_pdf_strikes._attach_strikes`)
+    strike_entries: list[tuple] = field(default_factory=list)
     # Visible area against which the margins of repeated lines are measured (_text_view). None means the whole page (rotated
     # pages, simple-extraction pages).
     text_view: tuple[float, float, float, float] | None = None

@@ -154,3 +154,54 @@ class TestAccentsDrawnBeforeTheirLetter:
 
     def test_an_accent_of_another_size_is_not_the_letters(self):
         assert "\u00e9" not in self._read("\u00b4", "e", size=6)
+
+    @pytest.mark.parametrize(("rise", "read"), [(3, True), (7, False)])
+    def test_an_accent_is_on_the_line_of_its_letter(self, rise, read):
+        """TeX raises the accent of a capital by a quarter of the size; one much higher belongs to the line above."""
+        runs = [(72, 760 + rise, 10, "\u00b4", False), (72, 760, 10, "E", False), (72 + _GLYPH, 760, 10, "cole", False)]
+        assert ("\u00c9cole" in convert(pdf_of_glyphs(runs), "a.pdf", _OPTIONS).text) is read
+
+    @pytest.mark.parametrize(("accent", "letter", "read"), [("\u00b4", "\u0131", "\u00ed"), ("\u00a8", "\u0131", "\u00ef"),
+                                                           ("\u02c6", "\u0237", "\u0135")])
+    def test_a_letter_without_its_dot_is_the_letter(self, accent, letter, read):
+        assert self._read(accent, letter) == f"autoris{read}s"
+
+    def test_a_letter_without_its_dot_stays_where_no_accent_stands_over_it(self):
+        assert "\u0131" in self._read("\u00b4", "\u0131", apart=_GLYPH)
+
+
+class TestAccentsDrawnAfterTheirLetter:
+    """The typesetting programs of some publishers draw the letter first, then the accent over it."""
+
+    @staticmethod
+    def _read(accent: str, letter: str, *, apart: float = 0.0, size: float = 10) -> str:
+        at = 72 + 5 * _GLYPH
+        runs = [(72, 760, 10, "Evolu", False), (at, 760, 10, letter, False), (at + apart, 760, size, accent, False),
+                (at + _GLYPH, 760, 10, "tion", False)]
+        return convert(pdf_of_glyphs(runs), "a.pdf", _OPTIONS).text
+
+    @pytest.mark.parametrize(("accent", "letter", "read"), [("\u02dc", "a", "\u00e3"), ("\u00b4", "\u0131", "\u00ed"),
+                                                           ("\u02c6", "o", "\u00f4"), ("\u00b8", "c", "\u00e7")])
+    def test_the_letter_under_the_accent_is_the_accented_letter(self, accent, letter, read):
+        assert self._read(accent, letter) == f"Evolu{read}tion"
+
+    def test_an_accent_behind_a_letter_is_not_on_it(self):
+        """The mark of a minute, or an apostrophe typed as an accent ('don\u00b4t')."""
+        assert "\u00e1" not in self._read("\u00b4", "a", apart=_GLYPH)
+
+    def test_a_letter_that_takes_no_such_accent_stays_as_drawn(self):
+        assert "\u00b4" in self._read("\u00b4", "q")
+
+    def test_an_accent_of_another_size_is_not_the_letters(self):
+        assert "\u00e1" not in self._read("\u00b4", "a", size=6)
+
+    @pytest.mark.parametrize(("rise", "read"), [(3, "\u00c1"), (-7, "A")])
+    def test_an_accent_is_on_the_line_of_its_letter(self, rise, read):
+        """Over a capital it is raised; the sign of an integral on the next line, which its font calls an accent, is none."""
+        runs = [(72, 760, 10, "RIO A", False), (72 + 4 * _GLYPH, 760 + rise, 10, "\u00b4", False)]
+        assert f"RIO {read}" in convert(pdf_of_glyphs(runs), "a.pdf", _OPTIONS).text
+
+    def test_an_accent_between_two_letters_is_on_the_one_it_stands_over(self):
+        """The accent of TeX, drawn before its letter, does not go to the letter before that."""
+        runs = [(72, 760, 10, "Mare", False), (72 + 4 * _GLYPH, 760, 10, "\u00b4", False), (72 + 4 * _GLYPH, 760, 10, "e", False)]
+        assert convert(pdf_of_glyphs(runs), "a.pdf", _OPTIONS).text == "Mare\u00e9"

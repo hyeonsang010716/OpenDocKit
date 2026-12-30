@@ -5,11 +5,14 @@ An extractor only marks where a span starts and ends, with the temporary marks d
 Markdown once per block, so the same rule does not drift between formats.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from enum import Enum
+from itertools import groupby
 import re
 import unicodedata
 
-from opendockit.markdown import _SYMBOL_FONT_GLYPHS, without_controls, without_invisible
+from opendockit.markdown import _SYMBOL_FONT_GLYPHS, clean_characters, without_controls, without_invisible
 from opendockit.models import IMAGE_MARKER
 
 
@@ -18,7 +21,7 @@ from opendockit.models import IMAGE_MARKER
 SUPERSCRIPT, SUBSCRIPT = "^", "_"
 # The temporary marks of links and emphasis (see "Links and emphasis" below). They are still in the text when scripts and
 # strikethrough are resolved and are skipped where those look at the neighbouring text.
-_INLINE_MARK_CHARS = "\x0e\x0f\x10\x11\x12"
+_INLINE_MARK_CHARS = "\x0e\x0f\x10\x11\x12\x16\x17\x18"
 _WITHOUT_INLINE_MARKS = dict.fromkeys(map(ord, _INLINE_MARK_CHARS))
 # Script text longer than this is not an exponent or chemical formula but a sentence written small (trademark notices etc.), so it
 # is left unmarked.
@@ -242,12 +245,15 @@ def _strike_line(inner: str, at_line_start: bool) -> str:
 _BOLD_OPEN, _BOLD_CLOSE, _ITALIC_OPEN, _ITALIC_CLOSE = "\x0e", "\x0f", "\x10", "\x11"
 LINK_OPEN, _LINK_TARGET, _LINK_CLOSE = "\x12", "\x13", "\x14"
 _SPAN_EDGES = _BOLD_OPEN + _BOLD_CLOSE + _ITALIC_OPEN + _ITALIC_CLOSE + LINK_OPEN
-_INLINE_TOKEN = re.compile(r"[\x0e-\x12]|\x13([^\x13\x14]*)\x14")
-_HAS_INLINE_MARK = re.compile(r"[\x0e-\x14]")
+# Text the author highlighted or set in red (`ConvertOptions.keep_highlights`), always outside the marks of emphasis
+_HIGHLIGHT_OPEN, _RED_OPEN, HIGHLIGHT_CLOSE = "\x16", "\x17", "\x18"
+_INLINE_TOKEN = re.compile(r"[\x0e-\x12\x16-\x18]|\x13([^\x13\x14]*)\x14")
+_HAS_INLINE_MARK = re.compile(r"[\x0e-\x14\x16-\x18]")
 # Runs with the same emphasis that touch (or have only whitespace between them) are one span. Bold is always the outer mark and
 # italic the inner one (`mark_emphasis`), so two replacements are enough.
 _BOLD_JOINT = re.compile(r"\x0f(\s*)\x0e")
 _ITALIC_JOINT = re.compile(r"\x11(\s*)\x10")
+_HIGHLIGHT_MARK = re.compile(r"([\x16-\x18])")
 # Link targets that are kept. Everything else (relative addresses, `#fragment`, `javascript:`, `file:`, `data:` …) stays text.
 _LINK_SCHEMES = ("http://", "https://", "mailto:")
 # Characters of an address that would end the link early, split a table row, or be changed by `clean_text` (whitespace, control
@@ -281,8 +287,9 @@ _LINE_ENDS = ("break", "gap")
 
 @dataclass(frozen=True, slots=True)
 class InlineMark:
-    """Start or end of a span, placed between pieces of text (`resolve_inline`). `kind` is "b" (bold), "i" (italic) or "a" (link);
-    the end of a link carries the vetted address (`link_target`)."""
+    """Start or end of a span, placed between pieces of text (`resolve_inline`). `kind` is "b" (bold), "i" (italic), "a" (link) or
+    "m" (highlighted or red); the end of a link carries the vetted address (`link_target`), the start of a highlight the tag it is
+    written with."""
 
     kind: str
     opens: bool
@@ -292,9 +299,13 @@ class InlineMark:
 BOLD_ON, BOLD_OFF = InlineMark("b", True), InlineMark("b", False)
 ITALIC_ON, ITALIC_OFF = InlineMark("i", True), InlineMark("i", False)
 LINK_ON = InlineMark("a", True)
+# What the author marked is written with the HTML element for it: Markdown has no notation of its own, and `==text==` is one
+# only to some readers. Red text names its colour, since a document may say what its red text means.
+HIGHLIGHT_ON, RED_ON, HIGHLIGHT_OFF = InlineMark("m", True, "<mark>"), InlineMark("m", True, '<mark class="red">'), InlineMark("m", False)
 # A table, list, code block or quote block written between the pieces (HTML). No link or emphasis span holds it.
 BLOCK_INSIDE = InlineMark("x", True)
-_CHAR_MARKS = {_BOLD_OPEN: BOLD_ON, _BOLD_CLOSE: BOLD_OFF, _ITALIC_OPEN: ITALIC_ON, _ITALIC_CLOSE: ITALIC_OFF, LINK_OPEN: LINK_ON}
+_CHAR_MARKS = {_BOLD_OPEN: BOLD_ON, _BOLD_CLOSE: BOLD_OFF, _ITALIC_OPEN: ITALIC_ON, _ITALIC_CLOSE: ITALIC_OFF, LINK_OPEN: LINK_ON,
+               _HIGHLIGHT_OPEN: HIGHLIGHT_ON, _RED_OPEN: RED_ON, HIGHLIGHT_CLOSE: HIGHLIGHT_OFF}
 
 
 # A HYPERLINK field (DOCX `w:instrText`, RTF `\fldinst`): `HYPERLINK "address" \l "bookmark" \o "tip"`. The address may be
@@ -350,6 +361,47 @@ def mark_emphasis(text: str, bold: bool, italic: bool) -> str:
     return f"{_BOLD_OPEN}{text}{_BOLD_CLOSE}" if bold else text
 
 
+class Highlight(Enum):
+    """How the author marked a run: with a highlighter, or by setting its text in red."""
+
+    PEN = _HIGHLIGHT_OPEN
+    RED = _RED_OPEN
+
+
+def highlight_of(background: tuple[int, int, int] | None, color: tuple[int, int, int] | None) -> Highlight | None:
+    """How a run with this background and text colour is marked. A background counts when it has a hue: white, grey and black
+    behind words are how a label or a heading is set, and so are light letters on a dark colour. Of the colours of text only
+    red counts: blue is links and titles, and other colours are the design of the document (Pinned by: test_highlights.py)."""
+    if background is not None and max(background) - min(background) > _HUE_MIN and not _is_label(background, color):
+        return Highlight.PEN
+    if color is not None and color[0] > 180 and max(color[1:]) < 80:
+        return Highlight.RED
+    return None
+
+
+def _is_label(background: tuple[int, int, int], color: tuple[int, int, int] | None) -> bool:
+    red, green, blue = background
+    return color is not None and min(color) >= 200 and 0.3 * red + 0.59 * green + 0.11 * blue < 150
+
+
+# A background is coloured when its strongest and weakest component are further apart than this (of 255)
+_HUE_MIN = 40
+
+
+def rgb_of(value: str | None) -> tuple[int, int, int] | None:
+    """The components of `RRGGBB` or `#RRGGBB`; None for anything else ('auto', 'none', a name)."""
+    match = _RGB.fullmatch(value or "")
+    return None if match is None else tuple(int(part, 16) for part in match.groups())
+
+
+_RGB = re.compile(r"#?([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})")
+
+
+def mark_highlight(text: str, highlight: Highlight | None) -> str:
+    """Put temporary marks around the text of a highlighted or red run, outside those of emphasis and inside those of a link."""
+    return f"{highlight.value}{text}{HIGHLIGHT_CLOSE}" if highlight is not None and text.strip() else text
+
+
 def emphasis_marks(bold: bool, italic: bool) -> tuple[str, str]:
     """The temporary marks that open and close a bold and/or italic span (what `mark_emphasis` puts around a run), for formats that
     keep their marks apart from the document text (Hangul: `_hangul.emphasis_pieces`)."""
@@ -362,9 +414,34 @@ def merge_emphasis_marks(text: str) -> str:
     """Join the temporary marks of neighbouring runs that have the same emphasis. Done before the strikethrough and script marks
     are resolved: with an emphasis mark between them, struck-through runs that Word split per character would each get their own
     `~~` pair."""
+    if text.count(HIGHLIGHT_CLOSE) > 1:
+        text = _join_highlights(text)
     if _BOLD_CLOSE not in text and _ITALIC_CLOSE not in text:
         return text
     return _ITALIC_JOINT.sub(r"\1", _BOLD_JOINT.sub(r"\1", text))
+
+
+def _join_highlights(text: str) -> str:
+    """`text` with the marks of neighbouring runs that are highlighted alike joined, as those of emphasis are: a mark between two
+    struck runs kept them two."""
+    pieces = _HIGHLIGHT_MARK.split(text)  # text, mark, text, mark, ..., text
+    written = [pieces[0]]
+    opened = ""
+    for place in range(1, len(pieces), 2):
+        mark, after = pieces[place], pieces[place + 1]
+        if mark == HIGHLIGHT_CLOSE:
+            following = pieces[place + 2] if place + 2 < len(pieces) else ""
+            if following == opened and not after.strip():
+                written.append(after)
+                continue
+            opened = ""
+        elif mark == opened:
+            written.append(after)
+            continue
+        else:
+            opened = mark
+        written += (mark, after)
+    return "".join(written)
 
 
 def plain_inline(text: str) -> str:
@@ -383,13 +460,14 @@ class _Atom:
     italic: bool
     url: str | None
     kind: str
+    tag: str | None = None  # the tag a highlight is written with (`HIGHLIGHT_ON`)
 
 
 def resolve_inline(source: str | list[str | InlineMark], *, emphasis: bool = True) -> str:
     """Turn link and emphasis spans into Markdown: `[text](url)`, `**bold**`, `*italic*`, `***both***`.
 
     `source` is text holding temporary marks (`mark_emphasis`, `LINK_OPEN` … `link_close`) or a list of text pieces and
-    `InlineMark`s. With `emphasis` off only links are written (headings). Rules, each recorded in
+    `InlineMark`s. With `emphasis` off only links are written (headings), no emphasis and no highlight. Rules, each recorded in
     docs/decisions/inline-formatting.md and pinned in test_inline_formatting.py:
 
     - Neighbouring pieces with the same formatting are one span, also across whitespace (Word splits a sentence into many runs).
@@ -401,6 +479,8 @@ def resolve_inline(source: str | list[str | InlineMark], *, emphasis: bool = Tru
       text left is not written. A link whose text is its own address stays the bare address.
     - Bold or italic that covers a whole block (paragraph, table cell line) from its first to its last word is not written:
       it is how the block is styled, not an emphasis inside it.
+    - Highlighted text is written `<mark>…</mark>` outside the emphasis and the links in it, also over a whole block: it is no
+      style of the block. The other rules do not see it, so the text is the same with and without it.
     - A `*` at the edge of an emphasized span and unbalanced or link-forming brackets inside link text are escaped with `\\`,
       and so is the end of the text right before a mark where it would change the mark (`before_mark`).
 
@@ -433,15 +513,15 @@ def _inline_atoms(tokens: list[str | InlineMark], emphasis: bool) -> list[_Atom]
     """Pieces and marks → atoms carrying their formatting. A span is valid when it was closed and all its words are in one block;
     a piece is bold / italic when any valid span of that kind encloses it, and linked to the address of the innermost valid link."""
     # Per span, in the order they open: kind, the enclosing span of the same kind (-1 when none), the number of worded pieces
-    # seen when it opened, whether it is valid, and (links) its address
+    # seen when it opened, whether it is valid, and its address (links) or its tag (highlights)
     kinds: list[str] = []
     parents: list[int] = []
     first_word: list[int] = []
     valid: list[bool] = []
     urls: list[str | None] = []
-    open_spans: dict[str, list[int]] = {"b": [], "i": [], "a": []}
-    # text, innermost bold span, italic span, link span (-1 when none), whether the piece is a blank line between blocks
-    pieces: list[tuple[str, int, int, int, bool]] = []
+    open_spans: dict[str, list[int]] = {"b": [], "i": [], "a": [], "m": []}
+    # text, innermost bold span, italic span, link span, highlight (-1 when none), whether the piece is a blank line between blocks
+    pieces: list[tuple[str, int, int, int, int, bool]] = []
     word_blocks: list[int] = []  # for every worded piece so far, the number of the block it is in
     block = 0
     after_line_break = False
@@ -459,12 +539,12 @@ def _inline_atoms(tokens: list[str | InlineMark], emphasis: bool) -> list[_Atom]
                 parents.append(stack[-2] if len(stack) > 1 else -1)
                 first_word.append(len(word_blocks))
                 valid.append(False)
-                urls.append(None)
+                urls.append(token.url)
             elif stack:
                 span = stack.pop()
                 # No words, or the first and the last word in different blocks: not written
                 valid[span] = len(word_blocks) > first_word[span] and word_blocks[first_word[span]] == word_blocks[-1]
-                urls[span] = token.url if valid[span] else None
+                urls[span] = (token.url or urls[span]) if valid[span] else None
             continue
         for position, part in enumerate(_BLOCK_GAP.split(token)):
             if not part:
@@ -479,29 +559,31 @@ def _inline_atoms(tokens: list[str | InlineMark], emphasis: bool) -> list[_Atom]
                 if part.strip():
                     word_blocks.append(block)
             pieces.append((part, open_spans["b"][-1] if open_spans["b"] else -1, open_spans["i"][-1] if open_spans["i"] else -1,
-                           open_spans["a"][-1] if open_spans["a"] else -1, position % 2 == 1))
+                           open_spans["a"][-1] if open_spans["a"] else -1, open_spans["m"][-1] if open_spans["m"] else -1,
+                           position % 2 == 1))
 
     # The enclosing span opened earlier, so it is settled before the spans inside it
     for span, parent in enumerate(parents):
         if parent < 0:
             continue
-        if kinds[span] == "a":
+        if kinds[span] in "am":
             urls[span] = urls[span] or urls[parent]
         else:
             valid[span] = valid[span] or valid[parent]
 
     atoms: list[_Atom] = []
-    for text, bold_span, italic_span, link_span, is_gap in pieces:
+    for text, bold_span, italic_span, link_span, highlight, is_gap in pieces:
         bold = emphasis and bold_span >= 0 and valid[bold_span]
         italic = emphasis and italic_span >= 0 and valid[italic_span]
         url = urls[link_span] if link_span >= 0 else None
+        tag = urls[highlight] if emphasis and highlight >= 0 else None
         if is_gap:
             atoms.append(_Atom(text, False, False, url, "gap"))
             continue
         lines = text.split("\n")
         # Unformatted lines (a table or list rendered on its own) stay one piece from the first line break to the last: only
         # the first and the last line can touch a span. A page with a 100,000-row table is not cut into as many pieces.
-        whole = len(lines) > 2 and not (bold or italic or url)
+        whole = len(lines) > 2 and not (bold or italic or url or tag)
         if whole:
             lines = [lines[0], lines[-1]]
         for index, line in enumerate(lines):
@@ -512,11 +594,11 @@ def _inline_atoms(tokens: list[str | InlineMark], emphasis: bool) -> list[_Atom]
                 continue
             body = line.strip()
             if not body:
-                atoms.append(_Atom(line, bold, italic, url, "space"))
+                atoms.append(_Atom(line, bold, italic, url, "space", tag))
             elif _is_placeholder_text(body):
                 atoms.append(_Atom(line, False, False, url, "plain"))
             else:
-                atoms.append(_Atom(line, bold, italic, url, "text"))
+                atoms.append(_Atom(line, bold, italic, url, "text", tag))
     return atoms
 
 
@@ -560,6 +642,7 @@ def _settle_lines(atoms: list[_Atom]) -> list[_Atom]:
             space.bold = same_line and before.bold and atom.bold
             space.italic = same_line and before.italic and atom.italic
             space.url = before.url if same_line and before.url == atom.url else None
+            space.tag = before.tag if same_line and before.tag == atom.tag else None
         waiting.clear()
         before = None if atom is None or atom.kind in _LINE_ENDS else atom
     _drop_emphasis_inside_words(settled)
@@ -742,7 +825,7 @@ def _is_word_like(character: str) -> bool:
 def _without_lead(line: list[_Atom]) -> list[_Atom]:
     """The line with the bullet or number at its start (`_INLINE_LEAD`) made a plain piece of its own, when formatted text
     follows it. The words after a heading mark (`#`) lose their emphasis: a heading is not emphasized."""
-    if not any(atom.bold or atom.italic or atom.url for atom in line):
+    if not any(atom.bold or atom.italic or atom.url or atom.tag for atom in line):
         return line
     head = ""
     for atom in line:
@@ -755,6 +838,7 @@ def _without_lead(line: list[_Atom]) -> list[_Atom]:
     if lead.group().lstrip().startswith("#"):
         for atom in line:
             atom.bold = atom.italic = False
+            atom.tag = None
     left = lead.end()
     result: list[_Atom] = []
     for index, atom in enumerate(line):
@@ -768,7 +852,8 @@ def _without_lead(line: list[_Atom]) -> list[_Atom]:
         if not atom.text[left:].strip() and all(piece.kind == "space" for piece in line[index + 1:]):
             return line  # nothing but the bullet on this line
         result.append(_Atom(atom.text[:left], False, False, None, "plain"))
-        result.append(_Atom(atom.text[left:], atom.bold, atom.italic, atom.url, atom.kind if atom.text[left:].strip() else "space"))
+        result.append(_Atom(atom.text[left:], atom.bold, atom.italic, atom.url, atom.kind if atom.text[left:].strip() else "space",
+                            atom.tag))
         left = 0
     return result
 
@@ -791,6 +876,36 @@ def _drop_uniform_emphasis(atoms: list[_Atom], start: int) -> None:
 
 
 def _write_atoms(atoms: list[_Atom]) -> str:
+    """The atoms as Markdown, those of one highlight inside its tag. A link highlighted in part stays one link, with the tag
+    inside it."""
+    if not any(atom.tag for atom in atoms):
+        return _write_linked(atoms)
+    tags: list[str | None] = []
+    for url, linked in groupby(atoms, key=lambda atom: atom.url):
+        group = [atom.tag for atom in linked]
+        tags += [None] * len(group) if url and len(set(group)) > 1 else group
+    return _write_tagged(atoms, tags, _write_linked)
+
+
+def _write_tagged(atoms: list[_Atom], tags: list[str | None], write: Callable[[list[_Atom]], str]) -> str:
+    """The atoms written by `write`, those that follow each other with the same tag (`tags`, one for each) inside it. White space
+    and half of a strikethrough pair stay outside, as with emphasis (`_wrap`)."""
+    out: list[str] = []
+    for tag, group in groupby(zip(atoms, tags, strict=True), key=lambda pair: pair[1]):
+        text = write([atom for atom, _ in group])
+        edges = _without_edge_strike(text.strip()) if tag else None
+        if edges is not None and clean_characters(edges[1]).strip():  # not a character that cleaning takes away
+            before, body, after = edges
+            if (len(body) - len(body.rstrip("\\"))) % 2:
+                body += "\\"  # a lone backslash would escape the tag
+            if out and not text[0].isspace() and not before:
+                out[-1] = before_mark(out[-1], tag)
+            text = f"{text[:len(text) - len(text.lstrip())]}{before}{tag}{body}</mark>{after}{text[len(text.rstrip()):]}"
+        out.append(text)
+    return "".join(out)
+
+
+def _write_linked(atoms: list[_Atom]) -> str:
     out: list[str] = []
     index = 0
     while index < len(atoms):
@@ -799,7 +914,8 @@ def _write_atoms(atoms: list[_Atom]) -> str:
         while end < len(atoms) and atoms[end].url == url:
             end += 1
         group = atoms[index:end]
-        text = _write_emphasis(group)
+        tags = [atom.tag for atom in group]
+        text = _write_tagged(group, tags, _write_emphasis) if url and len(set(tags)) > 1 else _write_emphasis(group)
         if url:
             linked = _write_link(text, url, group)
             # not a placeholder left in front of the brackets, nor a link written as its bare address
