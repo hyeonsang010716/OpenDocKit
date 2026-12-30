@@ -1435,6 +1435,12 @@ class TestInvisibleAndControlCharacters:
         assert solid_length("a\u206ab\ufff9c") == 3
         assert render_table([["k", "v"], ["a\u206ab", "c\ufffbd"]]) == "| k | v |\n| --- | --- |\n| ab | cd |"
 
+    def test_removes_what_is_no_character(self):
+        """U+FFFE and U+FFFF, which XML refuses: a font gave the second for the angle brackets around the number of a paper."""
+        assert clean_text("\uffffhal-010\uffff a\ufffeb") == "hal-010 ab"
+        assert markdown.clean_line("\uffffhal-010\uffff") == "hal-010"
+        assert render_table([["k", "v"], ["a\uffff", "\ufffeb"]]) == "| k | v |\n| --- | --- |\n| a | b |"
+
     def test_removes_tag_characters_but_for_a_flag(self):
         """The tag characters (U+E0020–E007F) mirror ASCII and are drawn by nothing: a sentence written in them is read by a
         language model and by no person. They came through whole. A tag sequence after the black flag is a flag (England) and

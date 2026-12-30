@@ -27,11 +27,14 @@ T = TypeVar("T")
 # The other format characters of the basic plane that nothing draws go with them: the deprecated controls U+206A–206F, the
 # unassigned U+2065, the interlinear annotation marks U+FFF9–FFFB
 # (Pinned by: test_markdown.py::TestInvisibleAndControlCharacters::test_removes_format_characters_nothing_draws).
+# U+FFFE and U+FFFF are no characters, and XML refuses a text that holds one: a font names a glyph so that it cannot say
+# (the angle brackets around the number of a paper, on the cover the French archive HAL puts before each)
+# (Pinned by: test_markdown.py::TestInvisibleAndControlCharacters::test_removes_what_is_no_character).
 # This class is what a text is searched for to know whether cleaning would change it; the characters are taken out by
 # `without_invisible`, which keeps two of them where they are part of a spelling. The invisible characters past the basic
 # plane are taken out of a whole text only (`_without_unseen_plane_14`).
-_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u206f\u061c\u180e\ufeff\u00ad\ufff9-\ufffb]")
-_NEVER_SEEN = re.compile("[\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u061c\u180e\ufeff\u00ad\ufff9-\ufffb]")
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u206f\u061c\u180e\ufeff\u00ad\ufff9-\ufffb\ufffe\uffff]")
+_NEVER_SEEN = re.compile("[\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u061c\u180e\ufeff\u00ad\ufff9-\ufffb\ufffe\uffff]")
 # The scripts in which the zero-width non-joiner (U+200C) and joiner (U+200D) are written on purpose: the Arabic script
 # (Persian, Urdu, Kurdish), the scripts of India and Sinhala, Burmese and Khmer — and the pictographs a joiner makes one of.
 _JOINED = ("\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufefc"
