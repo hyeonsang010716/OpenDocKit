@@ -8,6 +8,7 @@ import pytest
 from reportlab.pdfgen import canvas
 
 from opendockit import ConvertOptions, convert
+from tests.test_pdf import _raw_pdf
 
 
 _PLAIN = ConvertOptions(page_markers=False)
@@ -198,3 +199,27 @@ class TestPagesReadWithoutTheirStructure:
         text = self._second_page("The fund pays for the long-", "term care of the harbour.")
 
         assert "the long-\nterm care" in text
+
+    def test_a_glyph_without_unicode_is_no_hyphen(self):
+        """pdfium writes the same mark for a glyph its font maps to U+0000, as for the ligature of a paper: 'Insufficient' was
+        cut in two behind a hyphen the page does not have."""
+        cmap = (b"/CIDInit /ProcSet findresource begin begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange"
+                b" 1 beginbfchar <0049> <0000> endbfchar endcmap end")
+        content = (b"BT /F1 10 Tf 72 700 Td (Insuf) Tj ET BT /F2 10 Tf 94 700 Td <0049> Tj ET"
+                   b" BT /F1 10 Tf 100 700 Td (cient services for the implemen-) Tj ET"
+                   b" BT /F1 10 Tf 72 686 Td (tation of the plan. The implementation starts in May.) Tj ET")
+        page = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents %d 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>"
+        data = _raw_pdf({
+            1: b"<< /Type /Catalog /Pages 2 0 R >>", 2: b"<< /Type /Pages /Kids [10 0 R 11 0 R] /Count 2 >>",
+            3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            4: b"<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Cut /Encoding /Identity-H /DescendantFonts [5 0 R] /ToUnicode 7 0 R >>",
+            5: b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ABCDEF+Cut /DW 600 /FontDescriptor 6 0 R"
+               b" /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>",
+            6: b"<< /Type /FontDescriptor /FontName /ABCDEF+Cut /Flags 4 /Ascent 800 /Descent -200 >>",
+            7: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(cmap), cmap),
+            10: page % 12, 11: page % 13, 12: b"<< /Length 45 >>\nstream\nBT /F1 10 Tf 72 700 Td (Read as usual.) Tj ET  \nendstream",
+            13: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content)})
+
+        text = convert(data, "a.pdf", ConvertOptions(page_markers=False, pdf_time_budget=0)).text
+
+        assert text.endswith("Insufcient services for the implementation of the plan. The implementation starts in May.")

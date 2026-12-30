@@ -1444,20 +1444,38 @@ def _simple_page(page: pdfium.PdfPage, index: int) -> _Page:
     """
     width, height = page.get_size()
     textpage = page.get_textpage()
-    text = textpage.get_text_range()
+    text = _with_line_end_hyphens(textpage, textpage.get_text_range())
     textpage.close()
 
-    # pdfium takes a line that ends in the hyphen of a divided word for one with the next, with U+FFFE between the two:
-    # they are two lines, as on every other page, and what becomes of the hyphen is asked of the document
-    # (`_pdf_paragraphs._hyphenated_word`). Left as it was, the mark cut such words in two unseen
-    # (Pinned by: test_pdf_hyphenated_words.py::TestPagesReadWithoutTheirStructure).
-    text = text.replace("\ufffe", "-\n")
     rows = [" ".join(row.split()) for row in text.splitlines() if row.strip()]
     has_images = not rows and any(True for _ in page.get_objects(filter=(pdfium_c.FPDF_PAGEOBJ_IMAGE,), max_depth=3))
     lines = [_Line(top=float(number), bottom=number + 0.9, x0=0.0, x1=1.0, text=row, size=0.0)
              for number, row in enumerate(rows)]
     return _Page(number=index + 1, width=float(width), height=float(height), lines=lines, tables=[],
                  has_images=has_images, view=(0.0, 0.0, float(width), float(height)), simple=True)
+
+
+def _with_line_end_hyphens(textpage: pdfium.PdfTextPage, text: str) -> str:
+    """`text` of a page as pdfium gives it, with the hyphen of a divided word and the line break after it where it puts U+FFFE for
+    the two.
+
+    They are two lines, as on every other page, and what becomes of the hyphen is asked of the document
+    (`_pdf_paragraphs._hyphenated_word`). Left as it was, the mark cut such words in two unseen. pdfium puts the same U+FFFE for
+    a glyph without Unicode, which is none: taken for hyphens, the ligatures of a paper ('Insuf-', 'cient') and the letters of a
+    Persian page broke its lines. The two are told apart in the order they stand in; where their number is another than that of
+    the marks, a page with such glyphs is left alone. The marks left are removed with the other characters nobody sees
+    (Pinned by: test_pdf_hyphenated_words.py::TestPagesReadWithoutTheirStructure)."""
+    if "\ufffe" not in text:
+        return text
+    hyphens = []
+    for place in range(textpage.count_chars()):
+        hyphen = pdfium_c.FPDFText_IsHyphen(textpage, place) == 1
+        if hyphen or pdfium_c.FPDFText_GetUnicode(textpage, place) in (0, 0xFFFE):
+            hyphens.append(hyphen)
+    pieces = text.split("\ufffe")
+    if len(hyphens) != len(pieces) - 1:
+        hyphens = [all(hyphens)] * (len(pieces) - 1)
+    return pieces[0] + "".join(("-\n" if hyphen else "\ufffe") + piece for hyphen, piece in zip(hyphens, pieces[1:], strict=True))
 
 
 # pdfium's reading of the page being read (`_pdfium_glyphs`), for the characters pdfminer could not decode
