@@ -2422,6 +2422,37 @@ PDFTextDevice.render_string = _render_string_with_its_mode
 
 
 _type3_font_init = pdffont.PDFType3Font.__init__
+# The name matplotlib gives the glyphs of a font it draws: 'uni' and eight digits, which are the number of the glyph in the font
+_GLYPH_NUMBER_NAME = re.compile(r"uni([0-9a-fA-F]{8})")
+
+
+def _characters_of_its_codes(spec: dict) -> dict[int, str] | None:
+    """The characters of a Type3 font whose codes are Latin-1 and whose glyph names say otherwise, None for any other font.
+
+    matplotlib writes the text of a figure so (its fonts 'of type 3', the default): each code is the character, and its name
+    is the number of the glyph written like a character, `uni00000037` for the 'T' of Times New Roman. pdfminer read the
+    names, and the labels of a chart came out as other letters and control characters ('7;7' for 'TXT'; '0.25' as nothing).
+    Asked of a font without /ToUnicode, all of whose glyphs are named so, by numbers one of which is no text (under a space):
+    names that may be characters are left alone (Pinned by: test_pdf_glyph_number_names.py)."""
+    try:
+        encoding = resolve1(spec.get("Encoding"))
+        named = resolve1(encoding.get("Differences")) if isinstance(encoding, dict) and "ToUnicode" not in spec else None
+        numbers: dict[int, int] = {}
+        code = 0
+        for entry in (resolve1(entry) for entry in named or ()):
+            if isinstance(entry, int):
+                code = entry
+                continue
+            number = _GLYPH_NUMBER_NAME.fullmatch(literal_name(entry))
+            if number is None:
+                return None
+            numbers[code] = int(number[1], 16)
+            code += 1
+    except Exception:  # noqa: BLE001 — an encoding that cannot be read says nothing
+        return None
+    if not any(number < 0x20 for number in numbers.values()) or not all(0x20 <= code <= 0xFF for code in numbers):
+        return None
+    return {code: chr(code) for code in numbers}
 
 
 def _type3_font_with_descriptor_descent(self: pdffont.PDFType3Font, rsrcmgr: object, spec: dict) -> None:
@@ -2437,8 +2468,11 @@ def _type3_font_with_descriptor_descent(self: pdffont.PDFType3Font, rsrcmgr: obj
     1000 is taken as written in 1000 units. Some generator writes Descent in 1000 units (-288) for a font whose glyph space is text
     space (FontMatrix [1 0 0 1 0 0]), which made the descent -288em, moved the character boxes off the page and made the digits
     vanish without a warning (Pinned by: test_pdf_round44.py::TestType3DescentInTheWrongUnit).
-    If neither applies, the pdfminer value (bottom of FontBBox) stays."""
+    If neither applies, the pdfminer value (bottom of FontBBox) stays.
+
+    The characters are those of the codes where the glyphs are named by number (`_characters_of_its_codes`)."""
     _type3_font_init(self, rsrcmgr, spec)
+    self.cid2unicode = _characters_of_its_codes(spec) or self.cid2unicode
     try:
         descriptor = resolve1(spec.get("FontDescriptor"))
         descent = resolve1(descriptor.get("Descent")) if isinstance(descriptor, dict) else None
