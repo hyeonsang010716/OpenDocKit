@@ -91,6 +91,7 @@ CHECKED = {
     "pdfminer.pdfinterp:PDFPageInterpreter.do_gs": {"3eaee37c5c1c08e3"},
     "pdfminer.pdfinterp:PDFPageInterpreter.do_n": {"fb4cc4dba197394e"},
     "pdfminer.pdfinterp:PDFPageInterpreter.execute": {"8d7198351c86e247"},
+    "pdfminer.pdfinterp:PDFPageInterpreter.init_resources": {"7cdcec0131fb606a"},
     "pdfminer.pdfinterp:PDFPageInterpreter.init_state": {"ec0f4aa9b0d3b2f2"},
     "pdfminer.pdftypes:PDFObjRef.resolve": {"bf99a0b18d351f20"},
     "pdfminer.pdftypes:PDFStream.decode": {"68a30fe12060545b"},

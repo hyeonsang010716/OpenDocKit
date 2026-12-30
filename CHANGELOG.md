@@ -80,6 +80,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   line of a statement). They came out as paragraphs over the table.
 - PDF: the first rows of a table without rules, and a title its rows are indented under ('Net sales:'), are in the table when the
   names of its columns stand over them. The table began under them, and the names, the title and those rows were paragraphs.
+- PDF: a page that names a colour profile without its number of components keeps its headings, tables and links. It was read with
+  simple extraction for the sake of a colour.
 - PDF: the rows of a table ruled only between its columns, or under every few rows, are rows where figures stand side by side in
   it, line for line, each beside its own name, as in rate tables, statistics and statements. They were one row whose cells held
   a list of figures each, and nothing said which figure belongs to which name.
