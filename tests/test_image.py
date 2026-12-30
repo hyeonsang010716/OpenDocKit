@@ -3520,3 +3520,64 @@ class TestStoredByAnEarlierRelease:
         result.images[0].cut_short = True
 
         assert pickle.loads(pickle.dumps(result)) == result == copy.deepcopy(result)
+
+
+class TestTextDrawnAsOutlines:
+    """A page printed from a browser without its fonts: the date, the title and the address in the margins are characters, the
+    article between them is drawn as shapes. It came out as its margins, with no warning."""
+
+    @staticmethod
+    def _page(sizes, *, rows: int = 12, letters: int = 40, middle: str = "", pages: int = 1) -> bytes:
+        """A head and a foot of characters, and between them rows of filled shapes, their widths and heights from `sizes`."""
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for _ in range(pages):
+            pdf.drawString(40, 815, "4/22/25, 7:39 PM  New initiatives for members")
+            pdf.drawString(40, 20, "https://example.org/blog  3/4")
+            pdf.drawString(60, 420, middle)
+            for row in range(rows):
+                for letter in range(letters):
+                    width, height = sizes[(letter * 3 + row) % len(sizes)]
+                    x, y = 60 + letter * 10, 700 - row * 20
+                    path = pdf.beginPath()
+                    path.moveTo(x, y)
+                    path.curveTo(x, y + height / 2, x + width / 2, y + height, x + width, y + height)
+                    path.lineTo(x + width, y)
+                    path.close()
+                    pdf.drawPath(path, stroke=0, fill=1)
+            pdf.showPage()
+        pdf.save()
+        return buffer.getvalue()
+
+    LETTERS = ((4, 5), (5, 7), (2, 7), (6, 5), (5, 5), (3, 6.5), (7, 5))
+
+    def test_the_page_is_handed_over_whole(self):
+        result = described(self._page(self.LETTERS), "a.pdf")
+
+        assert [image.kind for image in result.images] == [ImageKind.PAGE]
+        assert "New initiatives for members" in result.text
+
+    def test_without_pictures_the_page_is_named(self):
+        result = convert(self._page(self.LETTERS), "a.pdf", ConvertOptions(extract_images=False))
+
+        assert result.warning_codes == ["needs_ocr"]
+        assert result.warning_details[0].pages == (1,)
+
+    def test_a_page_whose_page_number_is_taken_off_is_named(self):
+        """Nothing is left of it once its running lines are gone."""
+        result = convert(self._page(self.LETTERS, pages=4), "a.pdf", ConvertOptions(extract_images=False))
+
+        assert {page for detail in result.warning_details for page in detail.pages} == {1, 2, 3, 4}
+
+    @pytest.mark.parametrize(("sizes", "more"), [
+        (((5, 5),), {}),
+        (LETTERS, {"rows": 2}),
+        (LETTERS, {"letters": 8}),
+        (LETTERS, {"middle": "A sentence in the middle of the page is text of its own."}),
+    ], ids=["rows of dots", "two rows of a logo", "short rows", "text between the margins"])
+    def test_other_shapes_say_nothing(self, sizes, more):
+        result = convert(self._page(sizes, **more), "a.pdf")
+
+        assert not result.images and not result.warnings

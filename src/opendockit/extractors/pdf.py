@@ -107,7 +107,9 @@ from opendockit.extractors._pdf_code import _as_typed, _drop_broken_listings, _f
 from opendockit.extractors._pdf_continued_tables import _carry_table_headers, _join_ruled_header_lines
 from opendockit.extractors._pdf_drawings import _named_figures, _open_strokes
 from opendockit.extractors._pdf_figures import (
+    _LITTLE_TEXT_CHARS,
     _figure_boxes,
+    _has_outlined_rows,
     _is_scanned,
     _open_pdfium,
     _page_images,
@@ -971,7 +973,7 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
             if unmapped or page.lost_text:
                 # (a merged value is written on every row it covers: never more than the page draws)
                 left_out[page.number] = page.unmapped if page.lost_text else min(unmapped, page.unmapped or unmapped)
-            if (page.has_images or page.has_outlines) and not text.strip():
+            if (page.has_images or page.has_outlines or page.outlined_text) and not text.strip():
                 scanned.append(page.number)
             extraction.sections.append(Section(SectionKind.PAGE, page.number, text))
             if renderer and options.page_pictures and text.strip() and page.words and not _is_scanned(page):
@@ -1960,6 +1962,8 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                          for bbox, rows, boxes, header in tables],
                  has_images=bool(page.images), view=view, figures=figures,
                  has_outlines=outline_points >= _OUTLINE_MIN_POINTS,
+                 outlined_text=bool(lines) and not tables and sum(len(line.text) for line in lines) <= _LITTLE_TEXT_CHARS
+                 and _has_outlined_rows(page.curves, view),
                  placement_fit=placement_fit, placement_pending=placement_pending, sideways=sideways_text, tilted=tilted_text,
                  text_view=text_view[0] if text_view else None,
                  cell_sizes=dict(Counter(round(char["size"] * 2) / 2 for char in cell_chars

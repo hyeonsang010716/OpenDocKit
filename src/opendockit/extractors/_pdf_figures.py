@@ -37,6 +37,9 @@ _SCAN_MAX_TEXT_CHARS = 100
 _UNTRUSTED_LAYER_MAX_TEXT_AREA = 0.05
 # The part of the page's height at its top and at its bottom where a stamp stands (`_pages_of_unread_pictures`)
 _STAMP_MARGIN = 0.12
+# Text drawn as outlines (`_has_outlined_rows`): this many rows of this many filled curves no larger than this (pt), of this many
+# sizes. On the pages found among 5,000 PDFs three rows had 27 to 129 curves, on those with a logo or a drawing alone 0 to 5
+_OUTLINED_ROWS, _OUTLINED_LETTERS, _OUTLINED_SIZE_MAX, _OUTLINED_SIZES = 3, 15, 20.0, 5
 # More text than this on a page is not little: what fills `_UNTRUSTED_LAYER_MAX_TEXT_AREA` of an A4 page at 10 pt
 _LITTLE_TEXT_CHARS = 500
 _HANGUL = re.compile(r"[가-힣]")
@@ -469,16 +472,41 @@ def _page_images(page: _Page, renderer: _PageRenderer, extraction: Extraction) -
     return images
 
 
+def _has_outlined_rows(curves: list[dict], view: tuple[float, float, float, float]) -> bool:
+    """Whether text drawn as outlines stands between the top and the bottom margin of the page (`view`): filled `curves` of
+    the size of a letter in rows, `_OUTLINED_ROWS` or more with `_OUTLINED_LETTERS` curves on one baseline, whose sizes differ
+    as those of letters do. A row of dots, a logo, a drawing or a map has none."""
+    margin = (view[3] - view[1]) * _STAMP_MARGIN
+    letters = sorted((curve["bottom"], round(curve["width"], 1), round(curve["height"], 1)) for curve in curves
+                     if curve.get("fill") and max(curve["width"], curve["height"]) <= _OUTLINED_SIZE_MAX and curve["height"] >= 1
+                     and view[1] + margin < (curve["top"] + curve["bottom"]) / 2 < view[3] - margin)
+    rows, row = 0, []
+    for letter in [*letters, (math.inf, 0, 0)]:
+        if row and not letter[0] - row[0][0] <= 1:
+            rows += len(row) >= _OUTLINED_LETTERS and len({size[1:] for size in row}) >= _OUTLINED_SIZES
+            row = []
+        row.append(letter)
+    return rows >= _OUTLINED_ROWS
+
+
 def _is_scanned(page: _Page) -> bool:
     """A page whose text exists only as an image. Also includes a page-covering image with a text layer of a few characters (a
-    stamp) on top, a page with no text at all and only outlines (a designed PDF whose text was converted to shapes), and a page
-    whose document text layer cannot be trusted (`_untrusted_text_layer_pages`)."""
+    stamp) on top, a page with no text at all and only outlines (a designed PDF whose text was converted to shapes), one whose
+    text is drawn as outlines between a head and a foot of characters, and a page whose document text layer cannot be trusted
+    (`_untrusted_text_layer_pages`).
+
+    Deliberate: a web page printed to a PDF without its fonts kept the date, the title and the address the browser prints in
+    the margins, and its article, drawn as shapes, was missing with no warning. Only rows of letters say so
+    (`_has_outlined_rows`), not many curves: a page with a printed head has shapes for decoration too often
+    (Pinned by: test_image.py::TestTextDrawnAsOutlines)."""
     if page.text_untrusted:
         return True
     if page.tables:
         return False
     if not page.lines and not page.sideways:
-        return page.has_images or page.has_outlines
+        return page.has_images or page.has_outlines or page.outlined_text
+    if page.outlined_text and _has_only_a_stamp(page):
+        return True
     text_chars = sum(len(line.text) for line in page.lines) + sum(len(text) for text in page.sideways)
     return text_chars <= _SCAN_MAX_TEXT_CHARS and any(_covers_page(page, box) for *box, _ in page.figures)
 

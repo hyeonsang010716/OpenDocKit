@@ -68,6 +68,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   outside the table. A table whose first row on the next page has such signs gets its header there too.
 - PDF: the names of the columns of a table without rules are in it when they are set in the middle of columns wider than their
   amounts ('2025 | Change | 2024'). They stand beside the amounts there, and came out as paragraphs over the table.
+
 - PDF: a table with shaded rows of different widths, or with rules open at one side, is written once. It came out as two tables that
   lay across each other, with the rows or columns they share in both.
 - PDF: a table without rules that is parted by titles of its rows ('LIABILITIES', 'Lease liabilities:') is one table also when it has
