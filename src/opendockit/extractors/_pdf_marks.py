@@ -54,7 +54,8 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
     if not (boxes or curve_boxes or typed) or not lines:
         return
 
-    marks = _MarkIndex([*page.curves, *page.lines, *(rect for rect in rects if rect.get("fill"))])
+    marks = _MarkIndex([*(curve for curve in page.curves if curve.get("stroke") or not _is_white_ground(curve)), *page.lines,
+                         *(rect for rect in rects if rect.get("fill") and not _is_white_ground(rect))])
     # The characters a box may hold are looked up by the grid cell of their top-left corner and the label lines by a binary
     # search over line tops (`_LinesSpanning`): every box scanned all the characters and lines of the page, so 8,000 separate
     # 8pt squares beside 400 lines of text took 32 seconds (Pinned by:
@@ -436,6 +437,13 @@ def _written_part(line: _Line, box: dict) -> tuple[float, float]:
     if after is None and before is not None:
         return line.x0, min(line.x1, before)
     return line.x0, line.x1
+
+
+def _is_white_ground(shape: dict) -> bool:
+    """Whether a shape is filled with white: the ground of a box whose outline is drawn apart, which ticks nothing. Taken for a mark, it
+    ticked every box of a form nobody had filled in, 52 on the first page of a tax return (Pinned by:
+    test_pdf_toc_and_checkboxes.py::TestCheckboxesDrawnAsShapes::test_the_white_ground_of_a_box_is_no_tick)."""
+    return bool(shape.get("fill")) and _is_white(shape.get("non_stroking_color"))
 
 
 def _ticks(box: dict, mark: dict) -> bool:
