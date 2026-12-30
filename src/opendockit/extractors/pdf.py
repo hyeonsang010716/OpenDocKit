@@ -107,7 +107,9 @@ from opendockit.extractors._pdf_code import _as_typed, _drop_broken_listings, _f
 from opendockit.extractors._pdf_continued_tables import _carry_table_headers, _join_ruled_header_lines
 from opendockit.extractors._pdf_drawings import _named_figures, _open_strokes
 from opendockit.extractors._pdf_figures import (
+    _LITTLE_TEXT_CHARS,
     _figure_boxes,
+    _has_outlined_rows,
     _is_scanned,
     _open_pdfium,
     _page_images,
@@ -945,6 +947,7 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
     undrawable: list[int] = []  # the same, where the page could not be rendered at all
     left_out: dict[int, int] = {}  # page → its glyphs without a Unicode mapping (`_CID`), which are left out of its text
     unread: list[int] = []  # pages that have lost their text so (`_Page.lost_text`) and are not handed over as a picture
+    drawn: list[int] = []  # pages whose text is drawn as shapes (`_Page.outlined_text`) and that are not handed over either
     # Without pictures nobody is handed the pages whose text is in their picture, so they are named: a scan of which the file
     # number alone is text came out as that number, with no warning
     # (Pinned by: test_image.py::TestScansReadWithoutPictures).
@@ -965,13 +968,15 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
                     unread.append(page.number)
             elif page.text_untrusted and not images:
                 (unrendered if renderer.skipped > skipped else undrawable).append(page.number)
+            elif page.outlined_text and not images and _is_scanned(page):
+                drawn.append(page.number)
             text = _render_page(page, heading_levels, line_gap, images, body_size,
                                 pages[index + 1] if index + 1 < len(pages) else None)
             text, unmapped = _CID.subn("", text)
             if unmapped or page.lost_text:
                 # (a merged value is written on every row it covers: never more than the page draws)
                 left_out[page.number] = page.unmapped if page.lost_text else min(unmapped, page.unmapped or unmapped)
-            if (page.has_images or page.has_outlines) and not text.strip():
+            if (page.has_images or page.has_outlines or page.outlined_text) and not text.strip():
                 scanned.append(page.number)
             extraction.sections.append(Section(SectionKind.PAGE, page.number, text))
             if renderer and options.page_pictures and text.strip() and page.words and not _is_scanned(page):
@@ -1015,7 +1020,12 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
         extraction.warnings.append(
             f"{len(scanned)} page(s) ({_page_list(scanned)}) whose text exists only as images are empty because they need OCR.")
         extraction.note_pages(scanned)
-    unseen = [number for number in unseen if number not in scanned]  # (a page without any text is named above)
+    drawn = [number for number in drawn if number not in scanned]  # (a page without any text is named above)
+    if drawn:
+        extraction.warnings.append(
+            f"{len(drawn)} PDF page(s) ({_page_list(drawn)}) have their text drawn as shapes, so it was not read: they need OCR.")
+        extraction.note_pages(drawn)
+    unseen = [number for number in unseen if number not in scanned and number not in drawn]
     if unseen:
         extraction.warnings.append(
             f"{len(unseen)} PDF page(s) ({_page_list(unseen)}) hold little text besides pictures, and what the pictures show "
@@ -1960,6 +1970,8 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                          for bbox, rows, boxes, header in tables],
                  has_images=bool(page.images), view=view, figures=figures,
                  has_outlines=outline_points >= _OUTLINE_MIN_POINTS,
+                 outlined_text=bool(lines) and not tables and sum(len(line.text) for line in lines) <= _LITTLE_TEXT_CHARS
+                 and _has_outlined_rows(page.curves, view),
                  placement_fit=placement_fit, placement_pending=placement_pending, sideways=sideways_text, tilted=tilted_text,
                  text_view=text_view[0] if text_view else None,
                  cell_sizes=dict(Counter(round(char["size"] * 2) / 2 for char in cell_chars

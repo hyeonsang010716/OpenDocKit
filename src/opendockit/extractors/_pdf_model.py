@@ -563,6 +563,8 @@ class _Page:
     headings_stated: int = 0
     # Has many curves that look like characters converted to outlines (_OUTLINE_MIN_POINTS).
     has_outlines: bool = False
+    # Rows of letters drawn as outlines stand between the margins of a page with little text (`_pdf_figures._has_outlined_rows`).
+    outlined_text: bool = False
     # Page read with pdfium's simple extraction. It has no line positions or font sizes, so it is left out of header removal and
     # line gap statistics.
     simple: bool = False
