@@ -105,6 +105,8 @@ class TestRowsOnSeveralLines:
         """Lines as far apart as the rows of the table: what stands under a row is a row or a title of its own."""
         rows = [*_ROWS[:3], ("08/19", ["MOBILE DEPOSIT", "Second quarter"], "948.48"), *_ROWS[4:]]
 
+        rows = [(date.replace("08/", "No. "), lines, amount) for date, lines, amount in rows]  # no list of transactions
+
         text = convert(_statement(rows, gap=15.0), "a.pdf").text
 
         assert "| Second quarter |" in text and "DEPOSIT Second" not in text and "DEPOSIT<br>Second" not in text
