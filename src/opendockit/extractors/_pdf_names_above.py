@@ -51,6 +51,9 @@ _WORD_MAX = 20
 # The titles between two parts of a table at most, and how far (line heights) one line stands from the next.
 _TITLES_MAX = 3
 _TITLE_GAP = 4.0
+# Two titles of one kind differ less than this in size; over a table without names, where nothing else tells, than the second.
+_SAME_SIZE = 0.5
+_OTHER_SIZE = 1.5
 
 
 def _join_names_above(page: _Page, stated: Collection[str] = ()) -> bool:
@@ -501,9 +504,22 @@ def _titles_between_parts(page: _Page, upper: _Table, lower: _Table, stated: Col
 
 def _has_a_title_like(page: _Page, table: _Table, title: _Line, height: float) -> bool:
     """Whether a line set like the title of a part stands over the table itself: the parts are then tables of their own ('Men' over
-    the one, 'Women' over the other), and a title of the lower one in the table would leave the upper one's over both."""
-    return any(-_RULE_SLACK <= table.top - line.bottom < height * _TITLE_GAP and abs(line.x0 - title.x0) < _PAST_THE_SIDE
-               and line.bold == title.bold and abs(line.size - title.size) < 0.5 and line.x1 < table.spans[1][0] for line in page.lines)
+    the one, 'Women' over the other), and a title of the lower one in the table would leave the upper one's over both. Over a table
+    without names a longer or slightly larger line is one too: the lower part would get no names for being joined."""
+    named = _has_names(table)
+    return any(-_RULE_SLACK <= table.top - line.bottom < height * _TITLE_GAP and line.bold == title.bold
+               and abs(line.size - title.size) < (_SAME_SIZE if named else _OTHER_SIZE) and _is_set_like(table, line, title, named)
+               for line in page.lines)
+
+
+def _is_set_like(table: _Table, line: _Line, title: _Line, named: bool) -> bool:
+    """Whether a line begins where a title does or, when both are in capitals, has the same middle. One longer than the first column
+    is a title only over a table without names, when it is one text that may be one, and in capitals it is like any other."""
+    longer = line.x1 >= table.spans[1][0]
+    if longer and (named or len(_names_of(line)) > 1 or not _says_of_rows(line.text.strip())):
+        return False
+    return abs(line.x0 - title.x0) < _PAST_THE_SIDE or line.text.isupper() and title.text.isupper() and (
+        longer or abs(line.x0 + line.x1 - title.x0 - title.x1) / 2 < _PAST_THE_SIDE)
 
 
 def _are_of_one_table(page: _Page, upper: _Table, lower: _Table) -> bool:

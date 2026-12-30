@@ -71,6 +71,24 @@ def test_a_title_like_the_one_over_the_names_is_of_a_table_of_its_own():
     assert _tables(_text([["Gold"], 6, _NAMES, *_FIRST, 6, ["Silver"], 3, *_SECOND])) == 2
 
 
+_LONG = "The plans of the first kind and what each costs"
+
+
+@pytest.mark.parametrize("over, title", [
+    ([_LONG], ["Silver"]),                                         # longer than the first column
+    ([(60, "Gold", 10)], ["Silver"]),                              # a little larger
+    ([(200, "GOLD")], [(75, "SILVER PLANS")]),                     # past the first column, in capitals as the other
+    ([(100, "GOLD")], [(80, "SILVER PLANS")]),                     # in capitals about the same middle
+])
+def test_two_tables_without_names_under_titles_of_their_own(over: list, title: list):
+    assert _tables(_text([over, 6, *_FIRST, 6, title, 3, *_SECOND])) == 2
+
+
+def test_the_title_of_a_whole_table_with_names_is_none_of_its_first_part():
+    text = _text([[_LONG], 6, _NAMES, *_FIRST, 6, ["Silver"], 3, *_SECOND])
+    assert _tables(text) == 1 and "\n| Silver | | | | |\n| Silver Classic |" in text
+
+
 def test_two_rules_between_the_parts():
     rows = [_NAMES, *_FIRST, 4, 4, ["Silver"], 3, *_SECOND]
     assert _tables(_text(rows, rules=(4, 5))) == 2 and _tables(_text(rows)) == 1
