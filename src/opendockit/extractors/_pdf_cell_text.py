@@ -21,7 +21,6 @@ from opendockit.extractors._pdf_bidi import (
 from opendockit.extractors._pdf_chars import _SPACING_TOLERANCE, _glyph_gaps, _letter_spaced_text, _letter_spacings, _text_from_chars
 from opendockit.extractors._pdf_model import (
     _BULLET_START,
-    _SPACED_CHAR,
     _TABLE_ROW_TOLERANCE,
     _box_area,
     _BoxIndex,
@@ -233,7 +232,7 @@ def _char_lines(chars: list[dict]) -> list[list[dict]]:
 def _joined_cell_lines(cell: tuple, lines: list[list[dict]], parts: list[str], heads: list[str]) -> str:
     """Join the lines of a cell (`cell`; character groups `lines`, text `parts`, read again from the characters `heads`)
     with a space for wrapped lines and a line break for real line breaks (`_join_soft_wraps`)."""
-    if len(parts) > 1 and all(len(part.strip()) == 1 and _SPACED_CHAR.match(part.strip()) for part in parts):
+    if _is_stacked(parts):
         return "".join(part.strip() for part in parts)
 
     # Only left-aligned cells are considered (a first-line indent is fine). The lines of a centred cell
@@ -249,6 +248,15 @@ def _joined_cell_lines(cell: tuple, lines: list[list[dict]], parts: list[str], h
     for line, following, part, head in zip(lines, lines[1:], parts[1:], heads[1:], strict=False):
         text += (" " if _soft_wrapped(line, following, right, head) else "\n") + part
     return text
+
+
+def _is_stacked(parts: list[str]) -> bool:
+    """Whether the lines of a cell are the letters of one word set one under another (`_STACKED_WORD`): '적/용/제/외',
+    '環/境/・/体/制/整/備'. The values of a column whose rows have no rule between them stand the same way: kana alone
+    ('ア/イ/ウ', the answers of a test) and a long vowel mark behind no kana ('出/ー/出') make no word
+    (Pinned by: test_pdf_cell_wraps.py::TestStackedLabels)."""
+    letters = [part.strip() for part in parts]
+    return all(len(letter) == 1 for letter in letters) and _STACKED_WORD.fullmatch("".join(letters)) is not None
 
 
 def _soft_wrapped(line: list[dict], following: list[dict], right: float, head: str) -> bool:
@@ -475,6 +483,10 @@ def _overlap(first: tuple[float, ...], second: tuple[float, ...]) -> float:
 _SPELLED_OUT = re.compile(r"(?<!\S)\S(?: \S){2}(?!\S)")
 # A character of the scripts written without spaces between the characters of a word: Hangul, Han and the kana
 _UNSPACED_SCRIPT = re.compile(r"[\uac00-\ud7a3\u4e00-\u9fff\u3040-\u30ff]")
+# A word set from top to bottom, one letter a line (`_is_stacked`): Hangul, Han characters and kana, one at least no kana, with the
+# long vowel mark behind a kana and a middle dot between two parts of two letters or more
+_STACKED_LETTER = r"(?:[\uac00-\ud7a3\u3400-\u4dbf\u4e00-\u9fff\u3005]|[\u3041-\u3096\u30a1-\u30fa]\u30fc*)"
+_STACKED_WORD = re.compile(rf"(?=.*[\uac00-\ud7a3\u3400-\u4dbf\u4e00-\u9fff]){_STACKED_LETTER}{{2,}}(?:\u30fb{_STACKED_LETTER}{{2,}})*")
 # A line spread over the width of its cell is mostly such characters (the rest are digits and marks: '議 第 １ 号'), and its
 # characters stand at most this many character sizes apart (3.0 on a real sheet)
 _SPREAD_SCRIPT_SHARE = 2 / 3

@@ -57,6 +57,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: a label set from top to bottom in a table cell is one word when it holds kana (`適切な支援`, not `適 切 な 支 援`).
 - PDF: Japanese, Chinese and Korean lines set with character spacing are read without a space after every character when they also
   hold a comma, a digit or a bracket set close ('保 護 者 の 皆 様 に'). A search did not find the words of such lines.
 - PDF: a page set in three or more columns (newspapers, gazettes, newsletters) is read column by column, between the headings,
