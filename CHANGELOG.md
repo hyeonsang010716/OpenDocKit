@@ -185,6 +185,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   rules, which TeX draws in one piece for each row.
 - PDF: a table drawn with horizontal rules only whose rows stand in groups, set apart by a rule, some space or shading, is
   written as one table and no longer as several, the later ones with a row of values for a header.
+- PDF: a table that goes on over several pages of a printed web page (many journals) is read without the empty first column, with its
+  rows parted into columns, and without the foot of the page as its last row. Lines and boxes are read as far as the page shows them.
 - PDF: the labels of a chart, a diagram or a map that curves run through are written as text and no longer as a table with its
   words cut at the grid lines. Charts of bars or points alone, and diagrams joined by straight lines, can still be tables.
 - PDF: the labels of a figure that a document includes as a drawing of its own, with a caption under it (`Figure 3:`,

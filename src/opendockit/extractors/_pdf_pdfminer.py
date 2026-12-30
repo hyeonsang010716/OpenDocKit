@@ -32,7 +32,9 @@ from pdfminer.layout import (
     LTChar,
     LTFigure,
     LTLayoutContainer,
+    LTLine,
     LTPage,
+    LTRect,
     LTTextBoxHorizontal,
     LTTextBoxVertical,
     LTTextGroup,
@@ -51,7 +53,7 @@ from pdfminer.pdftypes import (
     resolve1,
 )
 from pdfminer.psparser import LIT, PSLiteral, literal_name
-from pdfminer.utils import MATRIX_IDENTITY, Plane, choplist, decode_text, mult_matrix
+from pdfminer.utils import MATRIX_IDENTITY, Plane, choplist, decode_text, get_bound, mult_matrix
 from pdfplumber.page import PDFPageAggregatorWithMarkedContent
 from pdfplumber.utils import geometry as pdfplumber_geometry
 
@@ -60,7 +62,7 @@ from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors import _pdf_rewrites  # installs the faster equals of three library functions
 from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT, _is_mark
 from opendockit.extractors._pdf_drawn_glyphs import draw_glyph, drawn_glyph
-from opendockit.extractors._pdf_model import _ARTIFACT, _SYMBOL_BULLETS
+from opendockit.extractors._pdf_model import _ARTIFACT, _SYMBOL_BULLETS, _is_white
 from opendockit.extractors._symbols import symbol_glyph
 
 
@@ -2496,6 +2498,58 @@ def image_clips(layout: object) -> list[tuple[_Clip, _Clip | None]]:
 
 PDFPageInterpreter.do_EI = _inline_image_inside_its_clip
 PDFPageAggregatorWithMarkedContent.render_image = _render_image_with_its_clip
+
+
+_CLIP_SLACK = 2.0  # points a line or a box may stand out of its clip: the half of a line, a clip set to the edge of a cell
+_paint_path = PDFPageAggregatorWithMarkedContent.paint_path
+
+
+def _paint_path_inside_its_clip(self: PDFPageAggregatorWithMarkedContent, gstate: object, *args: object) -> None:
+    """Lines and boxes are cut to the clip in force, and one wholly outside is not on the page.
+
+    A web page printed to a PDF draws a table that goes on over several pages whole on each of them, from far above the
+    page to far below it, and clips it to the space of the text. Read as drawn, the frame and the sides of the table ran on
+    through the foot of the page: the line there ("2024 ... et al. ... 8 of 12") became a row of the table, and the rows
+    of the page were found together with the frames around them. A side of the clip at the edge of the page cuts nothing:
+    what is drawn over that edge is meant to run off the page, and cut there it would have a side it does not show
+    (Pinned by: test_pdf_clipped_shapes.py)."""
+    shapes = getattr(self.cur_item, "_objs", None)
+    before = len(shapes) if shapes is not None else 0
+    _paint_path(self, gstate, *args)
+    clip = getattr(gstate, _CLIP, None)
+    if clip is None or not shapes or len(shapes) == before or clip[0] > clip[2] or clip[1] > clip[3]:
+        return
+    page = self._stack[0] if self._stack else self.cur_item
+    x0, y0 = (side if side > edge + _CLIP_SLACK else -math.inf for side, edge in zip(clip[:2], (page.x0, page.y0), strict=True))
+    x1, y1 = (side if side < edge - _CLIP_SLACK else math.inf for side, edge in zip(clip[2:], (page.x1, page.y1), strict=True))
+    kept = []
+    for shape in shapes[before:]:
+        if shape.x0 > x1 + _CLIP_SLACK or shape.x1 < x0 - _CLIP_SLACK or shape.y0 > y1 + _CLIP_SLACK or shape.y1 < y0 - _CLIP_SLACK:
+            continue
+        if (shape.x0 < x0 - _CLIP_SLACK or shape.x1 > x1 + _CLIP_SLACK or shape.y0 < y0 - _CLIP_SLACK
+                or shape.y1 > y1 + _CLIP_SLACK):
+            _cut_shape(shape, clip, (x0, y0, x1, y1))
+        kept.append(shape)
+    shapes[before:] = kept
+
+
+def _cut_shape(shape: object, clip: _Clip, sides: _Clip) -> None:
+    """Cuts a box, or a line along an axis of the page, to the `sides` of its `clip`; any other shape is left as it is, and so is a white box
+    over the whole of it: that is the ground of the page, and its cut sides would be lines around the text."""
+    if isinstance(shape, LTRect):
+        if (not shape.stroke and _is_white(shape.non_stroking_color)
+                and shape.x0 <= clip[0] and shape.y0 <= clip[1] and shape.x1 >= clip[2] and shape.y1 >= clip[3]):
+            return
+    elif not isinstance(shape, LTLine) or shape.x0 != shape.x1 and shape.y0 != shape.y1:
+        return
+    x0, y0, x1, y1 = sides
+    shape.pts = [(min(max(x, x0), x1), min(max(y, y0), y1)) for x, y in shape.pts]
+    shape.set_bbox(get_bound(shape.pts))
+    shape.original_path = [("m" if index == 0 else "l", point) for index, point in enumerate(shape.pts)] + (
+        [("h",)] if isinstance(shape, LTRect) else [])
+
+
+PDFPageAggregatorWithMarkedContent.paint_path = _paint_path_inside_its_clip
 PDFTextDevice.render_string = _render_string_with_its_mode
 
 
