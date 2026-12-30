@@ -236,6 +236,7 @@ from opendockit.extractors._pdf_tagged_tables import (
 from opendockit.extractors._pdf_titled_parts import _join_ruled_parts_under_titles
 from opendockit.extractors._pdf_unmapped import _CID, _is_lost_table, _leave_out_lost_pieces, _unmapped_glyphs
 from opendockit.extractors._pdf_vertical import _turned_page
+from opendockit.extractors._pdf_wide_spacing import _without_spacing_gaps
 from opendockit.extractors._properties import moment
 from opendockit.markdown import solid_length
 from opendockit.models import ConvertOptions, Extraction, Section, SectionKind, name_in_warning
@@ -1892,7 +1893,8 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
         elif len(text) <= 6 and not _has_letter(text):
             text = _number_set_apart(_text_from_chars(inside)) or text  # '.1' beside an item read from right to left
         if not leftwards:
-            text = _fixed_pitch_text(inside, pitches) or _letter_spaced_text(inside, spacings) or text
+            text = (_fixed_pitch_text(inside, pitches) or _letter_spaced_text(inside, spacings)
+                    or _without_spacing_gaps(inside, text, spacings))
         has_copies, shadowed = copy_index.at(line)  # removed characters under the line (`_CopyIndex`)
         if has_copies:
             kept = _text_without_artifacts(line, text, inside, kept_lines, shadowed)

@@ -54,6 +54,7 @@ src/opendockit/
     ├── _pdf_group_headers.py # the names over groups of columns of a table without a grid, and the names under them left above it
     ├── _pdf_header_bands.py # the header of a table without a grid read from between its top rule and the rule under it
     ├── _pdf_titled_parts.py # the parts of a ruled table under titles without borders
+    ├── _pdf_wide_spacing.py # spaces between East Asian characters that are only the character spacing of a line
     ├── _pdf_names_above.py # the names left over a table without a grid that begins with values, and its parts under titles
     ├── _pdf_rows_above.py # the first rows of such a table that were left between it and its names
     ├── _pdf_broken_rules.py # rows of a ruled table read from the breaks of its vertical rules

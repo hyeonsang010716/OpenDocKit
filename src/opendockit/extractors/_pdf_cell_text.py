@@ -31,6 +31,7 @@ from opendockit.extractors._pdf_model import (
     _text_by_middle,
 )
 from opendockit.extractors._pdf_pdfminer import _LAPARAMS
+from opendockit.extractors._pdf_wide_spacing import _without_spacing_gaps
 from opendockit.markdown import MERGED_REPEAT_MAX_CHARS
 
 
@@ -521,7 +522,11 @@ def _closed_up(chars: list[dict], text: str) -> str:
             continue  # a space drawn at a height of its own is no line
         joined = _line_closed_up(line)
         closed = closed or joined is not None
-        parts.append(joined if joined is not None else extract_text(line, **_CELL_TEXT))
+        if joined is None:
+            as_read = extract_text(line, **_CELL_TEXT)
+            joined = _without_spacing_gaps(line, as_read, [])
+            closed = closed or joined != as_read
+        parts.append(joined)
     return "\n".join(parts) if closed else text
 
 
