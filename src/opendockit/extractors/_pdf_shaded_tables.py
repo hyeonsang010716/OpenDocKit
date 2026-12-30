@@ -34,6 +34,7 @@ _FILL_GREY_MAX = 0.6  # an achromatic fill marks the cell only if all components
 
 
 _SHADED_ROW_REACH = 1.5  # maximum height of a band accepted as continuing a shaded table fragment (vs. the fragment's median row height)
+_WRAPPED_ROW_REACH = 3.5  # the same for a band that holds one row whose text is on several lines (`_is_one_row`)
 _BAND_SLACK_RATIO = 0.3  # share of the character height that may stick out of a band and still count as the band's text (font box slack)
 # Text reaching deeper than this share of the character height onto both sides of a row boundary is the text of a vertically merged
 # cell (`_regridded_fragments`). Chrome placed the text of a cell merged over an even number of rows 25% across the row boundary.
@@ -966,7 +967,13 @@ def _grown_shaded_table(page: object, table: object, tables: list[object], rules
         while True:
             nearby = _nearest_beyond(fragments, spanning, edge, direction, reach, joined)
             if nearby is None:
-                band = (edge, edge + row_height) if direction > 0 else (edge - row_height, edge)
+                # An unshaded row whose text is on several lines is taller than the others: the next stripe is behind it
+                # (Pinned by: test_pdf_light_stripes.py::TestRowsOnSeveralLines)
+                beyond = _nearest_beyond(fragments, spanning, edge, direction, row_height * _WRAPPED_ROW_REACH, joined)
+                if beyond is not None and _is_one_row(page, (min(edge, beyond[0]), max(edge, beyond[0])), edges, row_height):
+                    nearby = beyond
+            if nearby is None:
+                band = (edge, _end_of_row(page, edge, row_height, edges)) if direction > 0 else (edge - row_height, edge)
                 if _band_cells(page, band, edges) is not None and _ends_the_text(page, band, direction, left, right, row_height):
                     bands.append((*band, True))  # added to the region only when accepted (below)
                 elif direction < 0 and _band_cells(page, band, edges) is not None:
@@ -1212,6 +1219,53 @@ def _band_cells(page: object, band: tuple[float, float], edges: list[float],
     if cells is None:
         return None
     return [(min(char["x0"] for char in cell), max(char["x1"] for char in cell)) if cell else None for cell in cells]
+
+
+def _is_one_row(page: object, band: tuple[float, float], edges: list[float], row_height: float) -> bool:
+    """Whether a band taller than the rows of its table is one row with text on several lines, and not several rows: at least
+    half of the columns have text, one of them on one line and another on more, and those lines are set as the lines of a
+    text are: no further apart than half their height, less than the space of the band around its text, and in a closer step
+    than the rows of the table.
+
+    Deliberate: the last row of a table and the title over the names of the next one, or two rows with text in two columns
+    of five, fill a band in the same way (Pinned by: test_pdf_light_stripes.py::TestRowsOnSeveralLines)."""
+    cells = _band_chars(page, band, edges)
+    if cells is None or 2 * sum(map(bool, cells)) < len(cells):
+        return False
+    columns = []
+    for cell in filter(None, cells):
+        lines: list[list[float]] = []
+        for top, bottom in sorted((char["top"], char["bottom"]) for char in cell):
+            if lines and top < (lines[-1][0] + lines[-1][1]) / 2:
+                lines[-1][1] = max(lines[-1][1], bottom)
+            else:
+                lines.append([top, bottom])
+        columns.append(lines)
+    counts = [len(lines) for lines in columns]
+    if len(counts) < 2 or min(counts) > 1 or max(counts) < 2:
+        return False
+    around = min(lines[0][0] for lines in columns) - band[0] + band[1] - max(lines[-1][1] for lines in columns)
+    return all(below[0] - above[1] < min(around * 0.75, (above[1] - above[0]) / 2) and below[0] - above[0] <= row_height * 0.85
+               for lines in columns for above, below in pairwise(lines))
+
+
+def _end_of_row(page: object, top: float, row_height: float, edges: list[float]) -> float:
+    """The bottom of the unshaded row that begins at `top`: one row height below, or below the last of its lines where the row
+    has several (`_is_one_row`), with the space it has over the first one."""
+    tops, ordered, tallest = _chars_by_top(page)
+    high = top + row_height * _WRAPPED_ROW_REACH
+    chars = [char for char in ordered[bisect_left(tops, top - tallest * _BAND_SLACK_RATIO):bisect_left(tops, high)]
+             if char["x1"] > edges[0] and char["x0"] < edges[-1]]
+    if not chars:
+        return top + row_height
+    space = max(chars[0]["top"] - top, 0)
+    end = chars[0]["bottom"]
+    for char in chars:
+        if char["top"] - end >= space * 1.5:
+            break
+        end = max(end, char["bottom"])
+    bottom = end + space
+    return bottom if bottom <= high and _is_one_row(page, (top, bottom), edges, row_height) else top + row_height
 
 
 def _is_header_band(page: object, band: tuple[float, float], edges: list[float]) -> bool:
