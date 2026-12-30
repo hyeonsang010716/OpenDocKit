@@ -2500,53 +2500,64 @@ PDFPageInterpreter.do_EI = _inline_image_inside_its_clip
 PDFPageAggregatorWithMarkedContent.render_image = _render_image_with_its_clip
 
 
-_CLIP_SLACK = 2.0  # points a line or a box may stand out of its clip: the half of a line, a clip set to the edge of a cell
+_CLIP_SLACK = 2.0  # points a shape may stand out of its clip or of the page
+_THIN = 3.0  # a filled box no wider than this is a line
+_PAINTING = "_opendockit_painting"  # on the device while it paints a path of several boxes, for which it calls itself
 _paint_path = PDFPageAggregatorWithMarkedContent.paint_path
 
 
 def _paint_path_inside_its_clip(self: PDFPageAggregatorWithMarkedContent, gstate: object, *args: object) -> None:
-    """Lines and boxes are cut to the clip in force, and one wholly outside is not on the page.
+    """A shape outside the clip in force is not on the page, and one that runs off the page is cut to the clip.
 
     A web page printed to a PDF draws a table that goes on over several pages whole on each of them, from far above the
     page to far below it, and clips it to the space of the text. Read as drawn, the frame and the sides of the table ran on
     through the foot of the page: the line there ("2024 ... et al. ... 8 of 12") became a row of the table, and the rows
-    of the page were found together with the frames around them. A side of the clip at the edge of the page cuts nothing:
-    what is drawn over that edge is meant to run off the page, and cut there it would have a side it does not show
-    (Pinned by: test_pdf_clipped_shapes.py)."""
-    shapes = getattr(self.cur_item, "_objs", None)
-    before = len(shapes) if shapes is not None else 0
-    _paint_path(self, gstate, *args)
+    of the page were found together with the frames around them.
+
+    Only what runs off the page is cut, and only at a side of the clip inside the page: a cut box has a side there that the
+    page does not show, and a page drawn in bands or tiles would get one through its words at every seam. The shapes are
+    looked at when the whole path is painted: the device puts the tag of the path on the last shape there is, which would be
+    the letter before it (Pinned by: test_pdf_clipped_shapes.py)."""
     clip = getattr(gstate, _CLIP, None)
-    if clip is None or not shapes or len(shapes) == before or clip[0] > clip[2] or clip[1] > clip[3]:
+    shapes = getattr(self.cur_item, "_objs", None)
+    if clip is None or shapes is None or self.__dict__.get(_PAINTING):
+        _paint_path(self, gstate, *args)
         return
-    page = self._stack[0] if self._stack else self.cur_item
-    x0, y0 = (side if side > edge + _CLIP_SLACK else -math.inf for side, edge in zip(clip[:2], (page.x0, page.y0), strict=True))
-    x1, y1 = (side if side < edge - _CLIP_SLACK else math.inf for side, edge in zip(clip[2:], (page.x1, page.y1), strict=True))
-    kept = []
-    for shape in shapes[before:]:
-        if shape.x0 > x1 + _CLIP_SLACK or shape.x1 < x0 - _CLIP_SLACK or shape.y0 > y1 + _CLIP_SLACK or shape.y1 < y0 - _CLIP_SLACK:
-            continue
-        if (shape.x0 < x0 - _CLIP_SLACK or shape.x1 > x1 + _CLIP_SLACK or shape.y0 < y0 - _CLIP_SLACK
-                or shape.y1 > y1 + _CLIP_SLACK):
-            _cut_shape(shape, clip, (x0, y0, x1, y1))
-        kept.append(shape)
-    shapes[before:] = kept
+    before = len(shapes)
+    self.__dict__[_PAINTING] = True
+    try:
+        _paint_path(self, gstate, *args)
+    finally:
+        self.__dict__[_PAINTING] = False
+    if len(shapes) > before and clip[0] <= clip[2] and clip[1] <= clip[3]:
+        page = self._stack[0] if self._stack else self.cur_item
+        shapes[before:] = [shape for shape in shapes[before:] if _is_left_by_its_clip(shape, clip, page.bbox)]
 
 
-def _cut_shape(shape: object, clip: _Clip, sides: _Clip) -> None:
-    """Cuts a box, or a line along an axis of the page, to the `sides` of its `clip`; any other shape is left as it is, and so is a white box
-    over the whole of it: that is the ground of the page, and its cut sides would be lines around the text."""
+def _is_left_by_its_clip(shape: object, clip: _Clip, page: _Clip) -> bool:
+    """Whether something of `shape` is on the page, which cuts it where it runs off the page. A white box that runs off it
+    is a ground and goes too: cut, two of them side by side would be the cells of a table. The one over the whole clip is
+    the ground of the page and stays as it is."""
+    slack = _CLIP_SLACK + (shape.linewidth or 0) / 2 if shape.stroke else _CLIP_SLACK
+    x0, y0, x1, y1 = shape.bbox
+    if x0 > clip[2] + slack or x1 < clip[0] - slack or y0 > clip[3] + slack or y1 < clip[1] - slack:
+        return False
+    low = [side if own < edge - slack and side > edge + slack else -math.inf
+           for own, side, edge in zip((x0, y0), clip[:2], page[:2], strict=True)]
+    high = [side if own > edge + slack and side < edge - slack else math.inf
+            for own, side, edge in zip((x1, y1), clip[2:], page[2:], strict=True)]
+    if not any(map(math.isfinite, (*low, *high))):
+        return True
     if isinstance(shape, LTRect):
-        if (not shape.stroke and _is_white(shape.non_stroking_color)
-                and shape.x0 <= clip[0] and shape.y0 <= clip[1] and shape.x1 >= clip[2] and shape.y1 >= clip[3]):
-            return
-    elif not isinstance(shape, LTLine) or shape.x0 != shape.x1 and shape.y0 != shape.y1:
-        return
-    x0, y0, x1, y1 = sides
-    shape.pts = [(min(max(x, x0), x1), min(max(y, y0), y1)) for x, y in shape.pts]
+        if not shape.stroke and min(x1 - x0, y1 - y0) > _THIN and _is_white(shape.non_stroking_color):
+            return x0 <= clip[0] and y0 <= clip[1] and x1 >= clip[2] and y1 >= clip[3]
+    elif not isinstance(shape, LTLine) or x0 != x1 and y0 != y1:
+        return True
+    shape.pts = [(min(max(x, low[0]), high[0]), min(max(y, low[1]), high[1])) for x, y in shape.pts]
     shape.set_bbox(get_bound(shape.pts))
     shape.original_path = [("m" if index == 0 else "l", point) for index, point in enumerate(shape.pts)] + (
         [("h",)] if isinstance(shape, LTRect) else [])
+    return True
 
 
 PDFPageAggregatorWithMarkedContent.paint_path = _paint_path_inside_its_clip
