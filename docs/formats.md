@@ -33,6 +33,7 @@ Text flow:
   three or more numbered headings count upwards.
 - In a Korean document, the numbered title of a section ('1. 사업개요', '2) 신청 방법') and the head of a section
   ('□ 추진 배경') are headings, as in HWP and HWPX.
+- Text struck through by a line → `~~text~~`, in paragraphs and tables. An underline is not kept.
 - A Korean word that a PDF made by Hangul broke across two lines is written as one word again.
 - A word divided with a hyphen at the end of a line is written whole where the document writes it a second time, or where its other words show that the two halves are one word.
 - Repeated page headers and page numbers are removed. A header or footer that holds a word found nowhere else in the document (the title of a long list, the name of a journal) is written once, with the first page that has it.
