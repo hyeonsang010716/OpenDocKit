@@ -901,9 +901,10 @@ def _thin_rules(page: object) -> list[tuple[float, float, float]]:
 
 def _shade_bands(page: object) -> list[tuple[float, float, float, float]]:
     """(top, bottom, left end, right end) of the page's filled rectangles (no border, not white, both sides longer than
-    `_SHADE_MIN_SIDE`)."""
+    `_SHADE_MIN_SIDE`). White here from `_FILL_WHITE_MIN` on: these bands part the text of a page, and the light ground of a
+    page or a card is none (Pinned by: test_pdf_light_stripes.py::TestLightStripes::test_the_light_ground_of_a_page_is_no_band)."""
     return [(rect["top"], rect["bottom"], rect["x0"], rect["x1"]) for rect in page.rects
-            if rect.get("fill") and not rect.get("stroke") and _is_shade(rect.get("non_stroking_color"))
+            if rect.get("fill") and not rect.get("stroke") and _is_shade(rect.get("non_stroking_color"), _FILL_WHITE_MIN)
             and min(rect["x1"] - rect["x0"], rect["bottom"] - rect["top"]) > _SHADE_MIN_SIDE]
 
 
@@ -1251,7 +1252,8 @@ def _is_one_row(page: object, band: tuple[float, float], edges: list[float], row
 
 def _end_of_row(page: object, top: float, row_height: float, edges: list[float]) -> float:
     """The bottom of the unshaded row that begins at `top`: one row height below, or below the last of its lines where the row
-    has several (`_is_one_row`), with the space it has over the first one."""
+    has several (`_is_one_row`), with the space it has over the first one. Not where those lines begin in the first column:
+    nothing ends the row there, and a note set close under the table begins there too."""
     tops, ordered, tallest = _chars_by_top(page)
     high = top + row_height * _WRAPPED_ROW_REACH
     chars = [char for char in ordered[bisect_left(tops, top - tallest * _BAND_SLACK_RATIO):bisect_left(tops, high)]
@@ -1265,6 +1267,8 @@ def _end_of_row(page: object, top: float, row_height: float, edges: list[float])
             break
         end = max(end, char["bottom"])
     bottom = end + space
+    if any(char["top"] > chars[0]["bottom"] and char["x0"] < edges[1] for char in chars if char["bottom"] <= end):
+        return top + row_height
     return bottom if bottom <= high and _is_one_row(page, (top, bottom), edges, row_height) else top + row_height
 
 

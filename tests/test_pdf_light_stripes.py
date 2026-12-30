@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from opendockit import convert
-from opendockit.extractors._pdf_shaded_tables import _is_one_row
+from opendockit.extractors._pdf_shaded_tables import _end_of_row, _is_one_row, _shade_bands
 from tests.test_pdf import _FONT, _korean_pdf
 from tests.test_pdf_shaded_tables import _TABLE, _shaded_pdf
 
@@ -75,12 +75,25 @@ class TestLightStripes:
         assert "☐ 동의함" in text and "☐ 동의하지 않음" in text
 
 
+    @pytest.mark.parametrize(("colour", "bands"), [((0.9,), 1), ((0.97, 0.97, 0.98), 0), (None, 0)])
+    def test_the_light_ground_of_a_page_is_no_band(self, colour, bands):
+        """The bands part the text of a page: the two halves of a sheet over a light ground were read in and out of each other."""
+        ground = {"fill": True, "stroke": False, "non_stroking_color": colour, "x0": 0.0, "x1": 842.0, "top": 0.0, "bottom": 595.0}
+
+        assert len(_shade_bands(SimpleNamespace(rects=[ground]))) == bands
+
+
 class TestRowsOnSeveralLines:
     """The unshaded row between two stripes is taller than the others when its text is on two lines."""
 
     def test_every_row_is_in_the_table(self):
         """On two lines: the first row under the header, one between two stripes and the last one."""
         assert _written(_ROWS) in convert(_statement(), "a.pdf").text.replace("<br>", " ")
+
+    @pytest.mark.parametrize(("tops", "bottom"), [([[4], [4, 15], [4]], 28), ([[4, 15], [4], [4]], 15), ([[4], [4], [4]], 15)])
+    def test_the_last_row_is_as_tall_as_its_lines(self, tops, bottom):
+        """But a line that begins in the first column may be a note close under the table, and is left out."""
+        assert _end_of_row(_letters(tops), 0.0, 15.0, _edges(tops)) == bottom
 
     def test_rows_without_shading_between_the_stripes_stay_rows(self):
         """Two rows between two stripes are as tall as one of two lines: they are not made one."""
@@ -107,8 +120,15 @@ class TestRowsOnSeveralLines:
     ])
     def test_a_band_is_one_row(self, tops, bottom, row_height, one):
         """Letters 9pt high, the tops of the lines of each column, in a band from 0 to `bottom`."""
-        chars = [{"text": "a", "x0": 50.0 * column + 10, "x1": 50.0 * column + 15, "top": float(top), "bottom": top + 9.0}
-                 for column, lines in enumerate(tops) for top in lines]
-        edges = [50.0 * column for column in range(len(tops) + 1)]
+        assert _is_one_row(_letters(tops), (0.0, float(bottom)), _edges(tops), row_height) is one
 
-        assert _is_one_row(SimpleNamespace(chars=chars, objects={"char": chars}), (0.0, float(bottom)), edges, row_height) is one
+
+def _letters(tops: list[list[int]]) -> SimpleNamespace:
+    """A page with a letter 9pt high at each of the tops given for each column of 50pt."""
+    chars = [{"text": "a", "x0": 50.0 * column + 10, "x1": 50.0 * column + 15, "top": float(top), "bottom": top + 9.0}
+             for column, lines in enumerate(tops) for top in lines]
+    return SimpleNamespace(chars=chars, objects={"char": chars})
+
+
+def _edges(tops: list[list[int]]) -> list[float]:
+    return [50.0 * column for column in range(len(tops) + 1)]

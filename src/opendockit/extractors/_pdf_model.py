@@ -707,11 +707,11 @@ def _bbox(obj: dict) -> tuple[float, float, float, float]:
     return obj["x0"], obj["top"], obj["x1"], obj["bottom"]
 
 
-def _is_shade(colour: object) -> bool:
+def _is_shade(colour: object, white: float = _SHADE_WHITE_MIN) -> bool:
     """Whether a fill colour counts as cell shading: a numeric grey, RGB or CMYK colour (`_fill_colour`) that is not white
-    (`_SHADE_WHITE_MIN`)."""
+    (`white` or more in every part)."""
     components = _fill_colour(colour)
-    return components is not None and min(components) < _SHADE_WHITE_MIN
+    return components is not None and min(components) < white
 
 
 def _box_area(box: tuple[float, float, float, float]) -> float:
