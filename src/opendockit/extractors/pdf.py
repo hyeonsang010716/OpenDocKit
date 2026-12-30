@@ -1455,7 +1455,7 @@ def _simple_page(page: pdfium.PdfPage, index: int) -> _Page:
     """
     width, height = page.get_size()
     textpage = page.get_textpage()
-    text = textpage.get_text_range()
+    text = _with_line_end_hyphens(textpage, textpage.get_text_range())
     textpage.close()
 
     rows = [" ".join(row.split()) for row in text.splitlines() if row.strip()]
@@ -1464,6 +1464,40 @@ def _simple_page(page: pdfium.PdfPage, index: int) -> _Page:
              for number, row in enumerate(rows)]
     return _Page(number=index + 1, width=float(width), height=float(height), lines=lines, tables=[],
                  has_images=has_images, view=(0.0, 0.0, float(width), float(height)), simple=True)
+
+
+# What pdfium writes for the hyphen a line ends in and the line break after it (`_with_line_end_hyphens`)
+_LINE_END_HYPHEN = re.compile("[\u0002\ufffe]")
+
+
+def _with_line_end_hyphens(textpage: pdfium.PdfTextPage, text: str) -> str:
+    """`text` of a page as pdfium gives it, with the hyphen of a divided word and the line break after it where it puts one mark for
+    the two: U+FFFE, and U+0002 in its older versions.
+
+    They are two lines, as on every other page, and what becomes of the hyphen is asked of the document
+    (`_pdf_paragraphs._hyphenated_word`). Left as it was, the mark cut such words in two unseen. pdfium puts U+FFFE for a glyph
+    without Unicode too (its older versions write nothing), which is no hyphen: taken for hyphens, the ligatures of a paper
+    ('Insuf-', 'cient') and the letters of a Persian page broke its lines. The two are told apart in the order they stand in;
+    where their number is another than that of the marks, a page with such glyphs is left alone. The marks left are removed with
+    the other characters nobody sees (Pinned by: test_pdf_hyphenated_words.py::TestPagesReadWithoutTheirStructure)."""
+    marks = len(_LINE_END_HYPHEN.findall(text))
+    if not marks:
+        return text
+    places = []  # of each character that may be written as a mark: whether it is a hyphen, and its code
+    for place in range(textpage.count_chars()):
+        hyphen = pdfium_c.FPDFText_IsHyphen(textpage, place) == 1
+        code = pdfium_c.FPDFText_GetUnicode(textpage, place)
+        if hyphen or code in (0, 0x0002, 0xFFFE):
+            places.append((hyphen, code))
+    # Which of the glyphs that are no hyphen were written depends on the version and the glyph: all, those with a code, or none
+    for unwritten in ((), (0,), (0, 0x0002, 0xFFFE)):
+        hyphens = [hyphen for hyphen, code in places if hyphen or code not in unwritten]
+        if len(hyphens) == marks:
+            break
+    else:
+        hyphens = [bool(places) and all(hyphen for hyphen, _ in places)] * marks
+    found = iter(hyphens)
+    return _LINE_END_HYPHEN.sub(lambda mark: "-\n" if next(found) else mark.group(), text)
 
 
 # pdfium's reading of the page being read (`_pdfium_glyphs`), for the characters pdfminer could not decode
