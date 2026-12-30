@@ -28,6 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- PDF: columns of figures that no line parts in a ruled table are columns of their own. A price list with lines only between its rows had
+  the code, the price without tax and the price with it in one cell.
 - PPTX: the lines between the boxes of a flow chart or an organization chart are written after the shapes of the slide: `[Connections]`
   and an item for each, `A → B`, where lines are glued to the boxes. The boxes were read, and nothing said which leads to which.
 - PDF: text struck through by a line is written `~~text~~`, in paragraphs and in tables, as for the other formats. A deleted price, rate or
