@@ -13,6 +13,7 @@ from opendockit.extractors._pdf_banded_tables import _RULES_MAX
 from opendockit.extractors._pdf_model import _Line, _Table
 from opendockit.extractors._pdf_named_tables import (
     _TABLE_NAME,
+    _are_the_frame_of_the_page,
     _columns_of,
     _gaps_of,
     _goes_on_past_the_rules,
@@ -23,6 +24,7 @@ from opendockit.extractors._pdf_named_tables import (
     _named_regions,
     _named_tables,
     _pieces_of,
+    _rules_beside,
     _was_found_right,
     _without_lone_cells,
 )
@@ -1100,3 +1102,87 @@ class TestWhatIsLeftAsItWas:
         many = [(300.0 + number, 72.0, 420.0) for number in range(_RULES_MAX - len(_RULES))]
         assert len(_named_regions(_page(lines, [*_RULES, *many])).regions) == 1
         assert _named_regions(_page(lines, [*_RULES, *many, (800.0, 72.0, 420.0)])).regions == ()
+
+
+class TestNameInTheMargin:
+    """A journal sets a narrow table beside its name: the name in the margin, its first line at the height of the first rule."""
+
+    _ROWS = [("Response", "29 of 35"), ("Severe complications in the first year", "1 of 29"), ("Time of the first one", ""),
+             ("before 1990", "9 of 27"), ("between 1991 and 2009", "13 of 27"), ("Overall experience", ""), ("up to 20", "6 of 29"),
+             ("Missing data", "none of it")]
+
+    def _text(self, name_at: float, step: float = 16, page_rule: bool = True) -> str:
+        def draw(canvas: Canvas) -> None:
+            canvas.setFont("Helvetica", 10)
+            canvas.drawString(72, name_at, "Table 1: Results")
+            canvas.drawString(72, name_at - 12, "of the survey")
+            if page_rule:
+                canvas.line(72, 790, 530, 790)
+            canvas.line(200, 720, 530, 720)
+            for number, (name, value) in enumerate(self._ROWS):
+                canvas.drawString(200, 706 - step * number, name)
+                canvas.drawString(470, 706 - step * number, value)
+            canvas.line(200, 700 - step * (len(self._ROWS) - 1), 530, 700 - step * (len(self._ROWS) - 1))
+
+        return convert(_pdf(draw), "a.pdf").text
+
+    def _is_whole(self, text: str) -> bool:
+        return "| Response | 29 of 35 |" in text and all(
+            f"\n| {name} | {value} |".replace("|  |", "| |") in text for name, value in self._ROWS)
+
+    def test_the_table_beside_it_is_whole(self):
+        assert self._is_whole(self._text(712))
+
+    @pytest.mark.parametrize("name_at", [745, 670])
+    def test_a_name_higher_or_lower_names_nothing(self, name_at):
+        assert not self._is_whole(self._text(name_at))
+
+    def test_the_next_name_in_the_margin_ends_the_table(self):
+        """Two tables of one width, one under the other."""
+        def draw(canvas: Canvas) -> None:
+            canvas.setFont("Helvetica", 10)
+            canvas.line(72, 790, 530, 790)
+            for top, title, rows in ((705, "Table 1: Results", ("Name Mean Error", "Alpha 10.1 1.2", "Beta 12.5 1.4", "Gamma 9.4 1.1", "Delta 11.1 1.9")),
+                                     (585, "Table 2: Times", ("Run First Last", "one 1.5 2.5", "two 1.7 2.9", "three 1.8 3.3"))):
+                canvas.drawString(72, top - 5, title)
+                for y in (top, top - 18, top - 9 - 14 * len(rows)):
+                    canvas.line(200, y, 530, y)
+                for number, row in enumerate(rows):
+                    for x, text in zip((200, 330, 450), row.split(), strict=True):
+                        canvas.drawString(x, top - 13 - 14 * number - 3 * (number > 0), text)
+
+        text = convert(_pdf(draw), "a.pdf").text
+
+        assert (text.index("Table 1: Results") < text.index("| Name | Mean | Error |") < text.index("| Delta | 11.1 | 1.9 |")
+                < text.index("Table 2: Times") < text.index("| Run | First | Last |") < text.index("| three | 1.8 | 3.3 |"))
+
+    def test_a_table_as_long_as_the_page(self):
+        assert self._is_whole(self._text(712, 97))
+
+    @pytest.mark.parametrize(("x0", "found"), [(60.0, True), (480.0, False)])
+    def test_a_name_right_of_the_rules_is_of_another_column(self, x0, found):
+        caption = _Line(top=100.0, bottom=110.0, x0=x0, x1=x0 + 80, text="Table 1: Results", size=10.0)
+
+        assert bool(_rules_beside(caption, [(200.0, 450.0, [102.0, 300.0])])) is found
+
+    @pytest.mark.parametrize(("tops", "found"), [
+        ([102.0, 300.0], True), ([91.0, 300.0], True), ([109.0, 300.0], True), ([88.0, 300.0], False), ([112.0, 300.0], False),
+        ([102.0], False), ([40.0, 102.0, 300.0], False)])  # one rule alone; a table that began over the name
+    def test_the_first_rule_stands_at_the_first_line_of_the_name(self, tops, found):
+        caption = _Line(top=100.0, bottom=110.0, x0=60.0, x1=140.0, text="Table 1: Results", size=10.0)
+
+        assert bool(_rules_beside(caption, [(200.0, 450.0, tops)])) is found
+
+    @pytest.mark.parametrize("own", [[114.0, 128.0, 200.0], [20.0, 34.0, 94.0]])  # under the name, over it
+    def test_a_name_with_rules_of_its_own_does_not_take_those_of_the_other_column(self, own):
+        caption = _Line(top=100.0, bottom=110.0, x0=60.0, x1=200.0, text="Table 1: Results", size=10.0)
+
+        regions = _rules_beside(caption, [(60.0, 290.0, own), (315.0, 545.0, [102.0, 300.0])])
+
+        assert [(left, right) for left, right, _ in regions] == [(60.0, 290.0)]
+
+    @pytest.mark.parametrize(("rules", "frame"), [
+        ([(50, 60, 540), (800, 60, 540)], True), ([(50, 60, 540), (700, 60, 540)], False),
+        ([(50, 60, 540), (800, 60, 540), (40, 30, 540)], True), ([(50, 200, 540), (800, 200, 540), (40, 60, 540)], False)])
+    def test_the_frame_of_the_page(self, rules, frame):
+        assert _are_the_frame_of_the_page(rules, rules[0][1], [rules[0][0], rules[1][0]], 842.0) is frame
