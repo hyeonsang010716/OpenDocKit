@@ -144,6 +144,7 @@ from opendockit.extractors._pdf_many_columns import _read_many_columns_in_turn, 
 from opendockit.extractors._pdf_margins import (
     _body_font_size,
     _edge_rows,
+    _mark_texts_set_wider,
     _marked_lines,
     _remove_counted_page_numbers,
     _remove_counted_running_lines,
@@ -980,6 +981,7 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
                  body_size: float) -> None:
     """Each page written as a section, with its pictures, and the warnings of the pages that are pictures."""
     line_gap = _typical_line_gap(pages)
+    _mark_texts_set_wider(pages, line_gap, body_size)
     # set for this document's headings and pages only, and put back whatever happens (`_dates_head_sections`)
     dates = _DATES_HEAD_SECTIONS.set(_dates_head_sections(pages, body_size, line_gap))
     words = _WORDS.set(_Words(pages))
