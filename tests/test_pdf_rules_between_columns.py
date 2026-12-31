@@ -65,7 +65,7 @@ def test_lines_without_text_beside_them_are_the_table():
     """Rules that run on into the margin are no sign of more columns."""
     rows = [["", *row[1:5]] for row in _ROWS]
 
-    assert _table(_text([180, 230, 290, 340, 400], rows=rows)) == [row[1:] for row in rows[1:]]
+    assert _table(_text([180, 230, 290, 340, 400], rows=rows)) == [row[1:] for row in rows]
 
 
 def test_cells_of_several_lines_beside_a_label_stay_cells():
