@@ -1,0 +1,657 @@
+"""Formulas of pages set by TeX, written in LaTeX (`_pdf_formulas`). The pages are drawn as TeX draws them: every letter in the font of its
+kind, raised and lowered letters smaller and off the base line, the rule of a fraction as a thin rectangle."""
+
+import pytest
+
+from opendockit import ConvertOptions, convert
+from opendockit.extractors import _pdf_formulas
+from opendockit.extractors._pdf_formula_fonts import _as_meant, _formula_font, _in_latex, _sign_by_number
+from opendockit.extractors._pdf_formula_text import _FORMULAS, _goes_on_small, _is_formula_alone, _last_letter, _note_formula
+from opendockit.extractors._pdf_outline import _squeezed
+from tests.test_pdf import _raw_pdf
+
+
+_FONTS = {"text": b"CMR10", "bold": b"CMBX10", "slanted": b"CMTI10", "italic": b"CMMI10", "signs": b"CMSY10", "large": b"CMEX10", "board": b"MSBM10",
+          "abx": b"TeX-matha10", "times": b"Times-Roman"}
+_NAMES = {"arrowleft": 18, "alpha": 1, "beta": 2, "element": 3, "minus": 4, "lessequal": 5, "infinity": 6, "arrowright": 7, "radical": 8, "acute": 9, "asteriskmath": 11,
+          "tilde": 12, "similar": 14, "Gamma": 15, "periodcentered": 16, "dagger": 17, "degree": 20}
+_WIDTH = 500  # of every character, in thousandths of its size
+
+
+class _Sheet:
+    """A page drawn letter by letter, with the pen where the last letter ended."""
+
+    def __init__(self, left: float = 0.0):
+        self.x, self.y, self.left, self.out = left + 72.0, 700.0, left, []
+        self.links: list[bytes] = []
+        self.names = b" ".join(b"%d /%s" % (code, name.encode()) for name, code in _NAMES.items())
+
+    def put(self, text: str, font: str = "text", size: float = 10, up: float = 0, gap: float = 0) -> "_Sheet":
+        """`text`, or the glyph of that name, `up` over the base line and `gap` after the last letter."""
+        self.x += gap
+        codes = bytes([_NAMES[text]]) if text in _NAMES else text.encode("latin-1")
+        self.out.append(b"BT /%s %g Tf 1 0 0 1 %.2f %.2f Tm <%s> Tj ET" % (font.encode(), size, self.x, self.y + up, codes.hex().encode()))
+        self.x += len(codes) * size * _WIDTH / 1000
+        return self
+
+    def raised(self, text: str, font: str = "text", back: float = 0) -> "_Sheet":
+        return self.put(text, font, 7, 3.6, -back)
+
+    def lowered(self, text: str, font: str = "text", back: float = 0) -> "_Sheet":
+        return self.put(text, font, 7, -1.5, -back)
+
+    def link(self, x0: float, x1: float, url: bytes = b"https://example.org/a") -> "_Sheet":
+        self.links.append(b"<< /Type /Annot /Subtype /Link /Rect [%.2f %.2f %.2f %.2f] /A << /S /URI /URI (%s) >> >>" % (x0, self.y - 3, x1, self.y + 8, url))
+        return self
+
+    def rule(self, x0: float, x1: float, up: float) -> "_Sheet":
+        self.out.append(b"%.2f %.2f %.2f 0.4 re f" % (x0, self.y + up - 0.2, x1 - x0))
+        return self
+
+    def line(self, down: float = 12, x: float = 72) -> "_Sheet":
+        self.x, self.y = self.left + x, self.y - down
+        return self
+
+    def text(self, figure: "_Sheet | None" = None, **options) -> str:
+        """The page converted, with `figure` drawn on it as a Form XObject."""
+        content = b"\n".join(self.out) + (b"\n/Figure Do" if figure else b"")
+        encoding = b"/Encoding << /Type /Encoding /Differences [%s] >>" % self.names
+        objects = {1: b"<< /Type /Catalog /Pages 2 0 R >>", 2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                   3: b"<< /Type /Page /Parent 2 0 R /MediaBox [%g 0 %g 842] /Contents 4 0 R /Resources << /Font << %s >> >> >>"
+                      % (self.left, self.left + 595, b" ".join(b"/%s %d 0 R" % (key.encode(), 5 + at) for at, key in enumerate(_FONTS))),
+                   4: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content)}
+        for at, name in enumerate(_FONTS.values()):
+            objects[5 + at] = (b"<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+%s %s /FirstChar 0 /LastChar 255 /Widths [%s] /FontDescriptor << "
+                               b"/Type /FontDescriptor /FontName /ABCDEF+%s /Flags 4 /Ascent 750 /Descent %d /FontBBox [0 -960 1000 750] >> >>"
+                               % (name, encoding, b"500 " * 256, name, -960 if name == b"CMSY10" else -250))
+        if figure:
+            drawn, resources = b"\n".join(figure.out), objects[3].partition(b"/Resources ")[2].removesuffix(b" >>")
+            objects[5 + len(_FONTS)] = (b"<< /Type /XObject /Subtype /Form /BBox [0 0 595 842] /Resources %s /Length %d >>\nstream\n%s\nendstream"
+                                        % (resources, len(drawn), drawn))
+            objects[3] = objects[3].replace(b"/Resources <<", b"/Resources << /XObject << /Figure %d 0 R >>" % (5 + len(_FONTS)))
+        objects[3] = objects[3].removesuffix(b">>") + b"/Annots [%s] >>" % b" ".join(self.links)
+        return convert(_raw_pdf(objects), "a.pdf", ConvertOptions(page_markers=False, **options)).text
+
+
+@pytest.fixture
+def formulas():
+    """Say which texts are formulas of the document."""
+    token = _FORMULAS.set(set())
+    yield lambda *texts: [_note_formula(text) for text in texts]
+    _FORMULAS.reset(token)
+
+
+class TestFormulasOfALine:
+    def test_raised_and_lowered_letters(self):
+        page = _Sheet().put("where ").put("x", "italic").lowered("i").put("element", "signs", gap=2.8).put("R", "board", gap=2.8).raised("n", "italic")
+
+        assert page.put(" holds").text() == r"where $x_i \in \mathbb{R}^n$ holds"
+
+    def test_both_at_one_letter_and_one_at_another(self):
+        page = _Sheet().put("so ").put("x", "italic").raised("2").lowered("i", "italic", back=3.5).put("j", "italic", 5, -2.5)
+
+        assert page.put(" is").text() == "so $x_{i_j}^2$ is"
+
+    def test_a_mark_raised_at_a_raised_letter(self):
+        page = _Sheet().put("a", "italic").put("t", "italic", 7, 4.1).put("minus", "signs", 7, 4.1).put("t", "italic", 7, 4.1)
+
+        assert page.put("j", "italic", 5, 7.4).text() == "$a^{t-t^j}$"
+
+    def test_a_letter_alone_stays_text(self):
+        page = _Sheet().put("the angle ").put("alpha", "italic").put(" and ").put("x", "italic").put(" of 0.11 ").put("minus", "signs").put(" 2")
+
+        assert page.text() == "the angle \u03b1 and x of 0.11 \u2212 2"
+
+    def test_a_sign_in_brackets_alone_stays_text(self):
+        assert _Sheet().put("the sign (").put("element", "signs").put(") is read").text() == "the sign (\u2208) is read"
+
+    def test_the_marks_of_the_sentence_stay_outside(self):
+        page = _Sheet().put("(see ").put("x", "italic").lowered("1").put(", ").put("x", "italic").lowered("2").put(").")
+
+        assert page.text() == "(see $x_1$, $x_2$)."
+
+    def test_names_of_functions_and_the_space_after_a_sign(self):
+        page = _Sheet().put("log", gap=0).put("alpha", "italic", gap=1.7).put("x", "italic").put("lessequal", "signs", gap=2.8).put("M", "italic", gap=2.8)
+
+        assert page.text() == r"$\log \alpha x \le M$"
+
+    @pytest.mark.parametrize("mark", [("dagger", "signs"), ("asteriskmath", "signs"), ("a", "italic")])
+    def test_the_mark_of_a_note_makes_no_formula_of_a_word(self, mark):
+        assert "$" not in _Sheet().put("Mendes").raised(*mark).put(" and others").text()
+
+    def test_cells_near_each_other_are_two_formulas(self):
+        page = _Sheet().put("10").raised("minus", "signs").raised("3").put("10", gap=6).raised("minus", "signs").raised("5").put(" m")
+
+        assert page.text() == "$10^{-3}$ $10^{-5}$ m"
+
+    def test_a_bracket_after_a_wide_letter_stays_in_the_formula(self):
+        page = _Sheet().put("is ").put("a", "italic").lowered("1").put("=", gap=2.8).put("[", gap=2.8).put("X,", "italic").put("Y", "italic", gap=1.7)
+
+        assert page.put("]", gap=2.2).put("; and").text() == "is $a_1 = [X, Y ]$; and"
+
+    def test_a_sign_put_together_with_a_slash(self):
+        page = _Sheet().put("i", "italic").put("element", "signs", gap=2.8).put("/", gap=-5).put("A", "italic", gap=2.8)
+
+        assert page.text() == r"$i \notin A$"
+
+    def test_a_power_of_ten_set_as_text(self):
+        """In a cell of a table it was 108, beside `$10^{-8}$`. A figure raised at any other number may be the mark of a note."""
+        page = _Sheet().put("of ").put("x", "italic").lowered("i").put(" to ").put("10").raised("8").put(" and 3 ").put("10").raised("2.5")
+
+        assert page.put(" or 110").raised("3").put(" at 25").raised("4").text() == "of $x_i$ to $10^8$ and 3 $10^{2.5}$ or 110^3 at 25^4"
+
+    def test_an_accent_and_a_vector(self):
+        page = _Sheet().put("let ").put("tilde").put("x", "italic", gap=-5).put("=", gap=2.8).put("v", "bold", gap=2.8)
+
+        assert page.put(" be").text() == r"let $\tilde{x} = \mathbf{v}$ be"
+
+    def test_a_relation_put_together_of_two_signs(self):
+        page = _Sheet().put("A", "italic").put("similar", "signs", up=2.4, gap=2.8).put("=", gap=-5).put("B", "italic", gap=2.8)
+
+        assert page.text() == r"$A \cong B$"
+
+    def test_a_page_that_does_not_begin_at_zero(self):
+        """pdfplumber adds the left end of such a page to every place; the lines were moved by it twice, away from their letters."""
+        page = _Sheet(left=40).put("of ").put("F").lowered("2,2").put(" and ").put("x", "italic").lowered("i").put(" here")
+
+        assert page.text() == "of F_{2,2} and $x_i$ here"
+
+
+class TestFractionsAndLargeSigns:
+    def test_a_fraction(self):
+        page = _Sheet().put("a", "italic").put("=", gap=2.8)
+        left = page.x + 4
+        page.put("x", "italic", up=6.8, gap=5.2).put("2n", "italic", up=-6.9, gap=-7.5).rule(left, page.x, 2.5)
+
+        assert page.text() == r"$a = \frac{x}{2n}$"
+
+    def test_a_small_fraction_between_two_lines(self):
+        page = _Sheet().put("text over it is here").line().put("is ")
+        left = page.x
+        page.put("1", size=7, up=3.9).put("alpha", "italic", 7, -3.4, -3.5).rule(left, page.x, 2.5).put(" of it")
+
+        assert page.text() == "text over it is here\nis $\\frac{1}{\\alpha}$ of it"
+
+    def test_a_root_and_a_line_over_a_letter(self):
+        page = _Sheet().put("radical", "signs", up=8.9).put("n", "italic")
+        page.rule(page.x - 5, page.x, 9.1).put("lessequal", "signs", gap=2.8).put("z", "italic", gap=2.8).rule(page.x - 5, page.x, 5.8)
+
+        assert page.text() == r"$\sqrt{n} \le \overline{z}$"
+
+    def test_words_underlined_over_a_line_of_text_are_no_fraction(self):
+        page = _Sheet().put("FINANCIAL REPORT").rule(72, 152, -2).line().put("of the year x", x := "text").line().put("x", "italic").lowered("i").put(" too")
+
+        assert x and "frac" not in page.text()
+
+    def test_a_year_underlined_over_a_number_is_no_fraction(self):
+        page = _Sheet().put("2019").rule(72, 92, -2).line(14).put("1845").line(14).put("x", "italic").lowered("i").put(" too")
+
+        assert "frac" not in page.text()
+
+    def test_a_sum_with_limits(self):
+        """TeX draws the upper limit first, then the sign, which hangs from its base line, then the lower limit."""
+        page = _Sheet().put("s", "italic").put("=", gap=2.8).put("n", "italic", 7, 12, 6).put("X", "large", 10, 9.6, -6.5)
+        page.put("i", "italic", 7, -9.6, -9).put("=1", size=7, up=-9.6).put("x", "italic", gap=1.7).lowered("i", "italic")
+
+        assert page.text() == r"$s = \sum_{i=1}^n x_i$"
+
+    def test_a_limit_under_its_name(self):
+        page = _Sheet().put("sup").put("n", "italic", 7, -7, -14).put("element", "signs", 7, -7).put("N", "board", 7, -7).put("x", "italic", gap=6)
+
+        assert page.lowered("n", "italic").text() == r"$\sup_{n\in\mathbb{N}} x_n$"
+
+
+    def test_the_upper_limit_after_a_bracket_is_not_raised_at_it(self):
+        page = _Sheet().put("N", "italic").put('"', "large", 10, 17).put("n", "italic", 7, 12, 1).put("X", "large", 10, 9.6, -6.5)
+        page.put("i", "italic", 7, -9.6, -7).put("x", "italic", gap=5).lowered("i", "italic").put("#", "large", 10, 17)
+
+        assert page.text() == r"$N[\sum_i^nx_i]$"
+
+    @pytest.mark.parametrize(("up", "text"), [(0, r"$a = \|x_i\|_L$"), (12, None)])
+    def test_a_bar_of_pieces_is_one_when_what_follows_stands_at_its_middle(self, up, text):
+        """In a matrix the first line stands higher: such a bar is a sign nobody knows."""
+        def bar(page):
+            left = page.x
+            for piece in range(5):
+                page.x = left
+                page.put("\r", "large", 10, 17.5 - 6 * piece)
+            return page
+
+        page = bar(_Sheet().put("a", "italic").put("=", gap=2.8).put("", gap=2.8)).put("x", "italic", up=up).put("i", "italic", 7, up - 1.5)
+        written = bar(page).put("L", "italic", 7, -14).text()
+
+        assert written == text if text else r"\|" not in written
+
+    def test_a_small_fraction_after_a_raised_letter(self):
+        page = _Sheet().put("is ").put("N", "italic").raised("j", "italic")
+        left = page.x + 1.2
+        page.put("a", "italic", 7, 3.6, 1.2).put("y", "italic", 7, -3.4, -3.5).rule(left, page.x, 2.5)
+
+        assert page.put(" of").text() == r"is $N^j\frac{a}{y}$ of"
+
+    def test_the_full_stop_under_the_rule_of_a_root(self):
+        page = _Sheet().put("by ").put("radical", "signs", up=8.9)
+        left = page.x
+        page.put("n", "italic").put(".").rule(left, page.x, 9.1)
+
+        assert page.text() == r"by $\sqrt{n}$."
+
+
+class TestNoWrongFormulas:
+    """A formula that says something else than the page is worse than one in pieces."""
+
+    def test_small_letters_on_the_line_are_not_lowered(self):
+        """Small capitals after a letter of a formula, or a figure of another size after a minus."""
+        page = _Sheet().put("the gene ").put("alpha", "italic").put("ACTIN", size=8).put(" and p").put("H", size=8).put(" of 7 at ")
+
+        assert page.put("minus", "signs").put("5.3", size=8.5).text() == "the gene \u03b1ACTIN and pH of 7 at \u22125.3"
+
+    def test_a_small_capital_after_a_letter_with_an_index(self):
+        assert _Sheet().put("a ").put("x", "italic").lowered("0").put("X", size=8).text() == "a $x_0$X"
+
+    def test_letters_raised_by_the_text_rise(self):
+        """Their matrix gives the base of the line."""
+        page = _Sheet().put("so ").put("x", "italic")
+        for name, rise in (("i", -1.5), ("n", 3.6)):
+            page.out.append(b"BT /italic 7 Tf %g Ts 1 0 0 1 %.2f %.2f Tm (%s) Tj 0 Ts ET" % (rise, page.x, page.y, name.encode()))
+        page.x += 3.5
+
+        assert page.put(" is").text() == "so $x_i^n$ is"
+
+    def test_a_dollar_and_a_bar_of_the_text_beside_a_formula(self):
+        """`$$x=5$` would open a formula of its own."""
+        assert _Sheet().put("costs $").put("x", "italic").put("=").put("5").text() == "costs $x=5"
+        assert _Sheet().put("a ").put("x", "italic").lowered("i").put(" | b").text() == "a $x_i$ | b"
+
+    def test_a_raised_degree_is_none_of_a_formula(self):
+        assert _Sheet().put("at 20").put("degree", "signs", 7, 3.6).put("C").text() == "at 20\u00b0C"
+
+    def test_many_open_brackets_are_trimmed_once(self):
+        run = [_pdf_formulas._Glyph("(", {}, None, 10, 0, x, x + 5) for x in range(0, 60_000, 5)]
+        with pytest.MonkeyPatch.context() as patch:
+            asked = []
+            patch.setattr(_pdf_formulas, "_without_partner", lambda run: asked.append(1) or set(run))
+
+            assert _pdf_formulas._trimmed(run) == [] and len(asked) == 1
+
+    @pytest.mark.parametrize("around", ["frac", "sqrt", "overline"])
+    def test_a_character_nobody_can_name_leaves_all_of_it_text(self, around):
+        page = _Sheet().put("a", "italic").put("=", gap=2.8)
+        page.put("radical", "signs", up=8.9, gap=2.8) if around == "sqrt" else page.put("", gap=5)
+        left = page.x
+        page.put("x", "italic", up=6.8 * (around == "frac")).put("\x7f", "signs", up=6.8 * (around == "frac"))
+        page.put("y", "italic", up=6.8 * (around == "frac"))
+        if around == "frac":
+            page.put("abc", "italic", up=-6.9, gap=-15)
+        result = page.rule(left, page.x, {"frac": 2.5, "sqrt": 9.1, "overline": 5.8}[around]).text()
+
+        assert "\\frac" not in result and "\\sqrt" not in result and "\\overline" not in result
+
+    @pytest.mark.parametrize("beside", [False, True])
+    def test_numbers_underlined_in_a_table_are_no_fractions(self, beside):
+        """The second best value of a table is underlined; the rule is as long as the number, over the next one."""
+        page = _Sheet()
+        for row, value in enumerate(("0.95", "0.93", "0.91")):
+            page.line(x=72).put(f"Model{row}")
+            for column in range(3):
+                page.x = 160 + 70 * column
+                left = page.x
+                page.put(value).put("6", "signs", gap=2.2).put("0.02", gap=2.2)
+                if row == 0 and (column == 1 or beside):
+                    page.rule(left, page.x, -1.4)
+
+        text = page.text()
+        assert "frac" not in text and "| Model1 | 0.93" in text
+
+    def test_the_rule_of_a_cell_is_no_fraction(self):
+        page = _Sheet().put("power of each user (").put("P", "italic").lowered("m").put(")").rule(70, 230, -3.6)
+        page.line(12).put("power of the station (").put("P", "italic").lowered("B").put(")").rule(70, 230, -3.6)
+
+        assert page.text().splitlines() == ["power of each user $(P_m)$", "power of the station $(P_B)$"]
+
+    def test_a_word_of_a_line_over_a_letter_is_no_numerator(self):
+        page = _Sheet().put("it is so for ").put("x", "italic")
+        page.rule(page.x - 5, page.x, -3.8).put(" and more").line(13, 72 + 65).put("y", "italic").put(" is not")
+
+        assert "frac" not in page.text()
+
+    def test_a_number_below_zero_in_the_next_cell_is_not_subtracted(self):
+        page = _Sheet().put("0.52").raised("asteriskmath", "signs").put("minus", "signs", gap=9).put("0.31").raised("asteriskmath", "signs")
+
+        assert page.text() == "$0.52^*$ $-0.31^*$"
+
+    def test_a_minus_after_an_arrow_is_a_minus(self):
+        NAMES = ("arrowleft", "minus")
+        page = _Sheet().put("x", "italic").put(NAMES[0], "signs", gap=2.8).put(NAMES[1], "signs", gap=2.8).put("y", "italic").lowered("i")
+
+        assert page.text() == r"$x \leftarrow -y_i$"
+
+    def test_a_raised_minus_before_an_arrow_stays(self):
+        page = _Sheet().put("x", "italic").raised("minus", "signs").put("arrowright", "signs", gap=2.8).put("y", "italic", gap=2.8)
+
+        assert page.text() == r"$x^- \to y$"
+
+    def test_an_arrow_drawn_as_two(self):
+        page = _Sheet().put("x", "italic").put("minus", "signs", gap=2.8).put("arrowright", "signs", gap=-1.7).put("y", "italic", gap=2.8)
+
+        assert page.text() == r"$x \longrightarrow y$"
+
+    def test_two_lines_over_a_rule_are_no_numerator(self):
+        page = _Sheet().put("a", "italic").put("=", gap=2.8)
+        left = page.x + 4
+        page.put("cd", "italic", 7, 13, 5).put("ab", "italic", up=6.8, gap=-7).put("yz", "italic", up=-6.9, gap=-10).rule(left, left + 10, 2.5)
+
+        text = page.text()
+        assert "frac" not in text and "cd" in text
+
+    @pytest.mark.parametrize(("over", "under"), [("in an", "xy"), ("m", "(Ry")])
+    def test_words_and_half_a_bracket_are_no_part_of_a_fraction(self, over, under):
+        page = _Sheet().put("a", "italic").put("=", gap=2.8).put("", gap=5)
+        middle, longer = page.x + 15, 2.5 * max(len(over), len(under))
+        page.x = middle - 2.5 * len(over)
+        page.put(over, up=5)
+        page.x = middle - 2.5 * len(under)
+        page.put(under[:-1], up=-6.9).put(under[-1], "italic", up=-6.9)
+
+        assert "frac" not in page.rule(middle - longer, middle + longer, 0.7).text()
+
+    def test_lowered_letters_of_two_lines_are_not_mixed(self):
+        page = _Sheet().put("x", "italic").put("1,t", "italic", 7, -1.5).put("ab", "italic", 7, -3.4, -8).put(" is")
+
+        assert "_{" not in page.text()
+
+    def test_a_line_of_text_under_a_rule_is_not_overlined(self):
+        page = _Sheet().put("power of ")
+        left = page.x
+        page.put("BS (").put("P", "italic").rule(left, page.x, 7.6).put(")").put("x", "italic", gap=8).lowered("i")
+
+        assert "overline" not in page.text()
+
+    def test_spaces_drawn_as_characters_go_with_the_formula(self):
+        page = _Sheet().put("ages 5").put(" ").put("<", "italic").put(" ").put("10, 7").put(" ").put(">", "italic").put(" ").put("3 are")
+
+        assert page.text() == "ages $5 < 10$, $7 > 3$ are"
+
+    def test_a_page_of_too_many_letters_is_left(self, monkeypatch):
+        monkeypatch.setattr(_pdf_formulas, "_GLYPHS_MAX", 5)
+
+        assert "$" not in _Sheet().put("where ").put("x", "italic").lowered("i").text()
+
+
+class TestWhereFormulasStand:
+    def test_a_formula_on_a_line_of_its_own_is_a_paragraph(self):
+        page = _Sheet().put("The error of the two estimates that were made of it is then").line()
+        page.x += 60
+        page.put("e", "italic").lowered("i").put("=", gap=2.8).put("x", "italic", gap=2.8).lowered("i").put(", (3)").line().put("and it is small enough for us")
+
+        assert page.text() == "The error of the two estimates that were made of it is then\n\n$e_i = x_i$, (3)\n\nand it is small enough for us"
+
+    def test_a_title_is_judged_by_its_words(self):
+        """The ticks of an axis are no titles, and a title with a formula in it is one."""
+        page = _Sheet().put("Bounds for ", "bold", 14).put("x", "italic", 14).put("n", "italic", 9.8, -2.1)
+        ticks = page.line(30).put("2 ", size=14).put("periodcentered", "signs", 14).put(" 10", size=14).put("4", size=9.8, up=5).line(30)
+        for _ in range(6):
+            ticks.put("the text of the section goes on in lines that are long enough to be a body of text").line()
+
+        text = ticks.text()
+        assert "# Bounds for $x_n$" in text and "# $2" not in text
+
+    def test_the_name_of_an_axis_is_no_title(self):
+        page = _Sheet().put("q", "italic", 14).put("+", "text", 9.8, 5).put(" (GeV)", size=14).line(30)
+        for _ in range(6):
+            page.put("the text of the section goes on in lines that are long enough to be a body of text").line()
+
+        assert page.text().startswith("$q^+$ (GeV)\n")
+
+    def test_a_sentence_goes_on_with_a_formula(self):
+        page = _Sheet().put("which is small whenever we have that").line().put("x", "italic").lowered("i").put("=").put("0").put(" holds for all of the values that were seen")
+
+        assert page.text().count("\n\n") == 0
+
+    def test_the_first_and_the_last_letter_of_a_line(self, formulas):
+        formulas("$x_i$", r"$\mathbb{R}$", r"$\mathcal{L}(x)$", r"$\alpha$", r"$\Gamma$", "$2^k$", "$y^3$", r"$\|x\|$")
+
+        small = ["$x_i$ is", r"$\alpha$ is", "a", r"$\\|x\\|$ in a cell"]
+        assert [text for text in (*small, r"$\mathbb{R}$ is", r"$\mathcal{L}(x)$", r"$\Gamma$", "$2^k$ designs", "$5 million", "A", "") if _goes_on_small(text)] == small
+        assert [_last_letter(text) for text in ("of $y^3$", "of $y^3$.", "$5 or a $", "word", "")] == ["3", ".", "$", "d", ""]
+        assert _is_formula_alone("$x_i$, $y^3$ (3)") and not _is_formula_alone("$5$") and not _is_formula_alone("so $x_i$")
+
+    def test_a_sentence_goes_on_after_a_formula(self):
+        page = _Sheet().put("the text of the section goes on in lines that are long enough to be a body of text").line().put("we take for this the value ")
+        page.put("y", "italic").raised("3").line().put("and the text goes on")
+
+        assert "value $y^3$\nand the text" in page.text()
+
+    def test_words_in_bold_around_a_formula(self):
+        """A line of an algorithm: the letters of the formula are not bold, and count."""
+        page = _Sheet()
+        for _ in range(3):
+            page.put("the text of the section goes on in lines that are long enough to be a body of text").line()
+        page.line(20).put("if ", "bold").put("cost", "italic").put("<", "italic", gap=2.8).put("d", "italic", gap=2.8).put(" then", "bold").line(30)
+        for _ in range(3):
+            page.put("the text of the section goes on in lines that are long enough to be a body of text").line()
+
+        assert "\n\nif $cost < d$ then\n\n" in page.text()
+
+    @pytest.mark.parametrize("title", ["$5M to $10M", "$5-$10 and more"])
+    def test_amounts_of_money_in_a_title_are_no_formula(self, title):
+        page = _Sheet().put(title, "times", 16).line(30)
+        for _ in range(6):
+            page.put("the text of the section goes on in lines that are long enough to be a body of text", "times").line()
+
+        assert page.text().startswith(f"# {title}\n")
+
+    def test_the_labels_of_a_figure_stay_together(self):
+        """A figure is a Form XObject: its lines are not mixed with those of the text beside it."""
+        page, figure = _Sheet(), _Sheet()
+        for number in range(6):
+            page.put("body text of column ").put("x", "italic").lowered("i").put(" goes on").line()
+            figure.line(12 if number else 6, 262).put(f"axis label {number}")
+
+        text = page.text(figure)
+        assert "$x_i$" in text and "\n".join(f"axis label {number}" for number in range(6)) in text
+
+    def test_a_sign_of_a_deep_font_stays_on_its_line(self):
+        page = _Sheet().put("the line over it has ").put("x", "italic").lowered("i").put(" in it, one").line()
+        page.put("curvatures U, ").put("T", "signs").put(" and ").put("|", "signs").put(" satisfy the norm bound").line().put("for any of them")
+
+        lines = page.text().split("\n")
+        assert len(lines) == 3 and lines[1].startswith("curvatures U, ") and lines[1].endswith(" satisfy the norm bound")
+
+    def test_a_page_without_the_fonts_of_tex_is_read_as_before(self):
+        assert _Sheet().put("x", "times").put("2", "times", 7, 3.6).put(" = y", "times").text() == "x^2 = y"
+
+    def test_the_signs_of_mathabx_in_the_text(self):
+        page = _Sheet().put("from 3 ", "times").put("acute", "abx").put(" 2 and ", "times").put("x", "italic").put("P", "abx", gap=2.8).put("R", "board", gap=2.8)
+
+        assert page.text() == "from 3 \u2212 2 and $x \\in \\mathbb{R}$"
+
+
+class TestWhatIsSetOnAFormula:
+    """Links, strikes, notes and bookmarks are found by the letters of the page, and written into lines that hold formulas."""
+
+    def test_a_link_over_a_formula(self):
+        page = _Sheet().put("see ")
+        left = page.x
+        page.put("the ").put("L", "italic").raised("2").put(" norm").link(left, page.x)
+
+        assert page.put(" here").text() == "see [the $L^2$ norm](https://example.org/a) here"
+
+    def test_a_link_over_a_part_of_a_formula_is_on_all_of_it(self):
+        page = _Sheet().put("see ").put("x", "italic").put("=", gap=2.8).put("", gap=2.8)
+        left = page.x
+        page.put("y", "italic").link(left, page.x)
+
+        assert page.put(" here").text() == "see [$x = y$](https://example.org/a) here"
+
+    def test_a_link_over_a_sign_of_a_deep_font(self):
+        """The sign stands on the line by its place in the formula, not by its box."""
+        page = _Sheet().put("see ")
+        left = page.x
+        page.put("the ").put("x", "italic").put("element", "signs", gap=2.8).put("R", "board", gap=2.8).raised("n", "italic").put(" space").link(left, page.x)
+
+        assert page.put(" here").text() == r"see [the $x \in \mathbb{R}^n$ space](https://example.org/a) here"
+
+    def test_struck_text_drawn_twice(self):
+        """An imitated bold: the lines hold one of the copies."""
+        page = _Sheet().put("we ")
+        left = page.x
+        for shift in (0, 0.3):
+            page.x = left + shift
+            page.put("drop the ").put("L", "italic").raised("2").put(" norm")
+        page.rule(left, page.x, 2.6)
+
+        assert page.put(" now").text() == "we ~~drop the $L^2$ norm~~ now"
+
+    def test_struck_text_with_a_formula(self):
+        page = _Sheet().put("we ")
+        left = page.x
+        page.put("drop the ").put("L", "italic").raised("2").put(" norm").rule(left, page.x, 2.6)
+
+        assert page.put(" now").text() == "we ~~drop the $L^2$ norm~~ now"
+
+    def test_of_two_equal_formulas_the_struck_one_is_marked(self):
+        page = _Sheet()
+        for y in (0, 20, 40):
+            page.out.append(b"72 %d 200 0.5 re f" % (690 - y + 20))
+        for x in (72, 172, 272):
+            page.out.append(b"%d 670 0.5 40 re f" % x)
+        page.y = 697
+        for struck in (False, True):
+            for x in (80, 180):
+                page.x = x
+                page.put("x", "italic").put("=").put("5")
+                if struck and x == 180:
+                    page.rule(x, page.x, 2.6)
+            page.line(20)
+
+        assert page.text() == "| $x=5$ | $x=5$ |\n| --- | --- |\n| $x=5$ | ~~$x=5$~~ |"
+
+    @staticmethod
+    def _with_a_note(page: _Sheet) -> str:
+        page.line().put("and the text goes on in one more line of it").line(500, 72)
+        page.out.append(b"72 %.2f 120 0.5 re f" % (page.y + 12))
+        return page.put("1", "text", 5, 3).put("The note on it.", "text", 8).text()
+
+    def test_a_note_on_a_page_with_formulas(self):
+        text = self._with_a_note(_Sheet().put("a claim").raised("1").put(" holds for ").put("x", "italic").raised("2").put(" always"))
+
+        assert "a claim[^1] holds for $x^2$ always" in text and "[^1]: The note on it." in text
+
+    def test_the_mark_of_a_note_after_a_formula(self):
+        """TeX sets it as an exponent; it is one unless the note has no other mark."""
+        text = self._with_a_note(_Sheet().put("a claim for ").put("x", "italic").lowered("i").put("=", gap=2.8).put("y", "italic", gap=2.8).raised("1"))
+        assert "a claim for $x_i = y$[^1]" in text
+
+        page = _Sheet().put("a claim").raised("1").put(" for ").put("x", "italic").lowered("i").put("=", gap=2.8).put("y", "italic", gap=2.8).raised("1")
+        assert "a claim[^1] for $x_i = y^1$" in self._with_a_note(page)
+
+    @pytest.mark.parametrize("over_the_mark", [False, True])
+    def test_a_link_and_a_strike_on_a_formula_with_the_mark_of_a_note(self, over_the_mark):
+        for struck in (False, True):
+            page = _Sheet().put("we take ")
+            left = page.x
+            page.put("the ").put("f", "italic").put("=", gap=2.8).put("g", "italic", gap=2.8)
+            right = page.x
+            page.raised("1")
+            right = page.x if over_the_mark else right
+            page.rule(left, right, 2.6) if struck else page.link(left, right)
+            text = self._with_a_note(page.put(" for all"))
+
+            assert f"we take {'~~the $f = g$~~' if struck else '[the $f = g$](https://example.org/a)'}[^1] for all" in text
+            assert "[^1]: The note on it." in text
+
+    def test_a_link_and_a_strike_after_the_mark_of_a_note(self):
+        """They stood where they were before the mark grew."""
+        page = _Sheet().put("a claim").raised("1").put(" and ")
+        left = page.x
+        page.put("some words").rule(left, page.x, 2.6).put(" of ")
+        left = page.x
+        page.put("the site").link(left, page.x)
+
+        assert "a claim[^1] and ~~some words~~ of [the site](https://example.org/a) here" in self._with_a_note(page.put(" here"))
+
+    def test_a_link_over_a_sign_of_mathabx_beside_a_formula(self):
+        page = _Sheet().put("x", "italic").raised("2").put(" in ")
+        left = page.x
+        page.put("paper on a ").put("acute", "abx").put(" b").link(left, page.x)
+
+        assert page.put(" here").text() == "$x^2$ in [paper on a \u2212 b](https://example.org/a) here"
+
+    def test_a_formula_as_small_as_a_raised_letter_beside_its_text(self):
+        """0.88 of the size of the text, which no two letters of the file say with the same last digit."""
+        page = _Sheet().put("the bound of the ").put("x", "italic", 8.8).put("i", "italic", 6.2, -1.3).put("element", "signs", 8.8, gap=2.4)
+        page.put("R", "board", 8.8, gap=2.4).put("n", "italic", 6.2, 3.2)
+
+        assert page.put(" in all cases").text() == r"the bound of the $x_i \in \mathbb{R}^n$ in all cases"
+
+    def test_the_title_of_a_bookmark_is_the_formula_as_shown(self, formulas):
+        formulas(r"$\alpha=1$", r"$\mathbb{R}^n$", r"$l(\ge 3)$", r"$\log x$")
+        assert _squeezed(r"The case $\alpha=1$ over $\mathbb{R}^n$") == _squeezed("The case \u03b1=1 over Rn")
+        assert _squeezed(r"$l(\ge 3)$-way and $\log x$") == _squeezed("l(\u22653)-way and log x")
+
+
+class TestAmountsOfMoney:
+    """A dollar sign typed in a text begins no formula: only what was written as one is."""
+
+    def test_a_note_between_two_amounts(self):
+        page = _Sheet().put("the price is $5", "times").put("1", "times", 7, 3.6).put(" and later $6 for all", "times")
+
+        assert "the price is $5[^1] and later $6 for all" in TestWhatIsSetOnAFormula._with_a_note(page)
+
+    def test_a_note_beside_an_amount_and_a_formula(self):
+        page = _Sheet().put("costs $5 for ").put("x", "italic").raised("2").put(" and a claim").raised("1").put(" for ").put("y", "italic").raised("3")
+
+        assert "costs $5 for $x^2$ and a claim[^1] for $y^3$" in TestWhatIsSetOnAFormula._with_a_note(page)
+
+    def test_the_mark_of_a_note_after_a_ten(self):
+        assert "see Table 10[^1] for" in TestWhatIsSetOnAFormula._with_a_note(_Sheet().put("see Table 10").raised("1").put(" for it"))
+
+    def test_a_paragraph_that_begins_with_an_amount(self):
+        page = _Sheet().put("The text of the section goes on in lines that are long enough to be a body of text", "times").line()
+        page.put("A short one", "times").line().put("$12 per unit is the price that was paid for it", "times")
+
+        assert "A short one\n\n$12 per unit" in page.text()
+
+
+class TestFonts:
+    @pytest.mark.parametrize(("name", "font"), [
+        ("ABCDEF+CMMI10", "italic"), ("CMMIB7", "italic"), ("LMMathItalic10-Regular", "italic"), ("CMSY10", "signs"), ("CMEX10", "large"),
+        ("MSBM10", "board"), ("EUFM10", "fraktur"), ("RSFS10", "script"), ("CambriaMath", "more"), ("STIXTwoMath-Regular", "more"),
+        ("CMR10", None), ("CMTI10", None), ("Times-Italic", None), ("XCMMI10", None), ("Cambria", None)])
+    def test_the_fonts_of_formulas(self, name, font):
+        assert _formula_font(name) == font
+
+    def test_an_upright_letter_of_a_font_of_formulas_is_text(self):
+        assert _formula_font("CambriaMath", "m") is None and _formula_font("CambriaMath", "\U0001d45a") == "more"
+
+    @pytest.mark.parametrize(("text", "font", "latex"), [
+        ("\u03b1", "italic", r"\alpha"), ("\u03f5", "italic", r"\epsilon"), ("\u03b5", "italic", r"\varepsilon"), ("\u0393", "italic", r"\Gamma"),
+        ("R", "board", r"\mathbb{R}"), ("L", "signs", r"\mathcal{L}"), ("g", "fraktur", r"\mathfrak{g}"), ("\u2212", "signs", "-"),
+        ("(cid:88)", "large", r"\sum"), ("P", "large", r"\sum"), ("(cid:16)", "large", "("), ("(cid:200)", "large", None), ("(cid:7)", "signs", None),
+        ("\U0001d465", "more", "x"), ("\U0001d53c", "more", r"\mathbb{E}"), ("%", None, r"\%"), ("\u1e58", "italic", r"\dot{R}")])
+    def test_a_character_in_latex(self, text, font, latex):
+        assert _in_latex(text, font) == latex
+
+    def test_a_sign_by_its_number_in_the_fonts_of_tex(self):
+        """Of a font that does not name its characters. Only the fonts whose numbers are known; elsewhere the number says nothing."""
+        assert _sign_by_number("ABCDEF+CMMI10", 15) == "\u03f5" and _sign_by_number("CMSY7", 48) == "\u2032"
+        assert _sign_by_number("CMSY10", 62) == "\u22a4" and _sign_by_number("CMMI10", 39) == "\u03c6"
+        assert _sign_by_number("CMR10", 15) is None and _sign_by_number("CMMI10", 200) is None and _sign_by_number("XCMMI10", 15) is None
+
+    def test_a_number_the_font_names_is_what_the_name_says(self):
+        """A file may number the glyphs of a font anew."""
+        assert _sign_by_number("CMSY10", 1, "G01") is None and _sign_by_number("CMSY10", 19, "prime") == "\u2032"
+        page = _Sheet().put("one ").put("\x01", "signs").put(" two")
+        page.names = b"1 /G01"
+        assert page.text() == "one two"
+
+    def test_the_backslash_of_a_font_of_signs_is_the_cap(self):
+        page = _Sheet().put("A", "italic").put("\\", "signs").put("B", "italic").put("=").put("C", "italic")
+
+        assert page.text() == r"$A\cap B=C$"
+
+    def test_signs_of_mathabx(self):
+        assert _as_meant("\u010f", "ABCDEF+TeX-matha10") == "\u2264"
+        assert _as_meant("\u010f", "Times-Roman") == "\u010f"
+        assert _as_meant("Z", "TeX-matha10") is None

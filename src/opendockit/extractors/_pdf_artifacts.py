@@ -621,8 +621,9 @@ def _without_drawing_artifacts(page: object, unseen: Set[int] = frozenset()) -> 
 
     kept_ids: set[int] = set()
     dropped: list[dict] = []
-    cells: dict[tuple, list[dict]] = {}  # (char, font, size, x cell, y cell) → chars kept. Cells are a 1pt grid
-    coarse: dict[tuple, list[dict]] = {}  # the same key on the `_SHADOW_GRID` grid (for finding shadows)
+    # (char, font, size) → the cell of a 1pt grid (`_cell`) → chars kept
+    cells: dict[tuple, dict[int, list[dict]]] = {}
+    coarse: dict[tuple, dict[int, list[dict]]] = {}  # the same on the `_SHADOW_GRID` grid (for finding shadows)
     for char in page.chars:
         if (char["size"] < _MIN_VISIBLE_SIZE or (_is_tilted(char) and char["size"] > watermark_size) or id(char) in faint or id(char) in unseen
                 or (view and not _inside_any(char, view)) or not (math.isfinite(char["x0"]) and math.isfinite(char["top"]))):
@@ -634,20 +635,21 @@ def _without_drawing_artifacts(page: object, unseen: Set[int] = frozenset()) -> 
             continue
         if char["text"].strip():
             key = (char["text"], char["fontname"], round(char["size"], 1))
-            column, row = round(char["x0"] / _DUPLICATE_DISTANCE), round(char["top"] / _DUPLICATE_DISTANCE)
+            alike, cell = cells.setdefault(key, {}), _cell(char, _DUPLICATE_DISTANCE)
             tolerance = min(_DUPLICATE_DISTANCE, char["size"] * _DUPLICATE_RATIO)
             width = abs(char["x1"] - char["x0"])
             across = min(tolerance, width * _DUPLICATE_WIDTH_RATIO) if width > 0 else tolerance
             if any(abs(other["x0"] - char["x0"]) <= across and abs(other["top"] - char["top"]) <= tolerance
-                   for dx in (-1, 0, 1) for dy in (-1, 0, 1) for other in cells.get((*key, column + dx, row + dy), ())):
+                   for around in _AROUND if cell + around in alike for other in alike[cell + around]):
                 dropped.append(char)
                 continue
-            if _is_shadow_copy(char, key, coarse):
+            others = coarse.setdefault(key, {})
+            if _is_shadow_copy(char, others):
                 char["shadow"] = True  # the copy-line search (`_text_without_artifacts`) looks as far as the shadow distance
                 dropped.append(char)
                 continue
-            cells.setdefault((*key, column, row), []).append(char)
-            coarse.setdefault((*key, round(char["x0"] / _SHADOW_GRID), round(char["top"] / _SHADOW_GRID)), []).append(char)
+            alike.setdefault(cell, []).append(char)
+            others.setdefault(_cell(char, _SHADOW_GRID), []).append(char)
         kept_ids.add(id(char))
     if not dropped:
         return page, []
@@ -765,8 +767,19 @@ class _CharGrid:
                 yield from members[bisect_left(lefts, low):bisect_left(lefts, x1)]
 
 
-def _is_shadow_copy(char: dict, key: tuple, coarse: dict[tuple, list[dict]]) -> bool:
-    """Whether `char` is a copy (shadow effect) of the same character kept earlier (`key` = char, font, size), drawn again in a
+# The rows of a grid lie this many numbers apart (`_cell`), so that a cell and those around it are found by adding
+_CELLS_IN_A_ROW = 1 << 24
+_AROUND = tuple(down * _CELLS_IN_A_ROW + right for right in (-1, 0, 1) for down in (-1, 0, 1))
+
+
+def _cell(char: dict, pitch: float) -> int:
+    """The number of the cell of a grid of `pitch` points that a character stands in."""
+    return round(char["top"] / pitch) * _CELLS_IN_A_ROW + round(char["x0"] / pitch)
+
+
+def _is_shadow_copy(char: dict, others: dict[int, list[dict]]) -> bool:
+    """Whether `char` is a copy (shadow effect) of the same character kept earlier (`others`: those of its letter, font and
+    size by their `_cell`), drawn again in a
     different fill colour within `_DUPLICATE_RATIO` times the character size.
 
     A page that first draws a grey shadow of the heading shifted by 1.2–3pt exceeds the fake-bold criterion (1pt), so every line came
@@ -776,17 +789,19 @@ def _is_shadow_copy(char: dict, key: tuple, coarse: dict[tuple, list[dict]]) -> 
     cannot be read as text. Characters of the same colour are not considered (deliberate, conservative).
     """
     tolerance = char["size"] * _DUPLICATE_RATIO
-    column, row = round(char["x0"] / _SHADOW_GRID), round(char["top"] / _SHADOW_GRID)
+    cell = _cell(char, _SHADOW_GRID)
     colour = char.get("non_stroking_color")
     return any(abs(other["x0"] - char["x0"]) <= tolerance and abs(other["top"] - char["top"]) <= tolerance
                and other.get("non_stroking_color") != colour
-               for dx in (-1, 0, 1) for dy in (-1, 0, 1) for other in coarse.get((*key, column + dx, row + dy), ()))
+               for around in _AROUND if cell + around in others for other in others[cell + around])
 
 
 def _is_tilted(char: dict) -> bool:
     """Whether the character's writing direction (a, b of the text matrix) is tilted by `_TILT_RATIO` or more from both the horizontal
     and the vertical. Italics (the c component) do not matter."""
     a, b = (char.get("matrix") or (1.0, 0.0))[:2]
+    if not a or not b:
+        return False  # level or upright, as nearly every character is
     norm = (a * a + b * b) ** 0.5
     return norm > 0 and abs(a) > norm * _TILT_RATIO and abs(b) > norm * _TILT_RATIO
 

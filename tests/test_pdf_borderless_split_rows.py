@@ -920,7 +920,7 @@ class TestFormulasWithLargeSigns:
     def test_the_same_signs_of_another_font_leave_a_table(self, font):
         text = self._written(self._MATRIX, [("CMR10",) * 4, (font, *("CMR10",) * 3), (font, *("CMR10",) * 3)])
 
-        assert "| X | 12 | 27 | 35 |" in text
+        assert ("| $\\mathcal{X}$ | 12 | 27 | 35 |" if font == "CMSY10" else "| X | 12 | 27 | 35 |") in text
 
     def test_one_large_sign_leaves_a_table(self):
         text = self._written(self._MATRIX, [("CMR10",) * 4, ("CMEX10", *("CMR10",) * 3), ("CMR10",) * 4])

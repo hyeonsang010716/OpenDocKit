@@ -33,6 +33,9 @@ Text flow:
   three or more numbered headings count upwards.
 - In a Korean document, the numbered title of a section ('1. 사업개요', '2) 신청 방법') and the head of a section
   ('□ 추진 배경') are headings, as in HWP and HWPX.
+- **Formulas set with LaTeX → LaTeX** (`$x_i \in \mathbb{R}^n$`), known by their fonts (Computer Modern, Latin Modern, AMS, `tx`, `px`, mathabx,
+  Cambria Math and others): raised and lowered letters, fractions, roots, sums and limits. A sign or a letter alone stays text (`the angle θ`).
+  Design notes: [decisions/pdf-formulas.md](decisions/pdf-formulas.md).
 - Text struck through by a line → `~~text~~`, in paragraphs and tables. An underline is not kept.
 - A Korean word that a PDF made by Hangul broke across two lines is written as one word again.
 - A word divided with a hyphen at the end of a line is written whole where the document writes it a second time, or where its other words show that the two halves are one word.

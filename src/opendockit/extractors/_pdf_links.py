@@ -18,6 +18,8 @@ from pdfminer.psparser import PSLiteral
 
 from opendockit.extractors._inline import LINK_OPEN, before_mark, link_close, link_target, resolve_inline
 from opendockit.extractors._pdf_chars import _text_from_chars
+from opendockit.extractors._pdf_formula_text import _formula_spans
+from opendockit.extractors._pdf_formulas import _as_written, _letters_read
 from opendockit.extractors._pdf_model import _Line
 from opendockit.extractors._pdf_wide_spacing import _WIDE
 
@@ -98,7 +100,7 @@ def _attach_links(page: object, lines: list[_Line]) -> list[tuple[str, str, floa
     links = _link_boxes(page)
     if not links:
         return entries
-    chars = sorted((char for char in page.chars if char.get("text") and math.isfinite(char["top"] + char["bottom"])),
+    chars = sorted((char for char in _letters_read(page) if char.get("text") and math.isfinite(char["top"] + char["bottom"])),
                    key=lambda char: (char["top"] + char["bottom"]) / 2)
     middles = [(char["top"] + char["bottom"]) / 2 for char in chars]
     work = 0
@@ -121,6 +123,7 @@ def _attach_links(page: object, lines: list[_Line]) -> list[tuple[str, str, floa
             if work > _LINK_WORK:
                 return entries
             inside = [char for char in own if x0 <= (char["x0"] + char["x1"]) / 2 <= x1]
+            inside = _as_written(page, inside)
             text = _text_from_chars(inside).strip() if inside else ""
             start, text = _place_in(line, text, x0) if text else (-1, text)
             if start >= 0:
@@ -146,6 +149,7 @@ def _attach_links(page: object, lines: list[_Line]) -> list[tuple[str, str, floa
         if not inside or max(char["bottom"] for char in inside) - min(char["top"] for char in inside) > 2 * max(
                 char["bottom"] - char["top"] for char in inside):
             continue  # nothing under it, or more than one line of text: no single place to write it
+        inside = _as_written(page, inside)
         text = _text_from_chars(inside).strip()
         lowest, highest = min(char["top"] for char in inside), max(char["bottom"] for char in inside)
         if text and _shows_its_address(text, url):
@@ -362,7 +366,8 @@ def _place_in(line: _Line, text: str, x0: float) -> tuple[int, str]:
     """Where `text` stands in the line's text, and as what: of its occurrences the one nearest to the share of the line's
     width left of the link (`x0`). -1 when the line does not hold it. A space of `text` that was taken out of the line as
     character spacing is not asked for (`_spans_without_spaces`; Pinned by: test_pdf_wide_spacing.py::TestLinksOfALine)."""
-    found = [match.span() for match in re.finditer(re.escape(text), line.text)] or _spans_without_spaces(line.text, text)
+    found = [match.span() for match in re.finditer(re.escape(text), line.text)] or _spans_without_spaces(
+        line.text, text, always=bool(_formula_spans(text)))
     if not found:
         return -1, text
     width = line.x1 - line.x0

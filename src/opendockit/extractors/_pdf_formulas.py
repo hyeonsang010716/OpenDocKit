@@ -1,0 +1,896 @@
+"""Formulas of a page set by TeX, written in LaTeX before its lines are made: each becomes one character of the line it stands in, so
+that the raised and lowered letters of a formula no longer break the line into pieces (docs/decisions/pdf-formulas.md; pinned by:
+test_pdf_formulas.py).
+"""
+
+from bisect import bisect_left, bisect_right
+from collections import Counter
+from dataclasses import dataclass, field, replace
+from functools import lru_cache
+import re
+
+from pdfminer.layout import LTChar, LTContainer, LTFigure, LTPage, LTTextLineHorizontal
+from pdfplumber.page import DerivedPage, Page
+
+from opendockit.extractors._pdf_formula_fonts import (
+    _FUNCTIONS,
+    _ITALIC,
+    _LARGE,
+    _OPERATORS,
+    _SIGNS,
+    _as_meant,
+    _formula_font,
+    _in_latex,
+    _is_a_capital_of_tex,
+    _piece_of,
+)
+from opendockit.extractors._pdf_formula_text import _note_formula
+from opendockit.extractors._pdf_pdfminer import _RISES
+from opendockit.extractors._pdf_pieces import _page_text_lines
+from opendockit.extractors._pdf_sideways import _as_drawn, _layout_char
+
+
+_BUILT = "built"  # the font of a part put together: a fraction, a root
+# A letter no larger than this share of the letters of its line is raised or lowered, when it stands off their base. Not 0.88 itself: letters
+# of 8.8 pt beside 10 pt are on both sides of that by the last digit of their sizes
+_SMALLER = 0.8805
+_SAME_BASE = 0.08  # letters whose bases differ by no more than this share of the size stand on one line
+_SCRIPT_SHIFT = 0.45  # a letter is raised or lowered by less than this share of the size of the line
+_GAP = 1.3  # a formula ends at a gap of this many sizes
+_CELL_GAP = 0.45  # and at one of this many when nothing joins the two sides: TeX sets letters next to each other closer
+_ONE_SIDED = 0.3  # a sign that joins two sides has as much room on both, but for this many sizes
+_FAR = 1e6  # no page reaches as far (pt)
+_ROWS_BESIDE = 12  # how many rows before it a row is compared with
+_ROWS_NEAR = 400  # and how many a raised or lowered letter is looked for in
+_GLYPHS_MAX = 20_000  # a page of more letters than this is left as it is
+_THIN_SPACE = 0.13  # the space TeX sets after a comma, less what a slanted letter takes of it, in sizes
+_WORD_GAP = 0.17  # words are this far apart at least, in sizes
+
+_TEXT_STYLE = re.compile(r"(?P<bold>CMBX|SFBX|Bold|Medi)|(?P<italic>CMTI|SFTI|Ital|Obl)")
+_WORDS_OF_ONE_LETTER = frozenset("aAI")
+
+_ACCENTS = {"\u02c6": r"\hat", "^": r"\hat", "\u02dc": r"\tilde", "~": r"\tilde", "\u00af": r"\bar", "\u02c9": r"\bar", "\u02d9": r"\dot",
+            "\u00a8": r"\ddot", "\u02c7": r"\check", "\u02d8": r"\breve", "\u20d7": r"\vec", "\u0302": r"\hat", "\u0303": r"\tilde",
+            "\u0304": r"\bar", "\u0307": r"\dot"}
+_WIDE = (r"\widehat", r"\widetilde")
+_STOPS = frozenset(",.;:!'")
+_TEXT_IN_FORMULAS = frozenset("0123456789()[]=+,.;:!/|<>*'")
+_OTHER_NAMES = frozenset("diag rank span sgn tr Tr Re Im Var Cov div supp argmax argmin Hom End Aut Ext Tor id Id im coker sign vol Vol".split())
+_WITH_LIMITS = frozenset("lim sup inf max min".split())
+_RELATIONS = frozenset(r"= < > \le \ge \ne \equiv \approx \simeq \cong \sim \propto \ll \gg \in \notin \ni \subset \supset \subseteq \supseteq "
+                       r"\to \mapsto \Rightarrow \Leftrightarrow \prec \succ \preceq \succeq \leftarrow \hookrightarrow \perp \models".split())
+_JOINS = _RELATIONS | frozenset(r"+ - * / \cdot \times \pm \mp \cup \cap \setminus \otimes \oplus \wedge \vee \circ | \|".split())
+# Signs TeX puts together of several, and the sign they are
+_DOTS = ((re.compile(r"\\cdot\s*\\cdot\s*\\cdot(?![A-Za-z])"), r"\cdots"), (re.compile(r"\.\s*\.\s*\."), r"\ldots"))
+# Signs TeX puts together of two, and how far at most the second begins from the end of the first, in sizes: arrows are pushed into
+# each other, so that a minus after an arrow is none of it
+_OF_TWO = {("-", r"\to"): (r"\longrightarrow", -0.05), ("=", r"\Rightarrow"): (r"\Longrightarrow", -0.05),
+           (r"\leftarrow", "-"): (r"\longleftarrow", -0.05), (r"\Leftarrow", "="): (r"\Longleftarrow", -0.05),
+           (r"\leftarrow", r"\to"): (r"\longleftrightarrow", -0.05), (r"\Leftarrow", r"\Rightarrow"): (r"\Longleftrightarrow", -0.05),
+           (r"\mapsto", r"\to"): (r"\mapsto", 0.05), (r"\not", "="): (r"\ne", 0.05), (r"\not", r"\in"): (r"\notin", 0.05),
+           (r"\in", "/"): (r"\notin", -0.05), ("/", r"\in"): (r"\notin", -0.05)}
+_UNKNOWN = "\0"  # stands in a formula for a character nobody can name, and for letters that belong to two lines
+_ONE_ALPHABET = re.compile(r"(\\math[a-z]+)\{([A-Za-z]+)\}(?:\1\{([A-Za-z]+)\})")
+_ENDS_IN_A_NAME = re.compile(r"\\[A-Za-z]+$")
+# A sign nobody knows, and those that say nothing without what is under them
+_NOTHING_ALONE = frozenset(("", _UNKNOWN, r"\sqrt", r"\widehat", r"\widetilde"))
+_FOOTNOTE_MARKS = frozenset(("*", r"\dagger", r"\ddagger", r"\|", "'"))
+_OPENS, _CLOSES = {"(": ")", "[": "]", r"\{": r"\}", r"\langle": r"\rangle"}, {")": "(", "]": "[", r"\}": r"\{", r"\rangle": r"\langle"}
+
+
+@dataclass(eq=False)
+class _Glyph:
+    text: str
+    char: dict
+    font: str | None  # the font of formulas it is set in
+    size: float
+    base: float  # up from the foot of the page
+    x0: float
+    x1: float
+    chars: list[dict] = field(default_factory=list)
+    scripts: list["_Glyph"] = field(default_factory=list)
+    accent: str = ""
+    style: str = ""  # a letter in a bold or italic font of text
+    parts: list["_Glyph"] = field(default_factory=list)
+    drawn_at: float = 0.0  # the base its character is drawn on
+    tall: float = 0.0  # half the height of a bracket put together of pieces, in sizes
+
+    @property
+    def end(self) -> float:
+        """Where the letter ends with what is raised or lowered after it."""
+        return max([self.x1, *(script.x1 for script in self.scripts)])
+
+
+def _glyphs(chars: list[dict], rises: dict[tuple, float]) -> list[_Glyph]:
+    """The letters, on the base each is drawn on: the matrix does not hold the rise of a text (`Ts`)."""
+    found = []
+    for char in chars:
+        a, b, c, d, _, y = char["matrix"]
+        if b or c or a <= 0 or d <= 0 or char["text"].isspace():
+            continue
+        text, font, style = _read_as(char["text"], str(char["fontname"]))
+        y += rises.get((char["matrix"], char["y0"]), 0.0) if rises else 0.0
+        found.append(_Glyph(text, char, font, char["size"], y, char["x0"], char["x1"], [char], style=style, drawn_at=y))
+    return _under_their_accents(_in_one_piece(found))
+
+
+def _in_one_piece(glyphs: list[_Glyph]) -> list[_Glyph]:
+    """The letters with each high bracket or bar as one: TeX puts it together of pieces drawn one over the other. It is read when what
+    follows it stands at its middle; beside the first line of a matrix it stays a sign nobody knows."""
+    found: list[_Glyph] = []
+    opened: _Glyph | None = None  # the bracket before, whose other half this may be
+    index = 0
+    while index < len(glyphs):
+        first = glyphs[index]
+        found.append(first)
+        pieces: list[tuple[str, float]] = []
+        while first.font == _LARGE and index + len(pieces) < len(glyphs):
+            piece = glyphs[index + len(pieces)]
+            part = _piece_of(piece.char["text"]) if piece.font == _LARGE and abs(piece.x0 - first.x0) < 0.1 * first.size else None
+            if part is None:
+                break
+            pieces.append(part)
+        end = index + max(1, len(pieces))
+        if len(pieces) > 1:
+            bases = [piece.base for piece in glyphs[index:end]]
+            foot = min(base - height * first.size for base, (_, height) in zip(bases, pieces, strict=True))  # a piece hangs from its base
+            base = (max(bases) + foot) / 2 - _AXIS * first.size
+            beside_lines = opened is not None and not opened.text and abs(opened.base - base - first.size) < 0.1 * first.size
+            first.text = "" if beside_lines or not _stands_at(glyphs[end:end + 12], base, first.size) else next(
+                filter(None, (sign for sign, _ in pieces)), "")
+            opened = None if beside_lines else first
+            first.base, first.tall = base + first.size, (max(bases) - foot) / 2 / first.size
+            first.chars = [char for piece in glyphs[index:end] for char in piece.chars]
+        index = end
+    return found
+
+
+def _stands_at(following: list[_Glyph], base: float, size: float) -> bool:
+    """Whether the first letter of full size stands on the base line, past the limits of a large sign."""
+    letter = next((glyph for glyph in following if glyph.font != _LARGE and glyph.size > _SMALLER * size), None)
+    return letter is None or abs(letter.base - base) < 0.9 * size
+
+
+@lru_cache(maxsize=8192)
+def _read_as(text: str, fontname: str) -> tuple[str, str | None, str]:
+    """A character in LaTeX ('' when nobody can say what it is), its font of formulas, and the style of a letter in a font of text."""
+    if text == "\u00b0":
+        return r"^\circ", None, ""  # it is raised as it is
+    font = _ITALIC if _is_a_capital_of_tex(text, fontname) else _formula_font(fontname, text)
+    style = None if font or len(text) != 1 or not text.isalpha() else _TEXT_STYLE.search(fontname.rpartition("+")[2])
+    return _in_latex(_as_meant(text, fontname) or "", font) or "", font, str(style.lastgroup) if style else ""
+
+
+def _under_their_accents(glyphs: list[_Glyph]) -> list[_Glyph]:
+    """The letters with the accents set over them: TeX draws an accent right before its letter."""
+    found: list[_Glyph] = []
+    waiting: _Glyph | None = None
+    for glyph in glyphs:
+        if found and glyph.text == "=" and found[-1].text == r"\sim" and abs(found[-1].x0 - glyph.x0) < 0.2 * glyph.size:
+            glyph.text, glyph.font, glyph.chars = r"\cong", found[-1].font, [*found.pop().chars, *glyph.chars]
+        accent = _ACCENTS.get(glyph.char["text"]) or (glyph.text if glyph.text in _WIDE else "")
+        if waiting is not None:
+            middle = (waiting.x0 + waiting.x1) / 2
+            if (glyph.font or glyph.style) and glyph.x0 - 0.1 * glyph.size <= middle <= glyph.x1 + 0.25 * glyph.size:
+                glyph.accent, glyph.chars = waiting.accent, [*waiting.chars, *glyph.chars]
+            else:
+                waiting.accent = ""
+                found.append(waiting)
+            waiting = None
+        if accent and not glyph.accent:
+            glyph.accent = accent
+            waiting = glyph
+        else:
+            found.append(glyph)
+    return found if waiting is None else [*found, waiting]
+
+
+@dataclass(eq=False)
+class _Row:
+    """The letters that stand on one base, each with those raised or lowered after it."""
+
+    glyphs: list[_Glyph]
+    base: float
+    size: float
+    x1: float
+
+
+def _rows(glyphs: list[_Glyph]) -> list[_Row]:
+    rows: list[_Row] = []
+    row: _Row | None = None
+    for glyph in glyphs:
+        if row is not None and _goes_on(row, glyph):
+            continue
+        over = row if row is not None and _stands_over(row, glyph) else None
+        row = _Row([glyph], glyph.base, glyph.size, glyph.x1)
+        if glyph.font == _LARGE:
+            row.base = glyph.base - glyph.size  # until a letter says it
+            row.size = 0.0
+        if over is not None:
+            rows.remove(over)
+            glyph.scripts = [each for one in over.glyphs for each in (one, *one.scripts)]
+            glyph.x0 = min(glyph.x0, *(each.x0 for each in glyph.scripts))
+        rows.append(row)
+    return _joined(rows)
+
+
+def _joined(rows: list[_Row]) -> list[_Row]:
+    """The rows with those of one base next to each other as one: some programs draw a page font by font."""
+    found: list[_Row] = []
+    for row in sorted(rows, key=lambda row: (round(row.base), row.glyphs[0].x0)):
+        for other in reversed(found[-_ROWS_BESIDE:]):
+            size = max(row.size, other.size)
+            if (row.size and other.size and abs(row.base - other.base) <= _SAME_BASE * size and _SMALLER < row.size / other.size < 1 / _SMALLER
+                    and row.glyphs[0].x0 - other.x1 < 3 * size and other.glyphs[0].x0 - row.x1 < 3 * size):
+                other.glyphs = sorted([*other.glyphs, *row.glyphs], key=lambda glyph: glyph.x0)
+                other.x1 = max(other.x1, row.x1)
+                break
+        else:
+            found.append(row)
+    return _with_loose_scripts(found)
+
+
+def _with_loose_scripts(rows: list[_Row]) -> list[_Row]:
+    """The rows without those that are small letters right after a letter of another one, raised or lowered: they are its scripts."""
+    found: list[_Row] = []
+    by_base = sorted(rows, key=lambda row: row.base)
+    bases = [row.base for row in by_base]
+    tallest = max((row.size for row in rows), default=0.0)
+    for row in rows:
+        near = by_base[bisect_left(bases, row.base - tallest):bisect_right(bases, row.base + tallest)]
+        home = next(filter(None, (_home_of(row, other) for other in near[:_ROWS_NEAR])), None)
+        if home is None:
+            found.append(row)
+        else:
+            home.scripts += [each for glyph in row.glyphs for each in (glyph, *glyph.scripts)]
+    return found
+
+
+def _home_of(row: _Row, other: _Row) -> _Glyph | None:
+    """The letter of another row that the letters of a row are raised or lowered at."""
+    left = row.glyphs[0].x0
+    if other is row or (row.size or row.glyphs[0].size) > _SMALLER * other.size:
+        return None
+    if not _SAME_BASE * other.size < abs(row.base - other.base) < 1.7 * other.size or not other.glyphs[0].x0 < left < other.x1 + other.size:
+        return None
+    before = [glyph for glyph in other.glyphs if glyph.x0 < left and left - glyph.x1 < 0.35 * other.size]
+    home = max(before, key=lambda glyph: glyph.x0, default=None)
+    if home is None or abs(row.base - other.base) > _reach_of(home) * other.size:
+        return None
+    following = min((glyph.x0 for glyph in other.glyphs if glyph.x0 > left), default=row.x1)
+    return home if row.x1 <= following + 0.4 * other.size else None  # the letters after it leave it room
+
+
+def _reach_of(glyph: _Glyph) -> float:
+    """How far from the base of the line a letter raised or lowered at this one stands at most, in sizes."""
+    if glyph.font == _LARGE:
+        return max(1.7, glyph.tall + 0.6)
+    return 0.0 if glyph.text.startswith(r"\frac") else 1.1 if glyph.font == _BUILT else 0.7  # a fraction takes none without brackets
+
+
+def _goes_on(row: _Row, glyph: _Glyph) -> bool:
+    """Whether the letter belongs to the row; it is put into it."""
+    last = row.glyphs[-1]
+    size = row.size or glyph.size
+    if glyph.font == _LARGE:
+        if glyph.text in _OPERATORS and last.scripts:
+            _take_its_upper_limit(row, last, glyph)
+        if not (row.x1 - 0.4 * size <= glyph.x0 <= row.x1 + 3 * size and -0.4 * size <= glyph.base - row.base <= 2.8 * size) and row.size:
+            return False
+    elif not row.size:
+        small = glyph.size <= _SMALLER * last.size
+        if not (last.x0 - 2 * size if small else last.x1 - 0.4 * size) <= glyph.x0 <= last.x1 + 3 * size:
+            return False
+        if not last.base - 2.6 * last.size <= glyph.base <= last.base + 0.5 * last.size:
+            return False
+        if small:
+            last.scripts.append(glyph)
+            row.x1 = max(row.x1, glyph.x1)
+            return True
+        row.base, row.size = glyph.base, glyph.size
+    elif glyph.size <= _SMALLER * size and abs(glyph.base - row.base) <= _SAME_BASE * size and not any(
+            glyph.size <= _SMALLER * script.size or abs(glyph.base - script.base) <= _SAME_BASE * size for script in last.scripts):
+        return False  # small capitals, or the text of a figure beside a sign: not lowered
+    elif abs(glyph.base - row.base) > _SAME_BASE * size or not _SMALLER * size < glyph.size < size / _SMALLER:
+        return _is_a_script(row, last, glyph)
+    elif not row.x1 - 0.4 * size <= glyph.x0 <= row.x1 + 3 * size:
+        return False
+    row.glyphs.append(glyph)
+    row.x1 = max(row.x1, glyph.x1)
+    return True
+
+
+def _take_its_upper_limit(row: _Row, last: _Glyph, sign: _Glyph) -> None:
+    """Move the letters over a large sign to it: drawn before it, they were taken for raised letters of the bracket before both."""
+    over = [script for script in last.scripts if script.base > sign.base and script.x1 > sign.x0 - 0.1 * sign.size]
+    if over:
+        last.scripts = [script for script in last.scripts if script not in over]
+        sign.scripts = over
+        row.x1 = max(last.x1, *(script.x1 for script in last.scripts), sign.x0)
+
+
+def _is_a_script(row: _Row, last: _Glyph, glyph: _Glyph) -> bool:
+    size = row.size
+    if glyph.size > _SMALLER * size:
+        return False
+    under_a_name = -1.1 * size < glyph.base - row.base < -0.5 * size and (start := _start_of_a_name_with_limits(row)) is not None
+    before = last.scripts[-1] if last.scripts else None
+    at_a_script = before is not None and (glyph.size <= _SMALLER * before.size and abs(glyph.base - before.base) < _reach_of(before) * before.size
+                                          and abs(glyph.x0 - before.x1) < 0.35 * before.size)
+    if abs(glyph.base - row.base) > _reach_of(last) * size and not under_a_name and not at_a_script:
+        return False
+    left = last.x0 - size if last.font == _LARGE else last.x1 - 0.35 * size
+    if under_a_name:
+        left = start - 3 * size
+    if not left <= glyph.x0 <= max(row.x1, last.x1) + (0.7 if last.font == _LARGE else 0.35) * size:
+        return False
+    last.scripts.append(glyph)
+    row.x1 = max(row.x1, glyph.x1)
+    return True
+
+
+def _start_of_a_name_with_limits(row: _Row) -> float | None:
+    """Where the row's last word begins when it is a name TeX sets limits under, as in 'lim' and 'sup'."""
+    word = ""
+    for glyph in reversed(row.glyphs[-6:]):
+        if glyph.font or not glyph.text.isalpha():
+            break
+        word = glyph.text + word
+        if word in _WITH_LIMITS:
+            return glyph.x0
+    return None
+
+
+def _stands_over(row: _Row, glyph: _Glyph) -> bool:
+    """Whether the row is the upper limit of a large sign, which TeX draws before it."""
+    return (glyph.text in _OPERATORS and 0 < row.size <= _SMALLER * glyph.size and row.base > glyph.base
+            and row.base - glyph.base < glyph.size and row.glyphs[0].x0 < glyph.x1 and row.x1 > glyph.x0)
+
+
+def _put_together(glyphs: list[_Glyph]) -> list[_Glyph]:
+    """The letters with each sign drawn as two as one."""
+    found: list[_Glyph] = []
+    for glyph in glyphs:
+        last = found[-1] if found else None
+        sign, reach = _OF_TWO.get((last.text, glyph.text), ("", 0.0)) if last is not None else ("", 0.0)
+        if last is not None and sign and not last.scripts and glyph.x0 - last.x1 <= reach * glyph.size:
+            found[-1] = replace(glyph, text=sign, x0=min(last.x0, glyph.x0), x1=max(last.x1, glyph.x1))
+        else:
+            found.append(glyph)
+    return found
+
+
+def _latex_of(glyph: _Glyph) -> str:
+    if glyph.text in _NOTHING_ALONE:
+        return _UNKNOWN
+    text = rf"\mathbf{{{glyph.text}}}" if glyph.style == "bold" else glyph.text
+    text = f"{glyph.accent}{{{text}}}" if glyph.accent else text
+    return text + _scripts_of(glyph) if glyph.scripts else text
+
+
+def _scripts_of(glyph: _Glyph) -> str:
+    """The raised and the lowered letters after a letter, each in the order they are drawn, with those raised and lowered on them."""
+    groups: list[_Row] = []
+    for script in sorted(glyph.scripts, key=lambda script: script.x0):
+        script.scripts = []
+        beside = [(abs(script.base - group.base), position) for position, group in enumerate(groups) if _follows(group, script)]
+        if not beside:
+            groups.append(_Row([script], script.base, script.size, script.x1))
+            continue
+        group = groups[min(beside)[1]]
+        if script.size <= _SMALLER * group.size and abs(script.base - group.base) > _SAME_BASE * group.size:
+            group.glyphs[-1].scripts.append(script)
+        else:
+            group.glyphs.append(script)
+    if glyph.font == _LARGE:
+        middle = (glyph.char["y0"] + glyph.char["y1"]) / 2 if glyph.text in _OPERATORS else glyph.base - glyph.size
+        if glyph.text in _OPERATORS:
+            middle = glyph.base - 0.7 * glyph.size
+    else:
+        middle = glyph.base
+    if glyph.font != _LARGE and any(_lie_in_each_other(one, other) and (one.base > middle) == (other.base > middle)
+                                    for position, one in enumerate(groups) for other in groups[:position]):
+        return _UNKNOWN  # those of two lines
+    raised = "".join(_text_of(group.glyphs) for group in groups if group.base > middle)
+    lowered = "".join(_text_of(group.glyphs) for group in groups if group.base <= middle)
+    primes = re.match(r"'*", raised)[0]
+    raised = raised[len(primes):]
+    return primes + (f"_{_braced(lowered)}" if lowered else "") + (f"^{_braced(raised)}" if raised else "")
+
+
+def _follows(group: _Row, script: _Glyph) -> bool:
+    """Whether the letter goes on the raised or lowered line, or is raised or lowered on its last letter."""
+    apart = abs(script.base - group.base)
+    if script.x0 < group.glyphs[-1].x1 - 0.35 * group.size:
+        return False
+    if script.size <= _SMALLER * group.size:
+        return apart < 0.75 * group.size
+    return script.size < group.size / _SMALLER and apart <= _SAME_BASE * group.size
+
+
+def _lie_in_each_other(one: _Row, other: _Row) -> bool:
+    return min(one.x1, other.glyphs[-1].x1) - max(one.glyphs[0].x0, other.glyphs[0].x0) > 0.1 * one.size
+
+
+def _braced(text: str) -> str:
+    return text if len(text) == 1 else f"{{{text}}}"
+
+
+def _text_of(glyphs: list[_Glyph]) -> str:
+    """The letters of a row in LaTeX, names of functions as such, with a space where the page leaves one: TeX does around relations and
+    after commas."""
+    text = ""
+    index = 0
+    glyphs = _put_together(glyphs)
+    while index < len(glyphs):
+        apart = index > 0 and glyphs[index].x0 - glyphs[index - 1].end > _THIN_SPACE * glyphs[index].size
+        word, length = _name_at(glyphs, index)
+        if word:
+            part = f"\\{word}" if word in _FUNCTIONS else rf"\operatorname{{{word}}}" if word in _OTHER_NAMES else rf"\text{{{word}}}"
+            index += length
+            if glyphs[index - 1].scripts:
+                part += _scripts_of(glyphs[index - 1])
+        else:
+            part = _latex_of(glyphs[index])
+            index += 1
+        if apart or _ENDS_IN_A_NAME.search(text) and part[:1].isalnum():
+            text += " "
+        text += part
+    for drawn, sign in _DOTS:
+        text = drawn.sub(lambda found, sign=sign: sign + " " * text[found.end():found.end() + 1].isalnum(), text)
+    while (together := _ONE_ALPHABET.sub(r"\1{\2\3}", text)) != text:  # `\mathfrak{hol}`, not a command for each letter
+        text = together
+    return text
+
+
+def _name_at(glyphs: list[_Glyph], index: int) -> tuple[str, int]:
+    """The word in a font of text that begins here, up to a gap or a letter with a script, and how many letters it is drawn with;
+    ('', 1) for a single letter."""
+    word, length = "", 0
+    for position in range(index, len(glyphs)):
+        glyph = glyphs[position]
+        if glyph.font or not glyph.text.isalpha() or glyph.accent or word and glyph.x0 - glyphs[position - 1].end > _WORD_GAP * glyph.size:
+            break
+        word += glyph.text
+        length += 1
+        if glyph.scripts:
+            break
+    return (word, length) if len(word) > 1 else ("", 1)
+
+
+def _formulas_of(row: _Row) -> list[list[_Glyph]]:
+    """The stretches of a row that are formulas: letters in the fonts of formulas, with the figures, brackets and names of functions
+    between them."""
+    glyphs, size = row.glyphs, row.size
+    _mark_powers_of_ten(glyphs)
+    if not size or not any(glyph.font or any(script.font for script in glyph.scripts) for glyph in glyphs):
+        return []
+    runs: list[list[_Glyph]] = [[]]
+    index = 0
+    while index < len(glyphs):
+        name, length = _name_at(glyphs, index)
+        glyph = glyphs[index]
+        gap = glyph.x0 - glyphs[index - 1].end if index else 0.0
+        taken = glyphs[index:index + length]
+        belongs = (name in _FUNCTIONS or name in _OTHER_NAMES or _has_a_formula_at_it(taken[-1])) if name else bool(glyph.text) and (
+            glyph.font is not None or glyph.text in _TEXT_IN_FORMULAS and not (glyph.scripts and glyph.text in _STOPS)
+            or any(script.font for script in glyph.scripts) and glyph.text not in _STOPS
+            or glyph.style == "bold" or glyph.style == "italic" and glyph.text not in _WORDS_OF_ONE_LETTER)
+        if index and gap > _CELL_GAP * size and _ends_between(glyphs, index, gap / size):
+            runs.append([])
+        if belongs:
+            runs[-1] += taken
+        else:
+            runs.append([])
+        index += len(taken)
+    beside_a_dollar = {beside for place, glyph in enumerate(glyphs) if glyph.char["text"] == "$" for beside in glyphs[max(0, place - 1):place + 2]}
+    return [run for run in map(_trimmed, runs)
+            if run and run[0] not in beside_a_dollar and run[-1] not in beside_a_dollar and _shows_more_than_text(run)]
+
+
+def _mark_powers_of_ten(glyphs: list[_Glyph]) -> None:
+    """Take the figures raised at a 10 for those of a formula, though all of it is set in a font of text: in a cell of a table 10^8 was
+    108, beside `$10^{-8}$`."""
+    for position, glyph in enumerate(glyphs):
+        if not (glyph.scripts and glyph.text == "0" and position and glyphs[position - 1].text == "1" and not glyphs[position - 1].scripts):
+            continue
+        before = glyphs[position - 2] if position > 1 else None
+        alone = before is None or not (before.text.isalnum() or before.text in ".,") or glyphs[position - 1].x0 - before.end > _WORD_GAP * glyph.size
+        if alone and all(script.base > glyph.base and (script.text.isdigit() or script.text == ".") for script in glyph.scripts):
+            for script in glyph.scripts:
+                script.font = script.font or _SIGNS
+
+
+def _ends_between(glyphs: list[_Glyph], index: int, gap: float) -> bool:
+    """Whether a formula ends at the wide gap (in sizes) before the letter of that number: one as wide as between two cells of a table,
+    with no sign that joins what stands on its two sides. Such a sign has as much room on its other side: the minus of a
+    number in the next cell has none."""
+    before, after = glyphs[index - 1], glyphs[index]
+    if gap > _GAP:
+        return True
+    if _LARGE in (before.font, after.font):
+        return False
+    if after.text in _JOINS and index + 1 < len(glyphs) and (glyphs[index + 1].x0 - after.end) / after.size > gap - _ONE_SIDED:
+        return False
+    return not (before.text in _JOINS and index > 1 and (before.x0 - glyphs[index - 2].end) / before.size > gap - _ONE_SIDED)
+
+
+def _has_a_formula_at_it(glyph: _Glyph) -> bool:
+    """Whether what is raised or lowered at the last letter of a word is a formula, not the mark of a footnote or of an address ('a, b')."""
+    return any(script.font and script.text not in _FOOTNOTE_MARKS and (script.base < glyph.base or not script.text.isalnum() and script.text != ",")
+               for script in glyph.scripts)
+
+
+def _is_of_formulas(glyph: _Glyph) -> bool:
+    return glyph.font is not None or any(script.font for script in glyph.scripts)
+
+
+def _trimmed(run: list[_Glyph]) -> list[_Glyph]:
+    """The run without what belongs to the sentence at its ends: its commas and full stops, figures a word away, and a bracket whose
+    other half is not in the run."""
+    alone = _without_partner(run)
+    while run:
+        size = run[0].size
+        first, end = 0, len(run)
+        while first < end and (run[end - 1] in alone or not run[end - 1].scripts and run[end - 1].text in _STOPS):
+            end -= 1
+        while first < end and (run[first] in alone or not run[first].font and run[first].text in _STOPS):
+            first += 1
+        if end - first < len(run):
+            run = run[first:end]
+        elif (cut := _away(run, size)) is not None:
+            run = run[cut:]
+        elif (cut := _away(run[::-1], size)) is not None:
+            run = run[:len(run) - cut]
+        else:
+            return run
+    return []
+
+
+def _away(run: list[_Glyph], size: float) -> int | None:
+    """How many letters of text begin the run and stand a word away from the first letter of a formula."""
+    if _name_at(run, 0)[0] in _FUNCTIONS:
+        return None
+    for index, glyph in enumerate(run):
+        if _is_of_formulas(glyph) or glyph.text in _JOINS or glyph.text in _OPENS or glyph.text in _CLOSES:
+            return None
+        if index + 1 < len(run):
+            following = run[index + 1]
+            apart = max(following.x0 - glyph.end, glyph.x0 - following.end)
+            if apart > _WORD_GAP * size and following.text not in _JOINS:
+                return index + 1
+    return len(run)
+
+
+def _without_partner(run: list[_Glyph]) -> set[_Glyph]:
+    opened: list[_Glyph] = []
+    bars = [glyph for glyph in run if glyph.text == "|" and not glyph.font]
+    alone: set[_Glyph] = set(bars if len(bars) == 1 else ())  # one set as text is the rule between two columns
+    for glyph in run:
+        if glyph.text in _OPENS:
+            opened.append(glyph)
+        elif glyph.text in _CLOSES:
+            if opened:
+                opened.pop()
+            else:
+                alone.add(glyph)
+    return alone | set(opened)
+
+
+def _shows_more_than_text(run: list[_Glyph]) -> bool:
+    """Whether the run says more in LaTeX than its letters do: something raised or lowered, an accent, a letter of another alphabet, a
+    large sign, or two sides of a relation. A single sign or letter stays the character it is ('0.11 ± 0.02', 'the angle θ')."""
+    if not any(map(_is_of_formulas, run)) or _UNKNOWN in _text_of(run):
+        return False
+    if any(glyph.accent or glyph.scripts or glyph.font in (_LARGE, _BUILT) or glyph.text.startswith((r"\math", r"\sqrt")) for glyph in run):
+        return True
+    return any(sign.text in _RELATIONS and not (before.text in _OPENS and after.text in _CLOSES)
+               for before, sign, after in zip(run, run[1:], run[2:], strict=False))
+
+
+class _PageOfFormulas(DerivedPage):
+    """A page with each of its formulas as one character."""
+
+    def __init__(self, page: Page, signs: dict[int, list[dict]], formulas: list[tuple[_Row, list[_Glyph]]],
+                 figures: list[LTFigure], in_figures: set[tuple]) -> None:
+        super().__init__(page)
+        self.root_page = page.root_page
+        self.on_its_head = getattr(page, "on_its_head", False)
+        self.bbox, self.mediabox, self.cropbox = page.bbox, page.mediabox, page.cropbox
+        # The signs that are written otherwise than they are drawn: on their line (`_signs_beside_text`), and as what they mean
+        self.signs = {id(char): [meant] for char in page.chars
+                      if (meant := _with_its_sign(signs.get(id(char), (char,))[0])) is not char}
+        instead = dict(self.signs)
+        self.written: dict[int, tuple[list[dict], int]] = {}  # the letters a formula is made of → the formula, and how many they are
+        spaces: dict[int, list[dict]] = {}  # those drawn as characters: one within a formula goes with it
+        for char in page.chars:
+            if char["text"].isspace() and abs(char["matrix"][5]) < _FAR:
+                spaces.setdefault(round(char["matrix"][5]), []).append(char)
+        for row, run in formulas:
+            inside = [char for letter in run for glyph in (letter, *letter.scripts) for char in glyph.chars]
+            instead |= {id(char): [] for char in inside}
+            instead[id(inside[0])] = one = _as_one(row, run, inside)
+            _note_formula(one[-1]["text"])
+            drawn = [placed for char in inside for placed in (char, *self.signs.get(id(char), ()))]
+            self.written |= {id(char): (one, len(inside)) for char in drawn}
+            left, right = min(char["x0"] for char in inside), max(char["x1"] for char in inside)
+            instead |= {id(char): [] for level in (-1, 0, 1) for char in spaces.get(round(row.base) + level, ())
+                        if left < (char["x0"] + char["x1"]) / 2 < right and abs(char["matrix"][5] - row.base) < _SAME_BASE * row.size}
+        chars = [one for char in _as_drawn(page, page.chars) for one in instead.get(id(char), [char])]
+        self._objects = {**page.objects, "char": chars}
+        self._layout = LTPage(page.page_number, (0.0, 0.0, float(page.width), float(page.height)))
+        left = float(page.mediabox[0])  # which pdfplumber adds to every place pdfminer gives it
+        self._layout.extend(_layout_char({**char, "x0": char["x0"] - left, "x1": char["x1"] - left} if left else char)
+                            for char in self._objects["char"] if char["matrix"] not in in_figures)
+        self._layout.analyze(page.pdf.laparams)
+        self._layout.extend(figures)  # laid out already
+        self._objects["textlinehorizontal"] = [self.process_object(line) for line in (
+            *_page_text_lines(self._layout), *(line for figure in figures for line in _lines_in(figure)))]
+
+    @property
+    def layout(self) -> LTPage:
+        return self._layout
+
+
+def _lines_in(container: LTContainer) -> list[LTTextLineHorizontal]:
+    found: list[LTTextLineHorizontal] = []
+    for item in container:
+        found += [item] if isinstance(item, LTTextLineHorizontal) else _lines_in(item) if isinstance(item, LTContainer) else []
+    return found
+
+
+def _figures_beside_text(page: Page) -> tuple[list[LTFigure], set[tuple]]:
+    """The Form XObjects of a page that has most of its text outside them, and where their letters stand: the labels of a figure stay
+    lines of their own. A page drawn as one is read as any other."""
+    figures = [item for item in getattr(page, "root_page", page).layout if isinstance(item, LTFigure)]
+    letters: set[tuple] = set()
+    waiting: list[LTContainer] = list(figures)
+    while waiting:
+        for item in waiting.pop():
+            if isinstance(item, LTChar):
+                letters.add(item.matrix)
+            elif isinstance(item, LTContainer):
+                waiting.append(item)
+    return (figures, letters) if letters and 2 * len(letters) < len(page.chars) else ([], set())
+
+
+def _with_its_sign(char: dict) -> dict:
+    sign = _as_meant(char["text"], char["fontname"])
+    return char if sign is None or sign == char["text"] or char["text"].startswith("$") else {**char, "text": sign}
+
+
+def _signs_beside_text(rows: list[_Row]) -> dict[int, list[dict]]:
+    """The signs of the rows, by the character they are drawn with, each as high as the text beside it, when that moves one."""
+    signs = {id(glyph.char): (glyph.char, _as_high_as_its_row(row, glyph)) for row in rows if row.size for glyph in row.glyphs
+             if glyph.font not in (None, _ITALIC, _LARGE, _BUILT)}
+    moved = any(abs(char[side] - placed[side]) > 0.05 * char["size"] for char, placed in signs.values() for side in ("y0", "y1"))
+    return {key: [placed] for key, (_, placed) in signs.items()} if moved else {}
+
+
+def _as_high_as_its_row(row: _Row, glyph: _Glyph) -> dict:
+    """The character on the base of its row, as high as the letters of text beside it: the fonts of signs reach far deeper than those
+    of text, so that a sign alone was taken for a line of its own."""
+    like = min((glyph for glyph in row.glyphs if glyph.font not in (_LARGE, _BUILT)), default=None, key=lambda glyph: (
+        abs(glyph.size - row.size) > 0.1, (None, _ITALIC).index(glyph.font) if glyph.font in (None, _ITALIC) else 2))
+    char, up = glyph.char, row.base - (like or glyph).drawn_at
+    like = (like or glyph).char
+    return {**char, "y0": like["y0"] + up, "y1": like["y1"] + up, "top": like["top"] - up, "bottom": like["bottom"] - up,
+            "doctop": like["doctop"] - up, "matrix": (*char["matrix"][:5], row.base)}
+
+
+def _as_one(row: _Row, run: list[_Glyph], inside: list[dict]) -> list[dict]:
+    """The formula as a character on the base of its row, after a space where it begins a word: pdfminer sees none before a character
+    as wide as that."""
+    model = _as_high_as_its_row(row, next((glyph for glyph in (*run, *row.glyphs) if glyph.font not in (_LARGE, _BUILT)), run[0]))
+    x0, x1 = min(char["x0"] for char in inside), max(char["x1"] for char in inside)
+
+    def placed(text: str, x0: float, x1: float) -> dict:
+        return {**model, "text": text, "x0": x0, "x1": x1, "width": x1 - x0, "adv": x1 - x0,
+                "matrix": (*model["matrix"][:4], x0, model["matrix"][5])}
+
+    before = max((glyph.end for glyph in row.glyphs if glyph.x0 < run[0].x0), default=x0)
+    space = [placed(" ", before, x0)] if _WORD_GAP * row.size < x0 - before < 3 * row.size else []
+    return [*space, placed(f"${_text_of(run)}$", x0, x1)]
+
+
+# A thin rule of a formula is no higher than this (pt); a page with more of them is a drawing
+_RULE_HEIGHT, _RULES_MAX = 1.3, 300
+_CENTRED, _LONGER = 0.4, 0.35  # the parts of a fraction are in the middle of its rule, and the longer one as long as it, in sizes
+_OVER_AN_UNDERLINE = 0.36
+_OVER_THE_RULE, _UNDER_THE_RULE = 0.75, 1.1  # how far the base of the parts of a fraction lies from its rule at most, in sizes
+_AXIS = 0.25  # the middle of a formula, where the rule of a fraction stands, in sizes over the base
+
+
+def _thin_rules_of(page: Page) -> list[tuple[float, float, float]]:
+    """(x0, x1, height from the foot of the page) of the thin level rules of a page, the shortest first."""
+    foot = float(page.height) + float(page.mediabox[1])
+    rules = {(round(shape["x0"], 2), round(shape["x1"], 2), round(foot - (shape["top"] + shape["bottom"]) / 2, 2))
+             for kind in ("rect", "line", "image") for shape in page.objects.get(kind, ())
+             if shape["bottom"] - shape["top"] <= _RULE_HEIGHT and 2 < shape["x1"] - shape["x0"] < 0.6 * float(page.width)}
+    return sorted(rules, key=lambda rule: rule[1] - rule[0]) if len(rules) <= _RULES_MAX else []
+
+
+def _with_fractions(glyphs: list[_Glyph], rules: list[tuple[float, float, float]]) -> list[_Glyph]:
+    """The letters with each fraction, root and overlined part as one letter, the inner ones first."""
+    body = Counter(glyph.size for glyph in glyphs).most_common(1)[0][0] if glyphs else 0.0
+    for x0, x1, y in rules:
+        near = [glyph for glyph in glyphs if x0 - 1.5 <= (glyph.x0 + glyph.x1) / 2 <= x1 + 1.5 and abs(glyph.base - y) < 3 * glyph.size]
+        root = next((glyph for glyph in glyphs if glyph.text == r"\sqrt" and abs(glyph.x1 - x0) < 0.12 * glyph.size + 0.5
+                     and abs(glyph.base - y) < 0.35 * glyph.size), None)
+        under = _nearest_row([glyph for glyph in near if glyph.base < y and glyph is not root], y, over=False)
+        over = [] if root else _nearest_row([glyph for glyph in near if glyph.base >= y], y, over=True)
+        if root is not None and under and under[-1].text in _STOPS and not under[-1].scripts:
+            under = under[:-1]  # the full stop of the sentence, under the end of the rule
+        if root is not None and _line_of(under):
+            made = _stand_in(rf"\sqrt{{{_line_of(under)}}}", [root, *under], root.x0, x1, _base_of(under), _size_of(under))
+        elif over and under and _is_a_fraction(over, under, x0, x1, y, beside := _size_beside(glyphs, {*over, *under}, x0, x1, y), body) and not any(
+                _goes_on_past(glyphs, part, x0, x1, [rule for rule in rules if abs(rule[2] - y) < 1]) for part in (over, under)):
+            size = beside or max(_size_of(over), _size_of(under))
+            made = _stand_in(rf"\frac{{{_line_of(over)}}}{{{_line_of(under)}}}", [*over, *under], x0, x1, y - _AXIS * size, size)
+        elif under and _is_overlined(under, x0, x1, y) and not (over and _stands_on(over, x0, x1, y)):
+            made = _stand_in(rf"\overline{{{_line_of(under)}}}", under, min(x0, under[0].x0), x1, _base_of(under), _size_of(under))
+        else:
+            continue
+        parts = set(made.parts)
+        first = next(index for index, glyph in enumerate(glyphs) if glyph in parts)
+        glyphs = [*glyphs[:first], made, *(glyph for glyph in glyphs[first:] if glyph not in parts)]
+    return glyphs
+
+
+def _stand_in(text: str, parts: list[_Glyph], x0: float, x1: float, base: float, size: float) -> _Glyph:
+    chars = [char for part in parts for char in part.chars]
+    return _Glyph(text, parts[0].char, _BUILT, size, base, x0, x1, chars, parts=parts, drawn_at=parts[0].drawn_at)
+
+
+def _size_of(glyphs: list[_Glyph]) -> float:
+    return max(glyph.size for glyph in glyphs)
+
+
+def _base_of(glyphs: list[_Glyph]) -> float:
+    size = _size_of(glyphs)
+    return next(glyph.base for glyph in glyphs if glyph.size == size)
+
+
+def _nearest_row(glyphs: list[_Glyph], y: float, over: bool) -> list[_Glyph]:
+    """The letters of the line right over or right under a rule, with those raised and lowered in it."""
+    full = [glyph for glyph in glyphs if glyph.font != _LARGE]
+    if not full:
+        return []
+    nearest = min(full, key=lambda glyph: (glyph.base - y if over else y - glyph.base - glyph.size))
+    size = max((glyph.size for glyph in full if abs(glyph.base - nearest.base) < _SCRIPT_SHIFT * glyph.size), default=nearest.size)
+    base = next(glyph.base for glyph in full if glyph.size == size and abs(glyph.base - nearest.base) < _SCRIPT_SHIFT * size)
+    if (base - y if over else y - base) > 1.6 * size:
+        return []
+    return [glyph for glyph in glyphs if (0 < glyph.base - base < 2.6 * size if glyph.font == _LARGE else abs(glyph.base - base) < 0.8 * size)]
+
+
+def _is_a_fraction(over: list[_Glyph], under: list[_Glyph], x0: float, x1: float, y: float, beside: float,
+                   body: float) -> bool:
+    """Whether the rule is as long as the longer of the two and each is in the middle of it, as TeX sets a fraction: a rule of a
+    table has cells over and under it that begin where they like."""
+    parts = (*over, *under)
+    if not any(map(_is_of_formulas, parts)) and not all(glyph.text.isdigit() for glyph in parts):
+        return False
+    small = 0 < _size_of(over) <= _SMALLER * beside
+    if any(_has_words(part) or _without_partner(part) for part in (over, under)) or not _stand_close(over, under, y, small):
+        return False
+    if all(glyph.text.isdigit() for glyph in parts) and not beside and _size_of(over) >= _SMALLER * body:
+        return False  # a number of a table underlined, over the next one
+    spans = [(min(glyph.x0 for glyph in part), max(glyph.x1 for glyph in part)) for part in (over, under)]
+    size = max(_size_of(over), _size_of(under))
+    return all(abs(left + right - x0 - x1) <= _CENTRED * size for left, right in spans) and (
+        x1 - x0 - max(right - left for left, right in spans) < _LONGER * size and bool(_line_of(over)) and bool(_line_of(under)))
+
+
+def _has_words(glyphs: list[_Glyph]) -> bool:
+    """Whether two words or more stand among the letters, as in a line of text."""
+    index, words = 0, 0
+    while index < len(glyphs):
+        word, length = _name_at(glyphs, index)
+        words += bool(word) and word not in _FUNCTIONS and word not in _OTHER_NAMES
+        index += length
+    return words > 1
+
+
+def _stand_close(over: list[_Glyph], under: list[_Glyph], y: float, small: bool) -> bool:
+    """Whether the lines over and under a rule are where TeX sets them in a fraction: the upper one 0.43 of its size over the rule, or
+    right on it in a `small` one within a line of text, and the lower one 0.94 of its size under it. The rule that underlines a
+    number is nearer to it. A part that is a fraction itself, or holds a large sign, is as high as it is."""
+    high, deep = (any(glyph.font in (_LARGE, _BUILT) for glyph in part) for part in (over, under))
+    return ((small or _base_of(over) - y >= _OVER_AN_UNDERLINE * _size_of(over)) and (
+        high or _base_of(over) - y <= _OVER_THE_RULE * _size_of(over)) and (deep or y - _base_of(under) <= _UNDER_THE_RULE * _size_of(under)))
+
+
+def _goes_on_past(glyphs: list[_Glyph], part: list[_Glyph], x0: float, x1: float, rules: list[tuple[float, float, float]]) -> bool:
+    """Whether the line of the letters goes on past the rule, as a line of text does over a word with a rule of its own: right before
+    or after it stand letters on the same base that have no rule of the same height to themselves."""
+    size, base = _size_of(part), _base_of(part)
+    return any(abs(glyph.base - base) < 0.1 * size and glyph.font != _BUILT and glyph not in part
+               and (0 <= x0 - glyph.x1 + 0.1 * size < 0.7 * size or 0 <= glyph.x0 - x1 + 0.1 * size < 0.7 * size)
+               and not any(left - 1.5 <= (glyph.x0 + glyph.x1) / 2 <= right + 1.5 for left, right, _ in rules)
+               and not _is_beside_a_larger(glyph, glyphs) for glyph in glyphs)
+
+
+def _is_beside_a_larger(small: _Glyph, glyphs: list[_Glyph]) -> bool:
+    """Whether the letter is one raised or lowered after a letter of the line, as the one before a small fraction may be."""
+    return any(small.size <= _SMALLER * glyph.size and -0.1 * small.size <= small.x0 - glyph.x1 < 3 * small.size
+               and _SAME_BASE * glyph.size < abs(small.base - glyph.base) < _reach_of(glyph) * glyph.size for glyph in glyphs)
+
+
+def _is_overlined(under: list[_Glyph], x0: float, x1: float, y: float) -> bool:
+    left, right, size = min(glyph.x0 for glyph in under), max(glyph.x1 for glyph in under), _size_of(under)
+    if not any(glyph.font for glyph in under) or {glyph.text for glyph in under} & _STOPS or not _line_of(under):
+        return False
+    if _without_partner(under) or any(_name_at(under, index)[0] for index in range(len(under))):
+        return False  # part of a line of text, under the rule of a table
+    return (abs(left - x0) < 0.15 * size and abs(right - x1) < 0.15 * size
+            and 0.4 * size < y - _base_of(under) < 1.1 * size)
+
+
+def _stands_on(over: list[_Glyph], x0: float, x1: float, y: float) -> bool:
+    """Whether the letters stand right on the rule and in its middle: it is the rule of a fraction, read or not."""
+    left, right, size = min(glyph.x0 for glyph in over), max(glyph.x1 for glyph in over), _size_of(over)
+    return left >= x0 - 1 and right <= x1 + 1 and abs(left + right - x0 - x1) < 0.4 * size and _base_of(over) - y < _OVER_THE_RULE * size
+
+
+def _size_beside(glyphs: list[_Glyph], parts: set[_Glyph], x0: float, x1: float, y: float) -> float:
+    """The size of the letters of the line a fraction stands in: its rule is at the middle of their signs."""
+    beside = [(max(glyph.x0 - x1, x0 - glyph.x1), glyph.size) for glyph in glyphs
+              if glyph not in parts and glyph.font != _LARGE and -1 < max(glyph.x0 - x1, x0 - glyph.x1) < 3 * glyph.size
+              and abs(glyph.base + _AXIS * glyph.size - y) < 0.1 * glyph.size]
+    return min(beside)[1] if beside else 0.0
+
+
+def _line_of(glyphs: list[_Glyph]) -> str:
+    """The letters in LaTeX when they are one line, otherwise nothing. They are left as they were: what stands by a rule may be no part of
+    a formula after all."""
+    kept = [glyph.scripts for glyph in glyphs]
+    for glyph in glyphs:
+        glyph.scripts = []
+    rows = _rows(glyphs)
+    text = _text_of(rows[0].glyphs) if len(rows) == 1 else ""
+    for glyph, scripts in zip(glyphs, kept, strict=True):
+        glyph.scripts = scripts
+    return text
+
+
+def _with_its_formulas(page: Page) -> Page:
+    """The page with its formulas in LaTeX when it is set in the fonts of TeX, otherwise the page itself."""
+    if len(page.chars) > _GLYPHS_MAX or not any(map(_formula_font, {str(char["fontname"]) for char in page.chars})):
+        return page
+    figures, in_figures = _figures_beside_text(page)
+    chars = [char for char in _as_drawn(page, page.chars) if char["matrix"] not in in_figures]
+    glyphs = _with_fractions(_glyphs(chars, getattr(getattr(page, "root_page", page).layout, _RISES, {})), _thin_rules_of(page))
+    rows = _rows(glyphs)
+    formulas = [(row, run) for row in rows for run in _formulas_of(row)]
+    signs = _signs_beside_text(rows)
+    return _PageOfFormulas(page, signs, formulas, figures, in_figures) if formulas or signs else page
+
+
+_WRITTEN = "formulas_written"  # on the page as it is drawn: the page its lines were read from, with its formulas
+
+
+def _letters_read(page: Page) -> list[dict]:
+    """The characters the lines of the page were made of before its formulas were written: without the copies of a text drawn twice,
+    and the signs as high as their lines (`_signs_beside_text`)."""
+    read = page.__dict__.get(_WRITTEN)
+    return [read.signs.get(id(char), (char,))[0] for char in read.parent_page.chars] if read else page.chars
+
+
+def _as_written(page: Page, chars: list[dict], share: float = 0.0) -> list[dict]:
+    """The characters with those of a formula as the formula, whole: a link or a strike is set on the text of the lines, which holds
+    formulas as one character. With a `share`, only a formula of which more than that part is among them."""
+    read = page.__dict__.get(_WRITTEN)
+    if read is None:
+        return chars
+    written = read.written
+    held = Counter(id(written[id(char)][0]) for char in chars if id(char) in written)
+    found: list[dict] = []
+    for char in chars:
+        if id(char) not in written:
+            found.append(char)
+            continue
+        formula, letters = written[id(char)]
+        if held.pop(id(formula), 0) > share * letters:
+            found += formula
+    return found

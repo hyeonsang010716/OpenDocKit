@@ -62,6 +62,7 @@ from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors import _pdf_rewrites  # installs the faster equals of three library functions
 from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT, _is_mark
 from opendockit.extractors._pdf_drawn_glyphs import draw_glyph, drawn_glyph
+from opendockit.extractors._pdf_formula_fonts import _is_numbered_by_tex, _sign_by_number
 from opendockit.extractors._pdf_model import _ARTIFACT, _SYMBOL_BULLETS, _is_white
 from opendockit.extractors._symbols import symbol_glyph
 
@@ -951,6 +952,13 @@ def _render_char_few_copies(self: PDFPageAggregatorWithMarkedContent, *args: obj
             return advance
         _blended_fill(char.graphicstate)
         _symbol_font_glyph(char, font)
+        if (named := getattr(font, _NAMED_CODES, None)) is not None:
+            cid = kwargs.get("cid", args[5] if len(args) > 5 else None)
+            if char._text.startswith("(cid:") or char._text == "\\" and cid == _CAP and cid not in named:
+                char._text = _sign_by_number(str(char.fontname), cid, named.get(cid)) or char._text
+        if rise := kwargs.get("rise", args[4] if len(args) > 4 else 0.0):
+            page = self._stack[0] if self._stack else self.cur_item
+            page.__dict__.setdefault(_RISES, {})[char.matrix, char.y0] = rise * char.matrix[3]
         _win_ansi_bullet(char, font, kwargs.get("cid", args[5] if len(args) > 5 else None))
         copies = self.cur_item.__dict__.setdefault("_opendockit_copies", Counter())
         # NaN is keyed as None: it is unequal even to itself, so copies drawn at a NaN position each got a key of their own and
@@ -966,8 +974,7 @@ def _render_char_few_copies(self: PDFPageAggregatorWithMarkedContent, *args: obj
             budget.page_text += len(char._text)
             if budget.page_kept > _MAX_KEPT_GLYPHS or budget.page_text > _MAX_READ_TEXT:
                 raise _TooManyGlyphs
-            if char.matrix[0] < 0 or abs(char.matrix[1]) > abs(char.matrix[0]):
-                char.__dict__[_DRAWN_AS] = budget.page_glyphs
+            char.__dict__[_DRAWN_AS] = budget.page_glyphs
             _set_on_its_letter(objs)
             mode = self.__dict__.get(_RENDER_MODE, 0)
             if mode in _NOTED_MODES and not char._text.isspace():
@@ -1165,6 +1172,28 @@ def _win_ansi_bullet(char: LTChar, font: object, cid: object) -> None:
     char._text = "•"
 
 
+_NAMED_CODES = "opendockit_named_codes"  # attribute of a font of Computer Modern's formulas: `_named_codes` of it
+_CAP = 92  # the number of the intersection in the font of signs, that of the backslash in text
+_RISES = "_opendockit_rises"  # on the layout of a page: how far the characters set with a text rise stand over the base their matrix gives
+
+
+def _named_codes(spec: dict) -> dict[int, str]:
+    """The codes a font's /Differences name, and the names."""
+    named: dict[int, str] = {}
+    try:
+        encoding = resolve1(spec.get("Encoding"))
+        code = 0
+        for entry in map(resolve1, resolve1(encoding.get("Differences")) or () if isinstance(encoding, dict) else ()):
+            if isinstance(entry, int):
+                code = entry
+            else:
+                named[code] = literal_name(entry)
+                code += 1
+    except Exception:  # noqa: BLE001 — an encoding that cannot be read names nothing
+        return named
+    return named
+
+
 _NAMES_WIN_ANSI = "opendockit_names_win_ansi"  # attribute of a pdfminer font (`_names_win_ansi`)
 _simple_font_init = pdffont.PDFSimpleFont.__init__
 
@@ -1178,6 +1207,8 @@ def _names_win_ansi(self: pdffont.PDFSimpleFont, descriptor: object, widths: obj
     if isinstance(encoding, dict):
         encoding = resolve1(encoding.get("BaseEncoding"))
     setattr(self, _NAMES_WIN_ANSI, getattr(encoding, "name", None) == "WinAnsiEncoding")
+    if isinstance(spec, dict) and _is_numbered_by_tex(str(getattr(self, "basefont", "") or getattr(resolve1(spec.get("BaseFont")), "name", ""))):
+        setattr(self, _NAMED_CODES, _named_codes(spec))
 
 
 pdffont.PDFSimpleFont.__init__ = _names_win_ansi

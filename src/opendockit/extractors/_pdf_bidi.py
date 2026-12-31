@@ -74,7 +74,7 @@ def _signs_kept(units: Sequence[str]) -> list[str]:
 
 def _is_mark(text: str) -> bool:
     """Whether a glyph is only marks set on a letter (vowel signs, shadda, points, accents, tone marks)."""
-    return bool(text) and all(unicodedata.category(letter) in ("Mn", "Me") for letter in text)
+    return not text.isascii() and all(unicodedata.category(letter) in ("Mn", "Me") for letter in text)
 
 
 def _kind(unit: str) -> str:

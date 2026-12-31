@@ -18,6 +18,7 @@ from pdfminer.pdftypes import PDFObjRef, resolve1
 from pdfminer.psparser import PSLiteral
 from pdfminer.utils import decode_text
 
+from opendockit.extractors._pdf_formula_text import _as_shown, _goes_on_small
 from opendockit.extractors._pdf_model import _Line
 
 
@@ -40,7 +41,7 @@ _SECTION_NUMBER = re.compile(r"\s*(?:\d{1,3}(?:\.\d{1,3})*\.?|\(?\d{1,3}\)|[IVXL
 
 
 def _squeezed(text: str) -> str:
-    return "".join(char for char in unicodedata.normalize("NFKC", text) if char.isalnum()).casefold()
+    return "".join(char for char in unicodedata.normalize("NFKC", _as_shown(text)) if char.isalnum()).casefold()
 
 
 def _outline_titles(document: object, pages: list[object]) -> dict[int, list[tuple[int, str, float | None, int]]]:
@@ -208,7 +209,7 @@ def _mark_outline_headings(lines: list[_Line], titles: list[tuple[int, str, floa
     places: dict[str, list[tuple[int, ...]]] = {}
     numbered: dict[str, list[tuple[int, ...]]] = {}
     for start in range(len(ordered)):
-        if not texts[start] or ordered[start].text.lstrip()[:1].islower():
+        if not texts[start] or _goes_on_small(ordered[start].text):
             continue
         number = _SECTION_NUMBER.match(ordered[start].text)
         following = tuple(range(start, min(start + _TITLE_LINES_MAX, len(ordered))))

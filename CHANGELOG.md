@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- PDF: the formulas of papers and books set with LaTeX are written in LaTeX (`$x_i \in \mathbb{R}^n$`), with their fractions, roots, sums and
+  limits, as those of Word and PowerPoint are. They came out in pieces, raised letters on lines of their own.
+- PDF: a link or struck text after the mark of a linked footnote in its line keeps its place; the link was lost and the strike stood beside its text.
 - MCP server: `document_outline` lists the headings of a document without pages, slides or sheets (HWP, HWPX, DOCX, EPUB), each
   with the `start` and the length that read it with `convert_document`.
 - Pictures: a WMF or EMF that only wraps a bitmap (pasted photos, screenshots and graphs in older Office documents) is read as

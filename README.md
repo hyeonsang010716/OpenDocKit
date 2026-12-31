@@ -333,7 +333,7 @@ key. Each file is converted offline in a worker process with memory and time lim
 
 | Format | Sections | Highlights |
 | --- | --- | --- |
-| PDF | page | reading order across columns and in Japanese vertical writing, ruled and borderless tables, form field values, headings from font size and weight, repeated header/footer removal, footnotes linked where the page proves them, scanned pages via vision model |
+| PDF | page | reading order across columns and in Japanese vertical writing, ruled and borderless tables, form field values, headings from font size and weight, LaTeX formulas, repeated header/footer removal, footnotes linked where the page proves them, scanned pages via vision model |
 | DOCX | document | heading styles, list numbering, merged cells, charts → tables, SmartArt, footnotes/endnotes, equations → LaTeX, comments |
 | PPTX | slide | on-screen order, bullet levels, tables, charts → tables, SmartArt, equations, speaker notes |
 | XLSX · XLS · Excel 2003 XML · CSV | sheet | several tables per sheet, merged cells, number and date formats, charts, cell comments |

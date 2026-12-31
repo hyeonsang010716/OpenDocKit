@@ -38,6 +38,7 @@ from opendockit.extractors._inline import resolve_inline
 from opendockit.extractors._pdf_bylines import _bylines
 from opendockit.extractors._pdf_code import _code_text
 from opendockit.extractors._pdf_drawings import _stand_in
+from opendockit.extractors._pdf_formula_text import _goes_on_small, _is_formula_alone, _last_letter, _with_formulas_as
 from opendockit.extractors._pdf_links import _mark_links, link_table_text, relink_lines
 from opendockit.extractors._pdf_model import (
     _BOLD_BODY_MAX_RATIO,
@@ -976,6 +977,8 @@ def _ends_its_paragraph(above: _Line | None, previous: _Line, line: _Line, block
     words = line.text.split()
     if not words or previous.footnote or line.footnote:
         return False  # the lines of a note stay with its definition (`_continues`)
+    if any(_is_formula_alone(each.text) and each.x0 - block.left > each.size for each in (previous, line)):
+        return True  # a formula on a line of its own; one that fills a line of its sentence begins at the margin
     if _DIVIDED_AT_THE_END.search(previous.text):
         return False  # a word divided at the end of the line goes on
     if _LONE_BULLET.match(line.text) or (
@@ -983,8 +986,8 @@ def _ends_its_paragraph(above: _Line | None, previous: _Line, line: _Line, block
         # A bullet opens an item, whatever the length of the line above it. The mark a second time in the line, or inside
         # the line above, is one of the boxes of a row of choices that went on to the next line.
         return True
-    last = _NOTE_MARK_AT_THE_END.sub("", previous.text.rstrip())[-1:]
-    if (last.islower() or last.isdigit()) and line.text.lstrip()[:1].islower() and not _LETTERED_ITEM.match(line.text):
+    last = _last_letter(_NOTE_MARK_AT_THE_END.sub("", previous.text.rstrip()))
+    if (last.islower() or last.isdigit()) and _goes_on_small(line.text) and not _LETTERED_ITEM.match(line.text):
         # A sentence that goes on in small letters after a line that ended in one or in a number, with no mark between:
         # the line was set short for another reason (beside a picture, by a break the writer put into a title)
         return False
@@ -1305,6 +1308,10 @@ def _formula_piece(text: str) -> bool:
     return 2 * symbols >= sum(char.isalpha() for char in text)
 
 
+_IN_BRACKETS = re.compile(r"\([^()]*\)")
+_WORD_OF_LETTERS = re.compile(r"[^\W\d_]{2}")
+
+
 def _heading_shaped(paragraph: _Paragraph, body_size: float = 0.0) -> bool:
     """A paragraph that is short (two lines, three for a large title, see below; 100 characters at most; a line holding
     only the section number, '3.' or 'III.',
@@ -1329,6 +1336,10 @@ def _heading_shaped(paragraph: _Paragraph, body_size: float = 0.0) -> bool:
     if paragraph.lines[0].code:
         return False  # a listing (`_pdf_code`)
     text = " ".join(line.text for line in paragraph.lines)
+    if (words := _with_formulas_as(text, lambda _: " ")) != text:
+        text = words  # a title with a formula in it is a title by its words
+        if not _WORD_OF_LETTERS.search(_IN_BRACKETS.sub(" ", text)):
+            return False  # nor by a unit in brackets: `$q_1 \cdot q_2$ (GeV^2)` is the name of an axis
     if _CHECKBOX_MARK.search(text) or _LEADER_RUN.search(text) or _QUOTED_LINE.fullmatch(text.strip()):
         return False
     if text.rstrip().endswith(_HEADING_NEVER_ENDS) or _formula_piece(text) or _PAGE_OF_PAGES.search(text):
@@ -1426,6 +1437,7 @@ def _slightly_larger_text(paragraph: _Paragraph, body_size: float) -> bool:
     if all(line.title for line in paragraph.lines):
         return False
     text = " ".join(line.text for line in paragraph.lines).strip()
+    text = _with_formulas_as(text, lambda _: "x")  # which is longer in LaTeX than on the page
     return len(text) > _SLIGHTLY_LARGER_MAX_CHARS or _ends_like_a_sentence(text)
 
 
@@ -2097,7 +2109,7 @@ def _numbered_headings(paragraphs: list[_Paragraph], body_size: float, section_l
         first = following.lines[0]
         if first.top - line.bottom > line.size * _SECTION_TITLE_GAP:
             continue  # far over the text: a running head
-        if first.text.lstrip()[:1].islower():
+        if _goes_on_small(first.text):
             continue  # the sentence goes on in the next line: an item of a list, wrapped
         # the next item of a numbered list: a number of the same kind right under it
         after = _SECTION_TITLE.match(first.text.strip())
