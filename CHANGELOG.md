@@ -166,6 +166,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: the title of a paper is a heading however long it is, up to six lines and 250 characters, where it stands over the
   abstract as the largest paragraph there. A title of three lines, or of more than 100 characters, was a paragraph, and the
   sections under it took the top level.
+- PDF: a ruled table that was found whole and in parts (rules of two thicknesses, cells shaded one by one beside names of groups of
+  rows) is read whole. A part of its cells was read as a table and the rest as loose lines.
+- PDF: names of groups of rows with no line between them, each in the middle of its rows, are given to their own rows. All of them
+  stood in one cell, and every row had all the names.
 - PDF: the authors of a paper set side by side under its title, each with her affiliation and address of mail under her name
   (three in a row, as the formats of ACM and IEEE set them), are written one after another, each with her own lines. They came
   out as a table whose rows mixed the lines of different authors when one had a line more than the others, and the one or two
@@ -187,6 +191,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   rules, which TeX draws in one piece for each row.
 - PDF: a table drawn with horizontal rules only whose rows stand in groups, set apart by a rule, some space or shading, is
   written as one table and no longer as several, the later ones with a row of values for a header.
+- PDF: a table that goes on over several pages of a printed web page (many journals) is read without the empty first column, with its
+  rows parted into columns, and without the foot of the page as its last row. Lines and boxes that run off the page end where its visible part does.
 - PDF: the labels of a chart, a diagram or a map that curves run through are written as text and no longer as a table with its
   words cut at the grid lines. Charts of bars or points alone, and diagrams joined by straight lines, can still be tables.
 - PDF: the labels of a figure that a document includes as a drawing of its own, with a caption under it (`Figure 3:`,

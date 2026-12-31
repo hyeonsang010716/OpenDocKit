@@ -5,8 +5,8 @@ tables, overprinted copies, symbol fonts, fill opacity, Type 3 fonts and embedde
 Importing this module replaces functions of pdfminer for the whole process.
 """
 
-from collections import Counter
-from collections.abc import Callable, Iterator
+from collections import Counter, deque
+from collections.abc import Callable, Iterable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -32,7 +32,9 @@ from pdfminer.layout import (
     LTChar,
     LTFigure,
     LTLayoutContainer,
+    LTLine,
     LTPage,
+    LTRect,
     LTTextBoxHorizontal,
     LTTextBoxVertical,
     LTTextGroup,
@@ -51,7 +53,7 @@ from pdfminer.pdftypes import (
     resolve1,
 )
 from pdfminer.psparser import LIT, PSLiteral, literal_name
-from pdfminer.utils import MATRIX_IDENTITY, Plane, choplist, decode_text, mult_matrix
+from pdfminer.utils import MATRIX_IDENTITY, Plane, choplist, decode_text, get_bound, mult_matrix
 from pdfplumber.page import PDFPageAggregatorWithMarkedContent
 from pdfplumber.utils import geometry as pdfplumber_geometry
 
@@ -60,7 +62,7 @@ from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors import _pdf_rewrites  # installs the faster equals of three library functions
 from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT, _is_mark
 from opendockit.extractors._pdf_drawn_glyphs import draw_glyph, drawn_glyph
-from opendockit.extractors._pdf_model import _ARTIFACT, _SYMBOL_BULLETS
+from opendockit.extractors._pdf_model import _ARTIFACT, _SYMBOL_BULLETS, _is_white
 from opendockit.extractors._symbols import symbol_glyph
 
 
@@ -2496,6 +2498,98 @@ def image_clips(layout: object) -> list[tuple[_Clip, _Clip | None]]:
 
 PDFPageInterpreter.do_EI = _inline_image_inside_its_clip
 PDFPageAggregatorWithMarkedContent.render_image = _render_image_with_its_clip
+
+
+_CLIP_SLACK = 2.0  # points a shape may stand out of its clip or of the page
+_TEXT_AREA = 0.6  # of the page, across or upwards: the clip of its text is longer, one of a band or a tile is not
+_THIN = 3.0  # a filled box no wider than this is a line
+_PAINTING = "_opendockit_painting"  # on the device while it paints a path of several boxes, for which it calls itself
+_GROUNDS = "_opendockit_grounds"  # on the device: the last white boxes that ran off the page (`_without_framed_grounds`), with their page
+_paint_path = PDFPageAggregatorWithMarkedContent.paint_path
+
+
+def _paint_path_inside_its_clip(self: PDFPageAggregatorWithMarkedContent, gstate: object, *args: object) -> None:
+    """A shape outside the clip in force is not on the page, and one that runs off the page is cut to the clip.
+
+    A web page printed to a PDF draws a table that goes on over several pages whole on each of them, from far above the
+    page to far below it, and clips it to the space of the text. Read as drawn, the frame and the sides of the table ran on
+    through the foot of the page: the line there ("2024 ... et al. ... 8 of 12") became a row of the table, and the rows
+    of the page were found together with the frames around them.
+
+    Only what runs off the page is cut, and only at a side of the clip inside the page: a cut box has a side there that the
+    page does not show, and a page drawn in bands or tiles would get one through its words at every seam. For the same
+    reason a clip that is not most of the page (`_TEXT_AREA`) cuts nothing along that way. The
+    shapes are looked at when the whole path is painted: the device puts the tag of the path on the last shape there is,
+    which would be the letter before it (Pinned by: test_pdf_clipped_shapes.py)."""
+    clip = getattr(gstate, _CLIP, None)
+    shapes = getattr(self.cur_item, "_objs", None)
+    if clip is None or shapes is None or self.__dict__.get(_PAINTING):
+        _paint_path(self, gstate, *args)
+        return
+    before = len(shapes)
+    self.__dict__[_PAINTING] = True
+    try:
+        _paint_path(self, gstate, *args)
+    finally:
+        self.__dict__[_PAINTING] = False
+    if len(shapes) > before and clip[0] <= clip[2] and clip[1] <= clip[3]:
+        page = self._stack[0] if self._stack else self.cur_item
+        grounds, lines = [], []
+        shapes[before:] = [shape for shape in shapes[before:] if _cut_to_its_clip(shape, clip, page.bbox, grounds, lines)]
+        if grounds or lines:
+            known = self.__dict__.get(_GROUNDS)
+            if known is None or known[0] is not page:
+                known = self.__dict__[_GROUNDS] = (page, deque(maxlen=8))
+            known[1].extend((ground, shapes, set()) for ground in grounds)
+            _without_framed_grounds(known[1], lines)
+
+
+def _cut_to_its_clip(shape: object, clip: _Clip, page: _Clip, grounds: list[object], lines: list[_Clip]) -> bool:
+    """Cuts a box, or a line along an axis, that runs off the page to `clip`; False for a shape wholly outside the clip,
+    which is to be left out. A white box wider than a line stays as it was drawn: it is a ground or a cell, and cut, two
+    of them side by side would be the cells of a table. Such boxes are put in `grounds`, and in `lines` the box of each
+    line that was cut, as it was drawn."""
+    slack = _CLIP_SLACK + (shape.linewidth or 0) / 2 if shape.stroke else _CLIP_SLACK
+    x0, y0, x1, y1 = shape.bbox
+    if x0 > clip[2] + slack or x1 < clip[0] - slack or y0 > clip[3] + slack or y1 < clip[1] - slack:
+        return False
+    most = [clip[axis + 2] - clip[axis] >= _TEXT_AREA * (page[axis + 2] - page[axis]) for axis in (0, 1)]
+    low = [side if long and own < edge - slack and side > edge + slack else -math.inf
+           for long, own, side, edge in zip(most, (x0, y0), clip[:2], page[:2], strict=True)]
+    high = [side if long and own > edge + slack and side < edge - slack else math.inf
+            for long, own, side, edge in zip(most, (x1, y1), clip[2:], page[2:], strict=True)]
+    if not any(map(math.isfinite, (*low, *high))):
+        return True
+    if isinstance(shape, LTRect):
+        if not shape.stroke and min(x1 - x0, y1 - y0) > _THIN and _is_white(shape.non_stroking_color):
+            grounds.append(shape)
+            return True
+    elif not isinstance(shape, LTLine) or x0 != x1 and y0 != y1:
+        return True
+    if min(x1 - x0, y1 - y0) <= _THIN:
+        lines.append(shape.bbox)
+    shape.pts = [(min(max(x, low[0]), high[0]), min(max(y, low[1]), high[1])) for x, y in shape.pts]
+    shape.set_bbox(get_bound(shape.pts))
+    shape.original_path = [("m" if index == 0 else "l", point) for index, point in enumerate(shape.pts)] + (
+        [("h",)] if isinstance(shape, LTRect) else [])
+    return True
+
+
+def _without_framed_grounds(grounds: Iterable[tuple[object, list, set[int]]], lines: list[_Clip]) -> None:
+    """Takes out each white box that ran off the page (`grounds`: the box, the shapes it is among, its sides seen so far)
+    once two opposite sides of it are drawn as `lines`: those are cut to the clip and show where the box is, and its own
+    sides went on through the foot of the page. Any other white box stays: white cells may be all there is of a table."""
+    for ground, shapes, sides in grounds:
+        for line in lines:
+            across = 0 if line[2] - line[0] <= line[3] - line[1] else 1
+            sides.update(side for side in (across, across + 2) if abs(line[side] - ground.bbox[side]) <= _THIN)
+        if {0, 2} <= sides or {1, 3} <= sides:
+            index = next((index for index in range(len(shapes) - 1, -1, -1) if shapes[index] is ground), None)
+            if index is not None:
+                del shapes[index]
+
+
+PDFPageAggregatorWithMarkedContent.paint_path = _paint_path_inside_its_clip
 PDFTextDevice.render_string = _render_string_with_its_mode
 
 
