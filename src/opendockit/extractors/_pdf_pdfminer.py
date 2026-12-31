@@ -17,6 +17,7 @@ import json
 import math
 import os
 import re
+from statistics import median
 import struct
 import sys
 import unicodedata
@@ -976,6 +977,7 @@ def _render_char_few_copies(self: PDFPageAggregatorWithMarkedContent, *args: obj
                 raise _TooManyGlyphs
             char.__dict__[_DRAWN_AS] = budget.page_glyphs
             _set_on_its_letter(objs)
+            _note_digits(self, objs)
             mode = self.__dict__.get(_RENDER_MODE, 0)
             if mode in _NOTED_MODES and not char._text.isspace():
                 page = self._stack[0] if self._stack else self.cur_item
@@ -987,6 +989,81 @@ def _render_char_few_copies(self: PDFPageAggregatorWithMarkedContent, *args: obj
 # letter, give or take this share of the size (`_set_on_its_letter`).
 _MARK_WIDTH_RATIO = 0.1
 _MARK_REACH_RATIO = 0.15
+
+
+# The steps between the digits of a number differ by this part of the size at most, in a line that is stretched to its width.
+# A space is wider: three times this in the narrowest fonts.
+_DIGIT_STEP_OFF = 0.05
+# The widths of the digits of a font that says some are narrower than others differ by this part of the size at least
+_DIGIT_WIDTHS_OFF = 0.02
+_DIGITS = frozenset("0123456789")
+# On the device of a page: font, size and direction → [the steps of digits close together, those with a gap between them,
+# the least and the greatest width of a digit]
+_DIGIT_STEPS = "_opendockit_digit_steps"
+
+
+def _note_digits(device: object, objs: list) -> None:
+    """Notes how far the last character stands from the one before, where both are digits of one font and size on one line."""
+    if len(objs) < 2:
+        return
+    before, char = objs[-2], objs[-1]
+    if not (isinstance(before, LTChar) and before._text in _DIGITS and char._text in _DIGITS and before.fontname == char.fontname):
+        return
+    a, b, c, d, x, y = char.matrix
+    if before.matrix[:4] != (a, b, c, d) or (a and b) or (c and d):
+        return
+    if a:
+        size, wide, step, onward = char.height, (before.width, char.width), x - before.matrix[4], a > 0
+        apart = max(char.x0, before.x0) - min(char.x1, before.x1)
+        level = abs(char.y0 - before.y0) + abs(char.y1 - before.y1)
+    else:
+        size, wide, step, onward = char.width, (before.height, char.height), y - before.matrix[5], b > 0
+        apart = max(char.y0, before.y0) - min(char.y1, before.y1)
+        level = abs(char.x0 - before.x0) + abs(char.x1 - before.x1)
+    if not 0 < abs(step) <= size or (step > 0) != onward or level > 0.02 * size:
+        return
+    key = (char.fontname, round(size, 1), bool(a), onward)
+    noted = device.__dict__.setdefault(_DIGIT_STEPS, {}).setdefault(key, [Counter(), [], *wide])
+    noted[2:] = min(noted[2], *wide), max(noted[3], *wide)
+    if apart <= _LAPARAMS["word_margin"] * size:
+        noted[0][round(abs(step) / size, 2)] += 1
+    else:
+        noted[1].append((before, char, abs(step) / size))
+
+
+def _join_digits_at_their_step(device: object) -> None:
+    """Widens a digit with a gap after it where the next one stands as far on as the digits of its font and size do that have none.
+
+    A font of Chinese journals (E-BZ) says that its '1' and '9' are narrower than the place they are given, so the gap after them was
+    a word gap and `0.0121` read `0.01 2 1`. The usual step (the median) tells such a digit from a number of its own: in a condensed
+    font two numbers a space apart stand as near as two digits of another, but not as near as its own do. A font whose digits are all
+    of one width gives each its place: gaps between those are the spacing of the line, which is read with the rest of the line
+    (`_letter_spacings`). The gap left is a little under a word gap, as the spacing of a letter-spaced line is known by its narrowest
+    gap, and the lower left corner of no character moves, by which characters are known (`_NOTED_MODES`)
+    (Pinned by: test_pdf_character_spacing.py::TestDigitsNarrowerThanTheirPlace)."""
+    for (_, size, level, _), (close, open_, narrowest, widest) in device.__dict__.pop(_DIGIT_STEPS, {}).items():
+        if not close or not open_ or widest - narrowest < _DIGIT_WIDTHS_OFF * size:
+            continue
+        usual = median(close.elements())
+        for before, char, step in open_:
+            if abs(step - usual) > _DIGIT_STEP_OFF:
+                continue
+            low, high = (before, char) if (before.x0 < char.x0 if level else before.y0 < char.y0) else (char, before)
+            x0, y0, x1, y1 = low.bbox
+            left = 0.9 * _LAPARAMS["word_margin"] * (char.height if level else char.width)
+            low.set_bbox((x0, y0, high.x0 - left, y1) if level else (x0, y0, x1, high.y0 - left))
+
+
+_end_page_as_drawn = PDFPageAggregatorWithMarkedContent.end_page
+
+
+def _end_page_with_whole_numbers(self: PDFPageAggregatorWithMarkedContent, page: object) -> None:
+    """Joins the digits of a number (`_join_digits_at_their_step`) before the characters of the page are put on lines."""
+    _join_digits_at_their_step(self)
+    _end_page_as_drawn(self, page)
+
+
+PDFPageAggregatorWithMarkedContent.end_page = _end_page_with_whole_numbers
 
 
 def _set_on_its_letter(objs: list) -> None:

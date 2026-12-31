@@ -4,7 +4,7 @@
 import pytest
 
 from opendockit import ConvertOptions, convert
-from tests.test_pdf import _FONT, _korean_pdf
+from tests.test_pdf import _FONT, _korean_pdf, _raw_pdf
 
 
 def _spaced_lines(spacing: float, lines: list[tuple[float, float, str]], size: float = 10) -> str:
@@ -483,3 +483,84 @@ class TestGridOfALine:
         assert _fixed_pitch_text(self._chars("20", size=12.0), grid) is None  # another size is another text
         assert _fixed_pitch_text(self._chars("20", pitch=7.0), grid) is None
         assert _fixed_pitch_text(self._chars("20", pitch=5.42 * 2), grid) == "2 0"
+
+
+class TestDigitsNarrowerThanTheirPlace:
+    """E-BZ, the font of digits of many Chinese journals, says that its '1' is 0.38 of the size wide and sets each digit half a size
+    from the next. The gap after a '1' was a word gap: `0.0121` of a table read `0.01 2 1`."""
+
+    _WIDTHS = {".": 500, "0": 443, "1": 380, "9": 401}
+
+    def _read(self, texts: list[tuple[float, int, str]], turned: bool = False, last: int = 1) -> str:
+        """Each digit put in its place by itself, as such a file does; those of the last text in the font `last`."""
+        content = ""
+        for number, (left, base, text) in enumerate(texts, 1):
+            for place, sign in enumerate(text):
+                along = left + 5 * place
+                matrix = f"0 1 -1 0 {800 - base} {along}" if turned else f"1 0 0 1 {along} {base}"
+                content += f"BT /F{last if number == len(texts) else 1} 10 Tf {matrix} Tm ({sign}) Tj ET "
+        return self._page(content)
+
+    def _page(self, drawn: str) -> str:
+        """The text of a page with this content; the font F1 has the widths of E-BZ, F2 another name, F3 is Helvetica."""
+        content = drawn.encode()
+        widths = " ".join(str(self._WIDTHS.get(chr(code), 430)) for code in range(32, 127))
+        font = (f"<< /Type /Font /Subtype /TrueType /BaseFont /EBZ /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 126 /Widths [{widths}] "
+                "/FontDescriptor << /Type /FontDescriptor /FontName /EBZ /Flags 32 /Ascent 880 /Descent -220 /CapHeight 700 /ItalicAngle 0 "
+                "/StemV 80 /FontBBox [-100 -220 1000 880] >> >>").encode()
+        data = _raw_pdf({
+            1: b"<< /Type /Catalog /Pages 2 0 R >>", 2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R >> >> >>",
+            4: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content), 5: font, 6: font.replace(b"/EBZ", b"/EHZ"),
+            7: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"})
+        return convert(data, "a.pdf", ConvertOptions(page_markers=False)).text
+
+    _ROWS = [(100, 700, "0.0121"), (200, 700, "0.1900"), (300, 700, "0.8471"), (100, 680, "0.0911"), (200, 680, "0.1191"), (300, 680, "0.9914")]
+
+    @pytest.mark.parametrize("turned", [False, True])
+    def test_the_numbers_of_a_table_are_whole(self, turned):
+        text = self._read(self._ROWS, turned=turned)
+
+        assert [part for part in text.replace("|", " ").split() if part[0].isdigit()] == [number for _, _, number in self._ROWS]
+
+    @pytest.mark.parametrize("apart, written", [(5, "0.190.91"), (5.4, "0.190.91"), (6.7, "0.19 0.91"), (7.5, "0.19 0.91")])
+    def test_two_numbers_a_space_apart_stay_two(self, apart, written):
+        assert self._read([(100, 700, "0.19"), (115 + apart, 700, "0.91")]) == written
+
+    @pytest.mark.parametrize("scaling", [70, 65, 60, 50])
+    def test_numbers_of_a_condensed_font_stay_apart(self, scaling):
+        """The numbers stand as near as two digits of a wider font, but not as near as the digits of theirs."""
+        drawn = f"BT /F3 10 Tf {scaling} Tz 1 0 0 1 72 700 Tm (Years) Tj [-278 (2019) -278 (2020) -278 (2021)] TJ ET"
+
+        assert self._page(drawn) == "Years 2019 2020 2021"
+
+    def test_a_letter_spaced_line_is_known_by_its_letters(self):
+        drawn = "BT /F3 10 Tf 70 Tz 1.5 Tc 1 0 0 1 72 700 Tm (TOTAL AMOUNT 12345 WON 67890) Tj 1 0 0 1 72 680 Tm (Paid in 2019 by 3 banks) Tj ET"
+
+        assert self._page(drawn) == "TOTAL AMOUNT 12345 WON 67890\nPaid in 2019 by 3 banks"
+
+    def test_a_spaced_line_of_digits_of_one_width_is_left_to_its_spacing(self):
+        """The usual step is that of the lines above, set a little closer: the digits stood nearer than the letters, and the line fell apart."""
+        close = "BT /F3 10 Tf 0.8 Tc 1 0 0 1 72 720 Tm (from 2019 to 2021 and 100250) Tj ET "
+        drawn = close + "BT /F3 10 Tf 1.1 Tc 1 0 0 1 72 700 Tm (at 7.5 mmol and 1250 or 10-30 mmol) Tj ET"
+
+        assert self._page(drawn) == "from 2019 to 2021 and 100250\nat 7.5 mmol and 1250 or 10-30 mmol"
+
+    def test_a_small_number_before_a_number_stays_its_own(self):
+        drawn = "BT /F3 10 Tf 1 0 0 1 72 700 Tm (Page 2021 ) Tj /F3 6 Tf (1) Tj /F3 10 Tf [-115 (2020 was the year)] TJ ET"
+
+        assert self._page(drawn) == "Page 2021 1 2020 was the year"
+
+    @pytest.mark.parametrize("matrix", ["1 0 0 1 {} 600", "0 1 -1 0 300 {}", "-1 0 0 1 -{} 600", "0 -1 1 0 300 -{}"])
+    def test_digits_that_are_not_shown_stay_unseen(self, matrix):
+        """They are known by the corner of their box, which stays where it was whatever the direction of the text."""
+        digits = "".join(f"{matrix.format(100 + 5 * place if '-{}' not in matrix else 0).replace('-0', str(400 - 5 * place))} Tm ({sign}) Tj "
+                         for place, sign in enumerate("0121001"))
+
+        assert self._page(f"BT /F3 10 Tf 1 0 0 1 72 700 Tm (Seen) Tj ET BT /F1 10 Tf 3 Tr {digits} ET") == "Seen"
+
+    def test_digits_of_two_fonts_are_not_asked(self):
+        """The number of a note set in another font may stand beside a figure."""
+        texts = [(100, 700, "0.01"), (120, 700, "1")]
+
+        assert (self._read(texts), self._read(texts, last=2)) == ("0.011", "0.01 1")

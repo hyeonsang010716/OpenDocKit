@@ -387,8 +387,22 @@ def _starts_with_own_header(last: _Table, first: _Table, grid: list[list[str]] |
         return first.rows[0] != last.rows[0]
     rows = first.rows if grid is None else [[_SIGN_BEFORE.sub("", cell) for cell in row] for row in grid[:2]] if first.lines else grid
     split = len(last.open_below) == len(last.spans)
-    return (len(rows) > 1 and not split and not _has_value_text(rows[0]) and _has_number_text(rows[1])
+    return (len(rows) > 1 and not split and not _has_value_text(rows[0])
+            and (_has_number_text(rows[1]) or _names_over_coefficients(rows[0], rows[1]))
             and (grid is not None or rows[0] != last.rows[0]))
+
+
+# A coefficient with the stars of its significance, its error in brackets under it, or both: '0.502***<br>(0.160)'
+_COEFFICIENT = re.compile(r"^[+\-\u2212\u2013]?\d*[.,]\d+(?:\*{1,3}(?:(?:<br>|\n)[(\[].*)?|(?:<br>|\n)[(\[][^)\]]*[)\]])$")
+
+
+def _names_over_coefficients(names: list[str], values: list[str]) -> bool:
+    """Whether a row without a name of its own, of cells that are no coefficients, stands over a row of coefficients: the names of
+    the models `(5)` to `(8)` in the part of a table on the next page, which were a row under the names `(1)` to `(4)` of the page
+    before. A row with a name ('Region effects | Yes | No') may be one of the table that goes on
+    (Pinned by: test_pdf_banded_tables.py::TestModelsOfTheNextPage)."""
+    return (not (names[0] or "").strip() and not any(_COEFFICIENT.match((cell or "").strip()) for cell in names)
+            and any(_COEFFICIENT.match((cell or "").strip()) for cell in values[1:]))
 
 
 def _names_every_column(header: list[str]) -> bool:

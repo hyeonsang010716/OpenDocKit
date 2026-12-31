@@ -93,6 +93,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - PDF: text a reviewer struck out with the tool of a viewer (Acrobat, Preview, a browser) is written `~~text~~`; it read as if it still held.
 - PDF: digits and punctuation set in a font that states the depth of its deepest glyph (E-BZ and others of Chinese journals, Source Han, Noto, Cambria) stay in their line; they became lines of their own, and tables of numbers fell apart.
+- PDF: in a table of regressions, a name set between its coefficients and their errors has its own values, not those of the next name.
+- PDF: the part of such a table on the next page keeps the names of its own models.
+- PDF: a number whose `1` and `9` are narrower than their place is one number (`0.0121`, not `0.01 2 1`), as in the tables of Chinese journals.
 - PDF: the degree sign of a temperature drawn as a small raised `o` is written `°` (`37 °C`, not `37 ^oC`).
 - Commas and quotes stored as control characters (U+0082 and others) between Chinese, Japanese or Korean letters are written; they were removed.
 - PDF: a page that holds nothing but a pale slanted watermark, set on it twice or more, is empty; the watermark was written as its text, with a warning that the page could not be analysed.
