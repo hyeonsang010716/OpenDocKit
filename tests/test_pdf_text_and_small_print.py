@@ -120,3 +120,88 @@ def test_a_gap_seen_among_many_others_is_none_of_the_size():
 def test_small_print_set_solid_leaves_the_text_as_it_was():
     """No gap is an unknown one, which counts as half a line: a small gap of its own took the lines of the text apart."""
     assert _gaps((8.0, 0.0, _GOES_ON, 90), (11.0, 1.1, _GOES_ON, 40)).of_size == {}
+
+
+class TestATextSetWiderThanItsDocument:
+    """One notice of a newsletter whose lines stand further apart than those of the other articles."""
+
+    _NOTICE = ["The market opens again in the first week of May, and those who want to",
+               "sell there are asked to write to the office before the end of this month,",
+               "so that the places can be given out in time. Nobody has to pay for it, and",
+               "the tables are lent to all who ask for them when they write."]
+
+    @staticmethod
+    def _read(lines: list[str], leading: float = 1.55, size: float = 11.0, after: dict[int, float] | None = None,
+              bold: tuple[int, ...] = ()) -> list[str]:
+        """The blocks that `lines` come out as, set `leading` sizes apart (more after some of them) under a page of close text."""
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=A4)
+        pdf.setFont("Times-Roman", 11)
+        for paragraph in range(5):
+            for index, line in enumerate(_TEXT):
+                pdf.drawString(72, 790 - paragraph * 90 - index * 12.7, line)
+        y = 310.0
+        for index, line in enumerate(lines):
+            pdf.setFont("Times-Bold" if index in bold else "Times-Roman", size)
+            pdf.drawString(72, y, line)
+            y -= size * leading + (after or {}).get(index, 0)
+        pdf.save()
+        blocks = convert(buffer.getvalue(), "a.pdf").text.split("\n\n")
+        start = next(index for index, block in enumerate(blocks) if lines[0] in block)
+        return blocks[start:]
+
+    def test_its_lines_are_one_paragraph(self):
+        assert self._read(self._NOTICE) == ["\n".join(self._NOTICE)]
+
+    def test_its_paragraphs_stay_apart(self):
+        """The gap between them is wider than that of its lines, which says so where the last line is a full one."""
+        full = self._NOTICE[:3]
+
+        assert self._read(full * 2, after={2: 4}) == ["\n".join(full)] * 2
+
+    def test_the_lines_of_a_title_stay_as_they_were(self):
+        """Joined, a title of three lines that go on in small letters read as a sentence and was no heading."""
+        title = ["Directions of arrival in the latest data from the", "original surface detectors of the north and the", "galaxies near to them"]
+
+        assert [line for block in self._read(title, size=17) for line in block.splitlines()] == [f"# {line}" for line in title]
+
+    def test_a_numbered_title_at_the_size_of_the_text_stays_one(self):
+        """As the first line of the paragraph under it, it was no heading."""
+        assert self._read(["1. SCOPE OF THE AGREEMENT", *self._NOTICE]) == ["# 1. SCOPE OF THE AGREEMENT", "\n".join(self._NOTICE)]
+
+    def test_a_bold_title_stays_one(self):
+        """Over the text, and in several lines: joined to a line above without a full stop, or to its own lines, it was no heading."""
+        read = self._read([*self._NOTICE[:3], "Bills", *self._NOTICE], bold=(3,))
+        title = ["What the landlord and the tenant have to know of the", "rent and of the ways in which it is paid by those", "who live in the house"]
+
+        assert read == ["\n".join(self._NOTICE[:3]), "# Bills", "\n".join(self._NOTICE)]
+        assert self._read(title, bold=(0, 1, 2)) == [f"# {line}" for line in title]
+
+    @pytest.mark.parametrize("mark", ["{letter})", "o", "1.{number}", "[{number}]", "\u2022"])
+    def test_the_items_of_a_list_stay_apart(self, mark):
+        texts = ["the request in writing of at least one tenth of the members of it", "the demand of those who look through the books of the year",
+                 "the decision of a trustee whom a court has named for the society", "the wish of the board, which it writes down with its reasons"]
+        items = [f"{mark.format(letter='abcd'[index], number=index + 1)} {text}" for index, text in enumerate(texts)]
+
+        read = self._read(items)
+
+        assert len(read) == 4 and all(text in block for text, block in zip(texts, read, strict=True))
+
+    def test_the_articles_of_a_contract_stay_apart(self):
+        articles = [["Article 1 The tenant pays the rent on the first day of each month and", "does so without any cost to the landlord, into the account that is named."],
+                    ["Article 2 The tenant keeps the rooms clean and tells the landlord of all", "damage as soon as it is seen, in writing, and lets those in who see to it."]]
+
+        assert self._read(sum(articles, [])) == ["\n".join(article) for article in articles]
+
+    def test_entries_in_small_letters_stay_apart(self):
+        """The lines of a list of terms end and begin in small letters too, but most leave room for the first word of the next."""
+        terms = ["allowance: what is paid for the way to the work and back", "bond: a sum held until the flat is given back", "fee: what the office asks for its work",
+                 "lease: the paper that both sides sign", "notice: the letter that ends a lease, sent in time"]
+
+        assert self._read(terms) == terms
+
+    def test_lines_that_do_not_go_on_stay_apart(self):
+        """Entries, one a line: nothing says that one goes on in the next."""
+        entries = [f"Entry number {number} of the register, with the name of its owner" for number in range(5)]
+
+        assert self._read(entries) == entries

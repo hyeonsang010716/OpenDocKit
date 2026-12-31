@@ -5,13 +5,14 @@ pages, and the body font size and line gap of the document.
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
-from itertools import count
+from itertools import count, pairwise
 import math
 import re
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_aligned_tables import _aligned_table_runs
 from opendockit.extractors._pdf_footnotes import _TYPED_RULE, _note_start
+from opendockit.extractors._pdf_formula_text import _goes_on_small
 from opendockit.extractors._pdf_label_values import _label_value_rows
 from opendockit.extractors._pdf_model import (
     _CAPTION_GAP_RATIO,
@@ -137,6 +138,16 @@ _TEXT_SHARE_MIN = 0.2
 # The line gap of one size (`_typical_line_gap`) is known from so many lines that go on, with so much of them at one gap
 _GOING_ON_MIN = 20
 _GOING_ON_SHARE = 1 / 3
+# A text set wider than its document (`_mark_texts_set_wider`): no further apart than so many heights, its lines in step within this
+# share of the size, and so many of them seen to go on in small letters
+_SET_WIDER_MAX = 1.2
+_IN_STEP = 0.08
+_SEEN_TO_GO_ON = 2
+_AN_ITEM = re.compile(r"\s*(?:\(?(?:[A-Za-z]|\d{1,3}|[ivxIVX]{1,5})[.)]|\d{1,3}(?:\.\d{1,3})+\.?|\[\d{1,3}\]|[A-Z]:|o"
+                      r"|[\u2022\u25cf\u25cb\u25e6\u25aa\u25ab\u25a0\u25a1\u25c6\u25c7\u25ba\u25b6\u27a2\u27a4\u2713\u2714*\u2013\u2014-])\s"
+                      r"|\s*[\u2460-\u24ff]")
+_A_PART = re.compile(r"\s*[A-Z][a-z]+ \d{1,3}\b")  # "Article 2", "Step 3": an item after the end of a sentence
+_INDENT_MAX = 4.0  # sizes
 
 
 def _body_font_size(pages: list[_Page]) -> float:
@@ -246,6 +257,59 @@ def _typical_line_gap(pages: list[_Page]) -> _LineGap:
         if apart and times >= _GOING_ON_MIN and times >= counted.total() * _GOING_ON_SHARE:
             of_size[size] = gap
     return _LineGap(common, of_size)
+
+
+def _mark_texts_set_wider(pages: list[_Page], line_gap: _LineGap, body_size: float) -> None:
+    """Marks the lines that go on with the line above them (`_Line.goes_on`) in a text set wider than the rest of its document.
+
+    The line gap is measured once for the document (`_typical_line_gap`), and for a size with many such lines. One letter, notice or
+    article of a newsletter set wider than the others came out as a paragraph for each line. The lines of a title, larger than the
+    body or bold, stay as they were, and an item of a list is a paragraph of its own (Pinned by:
+    test_pdf_text_and_small_print.py::TestATextSetWiderThanItsDocument)."""
+    for page in (page for page in pages if not page.simple):
+        run: list[_Line] = []
+        for line in (*page.lines, None):
+            if run and line is not None and _in_step(run, line):
+                run.append(line)
+                continue
+            if (len(run) > _SEEN_TO_GO_ON and not run[0].bold and run[0].size < body_size * _HEADING_SIZE_RATIO
+                    and run[1].top - run[0].bottom > line_gap.allowed(run[0].size, run[0].height) and _is_running_text(run)):
+                for above, below in pairwise(run):
+                    # under a numbered line only what surely goes on in it: the line may be a title
+                    below.goes_on = (not _AN_ITEM.match(below.text) and (not _AN_ITEM.match(above.text) or _goes_on_small(below.text))
+                                     and not (_A_PART.match(below.text) and above.text.rstrip()[-1:] in ".;:"))
+            # (the last line of a run may be the first of the next, at another gap)
+            run = [] if line is None else [run[-1], line] if run and _in_step(run[-1:], line) else [line]
+
+
+def _is_running_text(run: list[_Line]) -> bool:
+    """Whether sentences go on from line to line: twice or more a line ends in a small letter or a comma, with no room left for the
+    first word of the next, which begins in a small letter. In a list of names or terms in small letters most lines leave room."""
+    if sum(len(line.text) for line in run) < _TEXT_LINE_CHARS * len(run):
+        return False
+    right = max(line.x1 for line in run)
+    full = short = 0
+    for above, below in pairwise(run):
+        end = above.text.rstrip()[-1:]
+        if (end.islower() or end == ",") and _goes_on_small(below.text) and not _AN_ITEM.match(below.text):
+            word = len(below.text.split(maxsplit=1)[0]) + 1
+            if right - above.x1 < (below.x1 - below.x0) * word / len(below.text):
+                full += 1
+            else:
+                short += 1
+    return full >= _SEEN_TO_GO_ON and full > short
+
+
+def _in_step(run: list[_Line], line: _Line) -> bool:
+    """Whether a line follows those of `run` at their size and distance, and starts within an indent of the last one."""
+    last = run[-1]
+    if not last.size or abs(last.size - line.size) > 0.3 or not 0 < line.top - last.bottom <= last.height * _SET_WIDER_MAX:
+        return False
+    if last.bold != line.bold or not any(map(str.isalnum, line.text)):  # a title over the text; a line typed of dashes
+        return False
+    pitch = line.bottom - last.bottom
+    return (abs(line.x0 - last.x0) <= last.size * _INDENT_MAX and line.x0 < last.x1 and last.x0 < line.x1
+            and (len(run) == 1 or abs(pitch - (last.bottom - run[-2].bottom)) <= last.size * _IN_STEP))
 
 
 def _remove_repeated_margins(pages: list[_Page]) -> None:

@@ -270,6 +270,9 @@ class _Line:
     # A marked line that repeats on another page: not written with its page (`_pdf_margins._remove_repeated_margins`). It stays
     # among the lines, so that the columns, the tables and the headings of the page are read as they were with it.
     gone: bool = False
+    # The line above goes on in this one, though they stand further apart than the lines of the document do: both are of a text
+    # set wider (`_pdf_margins._mark_texts_set_wider`)
+    goes_on: bool = False
     # A line set in a font of fixed pitch: its pitch, where its first character stands, its text with every space it shows and
     # the number printed before it (`_pdf_code._as_typed`). None for any other line.
     typed: tuple[float, float, str, str] | None = None
