@@ -68,6 +68,7 @@ CHECKED = {
     "pdfminer.pdffont:PDFCIDFont.get_cmap_from_spec": {"4353b51ebc883559"},
     "pdfminer.pdffont:PDFSimpleFont.__init__": {"c5467801ff3e6880"},
     "pdfminer.pdffont:PDFType1Font.__init__": {"657c3f57495c1ba0"},
+    "pdfminer.pdffont:PDFTrueTypeFont.__init__": {"657c3f57495c1ba0"},
     "pdfminer.pdffont:PDFType3Font.__init__": {"3a3783d029310471"},
     "pdfminer.pdffont:TrueTypeFont.create_unicode_map": {"27d74f3608312bbe", "542e41de675668c0"},
     "pdfminer.pdffont:get_widths": {"7633c3d0ae722131", "c0c8fdefc2ae7151"},

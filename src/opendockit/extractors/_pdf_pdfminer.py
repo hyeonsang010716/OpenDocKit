@@ -62,7 +62,7 @@ from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors import _pdf_rewrites  # installs the faster equals of three library functions
 from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT, _is_mark
 from opendockit.extractors._pdf_drawn_glyphs import draw_glyph, drawn_glyph
-from opendockit.extractors._pdf_formula_fonts import _is_numbered_by_tex, _sign_by_number
+from opendockit.extractors._pdf_formula_fonts import _LARGE, _SIGNS, _formula_font, _is_numbered_by_tex, _sign_by_number
 from opendockit.extractors._pdf_model import _ARTIFACT, _SYMBOL_BULLETS, _is_white
 from opendockit.extractors._symbols import symbol_glyph
 
@@ -1244,6 +1244,7 @@ def _type1_font_with_its_own_encoding(self: pdffont.PDFType1Font, rsrcmgr: objec
     `5cb] C]ZWQg Ac[PS` - while its codes are the text (Pinned by: ::test_program_that_renames_the_letters_is_not_believed).
     """
     _type1_font_init(self, rsrcmgr, spec)
+    _with_the_descent_of_text(self)
     if type(self) is not pdffont.PDFType1Font or not isinstance(spec, dict) or "Encoding" in spec:
         return
     try:
@@ -2881,6 +2882,35 @@ def _add_cid2unichr_of_one_byte(self: FileUnicodeMap, cid: int, code: object) ->
 
 FileUnicodeMap.add_cid2unichr = _add_cid2unichr_of_one_byte
 _cid_font_init = pdffont.PDFCIDFont.__init__
+_truetype_font_init = pdffont.PDFTrueTypeFont.__init__
+# A font of text whose /Descent is deeper than this part of the size is given the one after it
+_DEEP_DESCENT, _USUAL_DESCENT = 0.45, 0.22
+
+
+def _with_the_descent_of_text(font: pdffont.PDFFont) -> None:
+    """Lifts the boxes of the characters of a font whose /Descent is that of its deepest glyph.
+
+    pdfminer sets the box of a character one size high from the descent. Fonts for Chinese typesetting (E-BZ, -1.03 of the size), Source
+    Han and Noto (-1.05) and Cambria (-2.5, for the brackets of its formulas) say how deep any glyph of the whole font goes, so the
+    digits and marks set in them lay most of a size under the letters beside them and became lines of their own. Of every kind but Type 3,
+    for one typeface may be embedded as two kinds and was torn apart with one of them lifted. Not the fonts of signs and of large signs of
+    TeX (CMSY, CMEX): theirs do hang from the line, and are placed by their row.
+    Pinned by: test_pdf_fonts.py::TestADescentOfTheDeepestGlyph (docs/decisions/pdf-fonts.md)"""
+    try:
+        deep = font.descent * font.vscale < -_DEEP_DESCENT
+    except OverflowError:  # a whole number of hundreds of digits
+        deep = True
+    if deep and _formula_font(font.fontname) not in (_SIGNS, _LARGE):
+        font.descent = -_USUAL_DESCENT / font.vscale
+
+
+def _truetype_font_with_the_descent_of_text(self: pdffont.PDFTrueTypeFont, *args: object) -> None:
+    """`_with_the_descent_of_text` for a font of single bytes."""
+    _truetype_font_init(self, *args)
+    _with_the_descent_of_text(self)
+
+
+pdffont.PDFTrueTypeFont.__init__ = _truetype_font_with_the_descent_of_text
 
 
 def _cid_font_with_code_keyed_unicode(self: pdffont.PDFCIDFont, rsrcmgr: object, spec: dict, *args: object) -> None:
@@ -2894,6 +2924,7 @@ def _cid_font_with_code_keyed_unicode(self: pdffont.PDFCIDFont, rsrcmgr: object,
     test_text_is_read_when_character_codes_differ_from_cids, test_codes_that_all_share_the_notdef_glyph_keep_their_own_letters).
     Without ToUnicode a mapping table looked up by CID (Adobe-Korea1 etc.) has to be used, so the font is left as it is."""
     _cid_font_init(self, rsrcmgr, spec, *args)
+    _with_the_descent_of_text(self)
     cmap = self.cmap
     if not isinstance(cmap, _EncodingCMap) or type(self.unicode_map) is not FileUnicodeMap:
         return

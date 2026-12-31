@@ -1514,6 +1514,8 @@ class TestWindows1252Controls:
         ("s\x9c, a\x97b, \x8c5", "s\u0153, a\u2014b, 5"),
         ("h\x93tel K\x94ln ma\x8ctre caf\x8e f\x9fr \x9aber", "htel Kln matre caf fr ber"),
         ("Fran\x87ois, d\x82j\x85", "Franois, dj"),  # accented letters of another code page: not marks inside a word
+        ("\u53ef\u6bd4\u6027\x82\u6240\u6709\u8bd5\u9a8c", "\u53ef\u6bd4\u6027\u201a\u6240\u6709\u8bd5\u9a8c"),  # the comma of a Chinese journal
+        ("\u8868A\x82\u8868, \uac00\x82b, \u30a2\x84\u30a2", "\u8868A\u201a\u8868, \uac00\u201ab, \u30a2\u201e\u30a2"),
         ("\x81a\x8d\x8f\x90\x9db\x9b31m\x7f", "ab31m"),
         ("a\x07\x92b", "a\u2019b"),
     ])

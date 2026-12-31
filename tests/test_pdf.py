@@ -4424,6 +4424,19 @@ class TestSuperscriptByPosition:
         assert "The area is 5x10^6 m^2 and CO_2 stays, 10^{-3} too." in result.text
         assert "An ordinary second line of body text follows here." in result.text
 
+    @pytest.mark.parametrize("before, after, written", [
+        ("Keep it at 37", "C for an hour.", "Keep it at 37\N{DEGREE SIGN}C for an hour."),
+        ("Keep it at 37 ", "C for an hour.", "Keep it at 37 \N{DEGREE SIGN}C for an hour."),
+        ("It was 99", " F in there.", "It was 99\N{DEGREE SIGN} F in there."),
+        ("See the plan n", " 37 of the city.", "See the plan n^o 37 of the city."),
+        ("The angle is 37", " Celsius said so.", "The angle is 37^o Celsius said so."),
+        ("Group G 5", "Cat is here now.", "Group G 5^oCat is here now.")])
+    def test_a_raised_o_of_a_temperature_is_the_degree_sign(self, before, after, written):
+        def draw(pdf, index):
+            self._draw_line(pdf, 700, [(before, 11, 0), ("o", 7, 4), (after, 11, 0)])
+
+        assert convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text == written
+
     def test_half_of_a_line_raised(self):
         """The powers of ten on an axis and in a cell: as many small characters as large ones, and '10-4' reads as a subtraction."""
         def draw(pdf, index):

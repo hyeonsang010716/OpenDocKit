@@ -210,6 +210,93 @@ class TestType3DigitsOnALine:
         assert result.text == "2023"
 
 
+def _deep_font(kind: bytes, descent: bytes = b"-1033", name: bytes = b"E-BZ") -> bytes:
+    """A font whose /Descent is that of the deepest glyph of the whole font: one of single bytes, or a composite one."""
+    descriptor = (b"<< /Type /FontDescriptor /FontName /%s /Flags 32 /Ascent 1333 /Descent %s /CapHeight 700 /ItalicAngle 0 /StemV 80 "
+                  b"/FontBBox [-166 -1033 1147 1333] >>" % (name, descent))
+    if kind != b"Type0":
+        return (b"<< /Type /Font /Subtype /%s /BaseFont /%s /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 126 /Widths [%s] "
+                b"/FontDescriptor %s >>" % (kind, name, b"500 " * 95, descriptor))
+    return (b"<< /Type /Font /Subtype /Type0 /BaseFont /%s /Encoding /Identity-H /ToUnicode 5 0 R /DescendantFonts [<< /Type /Font "
+            b"/Subtype /CIDFontType2 /BaseFont /%s /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 500 "
+            b"/FontDescriptor %s >>] >>" % (name, name, descriptor))
+
+
+class TestADescentOfTheDeepestGlyph:
+    """The digits and marks of Chinese journals are set in fonts that state the depth of their deepest glyph. The box of each lay most
+    of a size under the line, so they became lines of their own, and tables of numbers fell apart."""
+
+    _MAP = (b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /X def 1 begincodespacerange <0000> <FFFF> "
+            b"endcodespacerange 1 beginbfrange <0020> <007E> <0020> endbfrange endcmap CMapName currentdict /CMap defineresource pop end end")
+    _TEXT = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+
+    def _read(self, kind: bytes, leading: int = 18, **font: bytes) -> str:
+        def deep(text: bytes) -> bytes:
+            return b"/F2 10.5 Tf <%s> Tj /F1 10.5 Tf" % (text.decode().encode("utf-16-be") if kind == b"Type0" else text).hex().encode()
+
+        content = (b"BT /F1 10.5 Tf %d TL 72 700 Td (In ) Tj %s ( the plant cut emissions by ) Tj %s ( percent) Tj T* (and in ) Tj %s"
+                   b" ( by another ) Tj %s ( percent.) Tj ET" % (leading, deep(b"2023"), deep(b"12"), deep(b"2024"), deep(b"8")))
+        data = _page_pdf(content, {b"F1": self._TEXT, b"F2": _deep_font(kind, **font)},
+                         {5: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(self._MAP), self._MAP)})
+        return convert(data, "a.pdf", ConvertOptions(page_markers=False)).text
+
+    @pytest.mark.parametrize("kind", [b"TrueType", b"Type0", b"Type1"])
+    @pytest.mark.parametrize("leading, descent", [(18, b"-1033"), (18, b"1033"), (18, b"-1050"), (14, b"-2500"), (14, b"-1033")])
+    def test_its_digits_stay_on_their_line(self, kind, leading, descent):
+        assert self._read(kind, leading, descent=descent) == "In 2023 the plant cut emissions by 12 percent\nand in 2024 by another 8 percent."
+
+    @pytest.mark.parametrize("descent", [b"-1033", b"-1050"])
+    def test_the_digits_and_marks_of_a_chinese_line_stay_in_it(self, descent):
+        """Page 13 of a real journal: letters in one font, digits and marks in E-BZ, a line every 17.5pt."""
+        def shown(text: str) -> bytes:
+            parts = re.findall("[\u4e00-\u9fff]+|[^\u4e00-\u9fff]+", text)
+            return b" ".join(b"/F%d 10.3 Tf <%s> Tj" % (1 if part[0] >= "\u4e00" else 2, part.encode("utf-16-be").hex().encode()) for part in parts)
+
+        lines = ["\u81ea2021\u5e7411\u67081\u65e5\u8d77,\u4e2d\u534e\u4eba\u6c11\u5171\u548c\u56fd", "\u4e2a\u4eba\u4fe1\u606f\u4fdd\u62a4\u6cd5\u6b63\u5f0f\u65bd\u884c,\u517174\u6761."]
+        content = b"BT 17.5 TL 72 700 Td %s T* %s ET" % tuple(map(shown, lines))
+        cmap = self._MAP.replace(b"1 beginbfrange", b"2 beginbfrange <4E00> <9FFF> <4E00>")
+        body = _deep_font(b"Type0", b"-285", b"FZSSK").replace(b"/DW 500", b"/DW 1000")
+        data = _page_pdf(content, {b"F1": body, b"F2": _deep_font(b"Type0", descent)},
+                         {5: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(cmap), cmap)})
+
+        assert convert(data, "a.pdf", ConvertOptions(page_markers=False)).text.split("\n") == lines
+
+    @pytest.mark.parametrize("kind, stated, taken", [
+        (b"TrueType", b"-1033", -0.22), (b"Type0", b"-1033", -0.22), (b"TrueType", b"-450", -0.45), (b"Type0", b"-285", -0.285),
+        (b"TrueType", b"0", 0.0), (b"Type1", b"-1033", -0.22), (b"TrueType", b"-1" + b"0" * 400, -0.22)])
+    def test_only_a_depth_no_text_has_is_changed(self, monkeypatch, kind, stated, taken):
+        assert self._depths(monkeypatch, kind, descent=stated) == {taken}
+
+    @pytest.mark.parametrize("name, taken", [(b"CMEX10", -2.96), (b"ABCDEF+CMSY8", -2.96), (b"CMMI10", -0.22), (b"CambriaMath", -0.22)])
+    @pytest.mark.parametrize("kind", [b"TrueType", b"Type0", b"Type1"])
+    def test_the_signs_of_tex_hang_from_the_line(self, monkeypatch, kind, name, taken):
+        assert self._depths(monkeypatch, kind, descent=b"-2960", name=name) == {taken}
+
+    def _depths(self, monkeypatch, kind, **font):
+        seen = []
+        stated_by = pdffont.PDFFont.get_descent
+        monkeypatch.setattr(pdffont.PDFFont, "get_descent", lambda font: seen.append((font.fontname, stated_by(font))) or stated_by(font))
+
+        self._read(kind, **font)
+        return {round(depth, 3) for name, depth in seen if name == font.get("name", b"E-BZ").decode()}
+
+    @pytest.mark.parametrize("names, numbers", [(b"Type1", b"Type0"), (b"Type0", b"Type1"), (b"Type1", b"TrueType")])
+    def test_a_typeface_embedded_as_two_kinds_stays_together(self, names, numbers):
+        """With one of the two lifted the numbers of a table went into the row of another name (an independent review)."""
+        def shown(font: int, kind: bytes, left: int, top: int, text: str) -> bytes:
+            return b"BT /F%d 10 Tf %d %d Td <%s> Tj ET " % (font, left, top, text.encode("utf-16-be" if kind == b"Type0" else "ascii").hex().encode())
+
+        rows = [["Name", "Count", "Share"], *([f"row {row}", f"{17 * row}.1", f"{17 * row}.2"] for row in range(1, 6))]
+        content = b"".join(shown(1, names, 72, 700 - 14 * row, cells[0]) + shown(2, numbers, 200, 700 - 14 * row, cells[1])
+                           + shown(2, numbers, 320, 700 - 14 * row, cells[2]) for row, cells in enumerate(rows))
+        data = _page_pdf(content, {b"F1": _deep_font(names, b"-1050", b"Face"), b"F2": _deep_font(numbers, b"-1050", b"Face")},
+                         {5: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(self._MAP), self._MAP)})
+
+        text = convert(data, "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert [line for line in text.split("\n") if "---" not in line] == [f"| {' | '.join(row)} |" for row in rows]
+
+
 class TestWinAnsiUnusedCodesAreBullets:
     """WinAnsiEncoding leaves some codes above 32 unused (7F, 81, 8D, 8F, 90, 9D), and the specification (Appendix D, note 6)
     draws a bullet for every one of them; reportlab writes its list bullets as 7F. pdfminer has no character for them, so the

@@ -1,7 +1,7 @@
 {
  "means": {
   "overall": {
-   "mean": 0.9797,
+   "mean": 0.9806,
    "documents": 19
   },
   "nid": {
@@ -9,7 +9,7 @@
    "documents": 19
   },
   "nid_s": {
-   "mean": 0.993,
+   "mean": 0.9931,
    "documents": 19
   },
   "teds": {
@@ -21,11 +21,11 @@
    "documents": 19
   },
   "mhs": {
-   "mean": 0.9903,
+   "mean": 0.9928,
    "documents": 19
   },
   "mhs_s": {
-   "mean": 0.9982,
+   "mean": 1.0,
    "documents": 19
   },
   "words": {
@@ -33,7 +33,7 @@
    "documents": 19
   },
   "paras": {
-   "mean": 0.9645,
+   "mean": 0.9699,
    "documents": 19
   }
  },
@@ -195,15 +195,15 @@
    "paras_asked": 16
   },
   "mya": {
-   "overall": 0.8979,
-   "nid": 0.9368,
-   "nid_s": 0.9357,
+   "overall": 0.9142,
+   "nid": 0.9382,
+   "nid_s": 0.9372,
    "teds": 0.8642,
    "teds_s": 0.8846,
-   "mhs": 0.8926,
-   "mhs_s": 0.9655,
+   "mhs": 0.9402,
+   "mhs_s": 1.0,
    "words": 0.937,
-   "paras": 0.8947,
+   "paras": 1.0,
    "paras_held": 19,
    "paras_asked": 19
   },
@@ -299,7 +299,7 @@
   "kat": "9c7c79f6b525",
   "khm": "988ec0ad6192",
   "kor": "6c4dfc3a9297",
-  "mya": "d212fb678c75",
+  "mya": "6c162a66af94",
   "pes_1": "e75957043243",
   "rus": "e90a451053f6",
   "tam": "9184826237c9",

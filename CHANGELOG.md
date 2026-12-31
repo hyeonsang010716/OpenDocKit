@@ -92,6 +92,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - PDF: text a reviewer struck out with the tool of a viewer (Acrobat, Preview, a browser) is written `~~text~~`; it read as if it still held.
+- PDF: digits and punctuation set in a font that states the depth of its deepest glyph (E-BZ and others of Chinese journals, Source Han, Noto, Cambria) stay in their line; they became lines of their own, and tables of numbers fell apart.
+- PDF: the degree sign of a temperature drawn as a small raised `o` is written `°` (`37 °C`, not `37 ^oC`).
+- Commas and quotes stored as control characters (U+0082 and others) between Chinese, Japanese or Korean letters are written; they were removed.
 - PDF: a page that holds nothing but a pale slanted watermark, set on it twice or more, is empty; the watermark was written as its text, with a warning that the page could not be analysed.
 - PDF: a table whose rows are shaded in turn, as in the annual reports of companies, has the names of its columns when these stand over it without
   a fill, on several lines or beside columns for the signs of the currency. The years came out as paragraphs and the first row of values was
