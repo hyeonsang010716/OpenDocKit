@@ -646,7 +646,8 @@ class _Page:
     # A sheet that holds two pages side by side, its lines put in the order of the two pages
     # (`_pdf_reading_order._two_pages_on_a_sheet`). `_read_alternating_sides_in_turn` leaves it alone.
     two_pages: bool = False
-    # A page of vertical writing, read turned a quarter to the left (`_pdf_vertical._TurnedPage`): the visible area and the boxes
+    # A page of vertical writing or with its text on its side, read turned (`_pdf_vertical._TurnedPage`,
+    # `_pdf_sideways._SidewaysPage`): the visible area and the boxes
     # of `figures` on the page as it was, where the pictures are cut out. Everything else here is in the coordinates of the
     # turned page.
     before_turning: tuple[tuple[float, float, float, float], list[tuple[float, float, float, float]]] | None = None

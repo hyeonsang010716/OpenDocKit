@@ -179,7 +179,7 @@ OpenDocument spreadsheets (`.ods`) follow the same rules for sheets, several tab
 - Borderless tables (when 3 or more short cells line up in columns over 3 or more lines; a row whose cell text wraps onto two lines is joined inside the cell so the table is kept).
 - A PDF in which every word is placed separately without spaces (exported from PowerPoint and the like) has its word spacing estimated and restored.
 - Footnotes: where the page proves the link (a footnote rule, drawn or typed as a line of em dashes, smaller notes, exactly one raised mark for each note number), the mark is `[^1]` and the note `[^1]: …` **at the bottom of the same page** (so a page-by-page chunk keeps both). Other pages keep `135^1%` and the note as plain lines.
-- A rotated page (landscape document) is read upright. Text drawn rotated 90 degrees within a page (identifiers in the margin, a table laid sideways) is read rotated and placed **at the end of that page**, line by line (table structure is not restored).
+- A rotated page (landscape document) is read upright. So is a page most of whose text is drawn rotated by 90 degrees (a wide table laid across a portrait page). Any other text drawn rotated by 90 degrees (identifiers in the margin, a table laid sideways beside upright text) is read rotated and placed **at the end of that page**, line by line (table structure is not restored).
 - **Scanned PDF**: a page without text is sent as a whole-page image to the vision model, which reads the text.
   - Converted without a vision model, scanned pages are empty and a warning is added → **`char_count` of a scanned PDF is close to 0 before description**.
 - Pictures inside the document: only the picture region is cropped and sent to the vision model.

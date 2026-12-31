@@ -170,6 +170,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   rows) is read whole. A part of its cells was read as a table and the rest as loose lines.
 - PDF: names of groups of rows with no line between them, each in the middle of its rows, are given to their own rows. All of them
   stood in one cell, and every row had all the names.
+- PDF: a page whose text lies on its side (a wide table laid across an upright page) is read turned upright, with its tables, links and
+  struck text. Its text was written as loose lines at the end of the page.
 - PDF: the authors of a paper set side by side under its title, each with her affiliation and address of mail under her name
   (three in a row, as the formats of ACM and IEEE set them), are written one after another, each with her own lines. They came
   out as a table whose rows mixed the lines of different authors when one had a line more than the others, and the one or two

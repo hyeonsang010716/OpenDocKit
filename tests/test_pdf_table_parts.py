@@ -7,8 +7,8 @@ import pdfplumber
 import pytest
 
 from opendockit import convert
-from opendockit.extractors import _pdf_ruled_tables
-from opendockit.extractors._pdf_ruled_tables import _cross, _is_crossed_by_text, _lie_on_each_other, _parts_of
+from opendockit.extractors import _pdf_ruled_tables, pdf
+from opendockit.extractors._pdf_ruled_tables import _cross, _is_crossed_by_text, _lie_on_each_other, _parts_of, _written_cells
 from tests.test_pdf_clipped_text import _at, _page
 
 
@@ -139,3 +139,36 @@ class TestWhichTablesAreParts:
 
     def test_cells_further_off_are_others(self):
         assert not _parts_of(self._WHOLE, [_candidate((52.5, 20, 100, 40), (100, 20, 150, 40))])
+
+
+class TestCellsWithOneCorner:
+    """A row holds one of two cells that begin at one corner: what stands in the other alone is in no row of the table."""
+
+    def test_the_last_one_is_written(self):
+        wide, small, beside = (60, 100, 480, 200), (60, 100, 150, 200), (150, 100, 230, 200)
+
+        assert _written_cells([wide, small, beside]) == [small, beside]
+        assert _written_cells([small, beside]) == [small, beside]
+
+    def test_the_text_in_no_row_is_left_to_the_body(self, monkeypatch):
+        drawn = [_box(0, x - 0.5, 600, x + 0.5, 720) for x in _SIDES] + [_box(0, 60, y, 480, y + 1) for y in (600, 640, 680, 720)]
+        drawn += [_at(x + 5, 695 - 40 * row, f"Item {row} {column}".encode()) for row in range(3) for column, x in enumerate(_SIDES[:-1])]
+        find = pdf._real_tables
+
+        def without_one(*args, **options):
+            """The tables with a cell as wide as the second row before its cells, and the third of those not found."""
+            found = []
+            for box, rows, cells, header in find(*args, **options):
+                second = sorted({cell[1] for cell in cells})[1]
+                row = sorted(cell for cell in cells if cell[1] == second)
+                assert rows[1][2] == "Item 1 2"
+                rows[1][2] = ""
+                found.append((box, rows, [(*row[0][:2], row[-1][2], row[0][3]), *(cell for cell in cells if cell != row[2])], header))
+            return found
+
+        monkeypatch.setattr(pdf, "_real_tables", without_one)
+
+        text = convert(_page(b"".join(drawn)), "a.pdf").text
+
+        assert text.count("Item 1 2") == 1
+        assert text.count("Item 1 1") == 1

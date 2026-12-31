@@ -16,9 +16,9 @@ from tests.pdf_modules import replace_everywhere
 from tests.timing import allowed
 
 
-def _sideways_table_pdf(rows: int, columns: int, *, upright: tuple[int, int] | None = None) -> bytes:
+def _sideways_table_pdf(rows: int, columns: int, *, upright: tuple[int, int] | None = None, under: str = "") -> bytes:
     """One-page PDF with a ruled table of `rows` × `columns` cells of 30pt whose text ('r0c0') is drawn rotated 90 degrees.
-    The cell `upright` (row, column) also holds a horizontal word."""
+    The cell `upright` (row, column) also holds a horizontal word, and the line `under` stands upright under the table."""
     width, height = columns * 30 + 40, rows * 30 + 40
     buffer = BytesIO()
     pdf = canvas.Canvas(buffer, pagesize=(width, height))
@@ -36,6 +36,7 @@ def _sideways_table_pdf(rows: int, columns: int, *, upright: tuple[int, int] | N
             pdf.restoreState()
     if upright is not None:
         pdf.drawString(20 + upright[1] * 30 + 18, 20 + (rows - 1 - upright[0]) * 30 + 12, "ab")
+    pdf.drawString(5, 5, under)
     pdf.showPage()
     pdf.save()
     return buffer.getvalue()
@@ -86,10 +87,12 @@ class TestSidewaysCells:
         assert cells[99][19] == "r99c19" and elapsed < allowed(5)  # 23 seconds in `_read_sideways_cells` alone before
 
     def test_sideways_table_reads_as_before(self):
-        """A cell with a horizontal word mixed in keeps the text pdfplumber read (no order to join two directions in)."""
-        result = convert(_sideways_table_pdf(3, 4, upright=(1, 2)), "a.pdf", ConvertOptions(page_markers=False))
+        """A cell with a horizontal word mixed in keeps the text pdfplumber read (no order to join two directions in).
+        Most of the page stands upright, so it is not turned to be read (`_pdf_sideways`)."""
+        under = "The names in the cells of this table stand on end, the text does not."
+        result = convert(_sideways_table_pdf(3, 4, upright=(1, 2), under=under), "a.pdf", ConvertOptions(page_markers=False))
 
-        assert result.text == ("| r0c0 | r0c1 | r0c2 | r0c3 |\n| --- | --- | --- | --- |\n| r1c0 | r1c1 | ab 2c1r | r1c3 |\n"
+        assert result.text.startswith("| r0c0 | r0c1 | r0c2 | r0c3 |\n| --- | --- | --- | --- |\n| r1c0 | r1c1 | ab 2c1r | r1c3 |\n"
                                "| r2c0 | r2c1 | r2c2 | r2c3 |")
 
 
