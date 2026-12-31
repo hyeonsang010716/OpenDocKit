@@ -133,6 +133,7 @@ from opendockit.extractors._pdf_glyph_repair import _Glyphs, _pdfium_glyphs, _re
 from opendockit.extractors._pdf_group_headers import _join_group_headers
 from opendockit.extractors._pdf_gutter_tables import _extract_gutter_tables
 from opendockit.extractors._pdf_header_bands import _join_headers_between_rules, _may_be_a_header
+from opendockit.extractors._pdf_ledgers import _extract_ledgers
 from opendockit.extractors._pdf_links import _attach_links
 from opendockit.extractors._pdf_many_columns import _read_many_columns_in_turn, _set_columns_apart
 from opendockit.extractors._pdf_margins import (
@@ -864,6 +865,7 @@ def _find_tables_and_order(page: _Page, stated: Collection[str]) -> None:
     """The tables of a page that are drawn without a grid, and its lines in the order they are read. `stated`: the titles
     of the outline on the page."""
     _join_ruled_parts_under_titles(page, stated)
+    _extract_ledgers(page)
     _extract_answer_columns(page)
     named = _named_regions(page)
     columns = []
