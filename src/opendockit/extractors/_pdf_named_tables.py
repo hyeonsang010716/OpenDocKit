@@ -19,6 +19,7 @@ from opendockit.extractors._pdf_group_headers import _put_group_headers_on_top
 from opendockit.extractors._pdf_header_bands import _header_cells, _put_on_top
 from opendockit.extractors._pdf_model import _LONE_BULLET, _Line, _Page, _Table
 from opendockit.extractors._pdf_paragraphs import _LEADER_RUN
+from opendockit.extractors._pdf_wrapped_rows import _lines_that_go_on
 from opendockit.markdown import render_table
 
 
@@ -41,6 +42,8 @@ _NAMES_MAX = 30
 # The first rule lies no further than this many line heights under the caption (which may run over several lines), the
 # last no further than this many above it (the notes of a table stand between)
 _UNDER_THE_CAPTION, _OVER_THE_CAPTION = 6.0, 4.0
+# Two words of a sentence are no further apart than this share of the size
+_WORD_SPACE = 0.45
 # Rules that begin no further apart than this (pt) begin at one height
 _SAME_HEIGHT = 2.0
 # How far (pt) the middle of a line may lie outside the ends of the rules, and how far a line may reach past them
@@ -279,13 +282,16 @@ def _was_found_right(found: _Table, read: _Table, left: float, right: float) -> 
     """Whether the one table the searches made of the region is kept, and not the one read from its rules (`read`).
 
     It is, unless it shows what it missed: it reaches past the ends of the rules (it holds what stands beside the table
-    too), it has fewer columns for as many rows (it joined columns: '94.63 11.76' in one cell), or it is the table
-    without its header. A column it missed has a name and two values, or values in more than half of the rows under the
+    too), the space between the lines tells the rows of the one read (`_Table.rows_by_space`), it has fewer columns for
+    as many rows (it joined columns: '94.63 11.76' in one cell), or it is the table without its header. A column it
+    missed has a name and two values, or values in more than half of the rows under the
     first: the three counts of a last row, each set under two columns, are none, nor is what stands in brackets after
     two of the names of the rows."""
     if found.x0 < left - _PAST_THE_RULES or found.x1 > right + _PAST_THE_RULES:
         return False
     columns = len(found.rows[0])
+    if read.rows_by_space and len(read.rows[0]) == columns:
+        return False
     under = len(read.rows) - 1
     filled = [(bool(name), sum(map(bool, values))) for name, *values in zip(*read.rows, strict=True)]
     full = sum(count > _FULL_COLUMN * under or (named and count >= _ROWS_OF_A_COLUMN) for named, count in filled)
@@ -459,10 +465,23 @@ def _rows_as_a_table(page: _Page, left: float, right: float, tops: list[float], 
     if len(columns) < 2:
         return None
     extents = _extents_of(columns, telling)
-    rows = _body_of(lines, bands, columns, size)
+    by_column = [_cells_by_word(row, columns) for row in lines]
+    goes_on = _lines_that_go_on(by_column, [_middle_of(row) for row in lines], bands, size)
+    rows = _body_of(lines, bands, columns, size, by_column, goes_on)
     cells = [cells for cells, _, _ in rows]
     return _Table(top=rows[0][1], text=render_table(cells), bottom=rows[-1][2], x0=extents[0][0], x1=extents[-1][1], rows=cells,
-                  spans=tuple(extents), lines=[_cells_as_lines(row, top, bottom, extents, size) for row, top, bottom in rows])
+                  spans=tuple(extents), lines=[_cells_as_lines(row, top, bottom, extents, size) for row, top, bottom in rows],
+                  rows_by_space=bool(goes_on) and not _part_a_phrase(
+                      [sorted(word for line in row for word in _words_of(line)) for row in lines], columns, size))
+
+
+def _part_a_phrase(rows: list[list[tuple]], columns: list[tuple[float, float]], size: float) -> bool:
+    """Whether two words no further apart than those of a sentence stand in two columns: a cell that reaches to the next
+    column was cut in the wrong place, and a table that was found with that cell whole is the better one."""
+    lows = [low for low, _ in columns]
+    return any(before[1] <= after[0] < before[1] + _WORD_SPACE * size and bisect_right(lows, (before[0] + before[1]) / 2)
+               != bisect_right(lows, (after[0] + after[1]) / 2)
+               for row in rows if any(after[0] - before[1] > size for before, after in pairwise(row)) for before, after in pairwise(row))
 
 
 def _cells_as_lines(cells: list[str], top: float, bottom: float, extents: Sequence[tuple[float, float]], size: float) -> list[_Line]:
@@ -487,19 +506,21 @@ def _put_rows_on_top(table: _Table, over: list[list[_Line]]) -> None:
     table.text = render_table(table.rows)
 
 
-def _body_of(lines: list[list[_Line]], bands: list[int], columns: list[tuple[float, float]], size: float) -> list[_Row]:
+def _body_of(lines: list[list[_Line]], bands: list[int], columns: list[tuple[float, float]], size: float,
+             by_column: list[list[str]], goes_on: set[int]) -> list[_Row]:
     """The rows of the body: each word in its column, the title of a group of rows (one piece of text that stands over
-    several columns) whole in the first, and a row that goes on with the cells of the row above joined to it."""
+    several columns) whole in the first, and a row that goes on with the cells of the row above joined to it: one of
+    `goes_on` (`_lines_that_go_on`) or, in a table whose rows no space tells, one without a first cell and with few others."""
     grid: list[_Row] = []
     last = None
-    for index, row in enumerate(lines):
-        cells = _cells_by_word(row, columns)
+    for index, (row, cells) in enumerate(zip(lines, by_column, strict=True)):
         if _is_one_piece(row) and (sum(map(bool, cells)) > 1 or _stands_over_several(row[0], columns)):
             cells = [_pieces_of(row[0])[0][2]] + [""] * (len(columns) - 1)
         top, bottom = min(line.top for line in row), max(line.bottom for line in row)
         same_band = grid and last is not None and bands[last] == bands[index]
         apart = _middle_of(row) - _middle_of(lines[last]) if last is not None else 0.0
-        if same_band and not cells[0] and sum(map(bool, cells)) <= max(1, len(columns) // 2) and apart < _WRAPPED_CELLS * size:
+        if index in goes_on or not goes_on and same_band and not cells[0] and (
+                sum(map(bool, cells)) <= max(1, len(columns) // 2) and apart < _WRAPPED_CELLS * size):
             joined = [f"{upper}<br>{lower}" if upper and lower else upper or lower for upper, lower in zip(grid[-1][0], cells, strict=True)]
             grid[-1] = (joined, grid[-1][1], bottom)
         elif same_band and cells[0] and not any(cells[1:]) and apart < _BETWEEN_TWO_ROWS * size:

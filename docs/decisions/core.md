@@ -59,6 +59,7 @@ src/opendockit/
     ├── _pdf_names_above.py # the names left over a table without a grid that begins with values, and its parts under titles
     ├── _pdf_rows_above.py # the first rows of such a table that were left between it and its names
     ├── _pdf_sideways.py # pages whose text lies on its side, turned upright to be read
+    ├── _pdf_wrapped_rows.py # rows of a table without a grid told by the space between them, wider than between the lines of a cell
     ├── _pdf_broken_rules.py # rows of a ruled table read from the breaks of its vertical rules
     ├── _pdf_value_rows.py # rows of a ruled table that nothing drawn parts, read from its values side by side
     ├── _pdf_centred_names.py # names of groups of rows in one cell of a ruled table, each given to the rows it is in the middle of
