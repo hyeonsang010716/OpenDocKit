@@ -14,6 +14,7 @@ from pdfplumber.table import TableFinder, TableSettings
 from opendockit._compat import sum
 from opendockit.extractors._pdf_broken_rules import _with_rows_between_breaks
 from opendockit.extractors._pdf_cell_text import _cell_rows, _text_outside
+from opendockit.extractors._pdf_centred_names import _with_names_on_their_rows
 from opendockit.extractors._pdf_chars import _drawn_text
 from opendockit.extractors._pdf_clip_tables import _clip_tables
 from opendockit.extractors._pdf_drawings import _is_drawing, _is_written_grid, _stands_in, _Stroke
@@ -481,6 +482,7 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
     found = [_closed_above_open_header(page, table) for table in found]
     found = [_with_rows_between_breaks(page, table, lambda: _verticals_by_x(page)[1]) for table in found]
     found = [_with_columns_of_values(page, _with_rows_of_values(page, table)) for table in found]
+    found = [_with_names_on_their_rows(page, table) for table in found]
     found = _without_parts_between_rules(page, found)
     if clipped is not stated:
         read = [table for table in found if _read_as_a_table(page, table, page_area) is not None]
