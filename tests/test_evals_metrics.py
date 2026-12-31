@@ -175,6 +175,17 @@ class TestWords:
     def test_a_tag_of_html_and_a_comment_are_no_words(self, tag):
         assert score("one two", f"one{tag}two").words == 1.0
 
+    @pytest.mark.parametrize("reference", ["where r1 < \u03b2 holds", r"where r1 < \beta holds"])
+    def test_a_formula_is_the_same_words_in_latex_and_in_characters(self, reference):
+        assert score(reference, r"where $r_1 < \beta$ holds").words == 1.0
+        assert score("where q1 is L2 holds", r"where $\dot{q}_1$ is $\partial_iL_2$ holds").words == pytest.approx(2 * 4 / 10)
+        assert score(reference, "it costs $5 and then $10 more").words < 0.2
+
+    def test_a_word_lost_with_a_backslash_is_lost(self):
+        assert score("take log x of max y", r"take $\log x$ of $\max y$").words == 1.0
+        assert score(r"take $\log x$ now", "take x now").words < 1.0
+        assert score(r"open C:\Users\report now", "open C: now").words < 0.8
+
     def test_a_reference_without_words_is_not_measured(self):
         assert score("---", "text").words is None
 

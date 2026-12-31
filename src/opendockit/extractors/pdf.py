@@ -130,6 +130,8 @@ from opendockit.extractors._pdf_forms import (
     _named_attachments,
     _values_in_place,
 )
+from opendockit.extractors._pdf_formula_text import _FORMULAS
+from opendockit.extractors._pdf_formulas import _WRITTEN, _PageOfFormulas, _with_its_formulas
 from opendockit.extractors._pdf_glyph_repair import _Glyphs, _pdfium_glyphs, _repair_replacement_chars
 from opendockit.extractors._pdf_group_headers import _join_group_headers
 from opendockit.extractors._pdf_gutter_tables import _extract_gutter_tables
@@ -159,6 +161,7 @@ from opendockit.extractors._pdf_model import (
     _has_letter,
     _in_margin,
     _info_text,
+    _is_a_formula,
     _is_bold_line,
     _is_italic_line,
     _is_marked_line,
@@ -432,9 +435,11 @@ class _SimpleFormValues:
 
 def _extract_pdf(data: bytes, options: ConvertOptions, budget: _InflateBudget) -> Extraction:
     links, words = _KEEP_LINKS.set(options.keep_links), _KEEP_WORDS.set(options.page_pictures)
+    formulas = _FORMULAS.set(set())
     try:
         return _extract_pdf_pages(data, options, budget)
     finally:
+        _FORMULAS.reset(formulas)
         _KEEP_WORDS.reset(words)
         _KEEP_LINKS.reset(links)
 
@@ -1864,10 +1869,8 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     clipped_chars = getattr(getattr(page, "root_page", page).layout, _CLIPPED, 0)  # drawn outside their clip (`_outside_its_clip`)
     clipped_chars += len(unseen)  # pdfium reads these too
     hidden_chars = sum(1 for char in dropped if char["text"].strip() and id(char) not in unseen) + clipped_chars
-    page, as_drawn = _turned_to_be_read(page, layout_page), page
+    page, as_drawn = _to_be_read(page, layout_page)
     turned = page is not as_drawn
-    if turned:  # which way its lines run shows on the page as it is read
-        _PAGE_READING.set(_page_reading(page.chars, _LAPARAMS["word_margin"], _made_by_word(layout_page)))
     dropped = [] if turned else dropped
     placement_fit, placement_pending = _repair_placed_runs(page, placement_fit)
     named_figures = [] if turned else _named_figures(layout_page)
@@ -2070,26 +2073,32 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                  tagged=_tagged_on(layout_page, page_chars) if lines else [],
                  letter_shapes=_letter_shapes(page.curves, sorted((line.top, line.bottom, line.x0, line.x1) for line in lines),
                                               chars, char_tops) if lines else 0,
-                 literal_carets=any("^" in char["text"] for char in page_chars), unshown_marks=unshown_marks,
+                 literal_carets=any("^" in char["text"] and not _is_a_formula(char["text"]) for char in page_chars), unshown_marks=unshown_marks,
                  before_turning=before_turning, on_its_head=getattr(page, "on_its_head", False),
                  leftwards=_PAGE_READING.get().leftwards is True)
 
 
-def _turned_to_be_read(page: object, layout_page: object) -> object:
-    """The page turned upright where it is written from top to bottom (`_turned_page`) or its text lies on its side
-    (`_with_its_text_upright`, noted on `layout_page`); every other page as it is."""
+def _to_be_read(page: object, layout_page: object) -> tuple[object, object]:
+    """The page as it is read and as it was drawn, which are one and the same unless it is turned upright: a page written from top to
+    bottom (`_turned_page`), or one with its text on its side (`_with_its_text_upright`, noted on `layout_page`). The formulas of TeX
+    are in LaTeX on a page that is not turned (`_with_its_formulas`)."""
     turned = _turned_page(page)
     if turned is page:
         turned = _with_its_text_upright(page)
-        if turned is not page:
-            layout_page.__dict__[_TEXT_UPRIGHT] = turned  # type: ignore[attr-defined]
-    return turned
+        if turned is page:
+            page = _with_its_formulas(page)
+            layout_page.__dict__[_WRITTEN] = page if isinstance(page, _PageOfFormulas) else None  # type: ignore[attr-defined]
+            return page, page
+        layout_page.__dict__[_TEXT_UPRIGHT] = turned  # type: ignore[attr-defined]
+    # which way its lines run shows on the page as it is read
+    _PAGE_READING.set(_page_reading(turned.chars, _LAPARAMS["word_margin"], _made_by_word(layout_page)))
+    return turned, page
 
 
 def _layout_lines(page: object, layout_page: object) -> tuple[list[dict], list[int | None]]:
     """The lines of the layout and the Form XObject each was drawn in (`_xobject_owners`), from the page the layout was made
     of. A page with its text on its side has a layout of its own; a page of vertical writing has none."""
-    if isinstance(page, _SidewaysPage):
+    if isinstance(page, _SidewaysPage | _PageOfFormulas):
         layout_page = page
     elif isinstance(page, _TurnedPage):
         layout_page = None

@@ -14,8 +14,9 @@ import re
 from opendockit._compat import sum
 from opendockit.extractors._inline import mark_strike, resolve_strikes
 from opendockit.extractors._pdf_chars import _RIGHT_TO_LEFT, _text_from_chars
+from opendockit.extractors._pdf_formulas import _as_written, _letters_read
 from opendockit.extractors._pdf_links import _places_in_table, _without_overlaps
-from opendockit.extractors._pdf_model import _fill_colour, _Line
+from opendockit.extractors._pdf_model import _fill_colour, _is_a_formula, _Line
 
 
 # How high over the baseline a line strikes the text, in parts of the size of its letters. Of 60 documents with a line
@@ -79,7 +80,7 @@ def _strokes(page: object) -> list[_Stroke]:
 def _letters_by_baseline(page: object) -> tuple[list[float], list[dict]]:
     """The visible upright letters of a page ordered by their baseline, and these baselines (from the top of the page)."""
     found = []
-    for char in page.chars:
+    for char in _letters_read(page):
         matrix = char.get("matrix")
         if not char["text"].strip() or char["text"].startswith("(cid:") or not char.get("upright") or not matrix or not char.get("size"):
             continue
@@ -152,21 +153,24 @@ def _attach_strikes(page: object, lines: list[_Line]) -> list[_Entry]:
     # More lines that only cross the text: a chart or a sheet of music, where one ends at its letters by chance
     if across > len(found) or not any(_WORDS.search("".join(char["text"] for char in struck)) for struck in found):
         return []
-    rows = _Rows(baselines, letters)
+    rows = _Rows(page, baselines, letters)
     entries: list[_Entry] = []
     struck_places: set[tuple[int, int]] = set()  # the first and the last letter of each struck text
     for struck in found:
         for piece in _cells_of(rows.with_scripts(struck)):
-            struck_places.add((id(piece[0]), id(piece[-1])))
-            entries.append((*_entry_of(piece, _STRUCK), rows.spans_beside(piece)))
+            written = [char for char in _as_written(page, piece, share=0.5) if char["text"].strip()]
+            if written:
+                struck_places.add((id(written[0]), id(written[-1])))
+                entries.append((*_entry_of(written, _STRUCK), rows.spans_beside(piece)))
     restrike_lines(lines, entries)
-    return entries + _same_text_elsewhere({entry[0] for entry in entries}, baselines, letters, struck_places)
+    return entries + _same_text_elsewhere(page, {entry[0] for entry in entries}, baselines, letters, struck_places)
 
 
 class _Rows:
     """The letters of a page by their baseline, asked for those beside a struck text."""
 
-    def __init__(self, baselines: list[float], letters: list[dict]) -> None:
+    def __init__(self, page: object, baselines: list[float], letters: list[dict]) -> None:
+        self._page = page
         self._baselines, self._letters = baselines, letters
         self._place = {id(char): index for index, char in enumerate(letters)}
 
@@ -188,7 +192,8 @@ class _Rows:
         row = [char for char in self._between(struck, 0.6 * size)
                if abs(self._baselines[self._place[id(char)]] - self._baselines[self._place[id(struck[0])]]) <= 0.5
                or char["size"] < 0.85 * size]
-        return tuple((char["x0"], char["x1"]) for char in _once(row) for _ in char["text"].strip())
+        return tuple((char["x0"], char["x1"]) for char in _as_written(self._page, _once(row))
+                     for _ in (_NOT_DRAWN.sub("", char["text"]) if _is_a_formula(char["text"]) else char["text"].strip()))
 
 
 def _cells_of(struck: list[dict]) -> list[list[dict]]:
@@ -206,7 +211,7 @@ def _entry_of(chars: list[dict], kind: str) -> tuple[str, str, float, float, flo
             min(char["top"] for char in chars), max(char["bottom"] for char in chars))
 
 
-def _same_text_elsewhere(texts: set[str], baselines: list[float], letters: list[dict],
+def _same_text_elsewhere(page: object, texts: set[str], baselines: list[float], letters: list[dict],
                          struck: set[tuple[int, int]]) -> list[_Entry]:
     """Where else on the page the struck `texts` stand, not struck or as part of a longer struck text."""
     rows: list[list[dict]] = []
@@ -220,14 +225,20 @@ def _same_text_elsewhere(texts: set[str], baselines: list[float], letters: list[
     work = 0
     for row in rows:
         row.sort(key=lambda char: char["x0"])
-        written = "".join(char["text"][:1] for char in row)
+        row = [char for char in _as_written(page, row) if char["text"].strip()]
+        spelled = [(letter, place) for place, char in enumerate(row)
+                   for letter in ("".join(char["text"].split()) if _is_a_formula(char["text"]) else char["text"][:1])]
+        written = "".join(letter for letter, _ in spelled)
         work += len(written) * len(texts)
         if work > _WORK_MAX:
             break
         for text in texts:
             for match in re.finditer(re.escape("".join(text.split())), written):
-                own = row[match.start():match.end()]
-                if (id(own[0]), id(own[-1])) not in struck and _stands_alone(row, match.start(), match.end()):
+                start, end = spelled[match.start()][1], spelled[match.end() - 1][1] + 1
+                own = row[start:end]
+                whole = (match.start() == 0 or spelled[match.start() - 1][1] < start) and (
+                    match.end() == len(spelled) or spelled[match.end()][1] >= end)  # no part of a formula
+                if whole and (id(own[0]), id(own[-1])) not in struck and _stands_alone(row, start, end):
                     found.append((*_entry_of(own, ""), ()))
     return found
 

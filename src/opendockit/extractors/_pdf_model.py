@@ -2,6 +2,7 @@
 small helpers for boxes and fill colours.
 """
 
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -33,6 +34,11 @@ _LONE_BULLET = re.compile(rf"^[•●○◦▪▫■□◆◇►▶➢✓✔※\
 
 
 _BARE_NUMBER = re.compile(r"^\d{1,3}$")
+
+
+def _is_a_formula(text: str) -> bool:
+    """Whether the text of a character is a formula in LaTeX (`_pdf_formulas`)."""
+    return len(text) > 2 and text[0] == text[-1] == "$"
 
 
 def _is_word_char(text: str) -> bool:
@@ -382,14 +388,27 @@ def _named_like(pattern: re.Pattern[str], fontname: str) -> bool:
     return bool(pattern.search(_NAME_SUFFIX.sub("", name)) or pattern.search(fontname.rpartition("+")[2]))
 
 
+def _is_set_in(face: re.Pattern[str], chars: list[dict]) -> bool:
+    """Whether at least `_BOLD_LINE_RATIO` of the letters and digits of `chars` are drawn in a font of this name. A formula, which is
+    one character (`_pdf_formulas`), counts by the letters and digits in it: 'if $c > d$ then' with its two words in bold is a
+    line of an algorithm, not a title (Pinned by: test_pdf_formulas.py::TestWhereFormulasStand::test_words_in_bold_around_a_formula)."""
+    counted = found = 0
+    for char in chars:
+        text = char.get("text", "")
+        if _is_a_formula(text):
+            many = sum(match.lastgroup in ("letter", "digit") for match in _IN_A_FORMULA.finditer(text))
+        else:
+            many = int(_is_word_char(text))
+        if many:
+            counted += many
+            found += many if _named_like(face, str(char.get("fontname", ""))) else 0
+    return bool(counted) and found >= counted * _BOLD_LINE_RATIO
+
+
 def _is_bold_line(chars: list[dict]) -> bool:
     """Whether at least `_BOLD_LINE_RATIO` of the letters and digits (`_is_word_char`) of a line's characters are drawn in a bold
     face (`_BOLD_FONT`, asked of the name by `_named_like`)."""
-    letters = [char for char in chars if _is_word_char(char.get("text", ""))]
-    if not letters:
-        return False
-    bold = sum(1 for char in letters if _named_like(_BOLD_FONT, str(char.get("fontname", ""))))
-    return bold >= len(letters) * _BOLD_LINE_RATIO
+    return _is_set_in(_BOLD_FONT, chars)
 
 
 # Font names of a slanted face ('Times-Italic', 'TimesNewRomanPS-ItalicMT', 'Helvetica-Oblique', 'Arial,BoldItalic'), with the
@@ -403,11 +422,7 @@ _ITALIC_FONT = re.compile(r"(?i:italic|oblique)|-It\b|-BoldIt\b|(?:[a-z]|-)(?:It
 
 def _is_italic_line(chars: list[dict]) -> bool:
     """Whether at least `_BOLD_LINE_RATIO` of the letters and digits of a line are drawn in a slanted face (`_ITALIC_FONT`)."""
-    letters = [char for char in chars if _is_word_char(char.get("text", ""))]
-    if not letters:
-        return False
-    slanted = sum(1 for char in letters if _named_like(_ITALIC_FONT, str(char.get("fontname", ""))))
-    return slanted >= len(letters) * _BOLD_LINE_RATIO
+    return _is_set_in(_ITALIC_FONT, chars)
 
 
 # Fonts that draw the letters of a formula: the math italic, the symbols (calligraphic capitals) and the alphabets (blackboard,
@@ -439,6 +454,11 @@ def _draws_big_signs(fontname: str) -> bool:
     return bool(_BIG_SIGN_FONT.match(_SUBSET_PREFIX.sub("", fontname)))
 
 
+# What a formula written in LaTeX as one character (`_pdf_formulas`) is made of: words, large signs, other commands, letters, digits
+_IN_A_FORMULA = re.compile(r"\\text\{[^}]*\}|(?P<big>\\(?:sum|prod|coprod|o?int|sqrt|big[a-z]+)(?![a-z]))|\\(?:math[a-z]+|frac|overline|operatorname)"
+                           r"|(?P<letter>\\[A-Za-z]+|[A-Za-z])|(?P<digit>\d)")
+
+
 def _letters_of(chars: list[dict]) -> tuple[int, int, int, int]:
     """The letters of a line's characters, how many of them a font of formulas draws (`_draws_formula_letters`) or are
     mathematical letters (U+1D400 to U+1D7FF, the italic and bold letters of the OpenType math fonts), its digits, and the
@@ -447,6 +467,11 @@ def _letters_of(chars: list[dict]) -> tuple[int, int, int, int]:
     letters = math = digits = big = 0
     for char in chars:
         text = char.get("text", "")
+        if _is_a_formula(text):
+            kinds = Counter(found.lastgroup for found in _IN_A_FORMULA.finditer(text))
+            letters, math = letters + kinds["letter"], math + kinds["letter"]
+            digits, big = digits + kinds["digit"], big + kinds["big"]
+            continue
         if _draws_big_signs(str(char.get("fontname", ""))):
             big += _VARIATION_SELECTORS.sub("", text) not in _WIDE_ACCENTS
             continue

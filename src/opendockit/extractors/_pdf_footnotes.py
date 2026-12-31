@@ -42,6 +42,7 @@ import re
 import statistics
 
 from opendockit.extractors._pdf_chars import _RAISED_GROUP, _group_text
+from opendockit.extractors._pdf_formula_text import _formula_spans, _note_formula, _without_formulas
 from opendockit.extractors._pdf_model import _Line, _Page
 
 
@@ -139,6 +140,7 @@ class _Mark:
     start: int
     end: int
     number: int
+    formula: int = -1  # where the formula begins that it stands at the end of, before its dollar sign
 
 
 def _link_footnotes(pages: list[_Page]) -> None:
@@ -165,12 +167,13 @@ def _link_footnotes(pages: list[_Page]) -> None:
         in_areas = {id(line) for area in areas for line in area.lines}
         candidates = _body_marks(page, in_areas)
         hidden = _hidden_marks(page, in_areas)
+        after_formulas = _marks_after_formulas(page, in_areas)
         # (a page handed over for its unmapped glyphs alone is asked for them below, as before it was: a stamp in such a font
         # says nothing about the notes. Pinned by: test_pdf_unmapped_glyphs.py::TestFootnotesOfTheOtherPages)
         unknown = (page.text_untrusted and not page.lost_text or page.literal_carets or page.unshown_marks
                    or any(_UNMAPPED.search(text) for text in [line.text for line in page.lines] + [table.text for table in page.tables]
                           + page.sideways))
-        left_over = None if unknown else {mark.number for mark in candidates} | hidden
+        left_over = None if unknown else {mark.number for mark in (*candidates, *after_formulas)} | hidden
         if not areas or before is None or unknown:
             continue
         numbers = [number for area in areas for number, _ in area.starts.values()]
@@ -182,6 +185,11 @@ def _link_footnotes(pages: list[_Page]) -> None:
             continue
         if (hidden | before) & set(numbers):
             continue
+        without_mark = set(numbers) - {mark.number for mark in candidates}
+        if without_mark:
+            place = {id(line): index for index, line in enumerate(page.lines)}
+            candidates = sorted([*candidates, *(mark for mark in after_formulas if mark.number in without_mark)],
+                                key=lambda mark: (place[id(mark.line)], mark.start))
         marks = _only_reading(numbers, candidates)
         if marks is not None:
             linked.append((page, areas, marks))
@@ -191,13 +199,16 @@ def _link_footnotes(pages: list[_Page]) -> None:
     for page, areas, marks in linked:
         labels = {mark.number: str(mark.number) if seen[mark.number] == 1 else f"p{page.number}-{mark.number}" for mark in marks}
         for mark in reversed(marks):  # right to left, so the positions of the marks before it on the same line stay
-            mark.line.text = f"{mark.line.text[:mark.start]}[^{labels[mark.number]}]{mark.line.text[mark.end:]}"
+            begin = mark.start if mark.formula < 0 else mark.formula
+            kept = "" if mark.formula < 0 else _closed(mark.line.text[begin + 1:mark.start])
+            _replace(mark.line, begin, mark.end, kept, f"[^{labels[mark.number]}]")
         for area in areas:
             for index, line in enumerate(area.lines):
                 line.footnote = True
                 if index in area.starts:
                     number, text = area.starts[index]
-                    line.text = f"[^{labels[number]}]: {text}"
+                    _replace(line, 0, line.text.rindex(text), "", f"[^{labels[number]}]: ")
+                    line.text = line.text.rstrip()
                     line.footnote_start = True
 
 
@@ -298,12 +309,12 @@ def _hidden_marks(page: _Page, in_areas: set[int]) -> set[int]:
     test_pdf_footnotes.py::TestLeftAsIs::test_raised_mark_in_a_borderless_table)."""
     lines = [line for line in page.lines if id(line) not in in_areas]
     numbers = {int(match.group(1)) for text in [line.text for line in lines] + [table.text for table in page.tables] + page.sideways
-               for match in _GLUED_NUMBER.finditer(text)}
+               for match in _GLUED_NUMBER.finditer(_without_formulas(text))}
     # Raised groups in the body that are not the mark of one note, and every raised group in a table (the lines of a borderless
     # table keep their scripts, and a mark in a table is not linked)
-    groups = [match for line in lines for match in _RAISED_GROUP.finditer(line.text)
+    groups = [match for line in lines for match in _RAISED_GROUP.finditer(_without_formulas(line.text))
               if match.start() == 0 or not _MARK.fullmatch(match.group(0))]
-    groups += [match for table in page.tables for match in _RAISED_GROUP.finditer(table.text)]
+    groups += [match for table in page.tables for match in _RAISED_GROUP.finditer(_without_formulas(table.text))]
     for match in groups:
         for number in _NUMBER_RANGE.finditer(_group_text(match)):
             low = int(number.group(1))
@@ -317,11 +328,49 @@ def _hidden_marks(page: _Page, in_areas: set[int]) -> set[int]:
     return numbers
 
 
+# The raised number at the end of a formula: TeX sets the mark of a note after a formula as it sets an exponent
+_AT_THE_END_OF_A_FORMULA = re.compile(r"\^(?:(\d)|\{(\d{1,3})\})\$")
+_PLAIN = re.compile(r"[\w.,]*")  # what is left of a formula without the mark, when it says no more in LaTeX
+
+
+def _replace(line: _Line, begin: int, end: int, kept: str, mark: str) -> None:
+    """Write `kept` and the mark of a note in the place of a part of the line, and move the links and the struck texts of the line, which
+    are known by where they stand in it. A link ends before the mark; a text struck on both sides of it goes on."""
+    longer = len(kept) + len(mark) - (end - begin)
+    text = f"{line.text[:begin]}{kept}{mark}{line.text[end:]}"
+
+    def moved(start: int, stop: int, *, over: bool) -> tuple[int, int]:
+        if stop <= begin:
+            return start, stop
+        first = start if start <= begin and (kept or start < begin) else max(start, end) + longer
+        return first, stop + longer if start >= end or over and stop > end else begin + len(kept)
+
+    links = [(url, *moved(start, start + len(linked), over=False)) for linked, url, start in line.links]
+    strikes = [moved(start, start + len(struck), over=True) for struck, start in line.strikes]
+    line.links = tuple((text[start:stop], url, start) for url, start, stop in links if start < stop)
+    line.strikes = tuple((text[start:stop], start) for start, stop in strikes if start < stop)
+    line.text = text
+
+
+def _closed(formula: str) -> str:
+    if _PLAIN.fullmatch(formula):
+        return formula
+    _note_formula(f"${formula}$")
+    return f"${formula}$"
+
+
+def _marks_after_formulas(page: _Page, in_areas: set[int]) -> list[_Mark]:
+    """The raised numbers at the ends of the formulas outside the notes: exponents, but for one whose note has no other mark."""
+    return [_Mark(line, start + mark.start(), end, int(mark.group(1) or mark.group(2)), formula=start)
+            for line in page.lines if id(line) not in in_areas and "$" in line.text
+            for start, end in _formula_spans(line.text) if (mark := _AT_THE_END_OF_A_FORMULA.search(line.text[start:end]))]
+
+
 def _body_marks(page: _Page, in_areas: set[int]) -> list[_Mark]:
     """The raised numbers of the lines outside the notes, in reading order (lines in page order, left to right on a line)."""
     return [_Mark(line, match.start(), match.end(), int(match.group(1) or match.group(2)))
             for line in page.lines if id(line) not in in_areas
-            for match in _MARK.finditer(line.text)]
+            for match in _MARK.finditer(_without_formulas(line.text))]
 
 
 def _only_reading(numbers: list[int], marks: list[_Mark]) -> list[_Mark] | None:

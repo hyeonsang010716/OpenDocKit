@@ -58,6 +58,9 @@ src/opendockit/
     ├── _pdf_wide_spacing.py # spaces between East Asian characters that are only the character spacing of a line
     ├── _pdf_names_above.py # the names left over a table without a grid that begins with values, and its parts under titles
     ├── _pdf_rows_above.py # the first rows of such a table that were left between it and its names
+    ├── _pdf_formulas.py # formulas of pages set by TeX, in LaTeX before the lines are made
+    ├── _pdf_formula_text.py # the formulas in the text of a line, for the rules that read its letters
+    ├── _pdf_formula_fonts.py # the fonts of formulas and what their characters are in LaTeX
     ├── _pdf_sideways.py # pages whose text lies on its side or stands on its head, turned upright to be read
     ├── _pdf_wrapped_rows.py # rows of a table without a grid told by the space between them, wider than between the lines of a cell
     ├── _pdf_broken_rules.py # rows of a ruled table read from the breaks of its vertical rules
@@ -166,6 +169,7 @@ Only the common decisions (detection, limits, pictures, assembly, description) a
   - [pdf.md](pdf.md) — PDF
   - [pdf-flow.md](pdf-flow.md) — reading order, two columns, labels beside a table, superscripts and subscripts, footnotes
   - [pdf-rows.md](pdf-rows.md) — joining fragments of the same row, pulling up pushed-down lines
+  - [pdf-formulas.md](pdf-formulas.md) — formulas set by TeX, written in LaTeX
   - [pdf-tables.md](pdf-tables.md) — splitting table cells, header rows of continued tables, tables inside tables, checkboxes
   - [pdf-borderless.md](pdf-borderless.md) — wide-cell rows of borderless tables, the empty top-left cell, narrow gaps between cells
   - [pdf-limits.md](pdf-limits.md) — resource limits, page boxes, attachments

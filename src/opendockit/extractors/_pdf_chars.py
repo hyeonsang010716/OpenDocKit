@@ -134,7 +134,10 @@ _SLANT_RATIO = 0.1
 
 def _is_slanted(char: dict) -> bool:
     """Whether the character is written horizontally with a slanted text matrix (synthetic italic)."""
-    a, b, c, d = (char.get("matrix") or (1.0, 0.0, 0.0, 1.0))[:4]
+    matrix = char.get("matrix")
+    if not matrix or not matrix[2]:
+        return False  # upright, as nearly every character is
+    a, b, c, d = matrix[:4]
     return abs(b) <= _SLANT_RATIO * abs(a) and abs(c) > _SLANT_RATIO * abs(d)
 
 

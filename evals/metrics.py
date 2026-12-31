@@ -405,7 +405,55 @@ _INLINE_MARKS = re.compile(r"\*+|~~|`")
 def _words_of(text: str) -> Counter[str]:
     """The words of a text: its runs of letters and digits, the tags of its tables taken for spaces and its inline marks
     for nothing — '**장관**은' is the word '장관은', as it is in a text written without emphasis."""
-    return Counter(_WORD.findall(_INLINE_MARKS.sub("", unescape(TAG.sub(" ", text)))))
+    return Counter(_WORD.findall(_INLINE_MARKS.sub("", _in_characters(unescape(TAG.sub(" ", text))))))
+
+
+# A formula between dollar signs, and a command of LaTeX wherever it stands: many references write formulas without the signs
+_FORMULA = re.compile(r"\$([^$\n]+)\$")
+_LATEX_COMMAND = re.compile(r"\\([A-Za-z]+)")
+
+
+def _in_characters(text: str) -> str:
+    """`text` with its formulas as a page shows them, for one reader writes 'r1 < β' and another '$r_1 < \\beta$': the name of a Greek
+    letter is that letter, that of a function a word, a command for a sign or for how a formula looks is nothing, and
+    what is raised or lowered stands in its word."""
+    if "\\" not in text and "$" not in text:
+        return text
+    # The commands inside a formula go before its braces do: `\dot{q}` without them is `\dotq`
+    text = _FORMULA.sub(lambda formula: re.sub(r"[{}_^]", "", _without_commands(formula.group(1)).replace("}{", " ")), text)
+    return _without_commands(text)
+
+
+# Names of functions are words on the page too; the commands for how something looks and for signs, which are no letters, are nothing.
+# Any other name after a backslash stays: it may be a path ('C:\\Users')
+_FUNCTIONS = frozenset("log ln exp sin cos tan cot sec csc sinh cosh tanh max min sup inf lim det dim ker deg arg Pr gcd"
+                       .split())
+_LOOKS = frozenset("""
+    frac dfrac tfrac sqrt overline underline hat widehat tilde widetilde bar dot ddot vec check breve text textbf textit textrm mathrm mathbf
+    mathit mathsf mathtt mathbb mathcal mathfrak mathscr boldsymbol bm operatorname left right big Big bigg Bigg bigl bigr Bigl Bigr limits
+    displaystyle quad qquad begin end sum prod coprod int oint iint bigcup bigcap bigoplus bigotimes bigwedge bigvee partial nabla infty prime
+    in notin ni subset supset subseteq supseteq cup cap setminus emptyset forall exists neg wedge vee to leftarrow rightarrow leftrightarrow
+    Rightarrow Leftarrow Leftrightarrow longrightarrow longleftarrow Longrightarrow Longleftrightarrow mapsto hookrightarrow uparrow downarrow
+    le leq ge geq ne neq equiv approx simeq cong sim propto ll gg prec succ preceq succeq pm mp times div cdot cdots ldots dots vdots ddots circ
+    bullet star ast otimes oplus ominus odot dagger ddagger perp top langle rangle lfloor rfloor lceil rceil mid parallel not""".split())
+
+
+def _without_commands(text: str) -> str:
+    return _LATEX_COMMAND.sub(lambda command: _in_letters(command.group(1)), text)
+
+
+def _in_letters(command: str) -> str:
+    if command in _FUNCTIONS:
+        return f" {command} "
+    return "" if command in _LOOKS else _greek_letter(command) or "\\" + command
+
+
+def _greek_letter(name: str) -> str:
+    size = "CAPITAL" if name[0].isupper() else "SMALL"
+    try:
+        return unicodedata.lookup(f"GREEK {size} LETTER {name.removeprefix('var').upper().replace('LAMBDA', 'LAMDA')}")
+    except KeyError:
+        return ""
 
 
 def words(reference: str, result: str) -> float | None:
@@ -441,7 +489,7 @@ _GONE = "\x00"  # stands where a comment or a picture was, so that a line holdin
 
 def _letters(text: str) -> str:
     """The letters and digits of `text`, in the form two readers of one document agree on (NFKC, lower case)."""
-    return "".join(character for character in unicodedata.normalize("NFKC", text).lower() if character.isalnum())
+    return "".join(character for character in unicodedata.normalize("NFKC", _in_characters(text)).lower() if character.isalnum())
 
 
 def _item_text(line: str) -> str | None:
