@@ -58,6 +58,7 @@ src/opendockit/
     ├── _pdf_wide_spacing.py # spaces between East Asian characters that are only the character spacing of a line
     ├── _pdf_names_above.py # the names left over a table without a grid that begins with values, and its parts under titles
     ├── _pdf_rows_above.py # the first rows of such a table that were left between it and its names
+    ├── _pdf_names_over_cells.py # the names left over a shaded or ruled table that begins with values
     ├── _pdf_formulas.py # formulas of pages set by TeX, in LaTeX before the lines are made
     ├── _pdf_formula_text.py # the formulas in the text of a line, for the rules that read its letters
     ├── _pdf_formula_fonts.py # the fonts of formulas and what their characters are in LaTeX

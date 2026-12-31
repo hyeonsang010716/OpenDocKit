@@ -552,6 +552,8 @@ class _Table:
     drawn_on: tuple[bool, bool] = (False, False)
     # Whether its first row is set in another font than the other rows, as the names of the columns are on a web page
     names_in_their_font: bool = False
+    # Whether its first row was read from the lines over it (`_pdf_names_over_cells`): it is no part of a table on the page before
+    names_from_over_it: bool = False
 
 
 @dataclass(frozen=True, slots=True)

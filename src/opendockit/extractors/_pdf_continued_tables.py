@@ -383,6 +383,8 @@ def _starts_with_own_header(last: _Table, first: _Table, grid: list[list[str]] |
 
     Such a table does not get the previous header, nor, in a column whose top cell has a top border, the text of a merged
     cell left open at the end of the previous page (`_carry_open_cells`)."""
+    if first.names_from_over_it:  # whatever its values look like (Pinned by: test_pdf_names_over_cells.py)
+        return first.rows[0] != last.rows[0]
     rows = first.rows if grid is None else [[_SIGN_BEFORE.sub("", cell) for cell in row] for row in grid[:2]] if first.lines else grid
     split = len(last.open_below) == len(last.spans)
     return (len(rows) > 1 and not split and not _has_value_text(rows[0]) and _has_number_text(rows[1])

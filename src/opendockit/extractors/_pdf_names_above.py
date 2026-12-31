@@ -184,11 +184,19 @@ def _read_names_over(page: _Page, table: _Table, stated: Collection[str], in_tur
                 left_out += row
                 noted = True
                 break
-            if loose and len(pieces) == 1 and _is_a_title_of_all(names, pieces[0]):
+            ruled = _columns_under_a_rule_of(page, table, pieces, row, band)
+            if len(pieces) == 1 and (loose and _is_a_title_of_all(names, pieces[0]) or ruled == len(names) - 1):
+                left_out += row
+                break
+            if ruled > 1:  # the title of a group, that is over its middle name alone: without it the names must differ
+                if len({" ".join(map(_text_of, name)) for name in names[1:]}) < len(names) - 1:
+                    return None
                 left_out += row
                 break
             if loose and _may_name_groups(names, columns, pieces) or not _goes_on_in_the_names(names, columns, pieces, row, band):
                 return None  # half a name is worse than none
+        if _are_names_of_two_columns(columns, pieces, row[0].height):
+            return None
         # each before the lines under it: the last of the row first, where several stand over one column (a name with its letters apart)
         for column, piece in sorted(zip(columns, pieces, strict=True), key=lambda named: named[1][0][0], reverse=True):
             names[column or 0].insert(0, piece)
@@ -234,6 +242,26 @@ def _goes_on_in_the_names(names: list[list[_Piece]], columns: list[int | None], 
         if min(abs(start - low), abs(start + end - low - high) / 2, abs(end - high) if several else _SAME_PLACE + 1) > _SAME_PLACE:
             return False
     return True
+
+
+def _are_names_of_two_columns(columns: list[int | None], pieces: list[_Piece], height: float) -> bool:
+    """Whether two texts of one row stand over one column but the first, further apart than the words of a name: one of them is that of a
+    column without a value, which was not found ('Note | 2024' over amounts alone).
+    Pinned by: test_pdf_names_over_cells.py::test_the_name_of_an_empty_column_is_not_joined_to_the_next
+    """
+    placed = sorted((column, piece[0][0], piece[-1][1]) for column, piece in zip(columns, pieces, strict=True) if column)
+    return any(column == other and start - end > height for (column, _, end), (other, start, _) in pairwise(placed))
+
+
+def _columns_under_a_rule_of(page: _Page, table: _Table, pieces: list[_Piece], row: list[_Line], band: list[_Line]) -> int:
+    """The most columns but the first that one rule between a row and the names under it runs over, with one piece of the row alone on it:
+    that is said of all of them, though it may stand over the middle name alone.
+    Pinned by: test_pdf_names_over_cells.py::test_a_title_over_a_rule_over_all_names_is_no_part_of_the_middle_one
+    """
+    bottom, top = max(line.bottom for line in row), min(line.top for line in band)
+    return max((sum(left < (low + high) / 2 < right for low, high in table.spans[1:]) for y, left, right in page.rules
+                if bottom - _RULE_SLACK <= y <= top + _RULE_SLACK
+                and sum(piece[0][0] < right and piece[-1][1] > left for piece in pieces) == 1), default=0)
 
 
 def _names_under(names: list[list[_Piece]], piece: _Piece) -> int:

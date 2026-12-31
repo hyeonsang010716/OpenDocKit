@@ -181,6 +181,7 @@ from opendockit.extractors._pdf_named_tables import (
     _named_tables,
 )
 from opendockit.extractors._pdf_names_above import _join_names_above
+from opendockit.extractors._pdf_names_over_cells import _join_names_over_cells
 from opendockit.extractors._pdf_outline import _mark_outline_headings, _outline_titles
 from opendockit.extractors._pdf_paragraphs import (
     _DATES_HEAD_SECTIONS,
@@ -893,6 +894,7 @@ def _find_tables_and_order(page: _Page, stated: Collection[str]) -> None:
         _find_tables(page)
     # after the regions were looked at: a table the searches found in parts is read whole from its region
     named = _join_names_above(page, stated)
+    _join_names_over_cells(page, stated)
     _join_parts_in_step(page, stated)
     if named:
         _join_group_headers(page)  # over the names, which are in the table now
