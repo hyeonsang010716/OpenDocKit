@@ -406,7 +406,8 @@ def _cut_from(text: str, parts: tuple[tuple[float, float, str], ...]) -> tuple[t
     return tuple(cut)
 
 
-_SCRIPT_MARKS = str.maketrans("", "", "_^{}\\")
+# (a degree sign may be written for an 'o': `_RAISED_DEGREE`)
+_SCRIPT_MARKS = str.maketrans("\N{DEGREE SIGN}", "o", "_^{}\\")
 
 
 def _word_places(chars: list[dict], text: str) -> tuple[tuple[float, float, str], ...]:
@@ -459,6 +460,10 @@ class _SpaceStarts:
         return index < len(self._starts) and self._starts[index] < high
 
 
+# A small 'o' raised between a number and the C or F of a temperature is its degree sign ('37 ^oC')
+_RAISED_DEGREE = re.compile(r"(?:(?<=\d)|(?<=\d\s))\^[o\u00ba](?=\s?[CF](?![^\W_]))")
+
+
 def _scripted_text(chars: list[dict], line_text: str) -> str | None:
     """Text with the superscripts and subscripts in the line marked. None when there are no scripts or it is not certain (the line
     text is used as is).
@@ -471,6 +476,7 @@ def _scripted_text(chars: list[dict], line_text: str) -> str | None:
     characters laid left to right equal the characters of the line text, order included. If they differ (characters of a
     neighbouring line mixed in, or a line where overlapping accents come in a different order) the line is left alone — keeping
     character order and spacing unchanged takes precedence over marking scripts (Pinned by: test_pdf.py::TestSuperscriptByPosition).
+    A raised 'o' of a temperature is written as the degree sign it is drawn for (`_RAISED_DEGREE`).
     """
     positional = _positional_scripts(chars)
     if positional is None:
@@ -495,7 +501,7 @@ def _scripted_text(chars: list[dict], line_text: str) -> str | None:
     for letter in line_text:
         mark = None if letter.isspace() else next(marks)
         pieces.append(mark_script(letter, mark) if mark else letter)
-    return resolve_scripts("".join(pieces))
+    return _RAISED_DEGREE.sub("\N{DEGREE SIGN}", resolve_scripts("".join(pieces)))
 
 
 def _positional_scripts(chars: list[dict]) -> list[tuple[dict, str | None]] | None:

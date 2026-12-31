@@ -116,11 +116,13 @@ def _without_unseen_plane_14(text: str) -> str:
 _CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f]")
 _WINDOWS_1252 = {chr(code): bytes([code]).decode("cp1252") for code in (
     0x80, 0x82, 0x84, 0x86, 0x87, 0x89, 0x8c, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x99, 0x9c)}
-# The apostrophe and the dashes anywhere; the other marks not between two letters; œ beside a letter, Œ at the start of a word.
+# The apostrophe and the dashes anywhere; the other marks not between two letters, but for those of East Asia; œ beside a letter,
+# Œ at the start of a word.
 _LETTER = r"[^\W\d_]"
 _MARKS = r"[\x80\x82\x84\x86\x87\x89\x91\x93-\x95\x99]"
+_EAST_ASIAN = "[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3\uf900-\ufaff]"
 _WINDOWS_1252_CONTROL = re.compile(
-    rf"[\x92\x96\x97]|(?<!{_LETTER}){_MARKS}|{_MARKS}(?!{_LETTER})|\x9c(?={_LETTER})|(?<={_LETTER})\x9c|(?<!{_LETTER})\x8c(?={_LETTER})")
+    rf"[\x92\x96\x97]|(?<!{_LETTER}){_MARKS}|{_MARKS}(?!{_LETTER})|(?<={_EAST_ASIAN}){_MARKS}|{_MARKS}(?={_EAST_ASIAN})|\x9c(?={_LETTER})|(?<={_LETTER})\x9c|(?<!{_LETTER})\x8c(?={_LETTER})")
 # The Unicode line and paragraph separators (U+2028, U+2029) are line breaks too: the macOS text system writes U+2028 for a line
 # break (TextEdit, Pages, Mail RTF), and kept, it stayed inside a table cell, split `str.splitlines` in the middle of a table row,
 # and let a quoted fence escape the first cleaning, so cleaning twice gave another text
@@ -244,7 +246,8 @@ def without_controls(text: str, removed: re.Pattern[str] = _CONTROL) -> str:
     2,544 real CSV files, without a warning. Deliberate: œ (U+009C) is written only beside a letter, since before an
     amount that code point was the pound sign of another code page, and Œ only at the start of a word; the marks but for the
     apostrophe and the dashes are not written between two letters, where the code pages of DOS and the Mac have accented letters
-    (`h` U+0093 `tel`). The other letters of Windows-1252 were met in no document and stay out, as does U+009B, which opens a
+    (`h` U+0093 `tel`); an ideograph, a kana or a Hangul syllable has none, and the commas of a Chinese journal stand between those
+    as U+0082. The other letters of Windows-1252 were met in no document and stay out, as does U+009B, which opens a
     terminal sequence.
     The second reading is made only for a text that held a control character: other texts are read once, as before
     (Pinned by: test_markdown.py::TestWindows1252Controls).
