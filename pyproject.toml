@@ -153,7 +153,7 @@ faulthandler_timeout = 300
 markers = [
     "live: calls a real vision model; skipped unless OPENDOCKIT_LIVE_TESTS=1 and the key of the provider are set",
     "timing: asserts on wall-clock time or real timeouts; CI runs these serially (`-m timing`) so load from parallel workers cannot fail them, and a failed one is run again up to twice, at most 10 reruns a session (tests/conftest.py)",
-    "no_rerun: a timing test that starts processes or threads and checks how they end; a failed one is never run again, as the failure can be a real race",
+    "no_rerun: a timing test that starts processes or threads and checks how they end; a failed one is never run again, as the failure can be a real race, and CI runs it in every job that runs timing tests",
 ]
 
 [tool.ruff]
