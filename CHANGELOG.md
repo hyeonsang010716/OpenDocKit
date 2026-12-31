@@ -33,6 +33,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   orders to a model that reads the text came out as text of the document.
 - PPTX: the lines between the boxes of a flow chart or an organization chart are written after the shapes of the slide: `[Connections]`
   and an item for each, `A → B`, where lines are glued to the boxes. The boxes were read, and nothing said which leads to which.
+- PDF: the tables of web pages printed to PDF (wkhtmltopdf) with every other row shaded are read cell by cell. The rows between the shaded
+  ones were one cell each, a name beside several rows stood beside the wrong ones, and on the next page the names of the columns were missing.
 - PDF: text struck through by a line is written `~~text~~`, in paragraphs and in tables, as for the other formats. A deleted price, rate or
   clause was read as one still in force.
 - PDF: the boxes that answer a question at the right end of its row are read with the question: `Have you ever kept bees? ☐ Yes ☑ No`.

@@ -63,7 +63,8 @@ Tables:
 - In a PDF saved by Hangul (Producer `Hancom PDF`), tables are read from the clip the program sets around each cell: columns, rows, merged cells and tables inside cells, with or without rules.
 - A table Microsoft Word wrote without borders is read from the clip Word sets around each cell it draws in.
 - A document whose cross-reference table is damaged is read whole, the cross-reference rebuilt from the objects in the file.
-- Striped (row-shaded) tables, including vertically merged cells and an unshaded header and first row.
+- Striped (row-shaded) tables, including vertically merged cells and an unshaded header and first row, and those of web pages printed to PDF, with
+  the names of their columns on every page they go on to.
 - A table continued on the next page gets the header row of the previous page.
 - A table inside a table is flattened into one table by repeating the outer table's label on every row.
 - Two-column "item value" layouts, including values wider than half the page and values wrapped inside a cell.
