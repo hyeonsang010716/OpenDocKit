@@ -195,7 +195,7 @@ def _tiled_background(boxes: list[tuple[float, float, float, float, float]],
     result = []
     for group in groups.values():
         tiles = [boxes[index] for index in group]
-        if (len(tiles) > 1 and _is_strips(tiles)
+        if (len(tiles) > 1 and (_is_strips(tiles) or _are_scraps(tiles))
                 and _union_area([tile[:4] for tile in tiles]) >= view_area * _BACKGROUND_RATIO):
             result.append((min(tile[0] for tile in tiles), min(tile[1] for tile in tiles), max(tile[2] for tile in tiles),
                            max(tile[3] for tile in tiles), max(tile[4] for tile in tiles)))
@@ -214,7 +214,8 @@ def _is_strips(tiles: list[tuple[float, ...]]) -> bool:
     Pieces lying inside another piece (decorative pieces laid over a strip) are not considered — a designed background with a
     left-half piece laid over every page-width strip became 10 pictures (Pinned by:
     test_pdf.py::test_background_strips_with_pieces_laid_inside_them_stay_one_background).
-    Known accepted gap: scan pieces stored as a grid are not merged (one picture per piece).
+    Known accepted gap: scan pieces stored as a grid are not merged (one picture per piece), unless each of them is too small
+    to be a picture (`_are_scraps`).
     """
     shapes = [tuple(tile[:4]) for tile in tiles]
 
@@ -244,6 +245,15 @@ def _is_strips(tiles: list[tuple[float, ...]]) -> bool:
     x1, bottom = max(tile[2] for tile in outer), max(tile[3] for tile in outer)
     return (all(tile[0] - x0 <= _TILE_GAP and x1 - tile[2] <= _TILE_GAP for tile in outer)
             or all(tile[1] - top <= _TILE_GAP and bottom - tile[3] <= _TILE_GAP for tile in outer))
+
+
+def _are_scraps(tiles: list[tuple[float, ...]]) -> bool:
+    """Whether every piece of a group of touching images is too small to be handed over as a picture (`_figure_boxes`).
+
+    A filing of a court, scanned and stored in 140 pieces of 153 by 25pt with the stamp of the court as its only text, was
+    written as that stamp: no piece was a picture, and nothing said that the page was not read. No photo of a page is lost by
+    joining what would be left out anyway (Pinned by: test_image.py::TestPdfImages::test_scan_cut_into_a_grid_of_scraps)."""
+    return all(min(tile[2] - tile[0], tile[3] - tile[1]) < _MIN_FIGURE_POINTS for tile in tiles)
 
 
 def _abuts(box: tuple[float, ...], other: tuple[float, ...]) -> bool:

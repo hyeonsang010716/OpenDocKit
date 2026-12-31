@@ -43,6 +43,7 @@ src/opendockit/
     ├── _pdf_model.py # the line, table, page and paragraph records, shared thresholds, box and colour helpers
     ├── _pdf_bidi.py # a line of Hebrew or Arabic brought from the order of the page to the order of reading
     ├── _pdf_chars.py # the text of a run of characters: spaces from gaps, letter spacing, superscripts and subscripts
+    ├── _pdf_unseen.py  # text of a page that nobody sees on it (white on white, transparent, without ink)
     ├── _pdf_artifacts.py # characters that are not text (watermarks, shadow copies, tilted or hidden text), sideways text
     ├── _pdf_pieces.py # one line drawn as several pieces put back together; symbols and footnote marks in place
     ├── _pdf_placed_runs.py # spaces found again in text placed character by character
@@ -59,6 +60,7 @@ src/opendockit/
     ├── _pdf_rows_above.py # the first rows of such a table that were left between it and its names
     ├── _pdf_broken_rules.py # rows of a ruled table read from the breaks of its vertical rules
     ├── _pdf_value_rows.py # rows of a ruled table that nothing drawn parts, read from its values side by side
+    ├── _pdf_value_columns.py # columns of a ruled table that nothing drawn parts, read from its figures
     ├── _pdf_sign_columns.py # currency signs of a table without a grid that stand apart from their amounts
     ├── _pdf_shaded_tables.py # tables marked by shading, with or without rules
     ├── _pdf_open_tables.py # tables open at the sides, rules drawn in pieces, split headers

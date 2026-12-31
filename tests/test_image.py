@@ -548,6 +548,26 @@ class TestPdfImages:
 
         assert [image.kind for image in result.images] == [ImageKind.PAGE]
 
+    def test_scan_cut_into_a_grid_of_scraps(self):
+        """A filing of a court: 140 pieces 25pt high, and the stamp of the court as the only text. No piece is a picture by
+        itself, so the page came out as its stamp, with no picture and no warning."""
+        data = builder.pdf_scanned_in_strips([[f"Case 2:20-cr-00169 Document 1 Page {page} of 2"] for page in (1, 2)], strips=35, across=4)
+
+        assert [image.kind for image in convert(data, "a.pdf").images] == [ImageKind.PAGE] * 2
+        assert "may need OCR" in " ".join(convert(data, "a.pdf", ConvertOptions(extract_images=False)).warnings)
+
+    def test_scraps_under_a_text_layer_are_a_background(self):
+        lines = [f"한글 OCR 글자층 {row + 1}번째 줄: 스캔 문서를 문자 인식한 결과가 얹혀 있습니다." for row in range(12)]
+
+        result = convert(builder.pdf_scanned_in_strips([lines], strips=35, across=4), "scan.pdf")
+
+        assert result.images == [] and result.warnings == []
+
+    def test_a_grid_of_pieces_large_enough_to_be_pictures_stays_pictures(self):
+        data = builder.pdf_scanned_in_strips([["사진 여덟 장"]], strips=4, across=2)
+
+        assert [image.kind for image in convert(data, "a.pdf").images] == [ImageKind.FIGURE] * 8
+
     def test_pictures_stacked_with_gaps_between_them_are_separate_figures(self):
         """If there are gaps between the strips (photos placed side by side), they are pictures, not a background."""
         result = convert(builder.pdf_scanned_in_strips([["사진 넉 장 아래 설명 글입니다."]], strips=4, gap=12), "a.pdf")

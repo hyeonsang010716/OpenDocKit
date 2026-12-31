@@ -28,10 +28,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- PDF: text that cannot be seen on its page (white on white, transparent, drawn without ink where there is no scan) is left out, as in the
+  other formats, and a warning (`hidden_content`) names the pages. Hidden advertising, the errors a spreadsheet writes in white and
+  orders to a model that reads the text came out as text of the document.
 - PPTX: the lines between the boxes of a flow chart or an organization chart are written after the shapes of the slide: `[Connections]`
   and an item for each, `A → B`, where lines are glued to the boxes. The boxes were read, and nothing said which leads to which.
 - PDF: text struck through by a line is written `~~text~~`, in paragraphs and in tables, as for the other formats. A deleted price, rate or
   clause was read as one still in force.
+- PDF: the mark of a check box drawn a little higher or lower than its label stands in the row of the label in the cells of a table.
+  `☒ ☐ ☐` was a row of its own over `Sex male female not stated`, or left out, and nothing said which was ticked.
 - PDF: drawn check boxes in the cells of a table and between the words of a line are written ☐ or ☑ on pages without a tick typed into a
   box too, so that a blank form no longer says 'Yes No'. A box ticked only in the form field over it is ☑.
 - PDF: an empty check box drawn as a white square with an outline is written ☐. It was written ☑, so that a form nobody had filled in
@@ -39,6 +44,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: a box of a form that is ticked with a letter ('X', '✓') is written ☒ or ☑ beside its label or in its cell of a table, and the
   empty boxes drawn like it on that page as ☐. The letter stood alone or between two answers ('Yes ✓ No'), or the box was written as
   empty. An 'X' counts only where the page has an empty box of the kind and no letters in the others.
+- PDF: a scanned page stored in many small pieces, with a stamp as its only text, is handed over as a picture and named in a
+  warning. It came out as the stamp alone.
 - `chunks()`: each piece of a table that is cut has the short line above the table, such as a caption or "(unit: won)", as it has
   the header. Only the first one had it, and half of the pieces of such tables held numbers without their unit.
 - PDF: the text of a paper is read as text where its appendix (prompts, listings, the names of hundreds of authors) holds more
@@ -48,6 +55,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   read as bold. The section titles of such a paper without an outline were written as text.
 - PDF: the titles of an IEEE paper without an outline ('I. INTRODUCTION', 'A. System Model', '1) ...') are found more often, also
   where the next letter is on another page, and stand on three levels.
+- PDF: check boxes drawn one over the other as a single rectangle with lines across it are read, ticked or empty. The boxes of
+  'Primary' and 'Other' on the reports of the Federal Election Commission had no mark while 'General' beside them had one.
 - PDF: the slanted faces of TeX fonts ('NimbusRomNo9L-ReguItal', 'CMTI10') are read as slanted. The titles of the subsections of
   an IEEE paper without an outline were written as text.
 - PDF: the words that end a block of an algorithm, such as 'end for' and 'else', are no headings when they are set in bold.
@@ -68,12 +77,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   read as code) are one code block with their indentation. Each line was a paragraph without its spaces.
 - PDF: the letters and digits in the labels of a chart made with matplotlib are read. In some papers they were other letters ('7;7' for
   'TXT'), and the numbers of the axes were missing.
+- PDF: the minus signs, Greek letters and arrows of a chart made with matplotlib are read. '−1.5' on an axis was read as '1.5'.
 - PDF: the values of a filled form are read where the page shows them, in the cells of its tables and beside their labels. They
   stood at the end of the page as `name: value`, under tables with empty cells. A value the page prints no label for, or that
   the form does not draw as it is stored, stays in that list, as do check boxes and radio buttons.
 
 ### Fixed
 
+- PDF: a table with stripes nearly white (`#f9f9f9`, as in many web pages and statements) is one table. Its shaded rows were tables of their
+  own and the rows between them loose lines. A row with text on two lines between two stripes no longer ends the table.
 - PDF: a label set from top to bottom in a table cell is one word when it holds kana (`適切な支援`, not `適 切 な 支 援`).
 - PDF: Japanese, Chinese and Korean lines set with character spacing are read without a space after every character when they also
   hold a comma, a digit or a bracket set close ('保 護 者 の 皆 様 に'). A search did not find the words of such lines.
@@ -91,6 +103,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   with a page number) is handed over whole, and named in a warning where no pictures are. It came out as its margins alone.
 - PDF: a table with shaded rows of different widths, or with rules open at one side, is written once. It came out as two tables that
   lay across each other, with the rows or columns they share in both.
+- PDF: columns of figures that no line parts in a ruled table are columns of their own. A price list with lines only between its rows had
+  the code, the price without tax and the price with it in one cell.
 - PDF: a table without rules that is parted by titles of its rows ('LIABILITIES', 'Lease liabilities:') is one table also when it has
   no names or holds texts among its values. Each part was a table of its own.
 - PDF: the names of the columns of a table without rules are in it also when one of its columns holds texts (a plan number, a

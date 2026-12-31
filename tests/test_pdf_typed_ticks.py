@@ -2,6 +2,7 @@
 
 from io import BytesIO
 import re
+from types import SimpleNamespace
 
 import pytest
 from reportlab.pdfgen import canvas
@@ -967,3 +968,282 @@ def test_a_box_between_words_from_right_to_left_is_not_written_at_the_end_too():
     lines = [" ".join(line.split()) for line in text.splitlines() if "\u2610" in line or "\u2612" in line]
     assert lines == [f"\u2610 {first} \u2610 {second}", f"\u2612 {third} \u2610 {fourth}", f"\u2612 {second} \u2610 {third}",
                      f"\u2612 {first} \u2612 {fourth}"]
+
+
+def _in_a_cell(draw_cell):
+    """A table with a wide cell in its second row, `draw_cell` drawing what stands there."""
+    def draw(pdf):
+        _grid(pdf, (40, 130, 470), (340, 315, 255, 230))
+        for y, words in ((323, "Keeper"), (280, "Person"), (238, "Hives")):
+            pdf.drawString(46, y, words)
+        pdf.drawString(136, 323, "Jane Miller")
+        pdf.drawString(136, 238, "4")
+        draw_cell(pdf)
+    return draw
+
+
+@pytest.mark.parametrize("sign", ["X", ""])
+@pytest.mark.parametrize("shift", [-6, -4, 0, 2, 4])
+def test_boxes_drawn_higher_or_lower_than_their_labels_in_a_cell(shift, sign):
+    """The marks were a row of their own over or under the words: '\u2610 \u2612 \u2610<br>Sex male female not stated'."""
+    def cell(pdf):
+        pdf.drawString(136, 280, "Sex")
+        for x, word in ((170, "male"), (240, "female"), (320, "not stated")):
+            pdf.rect(x, 277 + shift, 14, 14)
+            pdf.drawString(x + 22, 280, word)
+            if word == "female":
+                pdf.drawString(x + 3, 280 + shift, sign)
+
+    ticked = "\u2612" if sign else "\u2610"
+    assert f"| Sex \u2610 male {ticked} female \u2610 not stated |" in _convert(_in_a_cell(cell))
+
+
+@pytest.mark.parametrize("shift", [0, 5, 6, 7, 8])
+def test_a_box_beside_a_label_of_two_lines_in_a_cell_is_on_the_first(shift):
+    """Between the two lines the marks were a line of their own, or there were none."""
+    def cell(pdf):
+        for x, first, second in ((136, "I keep no other animals,", "nor in the house"), (310, "I keep some others", "in the garden")):
+            pdf.rect(x, 277, 16, 16)
+            pdf.drawString(x + 24, 281 + shift, first)
+            pdf.drawString(x + 23, 269 + shift, second)
+
+    text = _convert(_in_a_cell(cell))
+    assert "| \u2610 I keep no other animals, \u2610 I keep some others<br>nor in the house in the garden |" in text
+
+
+def test_a_box_far_from_any_words_keeps_its_height():
+    """It is level with 'bees': the words after it, nearer to it but lower, do not move it."""
+    def cell(pdf):
+        pdf.rect(136, 283, 10, 10)
+        pdf.drawString(152, 284, "bees")
+        pdf.rect(210, 283, 10, 10)
+        pdf.drawString(300, 279, "to be filled in by the office")
+
+    assert "| \u2610 bees \u2610<br>to be filled in by the office |" in _convert(_in_a_cell(cell))
+
+
+def test_a_box_after_a_label_of_two_lines_in_a_cell_is_on_the_last():
+    def cell(pdf):
+        for x, first, second in ((230, "I keep some", "other animals"), (420, "They are kept", "in the garden")):
+            pdf.drawRightString(x, 289, first)
+            pdf.drawRightString(x - 1, 277, second)
+            pdf.rect(x + 8, 278, 16, 16)
+
+    assert "They are kept other animals \u2610 in the garden \u2610 |" in _convert(_in_a_cell(cell)).replace("<br>", " ")
+
+
+def test_an_empty_box_beside_a_ticked_one_stays_in_its_row():
+    """The nearest letter to it is the tick, which was given the height of the words."""
+    def cell(pdf):
+        for x, word in ((136, "bees"), (300, "wasps")):
+            for place, sign in ((x, ""), (x + 17, "X")):
+                pdf.rect(place, 283, 14, 14)
+                pdf.drawString(place + 3, 288, sign)
+            pdf.drawString(x + 38, 282, word)
+
+    assert "| \u2610 \u2612 bees \u2610 \u2612 wasps |" in _convert(_in_a_cell(cell))
+
+
+@pytest.mark.parametrize("sign", ["X", ""])
+def test_a_small_box_beside_tall_words_has_one_mark(sign):
+    """The middle of the words is above the box. At their height its mark would lie outside of it, and an empty box would be written too."""
+    def draw(pdf):
+        for x, word, typed in ((40, "Bees", sign), (200, "Wasps", "")):
+            pdf.rect(x, 297, 8, 8)
+            pdf.setFont("Helvetica", 7)
+            pdf.drawString(x + 2, 298.5, typed)
+            pdf.setFont("Helvetica", 24)
+            pdf.drawString(x + 14, 300, word)
+
+    lines = _convert(draw).splitlines()
+    assert sorted(sign for line in lines for sign in line if sign in "\u2610\u2612") == ["\u2610", "\u2612" if sign else "\u2610"]
+
+
+def test_small_boxes_beside_tall_words_in_a_cell():
+    def cell(pdf):
+        for x, word in ((136, "Bees"), (260, "Wasps")):
+            pdf.rect(x, 275, 8, 8)
+            pdf.setFont("Helvetica", 24)
+            pdf.drawString(x + 14, 278, word)
+
+    assert _convert(_in_a_cell(cell)).count("\u2610") == 2
+
+
+@pytest.mark.parametrize("typed", [False, True])
+@pytest.mark.parametrize("shift", [-3.5, 0, 3.5])
+def test_the_boxes_of_a_scale_stay_in_one_row(shift, typed):
+    """Only the first and the last have words beside them. Moved alone, they left the third box, ticked, as the second of three."""
+    def cell(pdf):
+        pdf.drawString(136, 276.5 + shift, "none")
+        for number in range(5):
+            pdf.rect(170 + number * 28, 275, 10, 10)
+        if typed:
+            pdf.drawCentredString(231, 276.5, "X")
+        else:
+            pdf.line(228, 277, 234, 283)
+            pdf.line(228, 283, 234, 277)
+        pdf.drawString(310, 276.5 + shift, "severe")
+
+    ticked = "\u2612" if typed else "\u2611"
+    assert f"| none \u2610 \u2610 {ticked} \u2610 \u2610 severe |" in _convert(_in_a_cell(cell))
+
+
+def test_a_small_tick_among_large_words_stays_in_their_row():
+    """The rows of a cell are told by the tops of the characters: with its middle at that of the words a small mark was a row of its own."""
+    def cell(pdf):
+        for x, word in ((136, "Yes"), (200, "No")):
+            pdf.rect(x, 280, 10, 10)
+            pdf.setFont("Helvetica", 14)
+            pdf.drawString(x + 15, 280, word)
+        pdf.setFont("Helvetica", 7)
+        pdf.drawString(203, 282.5, "X")
+
+    assert "| \u2610 Yes \u2612 No |" in _convert(_in_a_cell(cell))
+
+
+def test_a_question_in_two_lines_before_a_box_is_not_its_label():
+    """It ends nearer to the box than the answer behind it begins, but no line of it is level with the box."""
+    def cell(pdf):
+        pdf.drawRightString(190, 292, "Bees kept")
+        pdf.drawRightString(190, 280, "in a hive")
+        for x, word in ((193, "Yes"), (293, "No")):
+            pdf.rect(x, 281, 14, 14)
+            pdf.drawString(x + 24, 284.5, word)
+        pdf.drawString(296, 284.5, "X")
+
+    assert "\u2610 Yes \u2612 No" in _convert(_in_a_cell(cell))
+
+
+def test_a_mark_is_not_put_into_a_number_over_its_box():
+    def cell(pdf):
+        for x, value in ((140, "140"), (260, "250")):
+            pdf.rect(x, 277, 12, 12)
+            pdf.drawCentredString(x + 6, 288, value)
+            pdf.drawString(x + 22, 286, "hives")
+
+    assert "| 140 hives 250 hives" in _convert(_in_a_cell(cell))
+
+
+def test_marks_outside_of_cells_keep_their_height():
+    """The heights of the lines say in what order the parts of a page are read: the characters of the page are not touched."""
+    from opendockit.extractors._pdf_mark_rows import _MARK_BOXES, _with_marks_in_rows
+
+    chars = [{"text": text, "x0": x0, "x1": x0 + 8.0, "top": top, "bottom": top + 9, "doctop": top, "size": 9.0}
+             for text, x0, top in (("\u2612", 40.0, 93.0), ("m", 62.0, 98.0))]
+    before = [dict(char) for char in chars]
+    page = SimpleNamespace(layout=SimpleNamespace(**{_MARK_BOXES: {(40.0, 93.0): (38.0, 91.0, 52.0, 105.0)}}))
+    assert _with_marks_in_rows(page, chars)[0]["top"] == 98.0
+    assert chars == before
+
+
+@pytest.mark.parametrize("words", [1, 2])
+def test_the_words_of_the_next_cell_are_not_those_of_a_box(words):
+    """The boxes stand at the right end of their cell, level with their words but far from them; the next cell begins beside them, lower."""
+    def draw(pdf):
+        _grid(pdf, (40, 200, 400), (340, 315, 285, 255))
+        pdf.drawString(46, 323, "Papers")
+        pdf.drawString(206, 323, "What to send")
+        for y, word in ((298, "Owns the land"), (268, "Rents the land")):
+            pdf.drawString(46, y, word if words == 2 else word.split()[0])
+            pdf.rect(184, y - 1, 10, 10)
+            pdf.drawString(206, y - 4, "copy of the deed")
+        pdf.drawCentredString(189, 298.5, "X")
+
+    text = _convert(draw)
+    first, second = ("Owns the land", "Rents the land") if words == 2 else ("Owns", "Rents")
+    assert f"| {first} \u2612 | copy of the deed |" in text and f"| {second} \u2610 | copy of the deed |" in text
+
+
+def test_a_box_level_with_far_words_of_its_cell_stays_with_them():
+    """The box beside 'refused' is lower than its word; that beside 'granted' is level with it, though too far away to be known by it."""
+    def draw(pdf):
+        _grid(pdf, (40, 130, 270, 470), (340, 315, 285, 255))
+        for x, words in ((46, "Office"), (136, "Permit"), (276, "Visit")):
+            pdf.drawString(x, 323, words)
+        for y in (298, 268):
+            pdf.drawString(46, y, "Town")
+            pdf.drawString(136, y, "granted")
+            pdf.rect(230, y - 1, 10, 10)
+            pdf.rect(276, y - 5, 10, 10)
+            pdf.drawString(292, y, "refused")
+            pdf.drawCentredString(235 if y == 298 else 281, y if y == 298 else y - 3.5, "X")
+
+    text = _convert(draw)
+    assert "| Town | granted \u2612 | \u2610 refused |" in text and "| Town | granted \u2610 | \u2612 refused |" in text
+
+
+def test_a_mark_in_the_row_of_its_words_is_not_moved():
+    """Moved by a point it can come between the letters of a word that stands over or under the box."""
+    from opendockit.extractors._pdf_mark_rows import _MARK_BOXES, _with_marks_in_rows
+
+    for off, moved in ((1.5, False), (4.0, True)):
+        chars = [{"text": text, "x0": x0, "x1": x0 + 8.0, "top": top, "bottom": top + 9, "doctop": top, "size": 9.0}
+                 for text, x0, top in (("\u2612", 40.0, 93.0), ("m", 62.0, 93.0 + off))]
+        page = SimpleNamespace(layout=SimpleNamespace(**{_MARK_BOXES: {(40.0, 93.0): (38.0, 91.0, 52.0, 105.0)}}))
+        assert (_with_marks_in_rows(page, chars)[0]["top"] != 93.0) is moved
+
+
+def test_a_small_box_beside_the_foot_of_tall_words_is_of_their_row():
+    """The middle of the words lies over the box, that of the box within the words."""
+    from opendockit.extractors._pdf_mark_rows import _MARK_BOXES, _with_marks_in_rows
+
+    chars = [{"text": text, "x0": x0, "x1": x0 + size / 2, "top": top, "bottom": top + size, "doctop": top, "size": size}
+             for text, x0, top, size in (("\u2612", 40.0, 93.0, 6.0), ("m", 62.0, 78.0, 24.0))]
+    page = SimpleNamespace(layout=SimpleNamespace(**{_MARK_BOXES: {(40.0, 93.0): (39.0, 92.0, 47.0, 100.0)}}))
+    assert _with_marks_in_rows(page, chars)[0]["top"] == 78.0
+
+
+def test_the_wrapped_lines_of_a_cell_are_joined_behind_a_mark_that_was_moved():
+    def cell(pdf):
+        pdf.rect(136, 285, 14, 14)
+        pdf.drawString(139.5, 288.5, "X")
+        pdf.drawString(156, 284, "the hives stand in the garden of a neighbour who has said that they")
+        pdf.drawString(136, 271, "may stay there for the summer")
+        pdf.rect(136, 236, 14, 14)
+
+    assert "| \u2612 the hives stand in the garden of a neighbour who has said that they may stay there for the summer |" in _convert(_in_a_cell(cell))
+
+
+@pytest.mark.parametrize("sign", ["X", ""])
+@pytest.mark.parametrize(("big", "small"), [(11, 7), (12, 8), (13, 8)])
+def test_a_box_between_a_question_and_smaller_answers_stays_with_the_answers(big, small, sign):
+    """The end of the question is nearer to the box than the answer, but its letters are larger and their tops higher."""
+    def cell(pdf):
+        pdf.setFont("Helvetica", big)
+        pdf.drawString(136, 280, "Sex")
+        x = 136 + pdf.stringWidth("Sex", "Helvetica", big) + 3
+        pdf.setFont("Helvetica", small)
+        for word, typed in (("first", ""), ("second", sign)):
+            pdf.rect(x, 279, small, small)
+            pdf.drawCentredString(x + small / 2, 280.5, typed)
+            pdf.drawString(x + small + 4, 280, word)
+            x += 60
+
+    ticked = "\u2612" if sign else "\u2610"
+    assert f"| Sex \u2610 first {ticked} second |" in _convert(_in_a_cell(cell)).replace("<br>", " ")
+
+
+def test_letters_set_sideways_are_no_words_beside_a_box():
+    from opendockit.extractors._pdf_mark_rows import _MARK_BOXES, _with_marks_in_rows
+
+    chars = [{"text": text, "x0": x0, "x1": x0 + 8.0, "top": top, "bottom": top + 9, "doctop": top, "size": 9.0, "upright": upright}
+             for text, x0, top, upright in (("\u2612", 40.0, 93.0, True), ("A", 30.0, 88.0, False), ("m", 62.0, 97.0, True))]
+    page = SimpleNamespace(layout=SimpleNamespace(**{_MARK_BOXES: {(40.0, 93.0): (38.0, 91.0, 52.0, 105.0)}}))
+    assert _with_marks_in_rows(page, chars)[0]["top"] == 97.0
+
+
+@pytest.mark.parametrize(("letters", "top"), [
+    # (x0, top, size) of the letters beside a box from 40 to 52 and from 91 to 103, whose mark has its top at 93
+    ([(30, 89.0, 13), (58, 95.0, 8)], 93.0),  # nearer and level, but larger: the mark is in the row of the other side
+    ([(31, 98.0, 9), (62, 97.0, 4)], 97.0),  # nearer, but not level with the box
+    ([(20, 97.0, 4), (54, 98.0, 9)], 97.0),
+    ([(62 + number, 97.0, 9) for number in range(301)], 93.0),  # no cell of a form
+    ([(62 + number, 97.0, 9) for number in range(300)], 97.0),
+])
+def test_which_letters_say_in_what_row_a_mark_is(letters, top):
+    from opendockit.extractors._pdf_mark_rows import _MARK_BOXES, _with_marks_in_rows
+
+    chars = [{"text": text, "x0": x0, "x1": x0 + 8.0, "top": y, "bottom": y + size, "doctop": y, "size": size}
+             for text, x0, y, size in [("\u2612", 41.0, 93.0, 9), *(("m", *letter) for letter in letters)]]
+    page = SimpleNamespace(layout=SimpleNamespace(**{_MARK_BOXES: {(41.0, 93.0): (40.0, 91.0, 52.0, 103.0)}}))
+    assert _with_marks_in_rows(page, chars)[0]["top"] == top

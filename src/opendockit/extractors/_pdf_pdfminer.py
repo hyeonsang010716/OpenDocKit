@@ -59,6 +59,7 @@ from opendockit._compat import sum, sum_as_from_3_12
 from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors import _pdf_rewrites  # installs the faster equals of three library functions
 from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT, _is_mark
+from opendockit.extractors._pdf_drawn_glyphs import draw_glyph, drawn_glyph
 from opendockit.extractors._pdf_model import _ARTIFACT, _SYMBOL_BULLETS
 from opendockit.extractors._symbols import symbol_glyph
 
@@ -959,6 +960,10 @@ def _render_char_few_copies(self: PDFPageAggregatorWithMarkedContent, *args: obj
             if budget.page_kept > _MAX_KEPT_GLYPHS or budget.page_text > _MAX_READ_TEXT:
                 raise _TooManyGlyphs
             _set_on_its_letter(objs)
+            mode = self.__dict__.get(_RENDER_MODE, 0)
+            if mode in _NOTED_MODES and not char._text.isspace():
+                page = self._stack[0] if self._stack else self.cur_item
+                page.__dict__.setdefault(_NOTED_MODES[mode], set()).add((char.x0, char.y0))
     return advance
 
 
@@ -1984,7 +1989,10 @@ _SHOWN = "_opendockit_shown"  # on the figure of a form: the clip it was drawn u
 _CLIP_WANTED = "_opendockit_clip_wanted"  # on an interpreter: `W` came and the path is not ended yet
 _MEASURED = "_opendockit_measured_path"  # on an interpreter (`_path_box`)
 _CLIPPED = "_opendockit_clipped"  # on the layout of a page: how many characters that are no space were dropped
+_UNDRAWN = "_opendockit_undrawn"  # on the layout of a page: (x0, y0) of the characters drawn in a mode without ink (`_pdf_unseen`)
+_OUTLINED = "_opendockit_outlined"  # the same of those drawn with a line round each letter
 _INVISIBLE = 3
+_NOTED_MODES = {_INVISIBLE: _UNDRAWN, 7: _UNDRAWN, 1: _OUTLINED, 2: _OUTLINED, 5: _OUTLINED, 6: _OUTLINED}
 _Clip = tuple[float, float, float, float]
 
 
@@ -2135,14 +2143,16 @@ def _state_inside_the_clip(self: PDFPageInterpreter, ctm: object) -> None:
 
 def _form_inside_its_clip(self: PDFPageInterpreter, xobjid_arg: object) -> None:
     """`Do`: a form XObject is drawn inside the clip in force cut to its own /BBox, and a picture that is a rule as
-    that rule (`_draws_a_rule`)."""
+    that rule (`_draws_a_rule`). A form that is the picture of one character is that character (`_pdf_drawn_glyphs`)."""
     device = self.device
     before = getattr(device, _FORM_CLIP, None)
     clip = getattr(self.graphicstate, _CLIP, None)
     pixel = False
+    glyph = None
     try:
         xobj = resolve1(self.xobjmap.get(literal_name(xobjid_arg)))
         if isinstance(xobj, PDFStream):
+            glyph = drawn_glyph(self, literal_name(xobjid_arg), xobj)
             # (what pdfminer draws as a picture: `do_Do`)
             pixel = (xobj.get("Subtype") is LITERAL_IMAGE and "Width" in xobj and "Height" in xobj
                      and _draws_a_rule(self, xobj))
@@ -2161,6 +2171,9 @@ def _form_inside_its_clip(self: PDFPageInterpreter, xobjid_arg: object) -> None:
                     clip = _cut_to(clip, box)
     except Exception:  # noqa: BLE001 — a box that cannot be measured clips nothing
         pass
+    if glyph is not None:
+        draw_glyph(self, glyph)
+        return
     if pixel:
         _fill_unit_square(self)  # a rule drawn as a picture (`_is_painted_pixel`)
         return

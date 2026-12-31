@@ -8,6 +8,7 @@ from pdfminer.layout import LTAnno, LTChar, LTContainer, LTCurve, LTLine, LTRect
 from pdfminer.pdftypes import resolve1
 
 from opendockit._compat import sum
+from opendockit.extractors._pdf_box_stacks import may_be_stack, stacks
 from opendockit.extractors._pdf_forms import _inherited, _is_unseen, _name_of, _page_box
 from opendockit.extractors._pdf_model import _CHECKBOX_GAP_RATIO, _CHECKBOX_MARK_OVERFLOW_RATIO, _CHECKBOX_SIDE, _fill_colour, _is_white
 
@@ -33,8 +34,11 @@ _TOUCHES = 1.0
 _KINDS = 8
 _WRITTEN_BOXES = "_opendockit_written_boxes"  # on the layout of a page: what `_read_typed_ticks` wrote and `_mark_checkboxes` places
 
+_MARK_BOXES = "_opendockit_mark_boxes"  # on the layout of a page: the box of each mark, by the place of the mark (`_pdf_mark_rows`)
+
 _ONLY_DRAWN = "_opendockit_only_drawn_boxes"  # on the layout of a page: its boxes were all written by `_drawn_boxes`
 
+_STACK = "_opendockit_stack"  # on a box of a stack: which one
 _TICKED = "\u2611"
 _FILLED = "filled"  # of a box filled with a colour
 
@@ -81,8 +85,9 @@ def _read_typed_ticks(page: object) -> None:
             (letters if isinstance(item, LTChar) else shapes).append(item)
     marks = [letter for letter in letters if _ticked(letter) and _is_placed(letter) and _is_level(letter)]
     placed = [shape for shape in shapes if _is_placed(shape)]
-    boxes = _by_middle([shape for shape in placed if _is_box(shape)])
-    written = _by_middle([letter for letter in letters if letter.get_text().strip() and _is_placed(letter)])
+    readable = [letter for letter in letters if letter.get_text().strip() and _is_placed(letter)]
+    boxes = _by_middle([shape for shape in placed if _is_box(shape)] + _stacked(placed, readable))
+    written = _by_middle(readable)
     drawn = _by_middle(placed)
     if any(len(cell) > _CROWDED for cells in (boxes, written, drawn) for cell in cells.values()):
         return
@@ -105,6 +110,25 @@ def _read_typed_ticks(page: object) -> None:
     _write_boxes(page, ticks, [(_empty_mark(template, box), box) for box in empty], written)
 
 
+def _stacked(shapes: list[LTCurve], letters: list[LTChar]) -> list[LTCurve]:
+    """The boxes of the stacks among the shapes, each as a rectangle of its own (`_pdf_box_stacks`)."""
+    outlines = [shape for shape in shapes if isinstance(shape, LTRect) and shape.stroke and not shape.fill and may_be_stack(shape.bbox)]
+    lines = [shape.bbox for shape in shapes if isinstance(shape, (LTLine, LTRect))]
+    if not outlines:
+        return []
+    written = [letter.bbox for letter in letters if not _ticked(letter)]
+    grounds = [shape.bbox for shape in shapes if shape.fill and not _is_white(shape.non_stroking_color)]
+    strokes = [shape.bbox for shape in shapes if shape.stroke and not isinstance(shape, LTRect)]
+    found = []
+    for number, squares in stacks([shape.bbox for shape in outlines], lines, written, grounds, strokes):
+        for square in squares:
+            box = copy.copy(outlines[number])
+            box.set_bbox(square)
+            box.__dict__[_STACK] = number
+            found.append(box)
+    return found
+
+
 def _write_boxes(page: object, ticks: list[tuple[LTChar, LTCurve]], added: list[tuple[LTChar, LTCurve]],
                  written: dict[tuple[int, int], list]) -> None:
     """Puts the marks in `added` on the page and notes for `_mark_checkboxes` where those stand that are in no line."""
@@ -120,6 +144,10 @@ def _write_boxes(page: object, ticks: list[tuple[LTChar, LTCurve]], added: list[
          "mark": (_middle(mark)[0] + left, float(page.height) - _middle(mark)[1] + top), "x0": box.x0 + left, "x1": box.x1 + left, "width": box.width,
          "top": float(page.height) - box.y1 + top, "bottom": float(page.height) - box.y0 + top}
         for mark, box in [*ticks, *added]]
+    height = float(page.height) + top
+    page.layout.__dict__[_MARK_BOXES] = {
+        (round(mark.x0 + left, 2), round(height - mark.y1, 2)): (box.x0 + left, height - box.y1, box.x1 + left, height - box.y0)
+        for mark, box in [*ticks, *added]}
 
 
 def _drawn_boxes(page: object, boxes: dict[tuple[int, int], list], written: dict[tuple[int, int], list],
@@ -272,10 +300,11 @@ def _is_ground(box: LTCurve, shape: LTCurve) -> bool:
 
 
 def _label_letter(box: LTCurve, written: dict[tuple[int, int], list]) -> LTChar | None:
-    """The nearest letter beside a box, no farther than `_mark_checkboxes` looks for its label."""
+    """The nearest letter beside a box, no farther than `_mark_checkboxes` looks for its label. The middle of one is at the height of the
+    other: asked of the box alone, a large one drawn a little higher than its label had none and was left out."""
     y = _middle(box)[1]
     beside = [(max(letter.x0 - box.x1, box.x0 - letter.x1), letter) for letter in _around(box, written)
-              if letter.y0 <= y <= letter.y1 and _is_level(letter)]
+              if _is_level(letter) and (letter.y0 <= y <= letter.y1 or box.y0 <= _middle(letter)[1] <= box.y1) and not _holds(box, letter)]
     gap, letter = min(beside, key=lambda item: item[0], default=(math.inf, None))
     return letter if gap <= box.width * _CHECKBOX_GAP_RATIO else None
 
@@ -438,6 +467,8 @@ def _is_letter_cell(box: LTCurve, boxes: dict[tuple[int, int], list]) -> bool:
     for other in _around(box, boxes):
         if abs(other.width - box.width) > 1.5 or _is_same_spot(box, other):
             continue
+        if vars(box).get(_STACK) is not None and vars(box).get(_STACK) == vars(other).get(_STACK):
+            continue  # one over the other, not the cells of a word
         across, down = max(box.x0, other.x0) - min(box.x1, other.x1), max(box.y0, other.y0) - min(box.y1, other.y1)
         if across <= _TOUCHES and down <= _TOUCHES:
             return True
