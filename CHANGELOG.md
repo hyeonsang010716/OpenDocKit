@@ -74,6 +74,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   read as code) are one code block with their indentation. Each line was a paragraph without its spaces.
 - PDF: the letters and digits in the labels of a chart made with matplotlib are read. In some papers they were other letters ('7;7' for
   'TXT'), and the numbers of the axes were missing.
+- PDF: the minus signs, Greek letters and arrows of a chart made with matplotlib are read. '−1.5' on an axis was read as '1.5'.
 - PDF: the values of a filled form are read where the page shows them, in the cells of its tables and beside their labels. They
   stood at the end of the page as `name: value`, under tables with empty cells. A value the page prints no label for, or that
   the form does not draw as it is stored, stays in that list, as do check boxes and radio buttons.
