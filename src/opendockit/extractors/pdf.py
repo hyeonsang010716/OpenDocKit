@@ -229,7 +229,7 @@ from opendockit.extractors._pdf_ruled_tables import (
     _written_cells,
 )
 from opendockit.extractors._pdf_shaded_tables import _shade_bands, _thin_rules
-from opendockit.extractors._pdf_sideways import _SidewaysPage, _with_its_text_upright
+from opendockit.extractors._pdf_sideways import _SidewaysPage, _stands_on_its_head, _with_its_text_upright
 from opendockit.extractors._pdf_sign_columns import _join_sign_columns
 from opendockit.extractors._pdf_strikes import _attach_strikes
 from opendockit.extractors._pdf_striped_tables import _drawn_past_the_page
@@ -1589,6 +1589,9 @@ def _words_of(page: object) -> tuple:
         # A table set across the page: its words as they stand when the page is turned to be read
         # (Pinned by: test_tables.py::TestPagePictures::test_the_words_of_a_table_set_sideways)
         chars = [_turned(char) for char in sideways]
+    elif _stands_on_its_head(page):
+        chars = [{**char, "x0": -char["x1"], "x1": -char["x0"], "top": -char["bottom"], "bottom": -char["top"], "doctop": -char["bottom"]}
+                 for char in chars]
     return page_words(extract_words(chars, x_tolerance=1.5, y_tolerance=2))
 
 
@@ -1863,6 +1866,8 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     hidden_chars = sum(1 for char in dropped if char["text"].strip() and id(char) not in unseen) + clipped_chars
     page, as_drawn = _turned_to_be_read(page, layout_page), page
     turned = page is not as_drawn
+    if turned:  # which way its lines run shows on the page as it is read
+        _PAGE_READING.set(_page_reading(page.chars, _LAPARAMS["word_margin"], _made_by_word(layout_page)))
     dropped = [] if turned else dropped
     placement_fit, placement_pending = _repair_placed_runs(page, placement_fit)
     named_figures = [] if turned else _named_figures(layout_page)
@@ -2066,7 +2071,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                  letter_shapes=_letter_shapes(page.curves, sorted((line.top, line.bottom, line.x0, line.x1) for line in lines),
                                               chars, char_tops) if lines else 0,
                  literal_carets=any("^" in char["text"] for char in page_chars), unshown_marks=unshown_marks,
-                 before_turning=before_turning,
+                 before_turning=before_turning, on_its_head=getattr(page, "on_its_head", False),
                  leftwards=_PAGE_READING.get().leftwards is True)
 
 

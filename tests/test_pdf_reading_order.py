@@ -311,7 +311,7 @@ class TestSymbolsDrawnAfterTheirLine:
     @pytest.mark.parametrize(("state", "matrix", "expected"), [
         (b"/F1 -11 Tf", b"1 0 0 1 400 700 Tm", "Totalamountduetoday"),   # a negative font size: turned by 180° without a matrix
         (b"/F1 11 Tf -100 Tz", b"1 0 0 1 400 700 Tm", "Totalamountduetoday"),  # negative horizontal scaling: mirrored
-        (b"/F1 11 Tf", b"-1 0 0 -1 400 700 Tm", "Totalamountduetoday"),  # the same turn written in the matrix
+        (b"/F1 11 Tf", b"-1 0 0 -1 400 700 Tm", "Total amount due today"),  # the same turn in the matrix: the page is turned over
         (b"/F1 -11 Tf", b"-1 0 0 -1 72 700 Tm", "Total amount due today"),  # both at once: ordinary text running rightwards
     ])
     def test_text_running_leftwards_without_a_turned_matrix_is_not_reversed(self, state, matrix, expected):

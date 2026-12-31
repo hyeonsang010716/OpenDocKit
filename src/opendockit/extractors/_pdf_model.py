@@ -658,6 +658,7 @@ class _Page:
     # of `figures` on the page as it was, where the pictures are cut out. Everything else here is in the coordinates of the
     # turned page.
     before_turning: tuple[tuple[float, float, float, float], list[tuple[float, float, float, float]]] | None = None
+    on_its_head: bool = False  # ... turned by half a circle: its margins and columns are those of a page as it is drawn
     # The tables the structure tree of a tagged PDF states on this page (`_pdf_tagged_tables._TaggedTable`), with the text and
     # the box of each cell. Made into tables where the page agrees with them (`_extract_tagged_tables`).
     tagged: list = field(default_factory=list)

@@ -174,6 +174,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   stood in one cell, and every row had all the names.
 - PDF: a page whose text lies on its side (a wide table laid across an upright page) is read turned upright, with its tables, links and
   struck text. Its text was written as loose lines at the end of the page.
+- PDF: a page that stands on its head (scanned or bound the other way round) is read turned over. Its lines came out from the foot up, many of them last letter first.
 - PDF: in a table without a grid that is set with more space between its rows than between the lines of a cell, the lines of a long
   cell are one row. Each line that filled more than half of the columns was a row of its own.
 - PDF: a table whose name stands beside it in the margin is read as any table with a name, also where it is as long as the page.

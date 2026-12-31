@@ -1,8 +1,11 @@
 """A page whose text lies on its side is read turned upright, between the lines that stand upright over and under it."""
 
+from collections.abc import Callable
 from io import BytesIO
+from types import SimpleNamespace
 
 import pdfplumber
+from PIL import Image
 import pytest
 from reportlab.lib.enums import TA_JUSTIFY
 from reportlab.lib.styles import ParagraphStyle
@@ -14,10 +17,13 @@ from opendockit.extractors import pdf
 from opendockit.extractors._pdf_sideways import (
     _SIDEWAYS_LEAST,
     _count_of_lines,
+    _PageOnItsHead,
     _side_of_the_text,
     _SidewaysPage,
+    _stands_on_its_head,
     _with_its_text_upright,
 )
+from tests.builder import pdf_of_glyphs
 
 
 _ROWS = [("Name of the study", "Country", "Year", "Patients"), ("Delcher et al.", "Norway", "2023", "1,204"),
@@ -174,14 +180,14 @@ class TestSidewaysPages:
 
         assert "Table 1: Studies" in convert(_pdf(draw), "a.pdf").text.split("\n\n")[1]
 
-    @pytest.mark.parametrize("up", [True, False])
-    def test_cells_near_each_other_stay_apart(self, up, monkeypatch):
+    @pytest.mark.parametrize("place", [(200, 160, 90), (400, 660, -90), (560, 700, 180)])
+    def test_cells_near_each_other_stay_apart(self, place, monkeypatch):
         """The cells of a row end 6pt before the next, less than two letters are wide, and are drawn column by column."""
         rows = [("Admission", "No smoking and no alcohol"), ("Nutrition", "Powder or solution before"), ("Fasting", "For ten hours before it and not less")]
 
         def draw(page):
-            page.translate(200, 160) if up else page.translate(400, 660)
-            page.rotate(90 if up else -90)
+            page.translate(*place[:2])
+            page.rotate(place[2])
             page.setFont("Times-Roman", 10)
             for column in (1, 0):
                 for number, row in enumerate(rows):
@@ -193,6 +199,7 @@ class TestSidewaysPages:
 
         assert isinstance(read[0], _SidewaysPage)
         assert {line["text"].strip() for line in read[0].objects["textlinehorizontal"]} == {cell for row in rows for cell in row}
+        assert "".join(char["text"] for char in read[0].chars) == "".join(row[column] for column in (1, 0) for row in rows)
 
     def test_a_raised_number_stays_in_its_word(self):
         def draw(page):
@@ -476,3 +483,115 @@ def test_the_turned_page_is_the_page_drawn_upright(up):
         under, before = (next(char for char in chars if char["text"] == "U") for chars in (turned.chars, page.chars))
         assert under["matrix"][5] - under["y0"] == pytest.approx(before["matrix"][5] - before["y0"])
         assert (under["x0"], turned.height - under["bottom"]) == pytest.approx((before["x0"], under["y0"]))
+
+
+def _on_its_head(draw: Callable[[canvas.Canvas], None]) -> Callable[[canvas.Canvas], None]:
+    def turned(page: canvas.Canvas) -> None:
+        page.saveState()
+        page.translate(595, 842)
+        page.rotate(180)
+        draw(page)
+        page.restoreState()
+    return turned
+
+
+def _page_of_text(page: canvas.Canvas) -> None:
+    page.setFont("Times-Bold", 18)
+    page.drawString(72, 770, "Rules of the house")
+    page.setFont("Times-Roman", 10)
+    for number, line in enumerate(("Nobody may enter the garden after dark, and the gate is", "closed by the last one who leaves it.")):
+        page.drawString(72, 730 - 12 * number, line)
+    page.translate(60, 600)
+    _draw_table(page, struck=True)
+
+
+class TestPageOnItsHead:
+    def test_it_is_read_as_the_page_on_its_feet(self):
+        expected = convert(_pdf(_page_of_text), "a.pdf").text
+
+        assert convert(_pdf(_on_its_head(_page_of_text)), "a.pdf").text == expected
+        assert expected.startswith("<!-- Page 1 -->\n\n# Rules of the house\n\nNobody may enter the garden")
+        assert "| Norway | 2023 | ~~1,204~~ |" in expected
+        assert "| Karissa et al. | Finland | 2022 | 96 |" in expected
+
+    def test_every_place_is_that_of_the_page_on_its_feet(self):
+        def places(page):
+            chars = [(char["text"], char["x0"], char["top"], char["x1"], char["bottom"], char["size"], char["upright"], *char["matrix"],
+                      char["y0"], char["y1"]) for char in page.chars]
+            return sorted(chars), sorted((line["x0"], line["top"], line["x1"], line["bottom"], *sorted(line["pts"])[0]) for line in page.lines)
+
+        with pdfplumber.open(BytesIO(_pdf(_page_of_text, _on_its_head(_page_of_text))), laparams={}) as opened:
+            drawn, page = opened.pages
+            turned = _with_its_text_upright(page)
+            assert isinstance(turned, _PageOnItsHead)
+            assert turned.turned((0.0, 0.0, 100.0, 50.0)) == (495.0, 792.0, 595.0, 842.0)
+            for one, other in zip(places(turned), places(drawn), strict=True):
+                assert len(one) == len(other) > 2
+                for a, b in zip(one, other, strict=True):
+                    assert a == pytest.approx(b, abs=0.02)
+
+    def test_text_on_its_side_does_not_keep_it(self):
+        def draw(page):
+            _on_its_head(_page_of_text)(page)
+            page.translate(20, 100)
+            page.rotate(90)
+            for x in range(0, 700, 230):
+                page.drawString(x, 0, "Downloaded from the library of the town on 3 May")
+
+        assert "| Karissa et al. | Finland | 2022 | 96 |" in convert(_pdf(draw), "a.pdf").text
+
+    def test_a_page_of_pictures_with_a_few_words_on_their_head_is_left(self):
+        def draw(page):
+            for y, colour in ((500, "red"), (200, "blue")):
+                page.drawInlineImage(Image.new("RGB", (40, 40), colour), 100, y, 200, 200)
+            _on_its_head(lambda over: over.drawString(72, 800, "Printed in Korea"))(page)
+
+        text = convert(_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert text.startswith("[Image]") and text.endswith("Printed in Korea")
+
+    def test_a_leaf_to_be_folded_is_left(self):
+        def draw(page):
+            page.drawString(72, 300, "The half that stands on its feet is read as it is.")
+            _on_its_head(lambda over: over.drawString(72, 300, "The other half stands on its head."))(page)
+
+        # (a line drawn at once is read on its head too)
+        assert convert(_pdf(draw), "a.pdf").text == (
+            "<!-- Page 1 -->\n\nThe other half stands on its head.\n\nThe half that stands on its feet is read as it is.")
+
+    def test_a_number_put_on_the_page_later_does_not_keep_it(self):
+        def draw(page):
+            _on_its_head(_page_of_text)(page)
+            page.drawString(290, 20, "17")
+
+        assert "| Karissa et al. | Finland | 2022 | 96 |" in convert(_pdf(draw), "a.pdf").text
+
+    def test_letters_of_a_negative_size_stand_on_their_feet(self):
+        def draw(page):
+            page.setFont("Times-Roman", -10)
+            page.saveState()
+            page.transform(-1, 0, 0, -1, 0, 0)
+            page.drawString(-72, -700, "Drawn at a negative size through a matrix that turns it over.")
+            page.restoreState()
+
+        with pdfplumber.open(BytesIO(_pdf(draw)), laparams={}) as opened:
+            assert opened.pages[0].chars[0]["matrix"][0] < 0
+            assert _with_its_text_upright(opened.pages[0]) is opened.pages[0]
+
+    def test_mirrored_text_stands_on_its_feet(self):
+        chars = [{"text": "a", "matrix": (-10.0, 0.0, 0.0, down, 300.0, 400.0), "adv": 5.0} for down in (-10.0, 10.0)]
+
+        def stands(chars, images=()):
+            return _stands_on_its_head(SimpleNamespace(chars=chars, images=images))
+
+        assert stands(chars[:1] * 10) and stands(chars[:1] * 40, ["a picture"])
+        assert not stands(chars[:1] * 9) and not stands(chars[:1] * 39, ["a picture"])
+        assert not stands(chars[1:] * 10)
+
+    def test_the_direction_of_its_lines_is_that_of_the_page_as_it_is_read(self):
+        lines = ("PDF ץבוק", ".ץבוק םולש ץבוק", ".םולש ץבוק")
+        runs = [(72, 760 - 16 * number, 10, line, False) for number, line in enumerate(lines)]
+        expected = convert(pdf_of_glyphs(runs), "a.pdf").text
+
+        assert "קובץ PDF" in expected
+        assert convert(pdf_of_glyphs(runs, rotate=180), "a.pdf").text == expected

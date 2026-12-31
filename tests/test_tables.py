@@ -128,7 +128,7 @@ class TestPagePictures:
         assert words["Region"][0] == pytest.approx(72, abs=1) and words["Sales"][0] == pytest.approx(300, abs=1)
         assert words["Region"][1] < words["North"][1] < words["South"][1]
 
-    @pytest.mark.parametrize(("turn", "drawn"), [(90, 0), (0, 90), (0, 270)])
+    @pytest.mark.parametrize(("turn", "drawn"), [(90, 0), (0, 90), (0, 270), (0, 180)])
     def test_the_words_of_a_table_set_sideways(self, turn, drawn):
         """They came backwards, and the columns as rows: right tables were refused, and exchanged ones taken."""
         from reportlab.pdfgen import canvas
@@ -137,7 +137,7 @@ class TestPagePictures:
         page = canvas.Canvas(buffer, pagesize=(595, 842))
         page.setPageRotation(turn)
         if drawn:
-            page.translate(*((595, 0) if drawn == 90 else (0, 842)))
+            page.translate(*{90: (595, 0), 180: (595, 842), 270: (0, 842)}[drawn])
             page.rotate(drawn)
         for index, cell in enumerate(_CELLS):
             page.drawString(60 + 150 * (index % 2), 500 - 40 * (index // 2), cell)

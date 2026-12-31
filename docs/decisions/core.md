@@ -58,7 +58,7 @@ src/opendockit/
     ├── _pdf_wide_spacing.py # spaces between East Asian characters that are only the character spacing of a line
     ├── _pdf_names_above.py # the names left over a table without a grid that begins with values, and its parts under titles
     ├── _pdf_rows_above.py # the first rows of such a table that were left between it and its names
-    ├── _pdf_sideways.py # pages whose text lies on its side, turned upright to be read
+    ├── _pdf_sideways.py # pages whose text lies on its side or stands on its head, turned upright to be read
     ├── _pdf_wrapped_rows.py # rows of a table without a grid told by the space between them, wider than between the lines of a cell
     ├── _pdf_broken_rules.py # rows of a ruled table read from the breaks of its vertical rules
     ├── _pdf_value_rows.py # rows of a ruled table that nothing drawn parts, read from its values side by side
