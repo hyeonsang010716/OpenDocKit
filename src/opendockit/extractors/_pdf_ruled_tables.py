@@ -53,6 +53,8 @@ _PAGE_FRAME_RATIO = 0.8
 # In an outer table taken as a form that contains tables within a table, the maximum text length of the label cell in the same row
 # as the cell holding the inner table (`_with_inner_tables`).
 _NESTED_LABEL_MAX = 20
+_SAME_CELL = 2.0  # points the sides of one cell may differ by in two tables found over it
+_LINES_ACROSS = 2  # lines of text that run over the side of a cell: one alone may be a cell too full
 
 
 _FRAME_MAX_ROWS = 2
@@ -509,6 +511,10 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
     kept, absorbed = [], set()
     for bbox, rows, boxes, table, header in candidates:
         inner = [other for other in candidates if other[0] is not bbox and _encloses(bbox, other[0])]
+        parts = _parts_of(boxes, inner)
+        if parts and (any(_cross(bbox, other[0]) for other in candidates) or _is_crossed_by_text(page, boxes)):
+            parts = set()
+        inner = [other for other in inner if id(other[0]) not in parts]
         if id(bbox) in labels:
             # The labels of a drawing the document calls a figure are read as text too, and the rows in its boxes are
             # labels as those in the field of a chart are. Asked only here: a box that is drawn around this table from
@@ -518,13 +524,13 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
                 drawings.extend(boxes)
             if label_grids is not None:
                 label_grids.append(bbox)
-        elif inner:
-            rows = _with_inner_tables(table, rows, inner)
+            continue
+        if inner:
+            rows, header = _with_inner_tables(table, rows, inner), None
             if rows is None:
                 continue
-            absorbed.update(id(other[0]) for other in inner)
-            kept.append((bbox, [(bbox, rows, boxes, None)]))
-        elif len(rows) == len(table.rows):
+        absorbed.update(parts, (id(other[0]) for other in inner))
+        if not inner and len(rows) == len(table.rows):
             kept.append((bbox, [(*piece, None) for piece in _split_column_sections(table, bbox, rows)]))
         else:
             kept.append((bbox, [(bbox, rows, boxes, header)]))
@@ -1142,6 +1148,61 @@ def _merged_from(group: list[list[tuple]], others: tuple[int, ...], grid: set[in
         if crossed and rows < enough and not (left in grid and right in grid):
             return False
     return True
+
+
+def _cross(first: tuple, second: tuple) -> bool:
+    """Whether two boxes lie on each other in part (by more than `_SAME_CELL` both ways), neither in the other. Two tables of which
+    that is true are two readings of the same rows: with their parts taken in, both would be written."""
+    return (min(first[2], second[2]) - max(first[0], second[0]) > _SAME_CELL and min(first[3], second[3]) - max(first[1], second[1]) > _SAME_CELL
+            and not _encloses(first, second) and not _encloses(second, first))
+
+
+def _is_crossed_by_text(page: object, cells: list[tuple]) -> bool:
+    """Whether two lines or more run over a side of one of the cells: no table, but the frame of a page with a table at its
+    foot. The sides of that table went on up through the text of the page, which was cut at them. The share of
+    `_border_through_running_text` does not see it: in the rows of the table the same side cuts nothing."""
+    middles, chars = _text_by_middle(page)
+    for x0, top, x1, bottom in cells:
+        inside = chars[bisect_right(middles, top):bisect_left(middles, bottom)]
+        for side in (x0, x1):
+            if len({round((char["top"] + char["bottom"]) / 2) for char in inside
+                    if char["x0"] + _ACROSS < side < char["x1"] - _ACROSS}) >= _LINES_ACROSS:
+                return True
+    return False
+
+
+def _lie_on_each_other(cells: list[tuple]) -> bool:
+    """Whether two of the cells share more than `_SAME_CELL` both ways."""
+    open_cells: list[tuple] = []  # those that reach down to the cell being looked at
+    for cell in sorted(cells, key=lambda cell: cell[1]):
+        open_cells = [other for other in open_cells if other[3] - cell[1] > _SAME_CELL]
+        if any(min(cell[2], other[2]) - max(cell[0], other[0]) > _SAME_CELL and min(cell[3], other[3]) - cell[1] > _SAME_CELL
+               for other in open_cells):
+            return True
+        open_cells.append(cell)
+    return False
+
+
+def _parts_of(cells: list[tuple], inner: list[tuple]) -> set[int]:
+    """The ids of the boxes of those of `inner` (candidates of `_real_tables` inside a table of these `cells`) that are some
+    of its cells found a second time: every cell of theirs is a cell of the table too, and it has more.
+
+    A table whose rules are not all of one thickness, or with cells shaded each as a box of its own beside a first column that
+    names groups of rows, is found whole and in parts. The whole one then counted as a box around other tables and was left out
+    (`_with_inner_tables`): the names of the groups, the header and the rows between were read as loose lines. A table
+    whose own cells lie on each other was not found right as a whole, and takes none (Pinned by: test_pdf_table_parts.py)."""
+    if not inner or _lie_on_each_other(cells):
+        return set()
+    places: dict[tuple[int, int], list[tuple]] = {}
+    for cell in cells:
+        places.setdefault((round(cell[0] / 4), round(cell[1] / 4)), []).append(cell)
+
+    def is_own(cell: tuple) -> bool:
+        column, row = round(cell[0] / 4), round(cell[1] / 4)
+        return any(all(abs(a - b) <= _SAME_CELL for a, b in zip(own, cell, strict=True))
+                   for x in (column - 1, column, column + 1) for y in (row - 1, row, row + 1) for own in places.get((x, y), ()))
+
+    return {id(other[0]) for other in inner if len(other[2]) < len(cells) and all(map(is_own, other[2]))}
 
 
 def _with_inner_tables(table: object, rows: list[list[str]], inner: list[tuple]) -> list[list[str]] | None:
