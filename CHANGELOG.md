@@ -35,6 +35,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and an item for each, `A → B`, where lines are glued to the boxes. The boxes were read, and nothing said which leads to which.
 - PDF: text struck through by a line is written `~~text~~`, in paragraphs and in tables, as for the other formats. A deleted price, rate or
   clause was read as one still in force.
+- PDF: the boxes that answer a question at the right end of its row are read with the question: `Have you ever kept bees? ☐ Yes ☑ No`.
+  On many forms they came after all the questions of the page, and nothing said which was answered with what.
 - PDF: the mark of a check box drawn a little higher or lower than its label stands in the row of the label in the cells of a table.
   `☒ ☐ ☐` was a row of its own over `Sex male female not stated`, or left out, and nothing said which was ticked.
 - PDF: drawn check boxes in the cells of a table and between the words of a line are written ☐ or ☑ on pages without a tick typed into a
