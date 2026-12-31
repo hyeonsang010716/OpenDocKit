@@ -87,7 +87,7 @@ class TestShapesAndTheirClip:
 
     @pytest.mark.parametrize("lines", [
         b"100 -500 1 900 re f", b"100 -500 1 900 re f 200 -500 1 900 re f", b"100 300 200 1 re f 100 350 200 1 re f",
-        b"100 -500 1 900 re f -20 399 700 1 re f"])
+        b"100 -500 1 900 re f -20 399 700 1 re f", b"100 -500 200 900 re f"])
     def test_a_white_box_with_one_side_drawn_stays(self, lines):
         assert (100, -500, 300, 400) in _boxes(_CLIP + b"1 g 100 -500 200 900 re f 0.8 g " + lines + b" Q")
 
@@ -119,7 +119,7 @@ class TestShapesAndTheirClip:
     def test_a_shape_in_a_form_is_cut_to_the_box_of_the_form(self):
         content = b"q 1 0 0 1 100 200 cm /Fm Do Q"
 
-        assert _boxes(content, forms={b"Fm": _form(b"0.5 g 10 -300 20 1000 re f", box=b"[0 0 100 50]")}) == [(110, 200, 130, 250)]
+        assert _boxes(content, forms={b"Fm": _form(b"0.5 g 10 -300 20 1000 re f", box=b"[0 0 100 550]")}) == [(110, 200, 130, 750)]
 
     def test_a_thick_line_beside_the_clip_is_kept_while_its_ink_shows(self):
         assert _boxes(b"q 50 304 470 300 re W n 12 w 60 300 m 510 300 l S 60 290 m 510 290 l S Q", "lines") == [(60, 300, 510, 300)]
@@ -143,6 +143,12 @@ class TestAPageDrawnInParts:
         bands = b"q 0 0 250 842 re W n " + table + b"Q q 250 0 345 842 re W n " + table + b"Q"
 
         assert "| Name | First value here |" in convert(_page(bands), "a.pdf").text
+
+    def test_a_box_that_runs_off_a_page_in_bands_gets_no_side_at_the_seams(self):
+        box = b"60 -20 160 900 re S "
+        content = b"".join(b"q 0 %d 595 281 re W n %sQ " % (bottom, box) for bottom in (0, 281, 562))
+
+        assert set(_boxes(content)) == {(60, -20, 220, 880)}
 
     def test_two_grounds_side_by_side_are_no_table(self):
         words = b"".join(_at(60, y, b"Menu entry") + _at(210, y, b"Text of the article") for y in range(500, 660, 16))

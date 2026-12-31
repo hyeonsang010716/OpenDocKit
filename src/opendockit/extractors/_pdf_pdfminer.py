@@ -2501,6 +2501,7 @@ PDFPageAggregatorWithMarkedContent.render_image = _render_image_with_its_clip
 
 
 _CLIP_SLACK = 2.0  # points a shape may stand out of its clip or of the page
+_TEXT_AREA = 0.6  # of the page, across or upwards: the clip of its text is longer, one of a band or a tile is not
 _THIN = 3.0  # a filled box no wider than this is a line
 _PAINTING = "_opendockit_painting"  # on the device while it paints a path of several boxes, for which it calls itself
 _GROUNDS = "_opendockit_grounds"  # on the device: the last white boxes that ran off the page (`_without_framed_grounds`), with their page
@@ -2516,7 +2517,8 @@ def _paint_path_inside_its_clip(self: PDFPageAggregatorWithMarkedContent, gstate
     of the page were found together with the frames around them.
 
     Only what runs off the page is cut, and only at a side of the clip inside the page: a cut box has a side there that the
-    page does not show, and a table inside a page drawn in bands or tiles would get one through its words at every seam. The
+    page does not show, and a page drawn in bands or tiles would get one through its words at every seam. For the same
+    reason a clip that is not most of the page (`_TEXT_AREA`) cuts nothing along that way. The
     shapes are looked at when the whole path is painted: the device puts the tag of the path on the last shape there is,
     which would be the letter before it (Pinned by: test_pdf_clipped_shapes.py)."""
     clip = getattr(gstate, _CLIP, None)
@@ -2551,10 +2553,11 @@ def _cut_to_its_clip(shape: object, clip: _Clip, page: _Clip, grounds: list[obje
     x0, y0, x1, y1 = shape.bbox
     if x0 > clip[2] + slack or x1 < clip[0] - slack or y0 > clip[3] + slack or y1 < clip[1] - slack:
         return False
-    low = [side if own < edge - slack and side > edge + slack else -math.inf
-           for own, side, edge in zip((x0, y0), clip[:2], page[:2], strict=True)]
-    high = [side if own > edge + slack and side < edge - slack else math.inf
-            for own, side, edge in zip((x1, y1), clip[2:], page[2:], strict=True)]
+    most = [clip[axis + 2] - clip[axis] >= _TEXT_AREA * (page[axis + 2] - page[axis]) for axis in (0, 1)]
+    low = [side if long and own < edge - slack and side > edge + slack else -math.inf
+           for long, own, side, edge in zip(most, (x0, y0), clip[:2], page[:2], strict=True)]
+    high = [side if long and own > edge + slack and side < edge - slack else math.inf
+            for long, own, side, edge in zip(most, (x1, y1), clip[2:], page[2:], strict=True)]
     if not any(map(math.isfinite, (*low, *high))):
         return True
     if isinstance(shape, LTRect):
@@ -2579,13 +2582,11 @@ def _without_framed_grounds(grounds: Iterable[tuple[object, list, set[int]]], li
     for ground, shapes, sides in grounds:
         for line in lines:
             across = 0 if line[2] - line[0] <= line[3] - line[1] else 1
-            sides.update(side for side in (across, across + 2)
-                         if max(abs(line[end] - ground.bbox[side]) for end in (across, across + 2)) <= _THIN)
+            sides.update(side for side in (across, across + 2) if abs(line[side] - ground.bbox[side]) <= _THIN)
         if {0, 2} <= sides or {1, 3} <= sides:
             index = next((index for index in range(len(shapes) - 1, -1, -1) if shapes[index] is ground), None)
             if index is not None:
                 del shapes[index]
-            sides.clear()
 
 
 PDFPageAggregatorWithMarkedContent.paint_path = _paint_path_inside_its_clip
