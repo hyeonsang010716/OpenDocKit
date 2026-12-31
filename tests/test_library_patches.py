@@ -100,6 +100,7 @@ CHECKED = {
     "pdfminer.utils:Plane.find": {"456c6d2832cf644e"},
     "pdfplumber.page:PDFPageAggregatorWithMarkedContent.begin_tag": {"2d71a1a810009564"},
     "pdfplumber.page:PDFPageAggregatorWithMarkedContent.end_tag": {"f21560ec017c0155"},
+    "pdfplumber.page:PDFPageAggregatorWithMarkedContent.paint_path": {"0997ce01ab0637da"},
     "pdfplumber.page:PDFPageAggregatorWithMarkedContent.render_char": {"d4162e21dbe710af"},
     "pdfplumber.page:PDFPageAggregatorWithMarkedContent.render_image": {"8037cd4f7f4e73ee"},
     "pdfplumber.page:Page.process_object": {"543c148b143bdd1a"},

@@ -4,7 +4,7 @@ rules, tables open at the sides, text wrapped inside a cell, and the highlights 
 
 from bisect import bisect_left, bisect_right, insort
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Iterable, Sequence
 from itertools import pairwise
 import math
 import statistics
@@ -505,6 +505,7 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
             if may_be_drawn and _stands_in(candidates[-1][0], figures):
                 labels.add(id(candidates[-1][0]))  # (the box of a table is made anew each time it is asked for)
 
+    candidates = _without_grounds(page, candidates, found)
     kept, absorbed = [], set()
     for bbox, rows, boxes, table, header in candidates:
         inner = [other for other in candidates if other[0] is not bbox and _encloses(bbox, other[0])]
@@ -535,6 +536,14 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
 _ACROSS = 0.5
 _READS_ON_LINES_MIN = 5
 _READS_ON_SHARE_MIN = 0.5
+# The ground of a slide: a table that takes this share of the page, one cell of which takes this share of the table
+_PAGE_SHARE, _GROUND_SHARE = 0.9, 0.5
+_NEXT_LETTER = 0.25  # of the height of a line: the next letter of a line that goes on over a side is no further from the one on it
+_SAME_WORD = 0.05  # of the height of a line, more than its letters usually are apart: the letters beside a border that cuts a title
+_CUT_SHARE = 0.25  # of a letter, on both sides of a border: more than a cell a hair too full has over it
+_RULE_WIDTH = 3.0  # a filled box no wider than this is a line
+_RULE_SHARE = 0.5  # of the height of a side, drawn as a line: the side of a table and not of a ground
+_RULES_END_LEAST = 3  # so many lines that end at a side which is not drawn itself: a table that is open there
 
 
 def _border_through_running_text(page: object, table: object) -> bool:
@@ -550,7 +559,8 @@ def _border_through_running_text(page: object, table: object) -> bool:
     what tells running text is a letter across the border (`_ACROSS`), which a line of prose has wherever the border
     does not fall into a space. A border with `_READS_ON_LINES_MIN` such lines, `_READS_ON_SHARE_MIN` of the lines with
     text on both of its sides, is no border, and the box is left to the body flow like a page frame. A cell too full,
-    whose text runs over its border on a few rows, stays the cell of a table
+    whose text runs over its border on a few rows, stays the cell of a table. The outer sides are borders too
+    (`_runs_over_the_outside`), and a table of which every line is cut is the ground of a title, made of several boxes
     (Pinned by: test_pdf_table_frames.py::TestBorderThroughRunningText)."""
     x0, top, x1, bottom = table.bbox
     # A border stands where a cell begins, and only as high as that cell: a cell over several columns has none inside it
@@ -558,17 +568,15 @@ def _border_through_running_text(page: object, table: object) -> bool:
     for cell in table.cells:
         if cell is not None and x0 + 1 < cell[0] < x1 - 1:
             borders.setdefault(round(cell[0], 1), []).append((cell[1], cell[3]))
+    chars = _text_between(page, top, bottom)
+    if _goes_over_its_sides(page, table, chars):
+        return True
     if not borders:
         return False
-    lines: dict[int, list[dict]] = {}
-    for char in page.chars:
-        if char["text"].strip() and x0 <= char["x0"] and char["x1"] <= x1 and top <= char["top"] and char["bottom"] <= bottom:
-            lines.setdefault(round((char["top"] + char["bottom"]) / 2), []).append(char)
-    if len(lines) < _READS_ON_LINES_MIN:
-        return False
+    within = _by_line(char for char in chars if x0 <= char["x0"] and char["x1"] <= x1)
     for border, heights in borders.items():
         on, both = 0, 0
-        for middle, chars in lines.items():
+        for middle, chars in within.items():
             if not any(above <= middle <= below for above, below in heights):
                 continue
             left = [char for char in chars if (char["x0"] + char["x1"]) / 2 < border]
@@ -576,11 +584,149 @@ def _border_through_running_text(page: object, table: object) -> bool:
             if not left or not right:
                 continue
             both += 1
-            if any(char["x0"] + _ACROSS < border < char["x1"] - _ACROSS for char in chars):
-                on += 1
-        if on >= _READS_ON_LINES_MIN and on >= both * _READS_ON_SHARE_MIN:
+            on += _is_across(chars, border)
+        if on >= _READS_ON_LINES_MIN and on >= both * _READS_ON_SHARE_MIN or (
+                on and on == len(within) and _is_a_title(within.values(), border) and not _is_ruled(page, border, top, bottom)):
             return True
     return False
+
+
+def _text_between(page: object, top: float, bottom: float) -> list[dict]:
+    middles, ordered = _text_by_middle(page)
+    return [char for char in ordered[bisect_left(middles, top):bisect_right(middles, bottom)] if top <= char["top"] and char["bottom"] <= bottom]
+
+
+def _goes_over_its_sides(page: object, table: object, chars: list[dict] | None = None) -> bool:
+    """Whether running text goes over the outer sides of a found table (`_runs_over_the_outside`); `chars`: its `_text_between`."""
+    x0, top, x1, bottom = table.bbox  # type: ignore[attr-defined]
+    chars = _text_between(page, top, bottom) if chars is None else chars
+    # (nearly every table ends here)
+    left, right = x0 - _ACROSS, x1 + _ACROSS
+    across = [char for char in chars if char["x0"] < left and char["x1"] > x0 + _ACROSS or char["x1"] > right and char["x0"] < x1 - _ACROSS]
+    return len(across) >= _READS_ON_LINES_MIN and _runs_over_the_outside(chars, _sides_not_drawn(page, table.bbox), x0, x1)  # type: ignore[attr-defined]
+
+
+def _sides_not_drawn(page: object, box: tuple) -> list[tuple[float, int]]:
+    """The left (-1) and the right (1) side of a found table, each only where nothing says that it is the side of a table: it is
+    not drawn as a line (`_is_ruled`), and no three lines between the rows end at it (a table open at its sides)."""
+    x0, top, x1, bottom = box
+    tops, flat = _drawn_lines(page, "h")
+    ends = flat[bisect_left(tops, top - _RULE_WIDTH):bisect_right(tops, bottom + _RULE_WIDTH)]
+    return [(x, sign) for x, sign, end in ((x0, -1, "x0"), (x1, 1, "x1"))
+            if len({round(line["top"]) for line in ends if abs(line[end] - x) <= _RULE_WIDTH}) < _RULES_END_LEAST
+            and not _is_ruled(page, x, top, bottom)]
+
+
+def _is_ruled(page: object, x: float, top: float, bottom: float) -> bool:
+    """Whether a side of a found table is drawn as a line over half of its height or more. The sides of what is no table are those of
+    filled boxes, which nobody sees as lines: the bars between paragraphs, the boxes a slide program makes a band of."""
+    places, upright = _drawn_lines(page, "v")
+    spans = sorted((max(line["top"], top), min(line["bottom"], bottom))
+                   for line in upright[bisect_left(places, x - _RULE_WIDTH):bisect_right(places, x + _RULE_WIDTH)])
+    drawn, reached = 0.0, top
+    for start, end in spans:
+        drawn += max(0.0, end - max(start, reached))
+        reached = max(reached, end)
+    return drawn >= _RULE_SHARE * (bottom - top)
+
+
+def _drawn_lines(page: object, way: str) -> tuple[list[float], list[dict]]:
+    """The upright ("v") or the level ("h") edges of the page that are seen as lines, not as the end of a filled box, in order of
+    their place, with those places. Built once per page."""
+    along, across = ("x0", 0) if way == "v" else ("top", 1)
+
+    def is_line(edge: dict) -> bool:
+        sides = [point[across] for point in edge.get("pts") or ()]
+        is_thin = bool(sides) and max(sides) - min(sides) <= _RULE_WIDTH
+        # (a slanting line is an upright edge at its left end to pdfplumber)
+        return is_thin or edge["object_type"] != "line" and bool(edge.get("stroke"))
+
+    def build() -> tuple[list[float], list[dict]]:
+        edges = page.vertical_edges if way == "v" else page.horizontal_edges  # type: ignore[attr-defined]
+        lines = [edge for edge in edges if edge["object_type"] != "curve_edge" and is_line(edge)]
+        # (the edges of a curve do not say whether it is drawn or filled: a frame with round corners is a curve)
+        for curve in page.curves:  # type: ignore[attr-defined]
+            if curve.get("stroke"):
+                lines += [{"x0": min(a[0], b[0]), "x1": max(a[0], b[0]), "top": min(a[1], b[1]), "bottom": max(a[1], b[1])}
+                          for a, b in pairwise(curve["pts"]) if abs(a[across] - b[across]) <= 1 < abs(a[1 - across] - b[1 - across])]
+        lines = sorted((line for line in lines if line[along] == line[along]), key=lambda line: line[along])
+        return [line[along] for line in lines], lines
+
+    return _page_index(page, f"drawn {way}", build)
+
+
+def _without_grounds(page: object, candidates: list[tuple], found: list[object]) -> list[tuple]:
+    """`candidates` without the ground of a slide: a table as large as the page (`_PAGE_SHARE`), of which one cell takes more than
+    half (`_GROUND_SHARE`) and holds a found table whose sides running text goes over (the boxes of a drawing, with its text beside
+    and on them). With one of those read as a table such a ground is left out as the box around it; left alone, it took the text
+    of the page into one cell. Deliberate: only as large as the page. A form with a plan in its largest cell is a form."""
+    read = {id(table) for _, _, _, table, _ in candidates}
+    halves = [(bbox, cell) for bbox, _, cells, _, _ in candidates if _area(bbox) > _PAGE_SHARE * _area(page.bbox)  # type: ignore[attr-defined]
+              for cell in cells if _area(cell) > _GROUND_SHARE * _area(bbox)]
+    grounds = {id(bbox) for table in found if halves and id(table) not in read
+               for bbox, cell in halves if _encloses(cell, table.bbox) and _goes_over_its_sides(page, table)}
+    return [candidate for candidate in candidates if id(candidate[0]) not in grounds]
+
+
+def _area(box: tuple) -> float:
+    return (box[2] - box[0]) * (box[3] - box[1])
+
+
+def _by_line(chars: Iterable[dict]) -> dict[int, list[dict]]:
+    lines: dict[int, list[dict]] = {}
+    for char in chars:
+        lines.setdefault(round((char["top"] + char["bottom"]) / 2), []).append(char)
+    return lines
+
+
+def _is_across(chars: list[dict], border: float) -> bool:
+    return any(char["x0"] + _ACROSS < border < char["x1"] - _ACROSS for char in chars)
+
+
+def _is_a_title(lines: Collection[list[dict]], border: float) -> bool:
+    """Whether the lines a border cuts are a title: no two letters of one stand further apart than a letter is high, and in one
+    of them the border goes through a word (`_cuts_a_word`)."""
+    ordered = [sorted(line, key=lambda char: char["x0"]) for line in lines]
+    return (all(after["x0"] - before["x1"] <= before["bottom"] - before["top"] for line in ordered for before, after in pairwise(line))
+            and any(_cuts_a_word(line, border) for line in ordered))
+
+
+def _cuts_a_word(line: list[dict], border: float) -> bool:
+    """Whether a border goes through the middle of a letter, or through one as near to those beside it as the letters of its line
+    are. In the cells of a row a space is left after the last letter, which may be a hair over the border."""
+    apart = [after["x0"] - before["x1"] for before, after in pairwise(line)]
+    near = sorted(apart)[len(apart) // 2] + _SAME_WORD * max(char["bottom"] - char["top"] for char in line) if apart else 0.0
+    for place, char in enumerate(line):
+        if _is_across([char], border):
+            least = _CUT_SHARE * (char["x1"] - char["x0"])
+            if char["x0"] + least < border < char["x1"] - least or max(apart[max(0, place - 1):place + 1], default=math.inf) <= near:
+                return True
+    return False
+
+
+def _runs_over_the_outside(chars: list[dict], sides: list[tuple[float, int]], x0: float, x1: float) -> bool:
+    """Whether running text goes over a side of a table (`chars`: those between its top and its bottom; `sides`: those of its
+    sides that are not drawn, `_sides_not_drawn`): two bars that cross between four paragraphs are found as a table of four
+    cells, and each line was cut at its sides. The share is that of all lines with text in the table: where a few rows run
+    over its side, the cells are too full. So they are where only the last letter lies on the side: a line that goes on has its
+    next letter past it, right after that one; a note mark or the text of the next column stands further off. Letters that do
+    not stand upright are no line of text: in the slanted names of columns each is at a height of its own."""
+    upright = [char for char in chars if char["upright"]]
+    over = [_by_line(char for char in upright if char["x0"] + _ACROSS < side < char["x1"] - _ACROSS) for side, _ in sides]
+    if len(set().union(*over)) < _READS_ON_LINES_MIN:
+        return False
+    inside = _by_line(char for char in upright if x0 < (char["x0"] + char["x1"]) / 2 < x1)
+    on: set[int] = set()
+    for (side, sign), across in zip(sides, over, strict=True):
+        past = _by_line(char for char in upright if (char["x0"] - side if sign > 0 else side - char["x1"]) >= 0)
+        on.update(middle for middle in across.keys() & inside.keys() & past.keys() if _goes_on(across[middle], past[middle], sign))
+    return len(on) >= _READS_ON_LINES_MIN and len(on) >= len(inside) * _READS_ON_SHARE_MIN
+
+
+def _goes_on(on_the_side: list[dict], past_it: list[dict], sign: int) -> bool:
+    """Whether a letter past a side of a table comes right after one that lies on it, to the left (`sign` -1) or the right."""
+    near = _NEXT_LETTER * max(char["bottom"] - char["top"] for char in (*on_the_side, *past_it))
+    return any(abs(other["x0"] - char["x1"] if sign > 0 else char["x0"] - other["x1"]) <= near for char in on_the_side for other in past_it)
 
 
 def _overlapping(first: tuple[float, float, float, float], second: tuple[float, float, float, float]) -> bool:
