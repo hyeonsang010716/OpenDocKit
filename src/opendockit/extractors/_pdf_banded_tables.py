@@ -10,6 +10,7 @@ from opendockit._compat import sum
 from opendockit.extractors._pdf_continued_tables import _same_columns
 from opendockit.extractors._pdf_drawings import _are_labels_of_a_figure, _is_drawing, _row_boxes
 from opendockit.extractors._pdf_model import _Line, _original_lines_of, _Page, _Table, _visual_rows
+from opendockit.extractors._pdf_wrapped_cells import _CENTRED_CELL_RATIO
 from opendockit.markdown import render_table
 
 
@@ -282,7 +283,7 @@ def _banded_table(page: _Page, left: float, right: float, tops: list[float], use
         if ruled_rows:
             grid.append(_joined(rows, "<br>"))
             continue
-        for cells in rows:
+        for cells in _with_names_between_their_lines(band, rows):
             if len(columns) > 1 and not cells[0] and len(grid) > 1:
                 grid[-1] = _joined([grid[-1], cells], "<br>")
             else:
@@ -298,6 +299,48 @@ def _banded_table(page: _Page, left: float, right: float, tops: list[float], use
     table = _Table(top=min(line.top for line in lines), text=render_table(grid), bottom=max(line.bottom for line in lines),
                    x0=min(line.x0 for line in lines), x1=max(line.x1 for line in lines), rows=grid, spans=tuple(columns))
     return table, lines
+
+
+def _with_names_between_their_lines(band: list[list[_Line]], rows: list[list[str]]) -> list[list[str]]:
+    """The cells of the rows of a band, with one row made of three where a name stands between the two lines of its values.
+
+    A table of regressions sets the name of a variable at the middle of its coefficients and the errors in brackets under
+    them: three rows of text, of which the first, without a name, was taken for more of the row above. Each name had its own
+    errors and the coefficients of the next variable. The name reaches into the height of both lines, as no line of its
+    own does, and its middle is theirs (`_CENTRED_CELL_RATIO`)
+    (Pinned by: test_pdf_banded_tables.py::TestNamesBetweenTheLinesOfTheirValues)."""
+    joined: list[list[str]] = []
+    index = 0
+    while index < len(rows):
+        if (index + 2 < len(rows) and _is_name_between(band[index:index + 3], rows[index:index + 3])
+                and _stands_apart(band, index, index + 3)):
+            joined.append(_joined(rows[index:index + 3], "<br>"))
+            index += 3
+        else:
+            joined.append(rows[index])
+            index += 1
+    return joined
+
+
+def _stands_apart(band: list[list[_Line]], start: int, end: int) -> bool:
+    """Whether the rows before `start` and from `end` on are farther off than the two lines of values are from each other: the first
+    line may be the errors of the row above, under its coefficients."""
+    def gap(above: list[_Line], below: list[_Line]) -> float:
+        return min(line.top for line in below) - max(line.bottom for line in above)
+
+    between = gap(band[start], band[end - 1])
+    return (start == 0 or gap(band[start - 1], band[start]) > between) and (end == len(band) or gap(band[end - 1], band[end]) > between)
+
+
+def _is_name_between(lines: list[list[_Line]], cells: list[list[str]]) -> bool:
+    """Whether the second of three rows is a name alone, and the others are the lines of its values above and below its middle."""
+    above, name, below = lines
+    if cells[0][0] or cells[2][0] or not cells[1][0] or any(cells[1][1:]):
+        return False
+    top, bottom = min(line.top for line in name), max(line.bottom for line in name)
+    upper, lower = max(line.bottom for line in above), min(line.top for line in below)
+    middle = (min(line.top for line in above) + max(line.bottom for line in below)) / 2
+    return top < upper <= lower + 1 and lower < bottom and abs((top + bottom) / 2 - middle) <= (bottom - top) * _CENTRED_CELL_RATIO
 
 
 def _joined(rows: list[list[str]], joint: str) -> list[str]:

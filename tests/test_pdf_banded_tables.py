@@ -2,7 +2,12 @@
 
 from io import BytesIO
 
+import pytest
+
 from opendockit import ConvertOptions, convert
+from opendockit.extractors._pdf_banded_tables import _with_names_between_their_lines
+from opendockit.extractors._pdf_continued_tables import _starts_with_own_header
+from opendockit.extractors._pdf_model import _Line, _Table
 
 
 _PLAIN = ConvertOptions(page_markers=False)
@@ -339,3 +344,106 @@ class TestTableInParts:
         finally:
             banded.render_table = real
         assert written == [1000] and len(page.tables) == 1
+
+
+class TestNamesBetweenTheLinesOfTheirValues:
+    """A table of regressions: each name at the middle of its coefficients and of the errors in brackets under them. The first
+    line of values, without a name, was more of the row above: every name had the coefficients of the next one."""
+
+    _XS = (76, 180, 260)
+
+    def _row(self, top: float, name: str, *lines: tuple[str, str], apart: float = 10, off: float = 0) -> list[tuple[float, list[tuple[float, str]]]]:
+        values = [(top + apart * index, [(x, text) for x, text in zip(self._XS[1:], line, strict=True) if text]) for index, line in enumerate(lines)]
+        return [*values, (top + apart / 2 + off, [(self._XS[0], name)])]
+
+    def _text(self, *rows: list) -> str:
+        header = [(214, [(180, "Model 1"), (260, "Model 2")])]
+        return convert(_pdf([200, 222, 320], header + [line for row in rows for line in row], caption="Table 1. Regressions"), "a.pdf", _PLAIN).text
+
+    def test_each_name_has_its_own_values(self):
+        text = self._text(self._row(236, "income", ("0.81", "0.35"), ("(0.62)", "(0.20)")), self._row(264, "age", ("0.10", "0.01"), ("(0.13)", "(0.03)")),
+                          self._row(292, "health", ("0.17", "0.18"), ("(0.36)", "(0.12)")))
+
+        assert ("| income | 0.81<br>(0.62) | 0.35<br>(0.20) |\n| age | 0.10<br>(0.13) | 0.01<br>(0.03) |\n"
+                "| health | 0.17<br>(0.36) | 0.18<br>(0.12) |") in text
+
+    def test_a_variable_of_one_model_alone(self):
+        text = self._text(self._row(236, "income", ("0.81", "0.35"), ("(0.62)", "(0.20)")), self._row(264, "income * age", ("", "0.01"), ("", "(0.03)")),
+                          self._row(292, "health", ("0.17", "0.18"), ("(0.36)", "(0.12)")))
+
+        assert "| income * age | | 0.01<br>(0.03) |\n| health | 0.17<br>(0.36) |" in text
+
+    def test_a_name_on_a_line_of_its_own_is_not_asked(self):
+        """Lines a full height apart may be rows of their own, whatever stands at their middle."""
+        text = self._text(self._row(236, "income", ("0.81", "0.35"), ("(0.62)", "(0.20)"), apart=26), self._row(290, "age", ("0.10", "0.01"), ("(0.13)", "(0.03)"), apart=26))
+
+        assert "0.81<br>(0.62)" not in text and "0.10<br>(0.13)" not in text
+
+    @pytest.mark.parametrize("down, joined", [(6.0, True), (1.0, False)])
+    def test_the_errors_of_the_row_above_stay_with_it(self, down, joined):
+        """A line of values as near to the row above as to the line under the name may be the errors of that row."""
+        def line(top: float, *texts: tuple[float, str]) -> list[_Line]:
+            return [_Line(top=top, bottom=top + 9, x0=x, x1=x + 30, text=text, size=10) for x, text in texts]
+
+        band = [line(100, (76, "income"), (180, "0.81")), line(109 + down, (180, "(0.62)")), line(114 + down, (76, "Controls")), line(119 + down, (180, "Yes"))]
+        rows = [["income", "0.81"], ["", "(0.62)"], ["Controls", ""], ["", "Yes"]]
+
+        assert (_with_names_between_their_lines(band, rows) == [["income", "0.81"], ["Controls", "(0.62)<br>Yes"]]) is joined
+
+    def test_a_name_off_the_middle_is_not_asked(self):
+        text = self._text(self._row(236, "income", ("0.81", "0.35"), ("(0.62)", "(0.20)"), off=3), self._row(264, "age", ("0.10", "0.01"), ("(0.13)", "(0.03)"), off=3))
+
+        assert "0.81<br>(0.62)" not in text
+
+
+class TestModelsOfTheNextPage:
+    """A table of regressions goes on over the page with other models. Its values have stars and errors under them, so its first
+    row was not seen to be a header, and the names of the page before were written over it."""
+
+    def _pages(self, names: list[tuple[str, str]], corners: tuple[str, str] = ("", "")) -> list[str]:
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for (first, second), corner in zip(names, corners, strict=True):
+            pdf.setFont("Helvetica", 10)
+            for top in (60, 82, 200):
+                pdf.line(72, 842 - top, 320, 842 - top)
+            pdf.drawString(76, 842 - 74, corner)
+            pdf.drawString(180, 842 - 74, first)
+            pdf.drawString(260, 842 - 74, second)
+            for index, name in enumerate(["income", "age", "health", "urban"]):
+                top = 96 + 28 * index
+                pdf.drawString(76, 842 - top - 5, name)
+                for x in (180, 260):
+                    pdf.drawString(x, 842 - top, f"0.{index + 1}{x % 7}2***")
+                    pdf.drawString(x, 842 - top - 10, f"(0.0{index + 1})")
+            pdf.showPage()
+        pdf.save()
+        return [section.text for section in convert(buffer.getvalue(), "a.pdf", _PLAIN).sections]
+
+    def test_other_models_keep_their_own_names(self):
+        first, second = self._pages([("Model A", "Model B"), ("Model C", "Model D")])
+
+        assert first.startswith("| | Model A | Model B |\n| --- |") and second.startswith("| | Model C | Model D |\n| --- |")
+        assert "Model A" not in second and "| income | 0.152***<br>(0.01) |" in second
+
+    def test_a_row_with_a_name_goes_on_in_the_table(self):
+        """Which of the two it is cannot be told where the first cell has text, so the names of the page before are written, as they were."""
+        _, second = self._pages([("Model A", "Model B"), ("Yes", "No")], corners=("Variable", "Region"))
+
+        assert second.startswith("| Variable | Model A | Model B |\n| --- |") and "| Region | Yes | No |" in second
+
+    @pytest.mark.parametrize("rows, own", [
+        ([["", "(5) OLS", "(6) OLS"], ["income", "0.41***<br>(0.04)", "0.51<br>(0.05)"]], True),
+        ([["", "Model C", "Model D"], ["income", "0.41<br>(0.04)", "n.s."]], True),
+        ([["", "0.40***<br>(0.04)", "0.50"], ["income", "0.41***<br>(0.04)", "0.51<br>(0.05)"]], False),
+        ([["married", "0.40***<br>(0.04)", "0.50**"], ["child", "0.41***<br>(0.04)", "0.51**"]], False),
+        ([["Region effects", "Yes", "No"], ["child", "0.41***<br>(0.04)", "0.51**"]], False),
+        ([["", "design", "review"], ["Kim", "9<br>days", "3<br>days"]], False),
+        ([["", "North", "South"], ["women", "420<br>(44%)", "310<br>(41%)"]], False)])
+    def test_what_is_a_header_of_its_own(self, rows, own):
+        spans = ((72.0, 150.0), (180.0, 220.0), (260.0, 300.0))
+        last, first = (_Table(top=0.0, text="", bottom=1.0, x0=72.0, x1=300.0, rows=grid, spans=spans) for grid in ([["", "Model A", "Model B"]], rows))
+
+        assert _starts_with_own_header(last, first) is own
