@@ -55,7 +55,8 @@ def _link_boxes(page: object) -> list[tuple[tuple[float, float, float, float], s
         return []
     try:
         media_x0, media_y1 = float(box[0]), float(box[3])
-        left, top = float(page.mediabox[0]), float(page.mediabox[1])
+        drawn = getattr(page, "as_drawn", page)  # a page with its text on its side stands turned (`_pdf_sideways`)
+        left, top = float(drawn.mediabox[0]), float(drawn.mediabox[1])
     except (TypeError, ValueError):
         return []
     found: dict[tuple[float, float, float, float], str] = {}
@@ -80,7 +81,7 @@ def _link_boxes(page: object) -> list[tuple[tuple[float, float, float, float], s
             continue
         corners = (x0 - media_x0 + left, media_y1 - y1 + top, x1 - media_x0 + left, media_y1 - y0 + top)
         if all(math.isfinite(value) for value in corners) and corners[2] > corners[0] and corners[3] > corners[1]:
-            found.setdefault(corners, url)
+            found.setdefault(corners if drawn is page else page.turned(corners), url)
     return [] if len(found) > _LINKS_MAX else list(found.items())
 
 

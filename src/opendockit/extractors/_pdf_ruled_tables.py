@@ -1152,6 +1152,13 @@ def _merged_from(group: list[list[tuple]], others: tuple[int, ...], grid: set[in
     return True
 
 
+def _written_cells(cells: list[tuple]) -> list[tuple]:
+    """The cells of a table whose text is in its rows. Of cells with one upper left corner a row holds the last alone
+    (`pdfplumber.table.Table.rows`): the text of a cell as wide as the row that is under no other cell of it is nowhere in the
+    table, and is left to the body (Pinned by: test_pdf_table_parts.py::TestCellsWithOneCorner)."""
+    return list({(cell[0], cell[1]): cell for cell in cells}.values())
+
+
 def _cross(first: tuple, second: tuple) -> bool:
     """Whether two boxes lie on each other in part (by more than `_SAME_CELL` both ways), neither in the other. Two tables of which
     that is true are two readings of the same rows: with their parts taken in, both would be written."""

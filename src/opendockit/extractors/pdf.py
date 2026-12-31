@@ -220,8 +220,16 @@ from opendockit.extractors._pdf_reading_order import (
 )
 from opendockit.extractors._pdf_record_tables import _extract_record_tables
 from opendockit.extractors._pdf_row_joins import _join_leader_entries, _join_row_fragments, _put_raised_numbers_back
-from opendockit.extractors._pdf_ruled_tables import _real_tables, _ruled_table, _TableLookups, _with_headers_above, _with_open_below
+from opendockit.extractors._pdf_ruled_tables import (
+    _real_tables,
+    _ruled_table,
+    _TableLookups,
+    _with_headers_above,
+    _with_open_below,
+    _written_cells,
+)
 from opendockit.extractors._pdf_shaded_tables import _shade_bands, _thin_rules
+from opendockit.extractors._pdf_sideways import _SidewaysPage, _with_its_text_upright
 from opendockit.extractors._pdf_sign_columns import _join_sign_columns
 from opendockit.extractors._pdf_strikes import _attach_strikes
 from opendockit.extractors._pdf_table_filters import (
@@ -243,7 +251,7 @@ from opendockit.extractors._pdf_titled_parts import _join_ruled_parts_under_titl
 from opendockit.extractors._pdf_typed_ticks import _read_typed_ticks
 from opendockit.extractors._pdf_unmapped import _CID, _is_lost_table, _leave_out_lost_pieces, _unmapped_glyphs
 from opendockit.extractors._pdf_unseen import _Drawn, _drawn_page, _unseen_chars
-from opendockit.extractors._pdf_vertical import _turned_page
+from opendockit.extractors._pdf_vertical import _turned_page, _TurnedPage
 from opendockit.extractors._pdf_wide_spacing import _without_spacing_gaps
 from opendockit.extractors._properties import moment
 from opendockit.markdown import solid_length
@@ -743,6 +751,7 @@ class _PageReader:
             except PdfminerException:
                 pass
             finally:
+                page.__dict__.pop(_TEXT_UPRIGHT, None)
                 page.close()
             if self.budget.ungrouped_layouts > ungrouped_before:
                 self.crammed.add(read.number)  # the warning also when only the second reading met the bound
@@ -1536,31 +1545,37 @@ _KEEP_WORDS: ContextVar[bool] = ContextVar("_KEEP_WORDS", default=False)
 _MAX_PAGE_PICTURES_BYTES = 256 * 1024 * 1024
 
 
+# The page a page with its text on its side was read from (`_pdf_sideways`), noted on it for its links and struck texts
+_TEXT_UPRIGHT = "text_upright"
+
+
 def _read_page_from(source: object, page: object, placement_fit: tuple[float, float] | None) -> _Page:
     """Reads `page` from the `source` document. If that is another document (the one with text-box grouping off), the same page of
     that document is opened, read and closed. Under `_KEEP_LINKS` the web links are set on the lines from the page that was read
     (`_attach_links`): its characters are laid out already. A page of vertical writing gets neither links nor words: both are places
     on the page as it is drawn, and its lines stand turned."""
-    links = _KEEP_LINKS.get()
     if source is page.pdf:
         read = _read_page(page, placement_fit)
-        if links and read.before_turning is None:
-            read.link_entries = _attach_links(page, read.lines)
-        if read.before_turning is None:
-            read.strike_entries = _attach_strikes(page, read.lines)
-        read.words = _words_of(page) if read.before_turning is None else ()
+        _attach_what_stands_on(page, read)
         return read
     other = source.pages[page.page_number - 1]
     try:
         read = _read_page(other, placement_fit)
-        if links and read.before_turning is None:
-            read.link_entries = _attach_links(other, read.lines)
-        if read.before_turning is None:
-            read.strike_entries = _attach_strikes(other, read.lines)
-        read.words = _words_of(other) if read.before_turning is None else ()
+        _attach_what_stands_on(other, read)
         return read
     finally:
         other.close()
+
+
+def _attach_what_stands_on(page: object, read: _Page) -> None:
+    """The links, the struck texts and the words of a page that was read, from the page its lines are of."""
+    upright = page.__dict__.pop(_TEXT_UPRIGHT, None)
+    if read.before_turning is not None and upright is None:
+        return
+    if _KEEP_LINKS.get():
+        read.link_entries = _attach_links(upright or page, read.lines)
+    read.strike_entries = _attach_strikes(upright or page, read.lines)
+    read.words = _words_of(page)
 
 
 def _words_of(page: object) -> tuple:
@@ -1845,8 +1860,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     clipped_chars = getattr(getattr(page, "root_page", page).layout, _CLIPPED, 0)  # drawn outside their clip (`_outside_its_clip`)
     clipped_chars += len(unseen)  # pdfium reads these too
     hidden_chars = sum(1 for char in dropped if char["text"].strip() and id(char) not in unseen) + clipped_chars
-    # A page of vertical writing is read turned a quarter to the left; every other page goes on as it is
-    page, as_drawn = _turned_page(page), page
+    page, as_drawn = _turned_to_be_read(page, layout_page), page
     turned = page is not as_drawn
     dropped = [] if turned else dropped
     placement_fit, placement_pending = _repair_placed_runs(page, placement_fit)
@@ -1860,7 +1874,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     # table finder could not build a cell (e.g. a table continued onto the next page without a bottom border) are not held by any
     # cell, so removing by area would make them vanish silently
     # (Pinned by: test_quality.py::test_pdf_text_inside_a_table_area_is_never_dropped).
-    table_boxes = [cell for _, _, cells, _ in tables for cell in cells]
+    table_boxes = [cell for _, _, cells, _ in tables for cell in _written_cells(cells)]
     in_cells = _BoxIndex(table_boxes).holds  # on a page with thousands of cells, scanning every cell per character is quadratic time
     page_chars = page.chars  # the chars of a filtered page (FilteredPage) are filtered again on every access
 
@@ -1873,6 +1887,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
             (tilted if _is_tilted(char) else sideways if _is_sideways(char) else chars).append(char)
         else:
             cell_chars.append(char)
+    sideways += getattr(page, "other_side", ())
     chars.sort(key=lambda char: char["top"])
     char_tops = [char["top"] for char in chars]
     # The tilted characters that are not text of the page (too large, pale, outside the view) or stay in a cell: a piece
@@ -1882,7 +1897,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                      key=lambda char: char["top"])
     dropped_tops = [char["top"] for char in dropped]
     copy_index = _CopyIndex(dropped, dropped_tops)
-    layout_lines, owners = _layout_lines(page, None if turned else layout_page)
+    layout_lines, owners = _layout_lines(page, layout_page)
     prepared = []
     # For lines on the same spot (copies of a line drawn on top of the same text) the characters at that height are picked only
     # once — same reason as `overprinted` below
@@ -2039,7 +2054,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                  cell_sizes=dict(Counter(round(char["size"] * 2) / 2 for char in cell_chars
                                          if char["text"].strip() and char.get("size"))),
                  form_values=_form_values(layout_page, [] if turned else lines, _FORM_POSITIONS.get(),
-                                          frozenset() if turned else drawn_fields),
+                                          drawn_fields),
                  values_in_place=[] if turned else _values_in_place(layout_page, drawn_fields, _FORM_POSITIONS.get()),
                  hidden_chars=hidden_chars if not lines and not tables and not sideways_text else 0,
                  clipped_chars=clipped_chars, has_unseen=bool(unseen), unmapped=unmapped, lost_text=lost_text,
@@ -2054,9 +2069,24 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                  leftwards=_PAGE_READING.get().leftwards is True)
 
 
-def _layout_lines(page: object, layout_page: object | None) -> tuple[list[dict], list[int | None]]:
+def _turned_to_be_read(page: object, layout_page: object) -> object:
+    """The page turned upright where it is written from top to bottom (`_turned_page`) or its text lies on its side
+    (`_with_its_text_upright`, noted on `layout_page`); every other page as it is."""
+    turned = _turned_page(page)
+    if turned is page:
+        turned = _with_its_text_upright(page)
+        if turned is not page:
+            layout_page.__dict__[_TEXT_UPRIGHT] = turned  # type: ignore[attr-defined]
+    return turned
+
+
+def _layout_lines(page: object, layout_page: object) -> tuple[list[dict], list[int | None]]:
     """The lines of the layout and the Form XObject each was drawn in (`_xobject_owners`), from the page the layout was made
-    of; none is asked for the lines of a page that was turned to be read."""
+    of. A page with its text on its side has a layout of its own; a page of vertical writing has none."""
+    if isinstance(page, _SidewaysPage):
+        layout_page = page
+    elif isinstance(page, _TurnedPage):
+        layout_page = None
     lines = page.objects.get("textlinehorizontal", [])
     owners = [] if layout_page is None else _xobject_owners(layout_page)
     if len(owners) != len(lines):
