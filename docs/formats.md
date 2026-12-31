@@ -41,6 +41,7 @@ Text flow:
 - Printer's marks outside the trim area (outside the CropBox) are removed, except on rotated pages.
 - Text set at an angle (the slanted heads of a table, the names on a map) is read along its own direction and placed at the end of its page; large or pale slanted text is taken for a watermark and left out.
 - Text drawn outside the clipping path in force is removed: the end of a cell cut off in a spreadsheet, the text of a frame cropped away in a layout program. Invisible text (the text layer of a scan) is kept.
+- Text that cannot be seen on its page is left out, with a warning that names the pages: white on white, transparent, or drawn without ink where no picture lies under it. Text covered by a shape or a picture is still read.
 - Diagonal watermarks, fake bold and shadow duplicates are removed.
 - Word spacing is restored for text that was placed word by word without space characters.
 - Web links (link annotations with an `http`, `https` or `mailto` address) are written as `[text](url)` over the text they
