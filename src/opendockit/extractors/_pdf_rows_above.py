@@ -18,6 +18,9 @@ _BOLD_AND_LARGER = 1.05
 _NOT_MEANINGFUL = re.compile(r"(?i:n\.?\s?[am]\.?|n/[am])")
 _SIGN = r"(?:US\$|[$\u20ac\u00a3\u00a5\u20a9])"
 _IS_SIGN, _SIGN_BEHIND = re.compile(_SIGN), re.compile(rf"(?<=[\d)\-\u2013\u2014])\s+({_SIGN})$")
+_IS_DASH = re.compile(r"[\-\u2013\u2014]")
+# The amounts of a piece that holds several: a space may stand before the bracket that closes one ('(8,123 )').
+_AMOUNTS = re.compile(rf"{_SIGN}|\([^()\s]+\s?\)%?|[^\s()]+")
 
 
 def _with_the_rows_above(page: _Page, table: _Table) -> tuple[_Table, list[_Line], list[_Line]] | None:
@@ -82,12 +85,14 @@ def _cells_of(table: _Table, row: list[_Line]) -> list[_Line] | None:
     """The cells of a row of the table: a text in the first column and amounts, each over a column of its own; None
     when it is no such row. A sign of a currency goes to the amount at its right, also from behind the amount before it."""
     pieces = sorted(((piece[0][0], piece[-1][1], _text_of(piece)) for line in row for piece in _names_of(line)), key=lambda piece: piece[0])
+    pieces = [*pieces[:1], *(part for piece in pieces[1:] for part in _amounts_of(table, piece))]
     top, bottom, size = min(line.top for line in row), max(line.bottom for line in row), row[0].size
     if len(pieces) < 2 or _is_amount(pieces[0][2]) or pieces[0][1] >= table.spans[1][0] or pieces[0][0] < table.x0 - row[0].height * _INDENT:
         return None
     cells = [_Line(top=top, bottom=bottom, x0=pieces[0][0], x1=pieces[0][1], text=pieces[0][2], size=size)]
     waiting: tuple[float, str] | None = None
-    signed = bool(_IS_SIGN.match(pieces[1][2]))
+    first = next((text for _, _, text in pieces[1:] if not _IS_DASH.fullmatch(text)), "")
+    signed = bool(_IS_SIGN.match(first))
     for x0, x1, text in pieces[1:]:
         if _IS_SIGN.fullmatch(text):
             if waiting:
@@ -105,6 +110,28 @@ def _cells_of(table: _Table, row: list[_Line]) -> list[_Line] | None:
         cells.append(_Line(top=top, bottom=bottom, x0=begin, x1=x1, text=text, size=size))
     columns = [_column_of(table, cell) for cell in cells[1:]]
     return cells if waiting is None and None not in columns and len(set(columns)) == len(columns) >= 1 else None
+
+
+def _amounts_of(table: _Table, piece: tuple[float, float, str]) -> list[tuple[float, float, str]]:
+    """The amounts of a piece that holds several with the signs of a currency before them ('$ 14,276 $ 8,516 $'), whose words stand too
+    near each other to be told apart: one for each column whose middle the piece runs over, else the piece as it is. A sign at its end
+    is that of the amount after it.
+    Pinned by: test_pdf_rows_above.py::test_amounts_with_signs_between_them_are_as_many
+    """
+    x0, x1, text = piece
+    parts = _AMOUNTS.findall(text)
+    amounts = [index for index, part in enumerate(parts) if not _IS_SIGN.fullmatch(part)]
+    columns = [span for span in table.spans[1:] if x0 < (span[0] + span[1]) / 2 < x1]
+    if len(amounts) < 2 or len(amounts) == len(parts) or len(amounts) != len(columns) or not all(_is_amount(parts[index]) for index in amounts):
+        return [piece]
+    found: list[tuple[float, float, str]] = []
+    for index, (low, high) in zip(amounts, columns, strict=True):
+        signs = parts[amounts[len(found) - 1] + 1 if found else 0:index]
+        if len(signs) > 1:
+            return [piece]
+        found.append((low, high, " ".join([*signs, parts[index]])))
+    behind = parts[amounts[-1] + 1:]
+    return [piece] if len(behind) > 1 else [*found, *((x1, x1, sign) for sign in behind)]
 
 
 def _column_of(table: _Table, cell: _Line) -> int | None:

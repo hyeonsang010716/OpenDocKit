@@ -59,6 +59,8 @@ src/opendockit/
     ├── _pdf_names_above.py # the names left over a table without a grid that begins with values, and its parts under titles
     ├── _pdf_rows_above.py # the first rows of such a table that were left between it and its names
     ├── _pdf_names_over_cells.py # the names left over a shaded or ruled table that begins with values
+    ├── _pdf_labels_beside_cells.py # the names of rows that stand beside a table with cells around its values alone
+    ├── _pdf_stacked_names.py   # names of columns centred in a row as high as the longest, read column by column
     ├── _pdf_formulas.py # formulas of pages set by TeX, in LaTeX before the lines are made
     ├── _pdf_formula_text.py # the formulas in the text of a line, for the rules that read its letters
     ├── _pdf_formula_fonts.py # the fonts of formulas and what their characters are in LaTeX

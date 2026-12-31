@@ -32,6 +32,8 @@ _SAME_PLACE = 2.0
 _LEVEL = 1.0
 # Two lines stand beside each other when they share this much of their height.
 _BESIDE = 0.2
+# Numbers in equal steps are the names of columns when there are this many.
+_COUNTED_MIN = 4
 # The characters of the name of a column at most, all its lines together.
 _NAME_MAX = 90
 # A line that is no title of the rows under it: a sentence, a mark of a list, a note, a page number, an address, a part of a document.
@@ -42,6 +44,7 @@ _NUMBERED = re.compile(r"(?!(?:19|20)\d\d\s)\d+(?:\.\d+)*[.)]?\s+\D")
 _IS_A_NOTE = re.compile(r"^[(\[\uff08].*[)\]\uff09]$|[:\uff1a]\s*\S|^(?i:un)?(?i:audited)$|^(?i:page|p\.)\s?\d|^\d{1,2}\.?\s\w+\.?\s\d{2,4}$"
                         r"|^\w+\s\d{1,2},\s\d{4}$|^\d{1,4}[./-]\d{1,2}[./-]\d{1,4}$|^(?i:in\s)?(?:[$\u20ac\u00a3\u00a5\u20a9]|(?:US|EUR|USD|GBP|KRW|JPY|CNY|CHF)\b)"
                         r"|(?i:\b(?:thousands?|millions?|billions?)$)|^(?:\ub2e8\uc704|\u5358\u4f4d|\u5355\u4f4d|\u55ae\u4f4d)")
+_UNIT = re.compile(r"\(?(?i:(?:amounts |dollars |[$\u20ac\u00a3\u00a5] )?in )(?i:\w+ )?(?i:thousands|millions|billions)\b[^()]*\)?")
 # The number in a cell that steps up from cell to cell where the cells are names ('36 | 37 | 38', '1st | 2nd', '10 mm | 20 mm').
 _STEP = re.compile(r"\(?(\d+(?:[.,]\d+)?)(?:st|nd|rd|th|\)|\s?[A-Za-z%]{1,2})?$")
 # A text this near (line heights) to the side of two parts is of their table.
@@ -156,6 +159,7 @@ def _read_names_over(page: _Page, table: _Table, stated: Collection[str], in_tur
     while (len(rows) > 1 and _is_title(table, rows[-1]) and not _ENDS_A_SENTENCE.search(rows[-1][0].text.strip())
            and not _is_of_the_names(page, rows[-1][0], rows[-2], titles[0].top if titles else table.top)):
         titles.insert(0, rows.pop()[0])
+    unit = rows.pop() if len(rows) > 1 and _is_the_unit_of_all(table, rows[-1]) else []
     names: list[list[_Piece]] = [[] for _ in table.spans]
     band: list[_Line] = []
     left_out: list[_Line] = []
@@ -170,7 +174,10 @@ def _read_names_over(page: _Page, table: _Table, stated: Collection[str], in_tur
                     _may_name_groups(names, found, pieces) or not _goes_on_in_the_names(names, found, pieces, row, band)):
                 break  # the names under it were found without these rules, and stay
             columns, loose = found, True
-        if (None in columns or _is_a_row_of_the_table(pieces, columns) or sum(_is_amount(_text_of(piece)) for piece in pieces) * 2 > len(pieces)
+        of_values = _is_a_row_of_the_table(pieces, columns) or sum(_is_amount(_text_of(piece)) for piece in pieces) * 2 > len(pieces)
+        counted = _count_the_columns(names, columns, pieces) and not (index and _names_every_column(table, rows[index - 1]))
+        loose = loose or counted  # a text in the middle over all of them is their title ('Months of development')
+        if (None in columns or of_values and not counted
                 or not any(columns) and not any(_side_by_side(row, other) for other in rows[max(index - 1, 0):index + 2] if other is not row)):
             break
         if set(columns) == {0} and any(_is_a_heading(_text_of(piece), stated) for piece in pieces):
@@ -205,7 +212,8 @@ def _read_names_over(page: _Page, table: _Table, stated: Collection[str], in_tur
         return None
     if _are_stated(titles, stated) or any(line.top >= min(name.top for name in band) for line in left_out):
         return None  # a heading beside the names, lower than they begin, would come after the table that has them
-    header = [""] * len(names)
+    header = [unit[0].text.strip() if unit else "", *[""] * (len(names) - 1)]
+    band += unit
     for column, pieces in enumerate(names):
         for piece in pieces:
             header[column] = _joined(header[column], _text_of(piece))
@@ -220,6 +228,24 @@ def _is_a_row_of_the_table(pieces: list[_Piece], columns: list[int | None]) -> b
     values = [_text_of(piece) for column, piece in zip(columns, pieces, strict=True) if column]
     return (0 in columns and all(_is_amount(value) or _NOT_MEANINGFUL.fullmatch(value) for value in values)
             and any(any(map(str.isdigit, value)) and not any(map(str.isalpha, value)) for value in values))
+
+
+def _count_the_columns(names: list[list[_Piece]], columns: list[int | None], pieces: list[_Piece]) -> bool:
+    """Whether the numbers of a row name the columns, each over its own and as much over the last ('12 | 24 | 36 | 48' months): no row of
+    values is so. Four at least, one for every column but the first.
+    Pinned by: test_pdf_names_above.py::test_numbers_in_equal_steps_are_names
+    """
+    named = sorted((column, _text_of(piece)) for column, piece in zip(columns, pieces, strict=True) if column)
+    if len(named) < _COUNTED_MIN or [column for column, _ in named] != list(range(1, len(names))) or not all(text.isdecimal() for _, text in named):
+        return False
+    steps = {int(after) - int(before) for (_, before), (_, after) in pairwise(named)}
+    return len(steps) == 1 and min(steps) > 0
+
+
+def _names_every_column(table: _Table, row: list[_Line]) -> bool:
+    """Whether a row has a text over each column but the first: the numbers under it are values, however even their steps."""
+    columns = [_column_under(table, piece) for line in row for piece in _pieces_of(table, line)]
+    return set(columns) >= set(range(1, len(table.spans)))
 
 
 def _covers(names: list[list[_Piece]], columns: list[int | None]) -> bool:
@@ -282,14 +308,28 @@ def _is_a_title_of_all(names: list[list[_Piece]], piece: _Piece) -> bool:
 def _may_name_groups(names: list[list[_Piece]], columns: list[int | None], pieces: list[_Piece]) -> bool:
     """Whether one of the texts over some of the names may be that of a group of columns: it is over two names, or over one between
     two that no text is over, or the names without a text say the same twice ('Actual | Budget | Actual | Budget'). One said over
-    every second name ('As a share of') is of these, and one over a name that alone begins with a small letter is its upper line."""
+    every second name ('As a share of') is of these, and one over a name that alone begins with a small letter is its upper line. So are
+    two in the middle of names with one name between them ('Greater' over 'China', 'Rest of' over 'Asia Pacific'): as groups both would
+    have that name.
+    Pinned by: test_pdf_names_above.py::test_two_upper_lines_with_one_name_between_them_are_no_groups
+    """
     small = [bool(name) and _text_of(name[0])[:1].islower() for name in names]
     texts = {column: _text_of(piece) for column, piece in zip(columns, pieces, strict=True) if column}
+    centred = {column for column, piece in zip(columns, pieces, strict=True) if column and _is_centred_over(names[column][:1], piece)}
     others = [" ".join(map(_text_of, names[column])) for column in range(1, len(names)) if column not in texts]
     return (any(_names_under(names, piece) > 1 for piece in pieces) or len(set(others)) < len(others)
             or any(1 < column < len(names) - 1 and column - 1 not in texts and column + 1 not in texts
-                   and text not in (texts.get(column - 2), texts.get(column + 2)) and small[column - 1:column + 2] != [False, True, False]
+                   and text not in (texts.get(column - 2), texts.get(column + 2)) and not {column, column + 2} <= centred
+                   and not {column - 2, column} <= centred and small[column - 1:column + 2] != [False, True, False]
                    for column, text in texts.items()))
+
+
+def _is_centred_over(under: list[_Piece], piece: _Piece) -> bool:
+    """Whether a text has the middle of the one under it and neither of its sides: one that shares a side may begin a group there."""
+    if not under:
+        return False
+    (start, end), (low, high) = (piece[0][0], piece[-1][1]), (under[0][0][0], under[0][-1][1])
+    return abs(start + end - low - high) / 2 <= _SAME_PLACE < min(abs(start - low), abs(end - high))
 
 
 def _pieces_of(table: _Table, line: _Line) -> list[_Piece]:
@@ -311,6 +351,16 @@ def _is_title(table: _Table, row: list[_Line]) -> bool:
     """Whether a row of lines is one short text within the first column: the title of the rows under it."""
     return (len(row) == 1 and len(_names_of(row[0])) == 1 and row[0].x0 <= table.spans[0][0] + _PAST_THE_SIDE
             and row[0].x1 < table.spans[1][0] and not _OVER_A_TABLE.match(row[0].text))
+
+
+def _is_the_unit_of_all(table: _Table, row: list[_Line]) -> bool:
+    """Whether a row of lines under the names is the unit of all the values ('(in millions)'), in their middle and over no column alone.
+    Pinned by: test_pdf_names_above.py::test_the_unit_under_the_names_is_said_of_the_table
+    """
+    line = row[0]
+    return (len(row) == 1 and bool(_UNIT.fullmatch(line.text.strip()))
+            and abs(line.x0 + line.x1 - table.spans[1][0] - table.spans[-1][1]) / 2 <= (table.spans[-1][1] - table.spans[1][0]) / 4
+            and _column_under(table, [(line.x0, line.x1, line.text)]) is None)
 
 
 def _is_a_title_of_rows(table: _Table, line: _Line, size: float) -> bool:
@@ -410,9 +460,14 @@ def _goes_on_above(page: _Page, table: _Table, names: list[list[_Piece]] | None,
     """Whether a line that is none of the names stands over them as the upper line of a text does: near, without a rule between,
     and beginning after the first column (one that begins there is a title or a sentence). Several over no column of their own are
     the names of groups of columns, and leave the names under them whole."""
-    top, taken = min(line.top for line in band), {id(line) for line in (*band, *left_out)}
-    above = [line for line in page.lines if -line.height * _BESIDE <= top - line.bottom < line.height * _LINE_GAP
-             and line.x0 > table.spans[0][1] and line.x0 < table.x1 and id(line) not in taken and not _is_ruled_between(page, [line], top)]
+    highest, taken = min(line.top for line in band), {id(line) for line in (*band, *left_out)}
+    above = []
+    for line in page.lines:
+        # how far it is from the names it stands over: that of the first column may begin higher than the others
+        top = min((name.top for name in band if name.x0 < line.x1 and name.x1 > line.x0), default=highest)
+        if (-line.height * _BESIDE <= top - line.bottom < line.height * _LINE_GAP and line.x0 > table.spans[0][1] and line.x0 < table.x1
+                and id(line) not in taken and not _is_ruled_between(page, [line], top)):
+            above.append(line)
     pieces = [piece for line in above for piece in _pieces_of(table, line)]
     if names and len(pieces) == 1:
         return not _is_a_title_of_all(names, pieces[0])
