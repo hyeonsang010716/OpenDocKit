@@ -97,6 +97,14 @@ class TestRowsOfOneLine:
 
         assert all(f"| {' | '.join(row)} |" in text for row in self._ROWS)
 
+    def test_a_cell_left_out_in_every_second_row(self):
+        """A dictionary of data with a unit where there is one: a line under an empty cell is no more of that cell."""
+        rows = [(name, kind if number % 2 else "", meaning) for number, (name, kind, meaning) in enumerate(self._ROWS)]
+
+        text = _groups(rows, (4,))
+
+        assert all(f"| {' | '.join(row)} |".replace("|  |", "| |") in text for row in rows)
+
     def test_a_title_over_each_group(self):
         rows = [("Patient", "", ""), *self._ROWS[:4], ("Laboratory", "", ""), *self._ROWS[4:8]]
 
@@ -175,6 +183,44 @@ class TestLinesThatGoOn:
         middles = [12 * number + (4 if number > 4 else 0) for number in range(10)]
 
         assert bool(_lines_that_go_on(cells, middles, [1] * 10, 10)) is is_read
+
+    @staticmethod
+    def _long(*names: str) -> tuple[list[list[str]], list[float]]:
+        """Rows of three lines under a header of two; each name stands on the first line of its row, or on the next one after "+"."""
+        cells, middles = [["Name of", "Number of", "Kind of"], ["Study", "Patients", "Trial"]], [0.0, 12.0]
+        for name in names:
+            first, _, second = name.partition("+")
+            middles += [middles[-1] + 16 + 12 * line for line in range(3)]
+            cells += [[first, "one", "two"], [second, "of them", "with it"], ["", "in all", ""]]
+        return cells, middles
+
+    def test_a_new_name_beside_other_cells_begins_a_row(self):
+        """One row of one line without the space after it; the names of the columns stand on two lines, and so may a name."""
+        cells, middles = self._long(*"ABCDEFG")
+        rows = {2 + 3 * number for number in range(7)}
+        assert _lines_that_go_on(cells, middles, [1] * len(cells), 10) == set(range(1, len(cells))) - rows
+
+        cells[6][0] = "New"
+        assert _lines_that_go_on(cells, middles, [1] * len(cells), 10) == set(range(1, len(cells))) - rows - {6}
+        for same in ("and others", "(2023)", "[12]"):
+            cells[6][0] = same
+            assert _lines_that_go_on(cells, middles, [1] * len(cells), 10) == set(range(1, len(cells))) - rows
+        cells[5:8] = [["Scientific", "one", "two"], ["Information", "", ""], ["Database", "", ""]]  # alone on their lines
+        assert _lines_that_go_on(cells, middles, [1] * len(cells), 10) == set(range(1, len(cells))) - rows
+
+    def test_new_names_on_many_lines_are_rows_in_groups(self):
+        cells, middles = self._long("A+B", "C+D", "E+F", "G", "H", "I", "J")
+
+        assert not _lines_that_go_on(cells, middles, [1] * len(cells), 10)
+
+    def test_cells_under_empty_ones_are_rows_in_groups(self):
+        cells, middles = self._long(*"ABCDEFG")
+        assert _lines_that_go_on(cells, middles, [1] * len(cells), 10)
+
+        for number in (4, 7, 10):
+            cells[number][2] = "too"
+            cells[number - 1][2] = ""
+        assert not _lines_that_go_on(cells, middles, [1] * len(cells), 10)
 
     def test_lines_that_begin_with_capitals_are_rows(self):
         cells = [[text.capitalize() for text in row] for row in self._CELLS]

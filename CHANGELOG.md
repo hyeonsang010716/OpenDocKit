@@ -174,6 +174,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   struck text. Its text was written as loose lines at the end of the page.
 - PDF: in a table without a grid that is set with more space between its rows than between the lines of a cell, the lines of a long
   cell are one row. Each line that filled more than half of the columns was a row of its own.
+- PDF: a table whose name stands beside it in the margin is read as any table with a name, also where it is as long as the page.
 - PDF: the authors of a paper set side by side under its title, each with her affiliation and address of mail under her name
   (three in a row, as the formats of ACM and IEEE set them), are written one after another, each with her own lines. They came
   out as a table whose rows mixed the lines of different authors when one had a line more than the others, and the one or two

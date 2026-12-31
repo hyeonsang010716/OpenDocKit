@@ -16,6 +16,8 @@ _SMALL_LETTERS, _CELLS_LEAST = 0.4, 4
 # The cells of a row are not all of one length: of the lines that go on, no more than the first share fill every column the line
 # above fills (but the first), and no more than the second those and the first column too (a name under a name)
 _AS_FULL, _AS_FULL_WITH_A_NAME = 0.95, 0.5
+# Of the lines that go on, no more than this share fill a column the line above leaves empty, or have a new name (`_is_a_new_name`)
+_ODD_LINES = 0.1
 # A cell of figures alone: '12.5 %', '71.2 (8.1)', '0.4-1.9'
 _FIGURES = re.compile(r"[^\w\s]{0,2}\s*\d[\d\s.,%()\[\]/+\-\u2010-\u2014\u2212\u00b1]*")
 
@@ -44,6 +46,14 @@ def _lines_that_go_on(cells: Sequence[Sequence[str]], middles: Sequence[float], 
                if all(below for above, below in zip(cells[index - 1][first:], cells[index][first:], strict=True) if above)]
     if len(as_full) > _AS_FULL * len(goes_on) or sum(bool(cells[index][0]) for index in as_full) > _AS_FULL_WITH_A_NAME * len(goes_on):
         return set()
+    # Cells begin at the top of their row, so a line that goes on has no cell under an empty one: rows of one line each with a cell
+    # left out here and there do. Nor has it a name of its own beside other cells
+    header = next(index for index in range(1, len(cells) + 1) if index not in goes_on)  # the names of columns do begin with a capital
+    begins = [index for index in as_full if index > header and _is_a_new_name(cells[index][0]) and any(cells[index][1:])]
+    odd = [index for index in goes_on if any(below and not above for above, below in zip(cells[index - 1], cells[index], strict=True))]
+    if max(len(begins), len(odd)) > _ODD_LINES * len(goes_on):
+        return set()
+    goes_on.difference_update(begins)
     under = [(above, below) for index in goes_on for above, below in zip(cells[index - 1][1:], cells[index][1:], strict=True) if above and below]
     if any(_FIGURES.fullmatch(above) and _FIGURES.fullmatch(below) for above, below in under):
         return set()
@@ -51,3 +61,8 @@ def _lines_that_go_on(cells: Sequence[Sequence[str]], middles: Sequence[float], 
     if len(letters) < _CELLS_LEAST or sum(letter.islower() for letter in letters) < _SMALL_LETTERS * len(letters):
         return set()
     return goes_on
+
+
+def _is_a_new_name(name: str) -> bool:
+    """Whether the first cell of a line begins as the name of a row does: not with a small letter, nor with a bracket."""
+    return bool(name) and not name[0].islower() and name[0] not in "(["

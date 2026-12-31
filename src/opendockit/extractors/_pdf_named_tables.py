@@ -44,6 +44,8 @@ _NAMES_MAX = 30
 _UNDER_THE_CAPTION, _OVER_THE_CAPTION = 6.0, 4.0
 # Two words of a sentence are no further apart than this share of the size
 _WORD_SPACE = 0.45
+# The first rule beside a caption in the margin is no further than this many of its heights over or under its top
+_BESIDE_THE_CAPTION = 1.0
 # Rules that begin no further apart than this (pt) begin at one height
 _SAME_HEIGHT = 2.0
 # How far (pt) the middle of a line may lie outside the ends of the rules, and how far a line may reach past them
@@ -105,7 +107,14 @@ def _heights_of_named_tables(rules: list[tuple[float, float, float]], texts: Seq
     if not 2 <= len(rules) <= _RULES_MAX or not any(_TABLE_NAME.match(text) for text in texts):
         return []
     return [(tops[0], tops[-1]) for left, right, tops in _rule_groups(rules)
-            if right - left >= _WIDTH_MIN and (len(tops) > 2 or tops[-1] - tops[0] <= height * _REGION_MAX_HEIGHT_RATIO)]
+            if right - left >= _WIDTH_MIN and not _are_the_frame_of_the_page(rules, left, tops, height)]
+
+
+def _are_the_frame_of_the_page(rules: list[tuple[float, float, float]], left: float, tops: list[float], height: float) -> bool:
+    """Whether two rules alone, that far apart, are no table: one under the running title of the page, one over its foot.
+    Those begin where the text of the page does; with a rule that begins further left they are of a table beside its name."""
+    return (len(tops) == 2 and tops[1] - tops[0] > height * _REGION_MAX_HEIGHT_RATIO
+            and all(left - other < _WIDTH_MIN for _, other, _ in rules))
 
 
 def _may_be_of_a_named_table(heights: list[tuple[float, float]], top: float, bottom: float) -> bool:
@@ -158,10 +167,11 @@ def _regions(page: _Page) -> list[tuple[_Region, bool]]:
         if not _TABLE_NAME.match(caption.text) or _LEADER_RUN.search(caption.text):  # a line of a list of tables names none here
             continue
         for left, right, tops in _rules_beside(caption, groups):
-            others = [line for line in names if line is not caption and min(right, line.x1) - max(left, line.x0) > 0]
+            # (for a caption in the margin the next one there ends its table too)
+            others = [line for line in names if line is not caption and (
+                min(right, line.x1) - max(left, line.x0) > 0 or max(caption.x1, line.x1) <= left)]
             for part in _parts(lines, left, right, tops, others):
-                # two rules alone that far apart are the frame of the page: one under its running header, one over its footer
-                if len(part) > 2 or (len(part) == 2 and part[1] - part[0] <= page.height * _REGION_MAX_HEIGHT_RATIO):
+                if len(part) > 1 and not _are_the_frame_of_the_page(page.rules, left, part, page.height):
                     found.setdefault((round(left), round(part[0])), ((left, right, part), tops[0] > tops[-1]))
     return list(found.values())
 
@@ -180,9 +190,16 @@ def _rules_beside(caption: _Line, groups: list[_Region]) -> list[_Region]:
         if len(over) > 1 and caption.top - over[-1] <= _OVER_THE_CAPTION * caption.height:
             beside.append((caption.top - over[-1], True, (left, right, over[::-1])))
     if not beside:
-        return []
+        return [(left, right, tops) for left, right, tops in groups if caption.x1 <= left and _begin_beside(caption, tops)]
     nearest, side, _ = min(beside, key=lambda found: found[0])
     return [region for apart, below, region in beside if below == side and apart <= nearest + _SAME_HEIGHT]
+
+
+def _begin_beside(caption: _Line, tops: list[float]) -> bool:
+    """Whether the first of some rules stands at the first line of a caption in the margin: a journal sets the name of a
+    narrow table beside it. Asked only of a caption with no rules of its own over or under it: in a paper of two columns
+    the table of the other column begins at any height."""
+    return len(tops) > 1 and abs(tops[0] - caption.top) <= _BESIDE_THE_CAPTION * caption.height
 
 
 def _parts(lines: list[_Line], left: float, right: float, tops: list[float], others: list[_Line]) -> list[list[float]]:
