@@ -79,6 +79,7 @@ from opendockit.extractors._pdf_artifacts import (
     _part_outside_cells,
     _rejoined_copy_lines,
     _sideways_paragraphs,
+    _stamped,
     _text_chars_by_middle,
     _text_view,
     _text_without_artifacts,
@@ -679,7 +680,7 @@ class _PageReader:
             floor = ((_read_chars(read) + read.clipped_chars) * _UNDECODED_TEXT_RATIO + _UNDECODED_MIN_CHARS
                      if undecoded
                      else read.hidden_chars * _HIDDEN_TEXT_RATIO)
-            if simple is not read and simple.lines and _solid_chars(simple) > floor:
+            if simple is not read and simple.lines and _solid_chars(simple) > floor and not _holds_only(simple, read.stamped):
                 simple.has_images, simple.figures, simple.view = read.has_images, read.figures, read.view
                 if read.before_turning is not None:  # pdfium's lines are those of the page as it is drawn
                     simple.view, drawn = read.before_turning
@@ -1283,6 +1284,12 @@ def _tilted_once(pages: list[_Page]) -> None:
 def _solid_chars(page: _Page) -> int:
     """Number of non-space characters in the page's lines."""
     return sum(len(line.text.replace(" ", "")) for line in page.lines)
+
+
+def _holds_only(page: _Page, stamped: str) -> bool:
+    """Whether the lines of the page have no letter that is not one of a stamp left out of it: the page has no other text (Pinned by:
+    test_pdf_tilted_text.py::TestAPageWithNothingElse)."""
+    return bool(stamped) and not Counter("".join("".join(line.text.split()) for line in page.lines)) - Counter(stamped)
 
 
 def _read_chars(page: _Page) -> int:
@@ -2066,6 +2073,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                                           drawn_fields),
                  values_in_place=[] if turned else _values_in_place(layout_page, drawn_fields, _FORM_POSITIONS.get()),
                  hidden_chars=hidden_chars if not lines and not tables and not sideways_text else 0,
+                 stamped=_stamped(tilted) if not lines and not tables and not sideways_text else "",
                  clipped_chars=clipped_chars, has_unseen=bool(unseen), unmapped=unmapped, lost_text=lost_text,
                  undecodable=blank and _has_undecodable_contents(layout_page), unmeasured=unmeasured,
                  rules=rules if lines else [], bands=_shade_bands(page) if lines else [],

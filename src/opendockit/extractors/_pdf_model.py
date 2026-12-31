@@ -649,6 +649,8 @@ class _Page:
     # Number of characters removed as hidden text (outside the visible area, size 0, copies, watermarks) on a page without a single
     # line. Decides whether to swap in pdfium's simple extraction.
     hidden_chars: int = 0
+    # The letters of a pale slanted stamp that was left out of such a page (`_pdf_artifacts._stamped`)
+    stamped: str = ""
     # Number of characters of the page that were drawn outside their clipping path and dropped as they were read
     # (`_pdf_pdfminer._outside_its_clip`), and of those nobody sees (`_pdf_unseen`): pdfium reads them, so they are not text
     # pdfminer missed.

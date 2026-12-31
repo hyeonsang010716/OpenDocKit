@@ -91,6 +91,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: text a reviewer struck out with the tool of a viewer (Acrobat, Preview, a browser) is written `~~text~~`; it read as if it still held.
+- PDF: a page that holds nothing but a pale slanted watermark, set on it twice or more, is empty; the watermark was written as its text, with a warning that the page could not be analysed.
 - PDF: a table with stripes nearly white (`#f9f9f9`, as in many web pages and statements) is one table. Its shaded rows were tables of their
   own and the rows between them loose lines. A row with text on two lines between two stripes no longer ends the table.
 - PDF: a label set from top to bottom in a table cell is one word when it holds kana (`適切な支援`, not `適 切 な 支 援`).

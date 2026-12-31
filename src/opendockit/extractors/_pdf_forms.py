@@ -159,7 +159,13 @@ def _is_unseen(annotation: dict) -> bool:
 
 
 def _page_box(page: object, rect: tuple[float, float, float, float]) -> tuple[float, float, float] | None:
-    """(left, top, bottom) of the user-space box `rect` (x0, y0, x1, y1) in the coordinates of the page's characters: pdfminer's
+    """(left, top, bottom) of `_page_corners`."""
+    corners = _page_corners(page, rect)
+    return corners and (corners[0], corners[1], corners[3])
+
+
+def _page_corners(page: object, rect: tuple[float, float, float, float]) -> tuple[float, float, float, float] | None:
+    """(x0, top, x1, bottom) of the user-space box `rect` (x0, y0, x1, y1) in the coordinates of the page's characters: pdfminer's
     page matrix (MediaBox origin and `/Rotate`), then pdfplumber's flip with its MediaBox offset. None if the page box cannot be
     read."""
     box = page.page_obj.mediabox
@@ -173,7 +179,7 @@ def _page_box(page: object, rect: tuple[float, float, float, float]) -> tuple[fl
     left, top = float(page.mediabox[0]), float(page.mediabox[1])
     height = float(page.height)
     return (min(x for x, _ in corners) + left, height - max(y for _, y in corners) + top,
-            height - min(y for _, y in corners) + top)
+            max(x for x, _ in corners) + left, height - min(y for _, y in corners) + top)
 
 
 class _LinesBeside:

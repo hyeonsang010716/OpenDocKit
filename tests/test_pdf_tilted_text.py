@@ -540,3 +540,72 @@ class TestTiltedParagraphs:
         assert _pdf_artifacts._tilted_paragraphs(along("CrescentDrive", 6.0)) == []
         # a turn as wide as that is another text, not the next letter
         assert sorted(_pdf_artifacts._tilted_paragraphs(along("CrescentDriv", 40.0))) == ["Cres", "Driv", "cent"]
+
+
+class TestAPageWithNothingElse:
+    """The last page of a paper stamped on every page: 0 characters were left of it, and it was read again by pdfium's simple extraction."""
+
+    @staticmethod
+    def _second_page(grey: float, marks: int = 3) -> tuple[str, list[str]]:
+        def draw(pdf, index):
+            if index == 0:
+                _body(pdf)
+            for mark in range(marks):
+                _aslant(pdf, 180, 200 + mark * 200, 40, "Strictly confidential", size=30, grey=grey)
+
+        result = convert(_korean_pdf(draw, pages=2), "a.pdf")
+        return result.text.split("<!-- Page 2 -->")[-1] if "<!-- Page 2 -->" in result.text else "", result.warnings
+
+    def test_a_pale_watermark_does_not_come_back(self):
+        text, warnings = self._second_page(0.85)
+
+        assert "confidential" not in text
+        assert not any("Structure analysis failed" in warning for warning in warnings)
+
+    def test_dark_text_is_still_left_to_the_other_reader(self):
+        text, warnings = self._second_page(0.0, marks=1)
+
+        assert text.count("Strictly confidential") == 1
+        assert any("simple extraction" in warning for warning in warnings)
+
+    @pytest.mark.parametrize("letters, stamped", [
+        ("SECRETSECRET", True), ("TERCESSECRETSCEERT", True), ("SECRETSECRE", False), ("SECRET", False), ("----", False), ("", False)])
+    def test_a_stamp_is_known_by_how_often_its_letters_stand_there(self, letters, stamped):
+        """On a real page three stamps came with the letters of each in another order."""
+        tilted = [{"text": letter, "non_stroking_color": (0.835, 0.7, 0.7)} for letter in letters]
+
+        assert _pdf_artifacts._stamped(tilted) == (letters if stamped else "")
+
+    @pytest.mark.parametrize("colour, times", [((1, 1, 1), 1), ((1, 1, 1), 2), ((1, 0.9, 0.75), 1)])
+    def test_a_pale_title_on_a_dark_ground_is_read(self, colour, times):
+        def draw(pdf, index):
+            pdf.setFillColorRGB(0.1, 0.1, 0.3)
+            pdf.rect(0, 0, 595, 842, stroke=0, fill=1)
+            for number in range(times):
+                pdf.saveState()
+                pdf.translate(100, 300 + number * 200)
+                pdf.rotate(10)
+                pdf.setFillColorRGB(*colour)
+                pdf.setFont("Helvetica", 28)
+                pdf.drawString(0, 0, "Come to the grand opening")
+                pdf.restoreState()
+
+        assert _text(draw).count("Come to the grand opening") == times
+
+    @pytest.mark.parametrize("marks", [1, 3, 6])
+    def test_text_only_the_other_reader_can_read_stays_beside_the_stamps(self, marks):
+        """pdfminer reads nothing of a composite font whose encoding is one of simple fonts; the stamps held more letters than the text."""
+        from tests.test_pdf_clipped_text import _raw_pdf, _stream
+
+        words = "Total due 4,000 won by Friday"
+        stamps = b"".join(b"0.85 g BT /F1 30 Tf 0.866 0.5 -0.5 0.866 150 %d Tm (Strictly confidential) Tj ET\n" % (40 + 110 * mark) for mark in range(marks))
+        content = stamps + b"0 g BT /F2 12 Tf 1 0 0 1 72 760 Tm <%s> Tj ET" % words.encode("utf-16-be").hex().encode()
+        data = _raw_pdf({
+            1: b"<< /Type /Catalog /Pages 2 0 R >>", 2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>",
+            4: _stream(content), 5: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            6: b"<< /Type /Font /Subtype /Type0 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /DescendantFonts [7 0 R] >>",
+            7: b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Helvetica /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> "
+               b"/FontDescriptor << /Type /FontDescriptor /FontName /Helvetica /Flags 32 /Ascent 718 /Descent -207 /FontBBox [-166 -225 1000 931] >> >>"})
+
+        assert words in convert(data, "a.pdf").text
