@@ -4,6 +4,9 @@ A PDF does not say that text is struck: it draws a thin line, or a flat filled r
 told from an underline by its height over the baseline, and from the rule of a table by its ends, which are those of the
 letters. The places are found from the page as it was read and touch nothing of how its lines and tables are made: like the
 links (`_pdf_links`) they are marks on a line, written where the paragraphs and tables are rendered.
+
+A reviewer strikes text with the tool of a viewer: an annotation (`/StrikeOut`) that says where it stands, one box for each line
+(`_boxes_of_annotations`). What it covers is struck without a doubt.
 """
 
 from bisect import bisect_left, bisect_right
@@ -11,11 +14,14 @@ from itertools import pairwise
 import math
 import re
 
+from pdfminer.pdftypes import resolve1
+
 from opendockit._compat import sum
 from opendockit.extractors._inline import mark_strike, resolve_strikes
 from opendockit.extractors._pdf_chars import _RIGHT_TO_LEFT, _text_from_chars
+from opendockit.extractors._pdf_forms import _is_unseen, _page_corners
 from opendockit.extractors._pdf_formulas import _as_written, _letters_read
-from opendockit.extractors._pdf_links import _places_in_table, _without_overlaps
+from opendockit.extractors._pdf_links import _ANNOTATIONS_MAX, _name, _places_in_table, _without_overlaps
 from opendockit.extractors._pdf_model import _fill_colour, _is_a_formula, _Line
 
 
@@ -40,12 +46,25 @@ _CELL_GAP = 1.0
 # How low in the box of a letter a strike lies at least, in parts of its height: a letter raised by the program (`Ts`) keeps
 # the baseline of its line, and its underline stood at the height of a strike
 _LOWEST_IN_BOX = 0.15
+# Where the middle of a letter is over its baseline, in parts of its size: it says in which box of an annotation the letter stands,
+# for the boxes of two lines may overlap
+_MIDDLE = 0.3
+# The rectangle around an annotation on one line is no higher than this, in sizes of its letters
+_LINE_HIGH = 2.5
+# A page with more boxes of struck lines than this is read without them
+_BOXES_MAX = 5000
+# A letter smaller than this part of the size of those beside it, whose base lies within `_SCRIPT_REACH` of that size from theirs, is
+# raised or lowered. Bases that differ by less than `_SAME_BASE` of the size are one: Chinese journals set the digits 0.13 of it under the
+# line and the marks 0.04 over it
+_SCRIPT, _SCRIPT_REACH, _SAME_BASE = 0.85, 0.6, 0.25
 # How far the letters counted before a struck text may be from those written before it in its line
 _COUNT_OFF = 3
 
 # A struck text: the text, `_STRUCK`, x0, x1, top, bottom, and where the letters of its line start and end
 _Entry = tuple[str, str, float, float, float, float, tuple[tuple[float, float], ...]]
 _STRUCK = "struck"
+# The box of an annotation (x0, top, x1, bottom), and whether it can only say one line
+_Box = tuple[float, float, float, float, bool]
 # A line: its height from the top of the page, where it starts and ends, how thick it is, and its colour as the page says it
 _Stroke = tuple[float, float, float, float, object]
 
@@ -134,10 +153,29 @@ def _attach_strikes(page: object, lines: list[_Line]) -> list[_Entry]:
     """Set on each line of `lines` (read from `page`) the texts struck through and where they stand in it. Gives back each
     struck text as (text, `_STRUCK`, x0, x1, top, bottom), and with '' for `_STRUCK` each other place of the page where that
     text stands, so that of two equal values in a table the struck one is known (`strike_table_text`)."""
-    strokes = _strokes(page)
-    if not strokes:
+    strokes, boxes = _strokes(page), _boxes_of_annotations(page)
+    if not strokes and not boxes:
         return []
     baselines, letters = _letters_by_baseline(page)
+    found = _struck_by_lines(strokes, baselines, letters)
+    found += _struck_by_annotations(boxes, baselines, letters, {id(char) for struck in found for char in struck})
+    if not found:
+        return []
+    rows = _Rows(page, baselines, letters)
+    entries: list[_Entry] = []
+    struck_places: set[tuple[int, int]] = set()  # the first and the last letter of each struck text
+    for struck in found:
+        for piece in _cells_of(rows.with_scripts(struck)):
+            written = [char for char in _as_written(page, piece, share=0.5) if char["text"].strip()]
+            if written:
+                struck_places.add((id(written[0]), id(written[-1])))
+                entries.append((*_entry_of(written, _STRUCK), rows.spans_beside(piece)))
+    restrike_lines(lines, entries)
+    return entries + _same_text_elsewhere(page, {entry[0] for entry in entries}, baselines, letters, struck_places)
+
+
+def _struck_by_lines(strokes: list[_Stroke], baselines: list[float], letters: list[dict]) -> list[list[dict]]:
+    """The letters each line drawn on the page strikes; none on a page whose lines cross its text for another reason."""
     reach = max((char["size"] for char in letters), default=0.0) * _STRIKE_HIGH
     found: list[list[dict]] = []
     work = across = 0
@@ -153,17 +191,94 @@ def _attach_strikes(page: object, lines: list[_Line]) -> list[_Entry]:
     # More lines that only cross the text: a chart or a sheet of music, where one ends at its letters by chance
     if across > len(found) or not any(_WORDS.search("".join(char["text"] for char in struck)) for struck in found):
         return []
-    rows = _Rows(page, baselines, letters)
-    entries: list[_Entry] = []
-    struck_places: set[tuple[int, int]] = set()  # the first and the last letter of each struck text
-    for struck in found:
-        for piece in _cells_of(rows.with_scripts(struck)):
-            written = [char for char in _as_written(page, piece, share=0.5) if char["text"].strip()]
-            if written:
-                struck_places.add((id(written[0]), id(written[-1])))
-                entries.append((*_entry_of(written, _STRUCK), rows.spans_beside(piece)))
-    restrike_lines(lines, entries)
-    return entries + _same_text_elsewhere(page, {entry[0] for entry in entries}, baselines, letters, struck_places)
+    return found
+
+
+def _boxes_of_annotations(page: object) -> list[_Box]:
+    """Where text is struck with a `/StrikeOut` annotation that is shown, in the coordinates of the page's characters: its `/QuadPoints`,
+    four corners for each line, in whatever order the program wrote them. Without them its `/Rect`, which says it of one line only; an
+    empty list strikes nothing: the tool was taken up and laid down again, and the `/Rect` of a real one was larger than its page."""
+    try:
+        references = resolve1(page.page_obj.annots)
+    except Exception:  # noqa: BLE001 — the page is read without them
+        return []
+    if not isinstance(references, list):
+        return []
+    drawn = getattr(page, "as_drawn", page)  # a page with its text on its side stands turned (`_pdf_sideways`)
+    found: list[_Box] = []
+    looked_at = 0
+    for reference in references[:_ANNOTATIONS_MAX]:
+        try:
+            annotation = resolve1(reference)
+            if not isinstance(annotation, dict) or _name(annotation.get("Subtype")) != "StrikeOut" or _is_unseen(annotation):
+                continue
+            points = resolve1(annotation.get("QuadPoints"))
+            step = 8
+            if not isinstance(points, list):
+                points, step = resolve1(annotation.get("Rect")), 4
+            for start in range(0, len(points) - step + 1, step):
+                looked_at += 1
+                if looked_at > _BOXES_MAX:
+                    return []
+                values = [float(resolve1(value)) for value in points[start:start + step]]
+                corners = _page_corners(drawn, (min(values[::2]), min(values[1::2]), max(values[::2]), max(values[1::2])))
+                if corners and all(map(math.isfinite, corners)):
+                    found.append((*(corners if drawn is page else page.turned(corners)), step == 4))
+        except Exception:  # noqa: BLE001 — one annotation that cannot be read is left out, the others are still read
+            continue
+    return found
+
+
+def _struck_by_annotations(boxes: list[_Box], baselines: list[float], letters: list[dict],
+                           known: set[int]) -> list[list[dict]]:
+    """The letters in the boxes of struck lines, those of each line of text by themselves with the ones raised and lowered in it; not
+    those `known` to be struck by a line, nor raised or lowered ones struck alone, of which the text of a line does not say which they are."""
+    found: list[list[dict]] = []
+    work = 0
+    known = set(known)
+    reach = max((char["size"] for char in letters), default=0.0)
+    for x0, top, x1, bottom, of_one_line in boxes:
+        near = range(bisect_left(baselines, top), bisect_right(baselines, bottom + reach))
+        work += len(near)
+        if work > _WORK_MAX:
+            return []
+        inside = [(baselines[index], letters[index]) for index in near
+                  if top <= baselines[index] - _MIDDLE * letters[index]["size"] <= bottom
+                  and x0 <= (letters[index]["x0"] + letters[index]["x1"]) / 2 <= x1 and id(letters[index]) not in known]
+        lines = _lines_with_scripts(inside)
+        if of_one_line and (len(lines) != 1 or bottom - top > _LINE_HIGH * max(char["size"] for char in lines[0])):
+            continue
+        found += lines
+        known.update(id(char) for struck in lines for char in struck)
+    return [_once(struck) for struck in found if not _is_a_script(struck, baselines, letters)]
+
+
+def _lines_with_scripts(letters: list[tuple[float, dict]]) -> list[list[dict]]:
+    """Letters with their bases, from the top, as lines: those of one base, and with them the smaller ones raised or lowered beside them."""
+    lines: list[tuple[float, float, list[dict]]] = []  # the base, the size, the letters
+    for base, char in sorted(letters, key=lambda entry: (-entry[1]["size"], entry[0])):
+        size = char["size"]
+        own = next((line for line in lines if abs(line[0] - base) <= (_SCRIPT_REACH if size < _SCRIPT * line[1] else _SAME_BASE) * line[1]), None)
+        if own is None:
+            lines.append((base, size, own_letters := []))
+            own_letters.append(char)
+        else:
+            own[2].append(char)
+    return [line for _, _, line in sorted(lines, key=lambda line: line[0])]
+
+
+def _is_a_script(struck: list[dict], baselines: list[float], letters: list[dict]) -> bool:
+    """Whether the struck letters are all raised or lowered at a larger one right before or after them."""
+    size, first, last = max(char["size"] for char in struck), struck[0], struck[-1]
+    x0, x1 = min(char["x0"] for char in struck), max(char["x1"] for char in struck)
+    base = first["bottom"] - (first["matrix"][5] - first["y0"])
+    reach = _SCRIPT_REACH * size / 0.5
+    for index in range(bisect_left(baselines, base - reach), bisect_right(baselines, base + reach)):
+        char = letters[index]
+        if (size < _SCRIPT * char["size"] and 0.1 * char["size"] < abs(baselines[index] - base) <= _SCRIPT_REACH * char["size"]
+                and char is not last and min(abs(x0 - char["x1"]), abs(char["x0"] - x1)) < 0.3 * char["size"]):
+            return True
+    return False
 
 
 class _Rows:
@@ -190,7 +305,7 @@ class _Rows:
         """Where the letters of the line of a struck text start and end."""
         size = max(char["size"] for char in struck)
         row = [char for char in self._between(struck, 0.6 * size)
-               if abs(self._baselines[self._place[id(char)]] - self._baselines[self._place[id(struck[0])]]) <= 0.5
+               if abs(self._baselines[self._place[id(char)]] - self._baselines[self._place[id(struck[0])]]) <= max(0.5, _SAME_BASE * size)
                or char["size"] < 0.85 * size]
         return tuple((char["x0"], char["x1"]) for char in _as_written(self._page, _once(row))
                      for _ in (_NOT_DRAWN.sub("", char["text"]) if _is_a_formula(char["text"]) else char["text"].strip()))

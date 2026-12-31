@@ -51,6 +51,7 @@ _WATERMARK_SIZE_RATIO = 2.0
 # heading, so it is judged more narrowly than slanted text (_WATERMARK_SIZE_RATIO).
 _WATERMARK_FLAT_RATIO = 3.0
 _WATERMARK_LIGHT_MIN = 0.7
+_WHITE = 0.97
 # A watermark is over other text when the two overlap above their baselines: the box of a character is as tall as its font
 # size and reaches under the baseline by the room of the descenders, this share of it (`_above_baseline`). With the whole
 # boxes compared, a caption right under a large light figure, or a subtitle under a large light title, was 'over' it by the
@@ -322,6 +323,24 @@ _CURVE_TURN = 30.0
 _CURVE_REACH = 2.0
 
 
+def _is_pale(char: dict) -> bool:
+    """Whether the character is as pale as a watermark, its transparency blended in."""
+    colour = _fill_colour(char.get("non_stroking_color"))
+    return colour is not None and min(colour) >= _WATERMARK_LIGHT_MIN
+
+
+def _stamped(tilted: list[dict]) -> str:
+    """The letters of a stamp set twice or more over a page, where its slanted text is nothing else: all of it pale, and one text again
+    and again. A pale text that stands there once may be a title on a dark ground, and a white one is no stamp on white paper."""
+    letters = [char for char in tilted if char["text"].strip()]
+    if not letters or not all(map(_is_pale, letters)) or min(_fill_colour(letters[0]["non_stroking_color"])) > _WHITE:
+        return ""
+    # Letters of stamps over each other come mixed, so their order does not say it: each letter stands there as often as there are stamps
+    text = "".join("".join(char["text"].split()) for char in letters)
+    times = Counter(text)
+    return text if len(times) > 1 and math.gcd(*times.values()) > 1 else ""
+
+
 def _tilted_paragraphs(chars: list[dict], held: list[dict] | tuple[dict, ...] = ()) -> list[str]:
     """The text of the characters set at an angle (`_is_tilted`), read along their own direction: one paragraph for
     each run of lines of one direction that follow each other, each paragraph once.
@@ -352,8 +371,7 @@ def _tilted_paragraphs(chars: list[dict], held: list[dict] | tuple[dict, ...] = 
         if not (math.isfinite(a) and math.isfinite(b) and math.isfinite(x) and math.isfinite(y) and math.isfinite(size) and size > 0
                 and math.isfinite(advance)):
             continue
-        colour = _fill_colour(char.get("non_stroking_color"))
-        if colour is not None and min(colour) >= _WATERMARK_LIGHT_MIN:
+        if _is_pale(char):
             continue
         if advance < 0:
             a, b = -a, -b
