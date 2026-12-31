@@ -564,3 +564,74 @@ class TestDigitsNarrowerThanTheirPlace:
         texts = [(100, 700, "0.01"), (120, 700, "1")]
 
         assert (self._read(texts), self._read(texts, last=2)) == ("0.011", "0.01 1")
+
+
+class TestAWordSetApart:
+    """Words set with character spacing in a line whose other words are not, or whose capitals are set closer. The file writes its
+    spaces, so it says itself where a word ends."""
+
+    @staticmethod
+    def _line(*pieces: tuple[str, float], size: float = 10) -> str:
+        """A line of `pieces`, each a text and its character spacing in pt, written one after the other."""
+        def draw(pdf, index):
+            run = pdf.beginText(72, 700)
+            run.setFont("Helvetica", size)
+            for text, spacing in pieces:
+                run.setCharSpace(spacing)
+                run.textOut(text)
+            pdf.drawText(run)
+
+        return convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text.lstrip("# ")
+
+    def test_one_word_among_others(self):
+        assert self._line(("crowded nuclei ", 0), ("showing", 1.4), (" prominent parts", 0)) == "crowded nuclei showing prominent parts"
+
+    def test_capitals_set_closer(self):
+        """The narrowest gap of the line said that it had no spacing."""
+        assert self._line(("ANN", 1.4), ("U", 0.7), ("AL REPORT ON PROPERTY", 1.4)) == "ANNUAL REPORT ON PROPERTY"
+
+    def test_short_words_and_numbers_beside_a_word_of_their_spacing(self):
+        assert self._line(("COM", 2.6), ("U", 0.7), ("NE DI EMPOLI 2011", 2.6)) == "COMUNE DI EMPOLI 2011"
+
+    def test_the_space_after_a_comma_stays(self):
+        assert self._line(("Shih,", 1.4), ("Meyer", 1.4), (" and others", 0)) == "Shih, Meyer and others"
+
+    @pytest.mark.parametrize("pieces", [
+        [("Days ", 0), ("MTWTFSS", 6)],      # half a size apart or more: a typed space, or the head of a calendar
+        [("Points ", 0), ("12345", 2)],      # the numbers of an axis, beside no word of their spacing
+        [("Vector ", 0), ("xyz", 2)],        # too short to say so alone
+        [("Map ", 0), ("A=B+Cby", 2)],       # a formula, set apart by its signs
+    ])
+    def test_what_only_stands_apart_stays_apart(self, pieces):
+        assert self._line(*pieces) == f"{pieces[0][0]}{' '.join(pieces[1][0])}"
+
+    def test_a_link_over_the_word_stays(self):
+        """The text of a link is read letter by letter, and was not found in the line any more."""
+        def draw(pdf, index):
+            run = pdf.beginText(72, 700)
+            run.setFont("Helvetica", 10)
+            for text, spacing in (("see ", 0), ("showing", 1.4), (" the page", 0)):
+                run.setCharSpace(spacing)
+                run.textOut(text)
+            pdf.drawText(run)
+            start = 72 + pdf.stringWidth("see ", "Helvetica", 10)
+            width = pdf.stringWidth("showing", "Helvetica", 10) + 7 * 1.4
+            pdf.linkURL("http://example.org/a", (start, 697, start + width, 710))
+
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert text == "see [showing](http://example.org/a) the page"
+
+    def test_a_line_with_a_formula_is_not_asked(self):
+        """The space before a formula is none of the file, whose words may be parted by gaps alone ('Add $r_i$toR;')."""
+        from tests.test_pdf_formulas import _Sheet
+
+        sheet = _Sheet().put("Return").put("r", "italic", gap=2.5).lowered("i")
+        for word in ("if", "A", "B", "C", ";"):
+            sheet.put(word, "italic" if word in "AC" else "text", gap=2.5)
+
+        assert sheet.text() == "Return $r_i$ if A B C ;"
+
+    def test_a_line_without_a_space_character_is_not_asked(self):
+        """Its words may be parted by gaps alone, which only `_letter_spaced_text` weighs, over the whole line."""
+        assert self._line(("SHOW", 1.4), ("I", 0.4), ("NG", 1.4)) == "S H O W IN G"

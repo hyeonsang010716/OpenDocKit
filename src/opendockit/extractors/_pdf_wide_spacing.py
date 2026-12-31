@@ -1,8 +1,10 @@
 """Spaces read between East Asian characters that only stand apart by the character spacing of their line."""
 
-from itertools import accumulate
+from itertools import accumulate, pairwise
 from operator import itemgetter
 import re
+import statistics
+import unicodedata
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_chars import _LETTER_SPACING_MIN, _SPACING_TOLERANCE, _is_hangul, _is_slanted
@@ -24,6 +26,10 @@ _ITEM_MARK = re.compile(r"(?:[-*\u2013\u2022\u00b7\u25a0\u25a1\u25aa\u25c6\u25c7
 _JUSTIFIED_GAP = 0.25
 # A spacing is narrower than this: at half a size the gap is a space that was typed, which Hangul writes without a glyph
 _WIDE_SPACING_MAX = 0.47
+# Four gaps or more make a word set apart (`_without_gaps_in_words`), each this near to their middle, in character sizes
+_GAPS_OF_A_WORD_MIN = 4
+_EVEN_SPACING = 0.06
+_LETTERS_APART = re.compile(r"(?:(?<!\S)\S{1,2}\s+){2}")
 
 
 def _without_spacing_gaps(chars: list[dict], text: str, spacings: list[float]) -> str:
@@ -67,6 +73,71 @@ def _without_spacing_gaps(chars: list[dict], text: str, spacings: list[float]) -
             parts.append(piece)
             before += len(piece)
     return "".join(parts)
+
+
+def _without_gaps_in_words(chars: list[dict], text: str) -> str:
+    """The text of a line (`text`, of its characters `chars`) without the spaces inside a word set with character spacing, where
+    the file itself says where the words end; `text` itself when there is none.
+
+    Deliberate: `_letter_spaced_text` asks a whole line, so one word set apart among others ('nuclei s h o w i n g prominent'),
+    or a pair of capitals set closer ('A N N UA L'), kept its spaces. Here each stretch of characters between two space
+    characters of the file is asked (`_spacing_of_a_word`), in a line that has such characters: a program that writes its
+    spaces writes no word without them. A shorter word ('D I') and a number are closed up only in a line with a word of their
+    spacing: the numbers of an axis stand apart too. The space after a comma stays
+    (Pinned by: test_pdf_character_spacing.py::TestAWordSetApart)."""
+    if not _LETTERS_APART.search(text) or any(len(char["text"]) > 2 and "$" in char["text"] for char in chars):
+        return text  # (a formula folded into one character brings a space of its own: 'Add $r_i$ to R ;' of a file without any)
+    ordered = sorted(chars, key=itemgetter("x0"))
+    if "".join(char["text"] for char in ordered if char["text"].strip()) != "".join(text.split()):
+        return text  # read in another order than from left to right
+    stretches: list[list[dict]] = [[]]
+    for char in ordered:
+        if char["text"].strip():
+            stretches[-1].append(char)
+        elif stretches[-1]:
+            stretches.append([])
+    stretches = [stretch for stretch in stretches if stretch]
+    if len(stretches) < 2:
+        return text
+    spacings = [_spacing_of_a_word(stretch) for stretch in stretches]
+    of_words = [spacing for spacing, stretch in zip(spacings, stretches, strict=True)
+                if spacing and sum(char["text"].isalpha() for char in stretch) * 2 > len(stretch)]
+    closed: set[int] = set()
+    before = 0
+    for stretch, spacing in zip(stretches, spacings, strict=True):
+        size = stretch[0]["size"]
+        if not spacing and len(stretch) <= _GAPS_OF_A_WORD_MIN:  # 'D I', 'M O R E': too short to say so alone
+            spacing = _spacing_of_a_word(stretch, at_least=1)
+        known = spacing and any(abs(spacing - other) <= _EVEN_SPACING * size for other in of_words)
+        for left, right in pairwise(stretch):
+            before += len("".join(left["text"].split()))
+            if known and left["text"] not in ",;" and right["x0"] - left["x1"] <= spacing + _EVEN_SPACING * size:
+                closed.add(before)
+        before += len("".join(stretch[-1]["text"].split()))
+    parts: list[str] = []
+    read = 0
+    for piece in re.split(r"(\s+)", text):
+        if piece.isspace():
+            parts.append("" if read in closed else piece)
+        else:
+            parts.append(piece)
+            read += len(piece)
+    return "".join(parts)
+
+
+def _spacing_of_a_word(stretch: list[dict], at_least: int = _GAPS_OF_A_WORD_MIN) -> float:
+    """The character spacing (pt) of characters with no space character among them: their middle gap, when it is wide enough to be
+    read as a word gap and narrower than a typed space, with three quarters of the gaps like it. 0 for any other, and for
+    fewer than `at_least` gaps."""
+    gaps = [right["x0"] - left["x1"] for left, right in pairwise(stretch)]
+    size = stretch[0]["size"]
+    if len(gaps) < at_least or size <= 0:
+        return 0.0
+    if any(_is_slanted(char) or _WIDE.search(char["text"]) or unicodedata.category(char["text"][:1]) == "Sm" for char in stretch):
+        return 0.0  # a formula ('A \u2192 A \u2297 A by') is set apart by its signs
+    middle = statistics.median(gaps)
+    like = sum(abs(gap - middle) <= _EVEN_SPACING * size for gap in gaps)
+    return middle if _LETTER_SPACING_MIN * size <= middle < _WIDE_SPACING_MAX * size and like * 4 >= len(gaps) * 3 else 0.0
 
 
 def _spacing_of(pairs: list[tuple[dict, dict]], spacings: list[float]) -> float:
