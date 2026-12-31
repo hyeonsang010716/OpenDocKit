@@ -97,6 +97,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   with a page number) is handed over whole, and named in a warning where no pictures are. It came out as its margins alone.
 - PDF: a table with shaded rows of different widths, or with rules open at one side, is written once. It came out as two tables that
   lay across each other, with the rows or columns they share in both.
+- PDF: columns of figures that no line parts in a ruled table are columns of their own. A price list with lines only between its rows had
+  the code, the price without tax and the price with it in one cell.
 - PDF: a table without rules that is parted by titles of its rows ('LIABILITIES', 'Lease liabilities:') is one table also when it has
   no names or holds texts among its values. Each part was a table of its own.
 - PDF: the names of the columns of a table without rules are in it also when one of its columns holds texts (a plan number, a
