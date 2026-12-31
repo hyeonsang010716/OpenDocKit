@@ -10,6 +10,7 @@ and rules that cross them. Two columns, and pages whose tables the document name
 from bisect import bisect_left
 from dataclasses import dataclass, field
 from itertools import pairwise
+import math
 import re
 from statistics import median
 
@@ -32,6 +33,8 @@ _WORDS_MIN = 3
 _UNSPACED_MIN = 8
 _UNSPACED_LETTER = re.compile("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]")
 _SENTENCE_ENDS_INSIDE = re.compile("[.!?\u061f\u06d4][)\\]\"\u201d\u2019\u00bb]*\\s+\\S|[\u3002\uff01\uff1f]\\S")
+# The same with a space after a Chinese or Japanese full stop, as in lines spread to the width of their column
+_ENDS_BEFORE_A_SPACE = re.compile(_SENTENCE_ENDS_INSIDE.pattern + "|[\u3002\uff01\uff1f]\\s+\\S")
 _ENDS_MIN = 2  # of the lines of a text, the number and the share that hold the end of a sentence and the start of the next
 _ENDS_SHARE = 0.02
 # Of the lines of a text, the share that begins with a small letter (27% and more in the columns measured, none in the tables
@@ -42,6 +45,10 @@ _FULL_BREAKS = 0.8
 # lines, or for fewer, is a table (`_are_rows`)
 _ROW_GAP = 0.6
 _ROWS_BETWEEN_GAPS = 6
+# The columns of a table are without a full line at one height so many times as often as chance has it (1.6 times and more
+# in 98 of 100 tables made for it); those of a text about as often (0.8 to 0.94 in newspapers, magazines and leaflets)
+_TOGETHER = 1.2
+_TOGETHER_MIN = 0.01  # and of the height at least this share: full columns side by side are nowhere without a line
 _RULES_MIN = 3  # rules across the columns with so many lines between them, or fewer, are those of the rows of a table
 _LINES_BETWEEN_RULES = 6
 _NEXT_LINE = 1.5  # of the height of a line: how far below a line of a column the next one follows
@@ -109,10 +116,13 @@ def _text_columns(page_lines: list[_Line], width: float, rules: _Rules) -> list[
             groups.append([line])
     found = [column for group in groups for column in _columns_from(group)]
     # one story in two columns and one in three share a left edge: the columns of most lines are tried first, then the narrowest
+    a_table = False  # as the columns tried first look: others of the same page are not excused for their gaps then
     for order in (lambda column: -len(column.lines), lambda column: column.x1 - column.x0):
         kept = _side_by_side(sorted(found, key=order))
-        if len(kept) >= _COLUMNS_MIN and _run_on(kept) and _stand_side_by_side(kept, page_lines) and not (
-                _are_rows(kept) or _are_ruled_rows(kept, rules)):
+        if len(kept) < _COLUMNS_MIN or not (_run_on(kept) or _run_on_with_spaces(kept)) or not _stand_side_by_side(kept, page_lines):
+            continue
+        a_table = _are_rows(kept) and (a_table or _fall_short_together(kept))
+        if not a_table and not _are_ruled_rows(kept, rules):
             return kept
     return []
 
@@ -153,7 +163,7 @@ def _filled(group: list[_Line]) -> tuple[_Column | None, float]:
                    min(line.top for line in lines), max(line.bottom for line in lines)), full
 
 
-def _run_on(columns: list[_Column]) -> bool:
+def _run_on(columns: list[_Column], sentence_ends: re.Pattern[str] = _SENTENCE_ENDS_INSIDE) -> bool:
     """Whether the lines of the columns are broken where the column is full, in the middle of a sentence: so many begin with a
     small letter or, in a script without small letters, the next word had no room on the line before. And a sentence ends inside
     a line here and there, with the next one after it: a cell holds one sentence or none, also where it goes on in a second
@@ -161,7 +171,7 @@ def _run_on(columns: list[_Column]) -> bool:
     phrases each begin anew ('Maths with Mr Lee' over 'French with Ms Roy'), however wide they are (Pinned by:
     test_pdf.py::TestProseInTheColumnsOfANewspaper, TestBorderlessTableOfPhrases)."""
     lines = [line for column in columns for line in column.lines]
-    ends = sum(_SENTENCE_ENDS_INSIDE.search(line.text) is not None for line in lines)
+    ends = sum(sentence_ends.search(line.text) is not None for line in lines)
     if ends < max(_ENDS_MIN, _ENDS_SHARE * len(lines)):
         return False
     cased = [line.text.lstrip()[0] for line in lines if line.text.lstrip()[:1].isalpha() and any(map(str.islower, line.text))]
@@ -176,6 +186,12 @@ def _run_on(columns: list[_Column]) -> bool:
                 following += 1
                 full += line.x1 + (len(word) + 1) * letter > column.x1
     return full >= _FULL_BREAKS * following
+
+
+def _run_on_with_spaces(columns: list[_Column]) -> bool:
+    """Whether the columns run on when a space may stand after a Chinese or Japanese full stop. A table may hold such sentences
+    too, so the columns must not fall short together either, however few the gaps over all of them are."""
+    return _run_on(columns, _ENDS_BEFORE_A_SPACE) and not _fall_short_together(columns)
 
 
 def _stand_side_by_side(columns: list[_Column], lines: list[_Line]) -> bool:
@@ -204,6 +220,32 @@ def _are_rows(columns: list[_Column]) -> bool:
         reach = max(reach, line.bottom)
     rows = max(sum(line.bottom > top and line.top < bottom for line in column.lines) for column in columns)
     return gaps * _ROWS_BETWEEN_GAPS > rows
+
+
+def _fall_short_together(columns: list[_Column]) -> bool:
+    """Whether the columns are without a full line at the same heights more often than chance has it (`_TOGETHER`).
+
+    The cells of a row end together, and the last line of each is short, with little space under it or none. The paragraphs of
+    columns of text end each at a height of its own: with many short ones, some place in five columns of notices is always without
+    a full line in any of them (Pinned by: test_pdf_many_columns.py::TestTheNoticesOfANewspaper)."""
+    top, bottom = max(column.top for column in columns), min(column.bottom for column in columns)
+    if bottom <= top:
+        return False
+    by_column = [[((line.top + line.bottom) / 2, 0.8 * line.height) for line in column.lines] for column in columns]
+    bare = [1 - _covered(lines, top, bottom) for lines in by_column]
+    together = 1 - _covered([line for lines in by_column for line in lines], top, bottom)
+    return together >= max(_TOGETHER * math.prod(bare), _TOGETHER_MIN)
+
+
+def _covered(lines: list[tuple[float, float]], top: float, bottom: float) -> float:
+    """The share of the height from `top` to `bottom` that lines reach over, given as their middles and how far they reach from it."""
+    covered, reached = 0.0, top
+    for middle, reach in sorted(lines):
+        first, last = max(middle - reach, reached), min(middle + reach, bottom)
+        if last > first:
+            covered += last - first
+            reached = last
+    return covered / (bottom - top)
 
 
 def _sections(lines: list[_Line], width: float, rules: _Rules) -> list[_Section]:

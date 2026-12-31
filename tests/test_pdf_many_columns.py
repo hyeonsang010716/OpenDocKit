@@ -1,10 +1,13 @@
 """Pages set in three columns of running text or more: read column by column, between what crosses the columns."""
 
+import random
 import re
 
 import pytest
 
 from opendockit import ConvertOptions, convert
+from opendockit.extractors._pdf_many_columns import _text_columns
+from opendockit.extractors._pdf_model import _Line
 from tests import builder
 from tests.test_pdf_reading_order import _drawn_page
 
@@ -142,6 +145,41 @@ class TestColumnsAreReadOneAfterTheOther:
         assert places == sorted(places)
 
 
+class TestTheNoticesOfANewspaper:
+    """Many short paragraphs under each other, in five columns: the page was one table of a hundred rows, each of them made of
+    the lines of five notices."""
+
+    def test_a_space_after_the_full_stop_of_a_chinese_text(self):
+        """The lines are spread to the width of the column, and what is drawn after a full stop stands a space away."""
+        from tests.test_pdf import _FONT, _korean_pdf
+
+        text = "本公司董事會全體成員保證公告內容真實準確。 本次會議應到董事九名實到九名。 會議由董事長主持。 經審議形成以下決議"
+
+        def draw(pdf, index):
+            pdf.setFont(_FONT, 9)
+            for name, x in zip("甲乙丙", _LEFTS, strict=True):
+                for number in range(30):
+                    start = number * 7 % 40
+                    pdf.drawString(x, 700 - number * 13, f"{name}{number:02d}{(text + text)[start:start + 15]}")
+
+        read = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert "|" not in read
+        assert _in_order(read, *(f"{name}{number:02d}" for name in "甲乙丙" for number in range(30)))
+
+    def test_paragraphs_that_end_each_at_its_own_height(self):
+        """Where no column has a full line there is no gap between rows: with paragraphs of two lines and three it happens by chance."""
+        def draw(pdf):
+            for column, (name, x) in enumerate(zip("abc", _LEFTS, strict=True)):
+                short = set(random.Random(81 + column).sample(range(1, 48), 22))
+                _draw(pdf, x, 100, [f"{name}{number} it ends." if number in short else line for number, line in enumerate(_prose(name, 48))], pitch=12)
+
+        read = _read(draw)
+
+        assert "|" not in read
+        assert _in_order(read, *(f"{name}{number} " for name in "abc" for number in range(48)))
+
+
 class TestWhatIsNoColumn:
     def test_a_table_of_texts_whose_rows_end_together_stays_one(self):
         """Cells of three lines, a gap over the whole width under each row."""
@@ -153,6 +191,34 @@ class TestWhatIsNoColumn:
         text = _read(draw)
 
         assert _in_order(text, "ar0n0", "br0n0", "cr0n0", "ar1n0", "br1n0", "cr1n0", "ar7n0", "br7n0", "cr7n0")
+
+    @pytest.mark.parametrize("space", [3, 5])
+    def test_the_rows_of_a_table_with_little_space_between_them(self, space):
+        """The last lines of the cells are short, and all of them end together: rows set as close as the program sets them by itself."""
+        cells = [("Frames may be delivered late. The", "firm was chosen last", "The work would stop for weeks and", "crews move",
+                  "Order the frames from a second", "firm"),
+                 ("Costs may rise. The price of steel", "went up again", "The budget would not be enough for", "the roof",
+                  "Ask the bank for a credit line and", "wait")]
+
+        def draw(pdf):
+            for row in range(12):
+                for column, (name, x) in enumerate(zip("abc", _LEFTS, strict=True)):
+                    first, second = cells[row % 2][2 * column:2 * column + 2]
+                    _draw(pdf, x, 100 + row * (22 + space), [f"{name}{row} {first}", second], pitch=11)
+
+        assert _in_order(_read(draw), *(f"{name}{row} " for row in range(12) for name in "abc"))
+
+    @pytest.mark.parametrize("level, columns", [(True, 0), (False, 3)])
+    def test_a_chinese_table_with_a_space_after_its_full_stops(self, level, columns):
+        """Sentences may end inside its cells as well; what tells it from a text is that the cells of a row end together."""
+        lines = []
+        for column, x in enumerate((40.0, 220.0, 400.0)):
+            for row in range(7):
+                for line in range(6):
+                    top = 100.0 + row * 77 + line * 11 + (0 if level else column * 22)
+                    lines.append(_Line(top=top, bottom=top + 9, x0=x, x1=x + 150, size=9, text="供應商交貨延遲。 工程因此停止施工"))
+
+        assert len(_text_columns(sorted(lines, key=lambda line: line.top), 612.0, [])) == columns
 
     def test_columns_of_numbers_are_a_table(self):
         """Three numbers with spaces between them are not three words of a text ('3.5 3.3 3.6')."""
