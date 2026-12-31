@@ -68,6 +68,7 @@ Tables:
 - A document whose cross-reference table is damaged is read whole, the cross-reference rebuilt from the objects in the file.
 - Striped (row-shaded) tables, including vertically merged cells and an unshaded header (its names on several lines too) and first row, and those of web pages printed to PDF, with
   the names of their columns on every page they go on to.
+- Tables with cells drawn around their numbers alone: the names of the rows beside them, and columns of numbers that go on without cells, are in the table.
 - A table continued on the next page gets the header row of the previous page.
 - A table inside a table is flattened into one table by repeating the outer table's label on every row.
 - Two-column "item value" layouts, including values wider than half the page and values wrapped inside a cell.

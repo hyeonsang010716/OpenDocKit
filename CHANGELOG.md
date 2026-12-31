@@ -100,6 +100,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: the degree sign of a temperature drawn as a small raised `o` is written `°` (`37 °C`, not `37 ^oC`).
 - Commas and quotes stored as control characters (U+0082 and others) between Chinese, Japanese or Korean letters are written; they were removed.
 - PDF: a page that holds nothing but a pale slanted watermark, set on it twice or more, is empty; the watermark was written as its text, with a warning that the page could not be analysed.
+- PDF: the names of the rows that stand outside a table, beside cells drawn around its numbers alone, are its first column, and the columns
+  of numbers that go on at its other side are in it too. Such a table, usual in insurance filings, came out as bare numbers with the names in
+  lines of text. The names of its columns are found when they are numbers ('12 | 24 | 36 months') or set in one to several lines around one height.
+- PDF: the first row of a financial statement whose amounts and currency signs run together is in the table, with the names over it.
 - PDF: a table whose rows are shaded in turn, as in the annual reports of companies, has the names of its columns when these stand over it without
   a fill, on several lines or beside columns for the signs of the currency. The years came out as paragraphs and the first row of values was
   the header. First rows that have no fill either are in the table too.

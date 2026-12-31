@@ -8,7 +8,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
 from opendockit import ConvertOptions, convert
-from opendockit.extractors._pdf_names_above import _says_of_rows
+from opendockit.extractors._pdf_names_above import _count_the_columns, _may_name_groups, _says_of_rows
 from tests.test_pdf_group_headers import _BODY, _UNDER_GROUPS, _pdf
 
 
@@ -194,6 +194,27 @@ class TestNamesAbove:
     def test_the_name_of_a_group_is_not_put_to_the_one_column_it_is_nearest_to(self):
         text = _pdf([[(200, "Past years"), (312, "Coming years")], *_YEARS, *_BODY])
         assert text.startswith("Past years\n\nComing years\n\n" + _HEADER)
+
+    def test_numbers_in_equal_steps_are_names(self):
+        """The months of development of a triangle: '12 | 24 | 36 | 48'. In other steps, or three alone, they are values."""
+        months = ["Year", (184, "12"), (239, "24"), (304, "36"), (359, "48")]
+        assert _pdf([months, *_BODY]).startswith("| Year | 12 | 24 | 36 | 48 |\n| --- | --- | --- | --- | --- |\n| North | 135 |")
+        assert not _count_the_columns([[], [], [], [], []], [1, 2, 3, 4], [[(0, 1, text)] for text in ("12", "24", "36", "60")])
+        assert not _count_the_columns([[], [], [], []], [1, 2, 3], [[(0, 1, text)] for text in ("12", "24", "36")])
+        assert not _count_the_columns([[], [], [], [], [], []], [1, 2, 3, 4], [[(0, 1, text)] for text in ("12", "24", "36", "48")])
+
+    def test_two_upper_lines_with_one_name_between_them_are_no_groups(self):
+        """'Greater' over 'China' and 'Rest of' over 'Asia': as titles of groups both would have the name between them."""
+        names = [[], [(0, 20, "Europe")], [(50, 70, "China")], [(100, 120, "Japan")], [(150, 170, "Asia")], [(200, 220, "Total")]]
+        stacks = [[name] if name else [] for name in names]
+        assert not _may_name_groups(stacks, [2, 4], [[(45, 75, "Greater")], [(146, 174, "Rest of")]])
+        # one alone may be the title of the three names around it, and so may two that begin where a name begins
+        assert _may_name_groups(stacks, [2], [[(45, 75, "Greater")]])
+        assert _may_name_groups(stacks, [2, 4], [[(50, 80, "Actual")], [(150, 180, "Budget")]])
+
+    def test_the_unit_under_the_names_is_said_of_the_table(self):
+        text = _pdf([*_YEARS, 1, [(255, "(in millions)")], 3, *_BODY])
+        assert text.startswith(_HEADER.replace("| |", "| (in millions) |", 1) + "| North | 135 | 61.0 | 60 | 39.0 |\n")
 
     def test_a_table_with_names_keeps_them(self):
         text = _pdf([[(60, "Report of the year")], ["Region", "Number", "Percent", "Mean", "Median"], *_BODY])

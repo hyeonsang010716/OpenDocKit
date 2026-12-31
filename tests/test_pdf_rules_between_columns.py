@@ -58,7 +58,7 @@ def test_a_grid_with_rules_of_its_own_stays_a_table():
     """The cells of a chart that shades a grid stand between the rules of the figure too."""
     text = _text([180, 290, 400], boxes=True)
 
-    assert ["50.0 51.1", "52.2 53.3"] in _table(text)
+    assert [_ROWS[1][0], "50.0 51.1", "52.2 53.3"] == _table(text)[0][:3]
 
 
 def test_lines_without_text_beside_them_are_the_table():

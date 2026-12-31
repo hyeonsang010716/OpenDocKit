@@ -7,6 +7,8 @@ from reportlab.pdfgen import canvas
 
 from opendockit import ConvertOptions, convert
 from opendockit.extractors._pdf_group_headers import _is_amount
+from opendockit.extractors._pdf_model import _Line, _Table
+from opendockit.extractors._pdf_rows_above import _amounts_of, _cells_of
 
 
 _RIGHT = (300, 380, 460)
@@ -147,3 +149,29 @@ def test_names_with_a_number_beside_a_label_stay_names(names: list[str], off: in
     pdf.save()
     text = convert(buffer.getvalue(), "a.pdf", ConvertOptions(page_markers=False)).text
     assert text.startswith("| " + " | ".join(names) + " |\n")
+
+
+def test_amounts_with_signs_between_them_are_as_many():
+    """'$ 9,752 $ 4,332 $' is one text where the sign of each column stands right behind the amount before it."""
+    table = _Table(top=100, bottom=120, x0=50, x1=460, text="", spans=((50, 200), (260, 300), (340, 380), (420, 460)))
+    assert _amounts_of(table, (250, 408, "$ 9,752 $ 4,332 $")) == [(260, 300, "$ 9,752"), (340, 380, "$ 4,332"), (408, 408, "$")]
+    assert _amounts_of(table, (260, 460, "(8,123 ) $ (978) $ \u2014")) == [(260, 300, "(8,123 )"), (340, 380, "$ (978)"), (420, 460, "$ \u2014")]
+    for text in ("$ 9,752 $", "9,752 4,332", "$ 9,752 of $ 4,332", "$ 9,752 $ 4,332 $ 2,796", "$ $ 9,752 $ 4,332", "$ 9,752 4,332 $ $"):
+        assert _amounts_of(table, (250, 408, text)) == [(250, 408, text)]
+
+
+@pytest.mark.parametrize("amounts", [["-300 \u20ac", "5,000 \u20ac", "40"], ["\u2014", "5,000 \u20ac", "6,000"], ["\u2014", "5,000 \u20ac", "6,000 \u20ac"]])
+def test_a_sign_behind_an_amount_stays_there_after_a_minus_or_a_dash(amounts):
+    table = _Table(top=100, bottom=120, x0=50, x1=460, text="", spans=((50, 200), (260, 300), (340, 380), (420, 460)))
+    sides = [(50, 100), *table.spans[1:]]
+    row = [_Line(top=90, bottom=99, x0=x0, x1=x1, text=text, size=9) for (x0, x1), text in zip(sides, ["Change", *amounts], strict=True)]
+    cells = _cells_of(table, row)
+    assert cells is not None and [cell.text for cell in cells[1:]] == amounts
+
+
+def test_a_dash_before_the_first_sign_is_an_amount():
+    row = [_Line(top=90, bottom=99, x0=x0, x1=x1, text=text, size=9) for x0, x1, text in ((50, 100, "Net sales"), (290, 380, "\u2014 $ 4,332"), (440, 460, "$ 7"))]
+    table = _Table(top=100, bottom=120, x0=50, x1=460, text="", spans=((50, 200), (260, 300), (340, 380), (420, 460)))
+    row[1].x0 = 270
+    cells = _cells_of(table, row)
+    assert cells is not None and [cell.text for cell in cells] == ["Net sales", "\u2014", "$ 4,332", "$ 7"]

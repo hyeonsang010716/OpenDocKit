@@ -132,12 +132,56 @@ def test_the_first_rows_without_a_fill_go_into_the_table():
     assert text.startswith("| | 2024 | 2023 |\n| --- | --- | --- |\n| Current assets: | | |\n| Cash | $ 227 | $ 270 |\n| Land | 9,060 | 9,027 |\n")
 
 
+def test_numbers_in_equal_steps_under_names_are_values():
+    rows = [["Revenue", "14,276", "8,516", "3,100", "2,001"], ["Costs", "10,100", "6,200", "2,000", "1,500"], ["Tax", "900", "400", "200", "100"]]
+    places, sides = (205, 265, 325, 385), (60, 200, 260, 320, 380, 440)
+
+    def text(*over):
+        def draw(pdf):
+            for y, cells in over:
+                _line(pdf, y, cells)
+            pdf.grid(sides, [_HEIGHT - 114 - 14 * number for number in range(4)])
+            for number, row in enumerate(rows):
+                _line(pdf, 116 + 14 * number, [(side + 5, cell) for side, cell in zip(sides, row, strict=False)])
+        return _read(draw)
+
+    asked = (100, [(60, "Respondents"), *zip(places, ("50", "100", "150", "200"), strict=True)])
+    assert text(asked).startswith("| Respondents | 50 | 100 | 150 | 200 |\n| --- |")
+    assert "North 50" not in text((86, list(zip(places, ("North", "South", "East", "West"), strict=True))), asked)
+
+
+def _triangle(names):
+    """A triangle of years: what is not known yet is one empty cell in each row, and nothing is known of the last column."""
+    buffer = io.BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=(612, _HEIGHT))
+    _line(pdf, 88, names)
+    sides = [100, 160, 220, 280, 340, 400]
+    for number, row in enumerate([["2019", "11", "21", "31"], ["2020", "12", "22"], ["2021", "13"]]):
+        top, last = 100 + _ROW * number, len(row)
+        for left, right in [*zip(sides[:last], sides[1:last + 1], strict=True), *([(sides[last], sides[4])] if last < 4 else []), (sides[4], sides[5])]:
+            pdf.rect(left, _HEIGHT - top - _ROW, right - left, _ROW)
+        _line(pdf, top, [(sides[column] + 4, text) for column, text in enumerate(row)])
+    pdf.save()
+    return convert(buffer.getvalue(), "a.pdf", ConvertOptions(page_markers=False)).text
+
+
+def test_empty_cells_drawn_as_one_do_not_keep_the_names_out():
+    text = _triangle([(104, "Year"), (164, "First"), (224, "Second"), (284, "Third"), (344, "Fourth")])
+    assert text == ("| Year | First | Second | Third | Fourth |\n| --- | --- | --- | --- | --- |\n| 2019 | 11 | 21 | 31 | |\n"
+                    "| 2020 | 12 | 22 | | |\n| 2021 | 13 | | | |")
+
+
+def test_an_empty_column_without_a_name_does_not_keep_the_others_out():
+    assert _triangle([(104, "Year"), (164, "First"), (224, "Second"), (284, "Third")]).startswith("| Year | First | Second | Third |\n")
+
+
 def test_only_a_table_with_drawn_cells_none_of_them_merged_is_looked_at():
     """The search for aligned rows looks at the others; where a table has its merged cells is kept by the number of the row."""
     table = _Table(top=100, bottom=126, x0=50, x1=360, text="", rows=[["Consolidated", "2 %", "11 %"], ["Europe", "1 %", "17 %"]],
                    spans=((50, 200), (200, 280), (280, 360)))
     drawn = replace(table, cells=((50, 100, 200, 113),))
     assert _may_lack_names(drawn) and not _may_lack_names(table) and not _may_lack_names(replace(drawn, merges=((1, 1, 1, 2),)))
+    assert _may_lack_names(replace(drawn, rows=[table.rows[0], ["Europe", "", ""]], merges=((1, 1, 1, 2),)))
 
 
 def test_a_text_beside_the_table_comes_after_it_when_it_begins_under_the_names():
