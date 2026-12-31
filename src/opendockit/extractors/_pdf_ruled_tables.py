@@ -37,6 +37,7 @@ from opendockit.extractors._pdf_open_tables import _merge_split_header, _open_si
 from opendockit.extractors._pdf_overlapping_tables import _one_table_for_each_text
 from opendockit.extractors._pdf_pdfminer import _CELL_CLIPS, _INFLATE_BUDGET
 from opendockit.extractors._pdf_shaded_tables import _column_edges, _is_inner_part, _mark_filled_cells, _rule_line, _with_shaded_rows
+from opendockit.extractors._pdf_striped_tables import _striped_tables
 from opendockit.extractors._pdf_table_filters import _dropping_page_indexes
 from opendockit.extractors._pdf_typed_ticks import _without_drawn_boxes
 from opendockit.extractors._pdf_value_columns import _with_columns_of_values
@@ -477,8 +478,9 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
     open_sided = [_with_short_rules_through(page, table) for table in open_sided]
     found = _with_shaded_rows(page, open_sided + [table for table in regular
                                                   if not any(_encloses(other.bbox, table.bbox) for other in open_sided)])
-    found = _one_table_for_each_text(page, found, lambda table: _read_as_a_table(page, table, page_area) is not None)
     # after the shaded rows, which find a shaded table again from the page's own rules
+    found = _striped_tables(page, found, left_out)
+    found = _one_table_for_each_text(page, found, lambda table: _read_as_a_table(page, table, page_area) is not None)
     found = [_closed_above_open_header(page, table) for table in found]
     found = [_with_rows_between_breaks(page, table, lambda: _verticals_by_x(page)[1]) for table in found]
     found = [_with_columns_of_values(page, _with_rows_of_values(page, table)) for table in found]

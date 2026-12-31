@@ -273,6 +273,10 @@ def _carry_table_headers(pages: list[_Page]) -> None:
         # A formula (`_Table.formula`) is no part of a table, and has no header to give or take
         if not (last.rows and first.rows and last.spans) or last.formula or first.formula:
             continue
+        if (last.drawn_on[1] and first.drawn_on[0] and last.names_in_their_font and len(last.spans) == len(first.spans)
+                and _same_columns(last.spans, first.spans)):
+            _go_on_as_drawn(last, first)
+            continue
         if (any(line.top > last.bottom and not _in_margin(line, previous) for line in previous.lines)
                 or any(figure[1] > last.bottom for figure in previous.figures)
                 or any(line.bottom < first.top and not _in_margin(line, page) for line in page.lines)
@@ -319,6 +323,21 @@ def _carry_table_headers(pages: list[_Page]) -> None:
             first.bands = ((-math.inf, -math.inf), *first.bands)  # the carried-over header row has no position on the page
         if first.lines:
             first.spans = last.spans  # fitted to the previous table's columns, so the next page is fitted to them too
+
+
+def _go_on_as_drawn(last: _Table, first: _Table) -> None:
+    """The header of `last` put on `first`, the same table as the page draws it: its frame goes on past the bottom of the page before and
+    past the top of this one. What the cells hold need not tell that they belong together; only that the first row is a header is asked, by its
+    font: the first row of a form ('Name | Ada') or of a table without names is none."""
+    header = last.rows[0]
+    first.continued = first.names_in_their_font = True
+    again = sum(1 for name, cell in zip(header, first.rows[0], strict=False) if name == cell) * 2 > len(header)
+    if sum(1 for cell in header if cell.strip()) >= 2 and not _has_value_text(header) and not again:
+        first.rows = [header, *first.rows]
+        first.merges = ()
+        if first.bands:
+            first.bands = ((-math.inf, -math.inf), *first.bands)
+    first.text = _table_text(first)
 
 
 def _with_the_parts_above(page: _Page, table: _Table) -> list[list[str]]:

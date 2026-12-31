@@ -2511,6 +2511,8 @@ _CLIP_SLACK = 2.0  # points a shape may stand out of its clip or of the page
 _TEXT_AREA = 0.6  # of the page, across or upwards: the clip of its text is longer, one of a band or a tile is not
 _THIN = 3.0  # a filled box no wider than this is a line
 _PAINTING = "_opendockit_painting"  # on the device while it paints a path of several boxes, for which it calls itself
+# On the layout of a page: the boxes of the lines and frames that ran off it and were cut to the clip, each as it was drawn and as it is seen
+_CUT_OFF = "_opendockit_cut_off"
 _GROUNDS = "_opendockit_grounds"  # on the device: the last white boxes that ran off the page (`_without_framed_grounds`), with their page
 _paint_path = PDFPageAggregatorWithMarkedContent.paint_path
 
@@ -2542,7 +2544,11 @@ def _paint_path_inside_its_clip(self: PDFPageAggregatorWithMarkedContent, gstate
     if len(shapes) > before and clip[0] <= clip[2] and clip[1] <= clip[3]:
         page = self._stack[0] if self._stack else self.cur_item
         grounds, lines = [], []
-        shapes[before:] = [shape for shape in shapes[before:] if _cut_to_its_clip(shape, clip, page.bbox, grounds, lines)]
+        drawn = [(shape, shape.bbox) for shape in shapes[before:]]
+        shapes[before:] = [shape for shape, _ in drawn if _cut_to_its_clip(shape, clip, page.bbox, grounds, lines)]
+        cut_off = [(box, shape.bbox) for shape, box in drawn if shape.bbox != box]
+        if cut_off:
+            page.__dict__.setdefault(_CUT_OFF, []).extend(cut_off)
         if grounds or lines:
             known = self.__dict__.get(_GROUNDS)
             if known is None or known[0] is not page:

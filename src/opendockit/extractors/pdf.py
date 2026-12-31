@@ -232,6 +232,7 @@ from opendockit.extractors._pdf_shaded_tables import _shade_bands, _thin_rules
 from opendockit.extractors._pdf_sideways import _SidewaysPage, _with_its_text_upright
 from opendockit.extractors._pdf_sign_columns import _join_sign_columns
 from opendockit.extractors._pdf_strikes import _attach_strikes
+from opendockit.extractors._pdf_striped_tables import _drawn_past_the_page
 from opendockit.extractors._pdf_table_filters import (
     _straighten_rules,
     _without_chart_bars,
@@ -2043,8 +2044,8 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     lookups = _TableLookups(page, figures)
     unmapped, lost_text = _unmapped_glyphs(page_chars)
     return _Page(number=page.page_number, width=float(page.width), height=float(page.height), lines=lines,
-                 tables=[_with_open_below(_ruled_table(bbox, rows, boxes, lookups, header), lookups)
-                         for bbox, rows, boxes, header in tables],
+                 tables=_drawn_past_the_page(page, [_with_open_below(_ruled_table(bbox, rows, boxes, lookups, header), lookups)
+                                                    for bbox, rows, boxes, header in tables]),
                  has_images=bool(page.images), view=view, figures=figures,
                  has_outlines=outline_points >= _OUTLINE_MIN_POINTS,
                  outlined_text=bool(lines) and not tables and sum(len(line.text) for line in lines) <= _LITTLE_TEXT_CHARS

@@ -522,6 +522,11 @@ class _Table:
     # of each author, in the order of the authors. It keeps its place as a table does, has no `spans` and no `lines`,
     # and is written author by author (`_authors_text`)
     authors: tuple[tuple[str, ...], ...] = ()
+    # Whether the frame of a ruled table is drawn on past the top of the page and past its bottom: a program that prints a web page
+    # draws the whole table on each of its pages (`_pdf_striped_tables._drawn_past_the_page`, `_carry_table_headers`)
+    drawn_on: tuple[bool, bool] = (False, False)
+    # Whether its first row is set in another font than the other rows, as the names of the columns are on a web page
+    names_in_their_font: bool = False
 
 
 @dataclass(frozen=True, slots=True)
