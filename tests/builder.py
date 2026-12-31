@@ -795,9 +795,9 @@ def pdf_with_font_runs(lines: list[str]) -> bytes:
     return buffer.getvalue()
 
 
-def pdf_scanned_in_strips(pages: list[list[str]], *, strips: int = 20, gap: float = 0.0) -> bytes:
+def pdf_scanned_in_strips(pages: list[list[str]], *, strips: int = 20, gap: float = 0.0, across: int = 1) -> bytes:
     """PDF whose scanner stored each page as horizontal strips: on every page `strips` distinct image strips cover the page from
-    top to bottom (`gap` pt between strips), with text-layer lines laid on top."""
+    top to bottom (`gap` pt between strips), each cut into `across` pieces, with text-layer lines laid on top."""
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfbase import pdfmetrics
@@ -811,8 +811,10 @@ def pdf_scanned_in_strips(pages: list[list[str]], *, strips: int = 20, gap: floa
     for index, lines in enumerate(pages):
         strip_height = height / strips
         for strip in range(strips):
-            picture = ImageReader(BytesIO(png_bytes(1240, 88, seed=100 + index * strips + strip)))
-            pdf.drawImage(picture, 0, height - (strip + 1) * strip_height + gap / 2, width=width, height=strip_height - gap)
+            for piece in range(across):
+                picture = ImageReader(BytesIO(png_bytes(1240 // across, 88, seed=100 + (index * strips + strip) * across + piece)))
+                pdf.drawImage(picture, piece * width / across, height - (strip + 1) * strip_height + gap / 2, width=width / across,
+                              height=strip_height - gap)
         pdf.setFont("HYSMyeongJo-Medium", 10)
         for row, line in enumerate(lines):
             pdf.drawString(72, height - 100 - row * 18, line)
