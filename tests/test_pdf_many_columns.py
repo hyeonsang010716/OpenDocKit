@@ -45,9 +45,13 @@ def _in_order(text: str, *parts: str) -> bool:
 
 
 class TestColumnsAreReadOneAfterTheOther:
-    def test_three_columns_of_level_lines(self):
+    @pytest.mark.parametrize("on_its_head", [False, True])
+    def test_three_columns_of_level_lines(self, on_its_head):
         """The lines of the three columns stand level, a little apart: they were the rows of a table without a grid."""
         def draw(pdf):
+            if on_its_head:
+                pdf.translate(*pdf._pagesize)
+                pdf.rotate(180)
             for name, x in zip("abc", _LEFTS, strict=True):
                 _draw(pdf, x, 100, _prose(name, 40))
 

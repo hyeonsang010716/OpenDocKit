@@ -579,9 +579,9 @@ def _chars_of_every_kind(page: _Page) -> int:
 
 
 def _has_only_a_stamp(page: _Page) -> bool:
-    """Whether the page has no text of its own but lines in its top and bottom margins. Not told of a page turned to be read
-    (vertical writing), nor of lines without a place (`size` 0: simple extraction)."""
-    if page.tables or page.sideways or page.tilted or page.lines and page.before_turning is not None:
+    """Whether the page has no text of its own but lines in its top and bottom margins. Not told of a page turned by a quarter to be
+    read (vertical writing), nor of lines without a place (`size` 0: simple extraction)."""
+    if page.tables or page.sideways or page.tilted or page.lines and page.before_turning is not None and not page.on_its_head:
         return False
     top, bottom = page.view[1], page.view[3]
     margin = (bottom - top) * _STAMP_MARGIN

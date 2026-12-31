@@ -1,5 +1,5 @@
 """Pages whose text is set on its side (a wide table laid across an upright page): the text is turned upright, between the lines
-that stand upright over and under it, and the page is read as any other.
+that stand upright over and under it, and the page is read as any other. So is a page whose text stands on its head.
 """
 
 from math import inf
@@ -24,6 +24,11 @@ _OTHERS_SHARE = 0.1
 _REACH_LEAST, _LINES_LEAST = 0.2, 3
 # A shape is of the table when its middle is no further than this (pt) past the text and the rules that run along it
 _SHAPE_REACH = 3.0
+
+# A page stands on its head when this many of its visible characters do, and all but this share of them
+_ON_THE_HEAD_LEAST, _ON_THE_HEAD_BY_PICTURES, _ON_THE_FEET_SHARE = 10, 40, 0.1
+# ... each turned by half a circle but for this slope
+_UPRIGHT_TILT = 0.02
 
 _Box = tuple[float, float, float, float]
 
@@ -59,15 +64,11 @@ class _SidewaysPage(DerivedPage):
         chars = [char for char in page.chars if id(char) not in apart]
         inside = [_box(char) for char in chars if self._is_inside(_box(char))]
         inside += [_box(shape) for kind in ("rect", "line") for shape in shapes[kind] if self._is_inside(_box(shape))]
-        left, right = max(0.0, min(box[0] for box in inside)), min(float(page.width), max(box[2] for box in inside))
-        # From the text and its rules, not from every shape: a panel behind the whole page reaches past the upright lines too
-        self.head, foot = max(0.0, top), bottom
-        self.left, self.right, self.height_before = left, right, float(page.height)
-        self.down = max(0.0, self.head + (right - left) - foot)  # how far what is under the text moves
+        self.height_before = float(page.height)
+        self._measure(inside, top, bottom)
         # Says to `_text_view` and `_clip_tables` that the boxes the document states are not those of this page
         self.rotation = 90
         self.root_page = self
-        self.bbox = self.mediabox = self.cropbox = (0.0, 0.0, max(float(page.width), self.height_before), self.height_before + self.down)
         self.initial_doctop = 0.0
         self._objects = {kind: [self._turned_shape(shape) for shape in found] for kind, found in shapes.items()}
         turned = [self._turned_char(char) for char in _as_drawn(page, [char for char in chars if self._is_inside(_box(char))])]
@@ -77,6 +78,15 @@ class _SidewaysPage(DerivedPage):
         self._layout.extend(_layout_char(char) for char in self._objects["char"])
         self._layout.analyze(page.pdf.laparams)
         self._objects["textlinehorizontal"] = [self.process_object(line) for line in _page_text_lines(self._layout)]
+
+    def _measure(self, inside: list[_Box], top: float, bottom: float) -> None:
+        """Where the turned text stands on this page, and how large the page is."""
+        width = float(self.as_drawn.width)
+        # From the text and its rules, not from every shape: a panel behind the whole page reaches past the upright lines too
+        self.left, self.right = max(0.0, min(box[0] for box in inside)), min(width, max(box[2] for box in inside))
+        self.head = max(0.0, top)
+        self.down = max(0.0, self.head + (self.right - self.left) - bottom)  # how far what is under the text moves
+        self.bbox = self.mediabox = self.cropbox = (0.0, 0.0, max(width, self.height_before), self.height_before + self.down)
 
     @property
     def layout(self) -> LTPage:
@@ -116,15 +126,43 @@ class _SidewaysPage(DerivedPage):
 
     def _turned_char(self, char: dict) -> dict:
         turned = self._at(char, self.turned(_box(char)))
-        a, b, c, d, e, f = char["matrix"]
-        x, y = self._point(e, self.height_before - f)
-        matrix = (b, -a, d, -c, x, self.height - y) if self.side > 0 else (-b, a, -d, c, x, self.height - y)
+        matrix = self._turned_matrix(char)
         upright = matrix[0] * matrix[3] > 0 and matrix[1] * matrix[2] <= 0
         return {**turned, "matrix": matrix, "upright": upright, "size": turned["height"]}
+
+    def _turned_matrix(self, char: dict) -> tuple[float, ...]:
+        a, b, c, d, e, f = char["matrix"]
+        x, y = self._point(e, self.height_before - f)
+        return (b, -a, d, -c, x, self.height - y) if self.side > 0 else (-b, a, -d, c, x, self.height - y)
 
     def _moved_char(self, char: dict) -> dict:
         moved = self._at(char, self.turned(_box(char)))
         return {**moved, "matrix": (*char["matrix"][:5], char["matrix"][5] + moved["y0"] - char["y0"])}
+
+
+class _PageOnItsHead(_SidewaysPage):
+    """A page turned by half a circle, with all that is drawn on it: its first line is the last one of the page as it was, and
+    begins at its right end (Pinned by: test_pdf_sideways_pages.py::TestPageOnItsHead)."""
+
+    on_its_head = True
+
+    def __init__(self, page: Page) -> None:
+        super().__init__(page, 0, -inf, inf)
+
+    def _measure(self, inside: list[_Box], top: float, bottom: float) -> None:
+        self.head, self.down = -inf, 0.0
+        self.bbox = self.mediabox = self.cropbox = (0.0, 0.0, float(self.as_drawn.width), self.height_before)
+
+    def _is_inside(self, box: _Box) -> bool:
+        return True
+
+    def _point(self, x: float, y: float) -> tuple[float, float]:
+        return float(self.as_drawn.width) - x, self.height_before - y
+
+    def _turned_matrix(self, char: dict) -> tuple[float, ...]:
+        a, b, c, d, e, f = char["matrix"]
+        x, y = self._point(e, self.height_before - f)
+        return -a, -b, -c, -d, x, self.height - y
 
 
 def _as_drawn(page: Page, chars: list[dict]) -> list[dict]:
@@ -163,7 +201,7 @@ def _with_its_text_upright(page: Page) -> Page:
     chars = page.chars
     side = _side_of_the_text(chars)
     if not side:
-        return page
+        return _PageOnItsHead(page) if _stands_on_its_head(page) else page
     own = [char for char in chars if char["text"].strip() and _is_sideways(char) and char["matrix"][1] * side > 0]
     top, bottom = min(char["top"] for char in own), max(char["bottom"] for char in own)
     if bottom - top < _REACH_LEAST * float(page.height) or _count_of_lines(own) < _LINES_LEAST:
@@ -172,6 +210,26 @@ def _with_its_text_upright(page: Page) -> Page:
     if sum(top < (char["top"] + char["bottom"]) / 2 < bottom for char in others) > _OTHERS_SHARE * len(own):
         return page
     return _SidewaysPage(page, side, *_with_its_rules(page, others, top, bottom))
+
+
+def _stands_on_its_head(page: Page) -> bool:
+    """Whether a reader has to turn the page by half a circle to read it. A few characters may stand on their feet (the number
+    of the page, put on it later), and any number on their side: those lie on a side either way. A leaf to be folded, one half
+    of it on its head, is left as it is: turned over, the other half would be. So is a page of pictures with a few words on their
+    head: the pictures would come in the order from its foot up."""
+    chars = page.chars
+    if not any(char["matrix"][0] < 0 for char in chars):
+        return False  # (nearly every page ends here)
+    seen = [char for char in chars if char["text"].strip() and not _is_sideways(char)]
+    over = sum(map(_is_on_its_head, seen))
+    return over >= (_ON_THE_HEAD_BY_PICTURES if page.images else _ON_THE_HEAD_LEAST) and len(seen) - over <= _ON_THE_FEET_SHARE * len(seen)
+
+
+def _is_on_its_head(char: dict) -> bool:
+    """A character drawn at a negative size through a matrix that turns it over stands on its feet: it advances to the left of
+    its own line, which is the right of the page (`adv`)."""
+    a, b, _, d = char["matrix"][:4]
+    return a < 0 and d < 0 and abs(b) < -a * _UPRIGHT_TILT and char["adv"] > 0
 
 
 def _count_of_lines(chars: list[dict]) -> int:

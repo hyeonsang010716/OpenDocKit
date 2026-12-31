@@ -245,7 +245,7 @@ def _are_ruled_rows(columns: list[_Column], rules: _Rules) -> bool:
 
 def _set_columns_apart(page: _Page) -> list[_Section]:
     """Take the lines of the page's columns of text out of its lines, so that no table is looked for in them."""
-    if page.simple or page.before_turning is not None:
+    if page.simple or page.before_turning is not None and not page.on_its_head:
         return []
     sections = _sections(page.lines, page.width, page.rules)
     taken: set[int] = set()

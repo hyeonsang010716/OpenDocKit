@@ -924,8 +924,8 @@ _MAX_OVERPRINTS = 3
 _render_char_all_copies = PDFPageAggregatorWithMarkedContent.render_char
 
 
-# On a character that lies on its side: how many the page had drawn before it. The layout keeps no order of drawing for those,
-# each is a line of its own to it (`_pdf_sideways`)
+# On a character that lies on its side or stands on its head: how many the page had drawn before it. The layout keeps no order of
+# drawing for those: each is a line of its own to it, or comes from the end of its line (`_pdf_sideways`)
 _DRAWN_AS = "_opendockit_drawn_as"
 
 
@@ -966,7 +966,7 @@ def _render_char_few_copies(self: PDFPageAggregatorWithMarkedContent, *args: obj
             budget.page_text += len(char._text)
             if budget.page_kept > _MAX_KEPT_GLYPHS or budget.page_text > _MAX_READ_TEXT:
                 raise _TooManyGlyphs
-            if abs(char.matrix[1]) > abs(char.matrix[0]):
+            if char.matrix[0] < 0 or abs(char.matrix[1]) > abs(char.matrix[0]):
                 char.__dict__[_DRAWN_AS] = budget.page_glyphs
             _set_on_its_letter(objs)
             mode = self.__dict__.get(_RENDER_MODE, 0)

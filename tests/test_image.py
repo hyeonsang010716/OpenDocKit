@@ -3548,13 +3548,16 @@ class TestTextDrawnAsOutlines:
 
     @staticmethod
     def _page(sizes, *, rows: int = 12, letters: int = 40, pitch: float = 7.5, middle: str = "",
-              pages: int = 1) -> bytes:
+              pages: int = 1, on_its_head: bool = False) -> bytes:
         """A head and a foot of characters, and between them rows of filled shapes, their widths and heights from `sizes`."""
         from reportlab.pdfgen import canvas
 
         buffer = BytesIO()
         pdf = canvas.Canvas(buffer, pagesize=(595, 842))
         for _ in range(pages):
+            if on_its_head:
+                pdf.translate(595, 842)
+                pdf.rotate(180)
             pdf.drawString(40, 815, "4/22/25, 7:39 PM  New initiatives for members")
             pdf.drawString(40, 20, "https://example.org/blog  3/4")
             pdf.drawString(60, 420, middle)
@@ -3579,8 +3582,9 @@ class TestTextDrawnAsOutlines:
         result = convert(data, "a.pdf", ConvertOptions(**options))
         return [page for detail in result.warning_details if self.SENTENCE in detail.message for page in detail.pages]
 
-    def test_the_page_is_handed_over_whole(self):
-        result = described(self._page(self.LETTERS), "a.pdf")
+    @pytest.mark.parametrize("on_its_head", [False, True])
+    def test_the_page_is_handed_over_whole(self, on_its_head):
+        result = described(self._page(self.LETTERS, on_its_head=on_its_head), "a.pdf")
 
         assert [image.kind for image in result.images] == [ImageKind.PAGE]
         assert "New initiatives for members" in result.text and not result.warnings
