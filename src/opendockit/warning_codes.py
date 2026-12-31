@@ -197,6 +197,7 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
                              r"separately\.)? ?(?:\d+ Outlook-only attachment\(s\) \(winmail\.dat\) cannot be read\. "
                              r"Attachments or formatted body text inside may be missing\.)?"),
     ("hidden_content", r"Hidden sheet '.*' was excluded\."),
+    ("hidden_content", r"Text that cannot be seen on the page was left out on \d+ PDF page\(s\) \(.*\)\."),
     ("changes_accepted", r"The document has tracked changes that were neither accepted nor rejected \(\d+ insertion\(s\), "
                          r"\d+ deletion\(s\)\): the text is that with every change accepted\."),
     ("hidden_included", r"[\d,]+ hidden row\(s\) and [\d,]+ hidden column\(s\) were converted like the visible ones, in [\d,]+ "

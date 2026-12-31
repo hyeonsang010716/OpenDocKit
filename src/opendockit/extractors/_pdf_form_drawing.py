@@ -32,6 +32,7 @@ _MAX_DRAWN_FIELDS = 2_000
 _MAX_APPEARANCE_BYTES = 64 * 1024
 _MAX_PAGE_APPEARANCE_BYTES = 2 * 1024 * 1024
 _MAX_VALUE_CHARS = 4_000
+_FIELD_LETTERS = "_opendockit_field_letters"  # on the layout of a page: (x0, y0) of the characters of its fields (`_pdf_unseen`)
 _SLACK = 2.0  # pt a character may stand outside the box of its field
 _MIN_HEIGHT = 2.0  # pt, a letter that can be seen: smaller ones are read as hidden text
 _APART = 0.3  # heights of a letter between two letters that no longer read as one word
@@ -93,6 +94,7 @@ def _draw_fields(interpreter: PDFPageInterpreter, page: object, ctm: Matrix) -> 
                     break
                 if printed.names(characters) and not printed.cuts(characters) and printed.take_from_under(characters):
                     drawn.add(seen)
+                    interpreter.device.cur_item.__dict__.setdefault(_FIELD_LETTERS, set()).update((c.x0, c.y0) for c in characters)
             except MemoryError:
                 raise
             except Exception:  # noqa: BLE001 — a field that cannot be drawn keeps its line in the list

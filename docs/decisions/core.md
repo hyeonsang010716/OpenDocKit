@@ -43,6 +43,7 @@ src/opendockit/
     ├── _pdf_model.py # the line, table, page and paragraph records, shared thresholds, box and colour helpers
     ├── _pdf_bidi.py # a line of Hebrew or Arabic brought from the order of the page to the order of reading
     ├── _pdf_chars.py # the text of a run of characters: spaces from gaps, letter spacing, superscripts and subscripts
+    ├── _pdf_unseen.py  # text of a page that nobody sees on it (white on white, transparent, without ink)
     ├── _pdf_artifacts.py # characters that are not text (watermarks, shadow copies, tilted or hidden text), sideways text
     ├── _pdf_pieces.py # one line drawn as several pieces put back together; symbols and footnote marks in place
     ├── _pdf_placed_runs.py # spaces found again in text placed character by character
