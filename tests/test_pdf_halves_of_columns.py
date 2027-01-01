@@ -55,6 +55,14 @@ class TestHalvesOfColumns:
     def test_halves_without_evidence_are_left_as_read(self) -> None:
         assert _order({}, {}, {}, {}) == ["a", "c", "b", "d"]
 
+    @pytest.mark.parametrize("last", ["3. Isolated Star Cluster", "3.1 Numbers of the Stars", "IV. DATA ANALYSIS", "B. Results of the Year", "B.2. Prediction of Motion"])
+    def test_a_heading_has_its_text_after_it(self, last: str) -> None:
+        assert _order({"last": last}, {}, {}, {}) == _order({}, {"last": last}, {}, {}) == ["a", "b", "c", "d"]
+
+    @pytest.mark.parametrize("last", ["Time:", "from which it turns out that:", "3 of the ten places were dry", "3. The rain fell at ten places, and it was cold.", "A mean of all the places"])
+    def test_other_ends_announce_nothing(self, last: str) -> None:
+        assert _order({"last": last}, {}, {}, {}) == ["a", "c", "b", "d"]
+
     def test_evidence_for_both_orders_is_none(self) -> None:
         assert _order(_CUT, {}, {**_GOES_ON, **_CUT}, _GOES_ON) == ["a", "c", "b", "d"]
 
