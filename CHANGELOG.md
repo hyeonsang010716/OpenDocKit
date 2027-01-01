@@ -91,6 +91,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: a ruled table is no longer left out when a part of it, or all of it, is found a second time. Its cells were loose lines, or only
+  a part of it was a table.
 - PDF: a table that Hangul clipped only in its shaded cells is read whole. Its header was the table, and the rows below it, or the
   figures beside their names, were other tables or loose lines.
 - PDF: a ruled form with a shaded header is read as one table when a column runs through only some of its rows. Its cells came

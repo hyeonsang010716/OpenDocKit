@@ -57,6 +57,7 @@ _PAGE_FRAME_RATIO = 0.8
 # as the cell holding the inner table (`_with_inner_tables`).
 _NESTED_LABEL_MAX = 20
 _SAME_CELL = 2.0  # points the sides of one cell may differ by in two tables found over it
+_OWN_CELLS_OF_A_PART = 0.75  # of the cells of a part of a table: cells of the whole too. Of a table in a cell it is none
 _LINES_ACROSS = 2  # lines of text that run over the side of a cell: one alone may be a cell too full
 
 
@@ -591,7 +592,7 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
             if may_be_drawn and _stands_in(candidates[-1][0], figures):
                 labels.add(id(candidates[-1][0]))  # (the box of a table is made anew each time it is asked for)
 
-    candidates = _without_grounds(page, candidates, found)
+    candidates = _found_once(_without_grounds(page, candidates, found))
     kept, absorbed = [], set()
     for bbox, rows, boxes, table, header in candidates:
         inner = [other for other in candidates if other[0] is not bbox and _encloses(bbox, other[0])]
@@ -1338,7 +1339,9 @@ def _lie_on_each_other(cells: list[tuple]) -> bool:
 
 def _parts_of(cells: list[tuple], inner: list[tuple]) -> set[int]:
     """The ids of the boxes of those of `inner` (candidates of `_real_tables` inside a table of these `cells`) that are some
-    of its cells found a second time: every cell of theirs is a cell of the table too, and it has more.
+    of its cells found a second time: three quarters of their cells or more (`_OWN_CELLS_OF_A_PART`) are cells of the table too,
+    and it has more. The others come from other rules: one of them can be two cells of the whole,
+    or the other way round. They are written as the whole has them.
 
     A table whose rules are not all of one thickness, or with cells shaded each as a box of its own beside a first column that
     names groups of rows, is found whole and in parts. The whole one then counted as a box around other tables and was left out
@@ -1346,6 +1349,16 @@ def _parts_of(cells: list[tuple], inner: list[tuple]) -> set[int]:
     whose own cells lie on each other was not found right as a whole, and takes none (Pinned by: test_pdf_table_parts.py)."""
     if not inner or _lie_on_each_other(cells):
         return set()
+    is_own = _is_one_of(cells)
+
+    def is_part(others: list[tuple]) -> bool:
+        return len(others) < len(cells) and sum(map(is_own, others)) >= _OWN_CELLS_OF_A_PART * len(others)
+
+    return {id(other[0]) for other in inner if is_part(other[2])}
+
+
+def _is_one_of(cells: list[tuple]) -> Callable[[tuple], bool]:
+    """Whether a cell is one of `cells`, within `_SAME_CELL` on every side."""
     places: dict[tuple[int, int], list[tuple]] = {}
     for cell in cells:
         places.setdefault((round(cell[0] / 4), round(cell[1] / 4)), []).append(cell)
@@ -1355,7 +1368,19 @@ def _parts_of(cells: list[tuple], inner: list[tuple]) -> set[int]:
         return any(all(abs(a - b) <= _SAME_CELL for a, b in zip(own, cell, strict=True))
                    for x in (column - 1, column, column + 1) for y in (row - 1, row, row + 1) for own in places.get((x, y), ()))
 
-    return {id(other[0]) for other in inner if len(other[2]) < len(cells) and all(map(is_own, other[2]))}
+    return is_own
+
+
+def _found_once(candidates: list[tuple]) -> list[tuple]:
+    """The candidates of `_real_tables` without those whose cells are all cells of an earlier one, and as many: one table found
+    twice. Each was a box around the other, and both were left out."""
+    kept: list[tuple] = []
+    for candidate in candidates:
+        cells = candidate[2]
+        if not any(len(other[2]) == len(cells) and all(abs(a - b) <= 2 * _SAME_CELL for a, b in zip(other[0], candidate[0], strict=True))
+                   and all(map(_is_one_of(other[2]), cells)) for other in kept):
+            kept.append(candidate)
+    return kept
 
 
 def _with_inner_tables(table: object, rows: list[list[str]], inner: list[tuple]) -> list[list[str]] | None:

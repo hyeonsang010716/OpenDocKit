@@ -1,23 +1,23 @@
 {
  "means": {
   "overall": {
-   "mean": 0.815,
+   "mean": 0.8165,
    "documents": 160
   },
   "nid": {
-   "mean": 0.9275,
+   "mean": 0.9296,
    "documents": 160
   },
   "nid_s": {
-   "mean": 0.9028,
+   "mean": 0.903,
    "documents": 160
   },
   "teds": {
-   "mean": 0.6587,
+   "mean": 0.6609,
    "documents": 62
   },
   "teds_s": {
-   "mean": 0.6852,
+   "mean": 0.6919,
    "documents": 62
   },
   "mhs": {
@@ -29,7 +29,7 @@
    "documents": 51
   },
   "words": {
-   "mean": 0.9669,
+   "mean": 0.9679,
    "documents": 160
   },
   "paras": {
@@ -871,14 +871,14 @@
    "paras_asked": 24
   },
   "2711161": {
-   "overall": 0.1933,
-   "nid": 0.3132,
-   "nid_s": 0.082,
-   "teds": 0.0734,
-   "teds_s": 0.1515,
+   "overall": 0.4346,
+   "nid": 0.6607,
+   "nid_s": 0.1138,
+   "teds": 0.2084,
+   "teds_s": 0.5668,
    "mhs": null,
    "mhs_s": null,
-   "words": 0.7941,
+   "words": 0.9455,
    "paras": null,
    "paras_held": 0,
    "paras_asked": 0
@@ -2184,7 +2184,7 @@
   "2429981": "3d23817369bd",
   "2619327": "388edefb4f89",
   "2699462": "2f89343376ec",
-  "2711161": "7d44ad6d2348",
+  "2711161": "c04dde87dd88",
   "2844841": "35b8ac2b2d4e",
   "2844880": "e9e5bd4fa64b",
   "2854533": "76a863378fb3",
