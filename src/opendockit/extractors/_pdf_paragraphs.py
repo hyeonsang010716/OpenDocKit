@@ -1516,7 +1516,9 @@ def _slightly_larger_text(paragraph: _Paragraph, body_size: float) -> bool:
         return False
     text = " ".join(line.text for line in paragraph.lines).strip()
     text = _with_formulas_as(text, lambda _: "x")  # which is longer in LaTeX than on the page
-    return len(text) > _SLIGHTLY_LARGER_MAX_CHARS or _ends_like_a_sentence(text)
+    # the number of a section is no part of its length: with it a title was text that is a heading without it
+    # (Pinned by: test_pdf_headings.py::TestSectionNumberSetApart::test_a_number_does_not_make_a_title_too_long)
+    return len(_SECTION_LEAD.sub("", text)) > _SLIGHTLY_LARGER_MAX_CHARS or _ends_like_a_sentence(text)
 
 
 def _is_bold_heading(paragraph: _Paragraph, body_size: float, side_by_side: frozenset[int] = frozenset(),

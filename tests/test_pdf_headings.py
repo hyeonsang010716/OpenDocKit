@@ -1031,6 +1031,14 @@ class TestSectionNumberSetApart:
         assert "3.1 Implementation" not in self._page("3.1", "Implementation", 15, font="Times-Roman")
         assert "3.1 IMPLEMENTATION" not in self._page("3.1", "IMPLEMENTATION", 26, font="Times-Roman")
 
+    def test_a_number_does_not_make_a_title_too_long(self):
+        """A title 1.17 times the text is one up to 60 characters, its number not counted."""
+        title = "Certificates on the Rules of Building in Seismic Areas of It"
+        assert len(title) == 60
+        text = _text([*_body(80, 11), (160, "2.2.1. Rules", 12.9, "Times-Bold"), *_body(190, 11),
+                      (270, f"2.2.2. {title}", 12.9, "Times-Bold"), *_body(300, 11)])
+        assert "# 2.2.1. Rules\n" in text and f"# 2.2.2. {title}\n" in text
+
     def test_a_price_is_no_number_of_a_section(self):
         for price in ("4.50", "4.05"):
             assert f"{price} IBERIAN HAM" not in self._page(price, "IBERIAN HAM", 15, font="Times-Roman")
