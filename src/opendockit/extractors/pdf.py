@@ -2045,8 +2045,8 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     lines = _place_xobject_lines(lines, line_owners)
     # The squares and dots in the grid of a named figure are parts of the drawing, as they were while the grid was a table
     # (Pinned by: test_pdf_named_figures.py::TestShapesOfAFigure)
-    _mark_checkboxes(page, lines, [*(bbox for bbox, _, _, _ in tables), *label_grids], in_cells)
-    _mark_circle_bullets(page, lines, label_grids)
+    icons = _mark_checkboxes(page, lines, [*(bbox for bbox, _, _, _ in tables), *label_grids], in_cells)
+    _mark_circle_bullets(page, lines, [*label_grids, *icons])
 
     if not lines and chars:
         # A page for which layout analysis could not build lines (rare) is read with simple extraction instead.
