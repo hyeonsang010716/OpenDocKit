@@ -3,8 +3,10 @@ number, list markers, and pairs of lines that stand side by side.
 """
 
 from bisect import bisect_left, bisect_right
+from itertools import pairwise
 import re
 import statistics
+from typing import NamedTuple
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT
@@ -29,6 +31,12 @@ from opendockit.extractors._pdf_table_rows import _has_one_wide_cell_at_most, _i
 # footnote number (`_marker_rows`).
 _LIST_NUMBER = re.compile(r"^(?:\(?(?:\d{1,3}|[가나다라마바사아자차카타파하]|[A-Za-z]|[IVX]{2,5}|[ivx]{2,5})[.)]"
                           r"|\((?:\d{1,3}|[가나다라마바사아자차카타파하])\)|[①-⑳Ⅰ-Ⅻ])$")
+
+
+# Two columns of text about the middle of a page (`_gutter_of_text`)
+_TEXT_LINE_WIDTH = 0.25   # of the page: a line of a column of text
+_TEXT_COLUMN_LINES = 12   # on each side
+_GUTTER_SLACK = 6.0       # points a column may reach over the middle
 
 
 # The number of a step of an algorithm, '7:', set as far before the step as it is indented (`_marker_rows`)
@@ -151,10 +159,11 @@ def _join_row_fragments(page: _Page) -> None:
     if page.simple or len(page.lines) < 2:
         return
     rows = _visual_rows(page.lines)
+    gutter = _gutter_of_text(page)
     joined: list[list[_Line]] = [row for row in rows if _is_letter_spaced(row)]
-    labelled = _label_value_rows(rows, page.width, page.prose_lines)
+    labelled = [row for row in _label_value_rows(rows, page.width, page.prose_lines) if not gutter.parts(row)]
     joined += labelled
-    joined += _equation_number_rows(rows, {id(line) for row in joined for line in row})
+    joined += _equation_number_rows([part for row in rows for part in gutter.parts(row) or [row]], {id(line) for row in joined for line in row})
     joined += _leader_rows(rows, {id(line) for row in joined for line in row})
     columns = _page_number_columns(rows, {id(line) for row in joined for line in row})
     # The short entries of a contents page are joined as labels and values already: counted in, the column reaches as
@@ -175,10 +184,11 @@ def _join_row_fragments(page: _Page) -> None:
     # Not the lines of columns of prose dropped as a table: joined row by row, the columns came out merged line by line
     # (Pinned by: test_pdf.py::TestProseInThreeColumns::test_columns_of_prose_are_read_column_by_column)
     for run in _table_like_rows(rows, page.width, {id(line) for row in joined for line in row} | page.prose_lines):
+        run = [row for row in run if not gutter.parts(row)]
         joined += run
         places += sorted(min(order[id(line)] for line in row) for row in run)
         cells.update(id(line) for row in run for line in row)
-    marked = _marker_rows(page.lines, {id(line) for row in joined for line in row})
+    marked = [pair for pair in _marker_rows(page.lines, {id(line) for row in joined for line in row}) if not gutter.parts(pair)]
     joined += marked
     # The numbers come bunched together before the item text in the flow. Put them at the position of the item text
     places += [order[id(item)] for _, item in marked]
@@ -998,6 +1008,45 @@ def _running_text(column: list[list[_Line]], among: list[list[_Line]]) -> bool:
     widths = [entry.x1 - entry.x0 for entry in entries]
     return (sum(widths) >= _PROSE_WIDTH_IN_SIZES * sum(entry.size for entry in entries)
             and min(widths) >= max(widths) * _PROSE_WIDTH_SHARE)
+
+
+class _Gutter(NamedTuple):
+    """The gutter of a page of two columns of text: where the left one ends, and the lines (by id) of running text."""
+
+    left: float
+    running: frozenset[int]
+
+    def parts(self, row: list[_Line]) -> list[list[_Line]]:
+        """The two parts of a row that reaches over the gutter with a line of running text on one side, otherwise none."""
+        before = [line for line in row if line.x1 <= self.left]
+        behind = [line for line in row if line.x0 > self.left]
+        if before and behind and len(before) + len(behind) == len(row) and any(id(line) in self.running for line in row):
+            return [before, behind]
+        return []
+
+
+def _gutter_of_text(page: _Page) -> _Gutter:
+    """The gutter of the page where it has two columns of text about its middle, otherwise one no row reaches over.
+
+    A legend, the ticks of a chart, a step of an algorithm or the number of an equation stands at the height of a line of
+    the other column, and the joins of `_join_row_fragments` made one line of the two: 'Lanzuisi+09 (23) Moreover, the
+    redshift distribution …'. Two columns are `_TEXT_COLUMN_LINES` lines of text or more on each side; a line of running
+    text has another one right over or under it at its left edge. Deliberate: the rows themselves are not parted for the
+    rules that look at them. Parted, they were other rows to the search for labels and values and for rows of a table, and
+    headings and price lists of pages that had nothing wrong were lost. Only what is joined is asked (`_Gutter.parts`)
+    (Pinned by: test_pdf_rows_within_columns.py)."""
+    middle = page.width / 2
+    wide = [line for line in page.lines if line.x1 - line.x0 > page.width * _TEXT_LINE_WIDTH]
+    sides = ([line for line in wide if line.x1 <= middle + _GUTTER_SLACK], [line for line in wide if line.x0 >= middle - _GUTTER_SLACK])
+    if min(map(len, sides)) < _TEXT_COLUMN_LINES:
+        return _Gutter(0.0, frozenset())
+    running: set[int] = set()
+    for side in sides:
+        side.sort(key=lambda line: line.top)
+        for above, line in pairwise(side):
+            if abs(above.x0 - line.x0) <= _TABLE_ROW_TOLERANCE and line.top - above.top <= line.height * 2:
+                running.update((id(above), id(line)))
+    return _Gutter(max(line.x1 for line in sides[0]) + 1, frozenset(running))
 
 
 def _put_steps_in_order(page: _Page) -> None:
