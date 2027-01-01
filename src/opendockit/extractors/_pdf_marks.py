@@ -102,14 +102,21 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
     # the same row — circle bullets placed one per line are not boxes.
     rows = _GroupRows(curve_boxes)
     tiles = _tiles(page) if curve_boxes else []
+    pictures = _pictures(page, tiles) if tiles else []
+    pieces: _MarkIndex | None = None
     for group in curve_boxes:
         box = group[0]
-        if tiles and not any(member.get("stroke") for member in group) and any(_encloses(tile, _bbox(box)) for tile in tiles):
+        outlined = any(member.get("stroke") for member in group)
+        if any(_encloses(tile, _bbox(box)) for tile in (pictures if outlined else tiles)):
             continue
         if written and _is_written(box, written):
             continue
         ticked = any(all(mark is not member for member in group) and _ticks(box, mark) for mark in marks.around(box))
-        if not ticked and not (any(member.get("stroke") for member in group)
+        if ticked and not outlined:
+            pieces = pieces or _MarkIndex([*page.curves, *page.lines, *rects])
+            if _is_an_icon(box, pieces):
+                continue
+        if not ticked and not (outlined
                                and rows.has_other(group, (box["top"] + box["bottom"]) / 2)):
             continue
         _put_checkbox_mark(box, ticked, chars, spanning, before, after)
@@ -117,10 +124,35 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
         lines[:] = [line for line in lines if id(line) not in moved]
 
 
+# A filled box without an outline holds this many pieces at most: a tick is one, a cross of two lines two
+_TICK_PIECES_MAX = 2
+
+
+def _is_an_icon(box: dict, shapes: "_MarkIndex") -> bool:
+    """Whether a filled shape without an outline holds more than a tick: more than `_TICK_PIECES_MAX` pieces at different places,
+    not counting what is drawn over the whole of it.
+
+    Deliberate: such a shape is a box only by its tick. Chrome draws a ticked box as a filled one with one white line in it, and
+    icons of the web have one path. The sign of an ORCID has the two parts of its i, its D and the hole of the D, the badge
+    'Check for updates' of CrossMark four pieces and a small newspaper seven: each was a ticked box after the name of an author
+    or in the middle of a title (Pinned by: test_pdf_toc_and_checkboxes.py::TestIconsAreNoBoxes)."""
+    whole = _bbox(box)
+    inside = set()
+    for shape in shapes.around(box):
+        piece = _bbox(shape)
+        if _encloses(whole, piece) and max(abs(a - b) for a, b in zip(whole, piece, strict=True)) > 1.5:
+            inside.add(tuple(round(side) for side in piece))
+            if len(inside) > _TICK_PIECES_MAX:
+                return True
+    return False
+
+
 # The side of a tile a logo is drawn on
 _TILE_SIDE = (18.0, 72.0)
 # A page with more of them is a mosaic or a heat map, each square of it asked for every shape of the page
 _TILES_MAX = 50
+# A tile with this many shapes on it, itself among them, holds a picture: a box with its ground, outline and tick makes five
+_PICTURE_SHAPES = 7
 # The corners of a tile drawn as a path enclose this share of its box at least: the four of a circle half of it
 _TILE_FILLED = 0.4
 
@@ -131,7 +163,7 @@ def _tiles(page: object) -> list[tuple[float, float, float, float]]:
     Deliberate: a shape painted on one without an outline is a piece of the picture. The journals of MDPI print such a tile
     before their name: a hexagon of its drawing with a bond inside it was a box with its tick ('\u2611 nutrients'), and a dot of
     it a bullet. The dots of icons before the titles of sections made items of a list of them. A box drawn with an outline
-    stays one on any ground, and so does a box on the ground of its row or card, which holds its label (Pinned by:
+    stays one on any ground but a picture (`_pictures`), and so does a box on the ground of its row or card, which holds its label (Pinned by:
     test_pdf_toc_and_checkboxes.py::TestPiecesOfLogos)."""
     found = [_bbox(shape) for shape in (*page.rects, *page.curves)
              if shape.get("fill") and _TILE_SIDE[0] <= shape["width"] <= _TILE_SIDE[1] and abs(shape["width"] - shape["height"]) <= 1.5
@@ -140,6 +172,13 @@ def _tiles(page: object) -> list[tuple[float, float, float, float]]:
         return []
     centres = [((char["x0"] + char["x1"]) / 2, (char["top"] + char["bottom"]) / 2) for char in page.chars if char["text"].strip()]
     return [tile for tile in dict.fromkeys(found) if not any(tile[0] <= x <= tile[2] and tile[1] <= y <= tile[3] for x, y in centres)]
+
+
+def _pictures(page: object, tiles: list[tuple[float, float, float, float]]) -> list[tuple[float, float, float, float]]:
+    """The `tiles` that hold a picture, on which a box with an outline is a piece too: the cells drawn with their outlines before
+    the name of the journal 'cancers' were empty boxes."""
+    shapes = [_bbox(shape) for shape in (*page.curves, *page.rects, *page.lines)]
+    return [tile for tile in tiles if sum(_encloses(tile, shape) for shape in shapes) >= _PICTURE_SHAPES]
 
 
 def _fills_its_box(shape: dict) -> bool:

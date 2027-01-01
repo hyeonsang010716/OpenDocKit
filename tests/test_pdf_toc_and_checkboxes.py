@@ -475,6 +475,60 @@ class TestPiecesOfLogos:
         assert "☑" in self._convert(tiles=2) and "☑" not in self._convert(tiles=1)
 
 
+class TestIconsAreNoBoxes:
+    """A filled shape without an outline is a box only by the tick in it, and a tick is one piece, or a cross of two. An icon
+    has more: the sign of an ORCID after an author, the badge of CrossMark beside a title."""
+
+    @staticmethod
+    def _convert(pieces: int, *, outline: int = 0, copies: int = 1) -> str:
+        def draw(pdf, index):
+            pdf.drawString(60, 780, "본문은 이 줄에서 시작합니다.")
+            for _ in range(copies):
+                pdf.setFillColorRGB(0.45, 0.75, 0.27)
+                pdf.roundRect(60, 699, 11, 11, 5, stroke=outline, fill=1)
+                pdf.setStrokeColorRGB(1, 1, 1)
+                for piece in range(pieces):
+                    pdf.line(62 + 2 * piece, 701, 62 + 2 * piece, 707)
+                pdf.setStrokeColorRGB(0, 0, 0)
+            pdf.setFillColorRGB(0, 0, 0)
+            pdf.drawString(75, 701, "김하나")
+
+        return convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+    @pytest.mark.parametrize("pieces", [3, 4])
+    def test_a_shape_of_many_pieces_is_an_icon(self, pieces):
+        text = self._convert(pieces)
+
+        assert "김하나" in text and "☑" not in text and "☐" not in text
+
+    @pytest.mark.parametrize("pieces", [1, 2])
+    def test_a_tick_and_a_cross_are_marks(self, pieces):
+        assert "☑ 김하나" in self._convert(pieces)
+
+    def test_a_tick_drawn_over_and_over_is_one(self):
+        assert "☑ 김하나" in self._convert(2, copies=3)
+
+    def test_a_box_with_an_outline_holds_what_it_holds(self):
+        """A scribble of four strokes in a box that is drawn as one."""
+        assert "☑ 김하나" in self._convert(4, outline=1)
+
+    @pytest.mark.parametrize(("cells", "marked"), [(1, True), (4, False)])
+    def test_a_box_with_an_outline_on_a_picture_is_a_piece_of_it(self, cells, marked):
+        def draw(pdf, index):
+            pdf.drawString(60, 780, "본문은 이 줄에서 시작합니다.")
+            pdf.setFillColorRGB(0.1, 0.2, 0.5)
+            pdf.rect(60, 690, 34, 34, stroke=0, fill=1)
+            pdf.setStrokeColorRGB(1, 0.5, 0.5)
+            for cell in range(cells):
+                x, y = 82 - 11 * (cell % 2), 700 + 11 * (cell // 2)
+                pdf.roundRect(x, y, 9, 9, 3, stroke=1, fill=0)
+                pdf.line(x + 2, y + 3, x + 7, y + 6)
+            pdf.setFillColorRGB(0, 0, 0)
+            pdf.drawString(98, 701, "영양 연구")
+
+        assert ("☑ 영양 연구" in convert(_korean_pdf(draw), "a.pdf").text) is marked
+
+
 class TestBulletsDrawnAsCircles:
     """Chrome draws `<ul>` bullets not as characters but as 3pt curves (a filled circle at level 1, an outlined circle at level 2), so the bullets
     disappeared and the list hierarchy was flattened."""
