@@ -1413,6 +1413,25 @@ def _address_set_large(paragraph: _Paragraph) -> bool:
     return bool(_ADDRESS.search(" ".join(" ".join(line.text for line in paragraph.lines).split())))
 
 
+# The full stop, the commas and the semicolon of Japanese and Chinese, the first two in half the width too
+_EAST_ASIAN_STOPS = ("\u3002", "\u3001", "\uff0c", "\uff1b", "\uff61", "\uff64")
+
+
+def _ends_with_an_east_asian_stop(paragraph: _Paragraph) -> bool:
+    """Whether a paragraph ends with the full stop or a comma of Japanese or Chinese: a sentence, or a piece of one, set
+    larger than the text or in bold, not a title. The title of a paper (`_Line.title`) is one however it ends.
+
+    Deliberate: more is asked of these languages than of a line that ends in '.' or ',', which is no heading only in bold
+    or a little larger than the text (`_ends_like_a_sentence`): their titles are set without a full stop, and their
+    notices are set large.
+
+    Asked where `_address_set_large` is asked and for its reason: a text set a little larger than the rest, each of its
+    lines a paragraph, stands in one row (`_label_runs`), and with its last line out of the row the others became
+    headings (Pinned by: test_pdf_headings.py::TestEastAsianSentences)."""
+    last = paragraph.lines[-1]
+    return not last.title and last.text.rstrip().endswith(_EAST_ASIAN_STOPS)
+
+
 def _is_numbered_caption(paragraph: _Paragraph) -> bool:
     """Whether the paragraph starts with the numbered label of a figure or table ('Table 13.2. Effect of …', 'Figure 1.6.',
     'TABLE 28: …', '표 3', `_CAPTION_LABEL`): a caption, however large it is set, not a heading of the text.
@@ -2362,6 +2381,8 @@ def _heading_key(paragraph: _Paragraph, heading_levels: dict[_HeadingKey, int], 
     (size, True) when the document has bold headings at about the body size and the paragraph is one. None for body text."""
     if not _heading_shaped(paragraph, body_size) or any(id(line) in side_by_side for line in paragraph.lines) or _is_numbered_caption(paragraph):
         return None
+    if _ends_with_an_east_asian_stop(paragraph):
+        return None
     size = _heading_size(paragraph)
     if (size, False) in heading_levels:
         return None if _slightly_larger_text(paragraph, body_size) or _address_set_large(paragraph) else (size, False)
@@ -2444,9 +2465,9 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
                                           frozenset(index for index, key in enumerate(found) if key is None and index not in labels))
         over_the_break = _number_at_the_foot(page, paragraphs)
         # an address set large is no heading (`_address_set_large`): a size only addresses are set in is no heading size
-        # of the document, and a numbered one is no numbered title
+        # of the document, and a numbered one is no numbered title. Nor is a sentence of Japanese or Chinese
         headings = [(index, key) for index, key in enumerate(found) if key and index not in labels
-                    and (key[1] or not _address_set_large(paragraphs[index]))]
+                    and (key[1] or not _address_set_large(paragraphs[index])) and not _ends_with_an_east_asian_stop(paragraphs[index])]
         if title is not None and styles:
             late.update(key for index, key in headings if paragraphs[index] is title)
             headings = [(index, key) for index, key in headings if paragraphs[index] is not title]
