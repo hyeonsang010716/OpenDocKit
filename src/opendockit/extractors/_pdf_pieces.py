@@ -1157,7 +1157,8 @@ def _xobject_position(placed: list[_Line], group: list[_Line], lines: list[_Line
     """Position at which to insert the lines of an XObject (`group`, its first line first; `lines` are all the page's lines,
     drawn on the page or in XObjects) before which page-text line: right after the text to its left on the same line →
     before the first line below it in the same column → after the last line above it in the same column → before the first line
-    below it regardless of column → the end.
+    below it regardless of column → the end. One line under all the text of the page is its foot and goes to the end at once: a
+    page number between two columns went after the one it reaches into.
 
     The text to the left is meant for a label beside its value. When the line after it continues it beside the block with
     nothing else to its right (a label has its value there), the block sits beside a paragraph and goes after the whole
@@ -1165,6 +1166,8 @@ def _xobject_position(placed: list[_Line], group: list[_Line], lines: list[_Line
     a paragraph of three lines in an XObject was wedged into the paragraph beside it after its first line
     (Pinned by: test_quality.py::test_pdf_form_xobject_beside_a_paragraph_does_not_split_it)."""
     first = group[0]
+    if len(group) == 1 and first.top >= max(line.bottom for line in placed):
+        return len(placed)
 
     def same_column(line: _Line) -> bool:
         return line.x0 < first.x1 and first.x0 < line.x1

@@ -97,6 +97,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - PDF: on a page of two columns, a legend, a tick or the number of an equation is no longer joined to the line of text at its height in
   the other column. The numbers of equations stand behind their own equation more often.
+- PDF: a page that a publisher drew whole as one form, with its page number stamped beside it (as in the published papers of the ACL
+  Anthology), is read as a page and not as a drawing: lines were torn at wide gaps and labels of figures came out as tables.
 - PDF: a justified line torn after a full stop, where LaTeX leaves a wider gap, is joined again: references of papers came out as
   'In Proceedings of the 34th In-' before 'intensive nlp tasks.'.
 - PDF: a ruled table is no longer left out when a part of it, or all of it, is found a second time. Its cells were loose lines, or only
