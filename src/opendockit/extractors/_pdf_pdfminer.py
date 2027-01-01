@@ -7,6 +7,7 @@ Importing this module replaces functions of pdfminer for the whole process.
 
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator
+import contextlib
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -936,6 +937,8 @@ def _render_char_few_copies(self: PDFPageAggregatorWithMarkedContent, *args: obj
     the `_MAX_OVERPRINTS`-th on the same spot, it is removed from the layout at once (the advance width is returned unchanged, so
     the next character's position is the same). For a character under fill opacity (`_FILL_ALPHA`) the fill colour is replaced by
     the visible colour blended onto a white background (`_blended_fill`). The function is not copied."""
+    if len(args) > 4 and _SIZE_IN_DOTS in args[1].__dict__:  # (as pdfminer calls it)
+        args = _in_sizes(args, args[1])
     advance = _render_char_all_copies(self, *args, **kwargs)
     budget = _INFLATE_BUDGET.get()
     if budget is None:
@@ -2716,6 +2719,133 @@ PDFTextDevice.render_string = _render_string_with_its_mode
 
 
 _type3_font_init = pdffont.PDFType3Font.__init__
+# A Type 3 font whose box is more of its sizes high than this, in units not much smaller than a size, counts its glyphs in the dots
+# of a printer. (The box of Cambria is 5.6 sizes high: its units are thousandths.)
+_BOX_IN_SIZES, _A_DOT_LEAST = 5.0, 0.1
+# How high a letter stands, in sizes, in the typefaces of TeX and within 5 % in Times
+_TOPS_OF_LETTERS = {**dict.fromkeys("bdhkl", 0.694), **dict.fromkeys("BDEFHIKLMNPRTUVWXYZ", 0.683), **dict.fromkeys("0123456789", 0.66),
+                    **dict.fromkeys("mnruvwxyz", 0.436), **dict.fromkeys("aceopqs", 0.448), **dict.fromkeys("CGOS", 0.705)}
+# How wide the marks of a sentence are, in sizes
+_WIDTH_OF_A_MARK = {**dict.fromkeys(".,:;", 0.278), "-": 0.333}
+# Of a font: how many letters are asked, and how long the stream of a glyph may be. The picture of a letter is some hundred bytes.
+_LETTERS_ASKED, _GLYPH_BYTES = 24, 4096
+_NAMES_OF_A_FONT = 1024
+_BOX_OF_A_GLYPH = re.compile(rb"\s*(?:[-+\d.]+\s+){3}([-+\d.]+)\s+[-+\d.]+\s+([-+\d.]+)\s+d1\b")
+# On a Type 3 font: its size in the units of text space at which pdfminer takes it to be one high, negative when it is drawn on its head
+_SIZE_IN_DOTS = "_opendockit_size_in_dots"
+
+
+def _measure_dots(font: pdffont.PDFType3Font, spec: dict) -> None:
+    """Notes how large a Type 3 font is whose glyphs are drawn in the dots of a printer, and takes its widths and its descent in sizes.
+
+    A paper made by dvips and Distiller has its letters as pictures of 300 or 600 dots an inch, in
+    fonts of /FontMatrix [1 0 0 -1 0 0] shown at a size of 1 through a matrix of 0.12. pdfminer asks neither the font's matrix nor its
+    box for the height of a character: a letter of ten points was 0.12 high and stood on its head. Every line of such a paper was a
+    paragraph, no heading was found, and columns of single letters became tables ('| P r o v e n |').
+    The size is the middle one of what the tops of the letters say, by the box each glyph states for itself (`d1`), else of what
+    the widths of the marks of a sentence say, else the height of the font's box. Left as they are: fonts whose box is at most
+    `_BOX_IN_SIZES` sizes high (pdfTeX, matplotlib, LibreOffice) or whose units are small parts of a size (`_A_DOT_LEAST`), one that is
+    turned or slanted by its matrix, and one whose box does not fit its letters or its widths: it says nothing true of its size.
+    Pinned by: test_pdf_printer_dots.py (docs/decisions/pdf-fonts.md)"""
+    (a, b, c, d), (_, low, _, high) = font.matrix[:4], font.bbox
+    if b or c or a < _A_DOT_LEAST or abs(d) < _A_DOT_LEAST or not _BOX_IN_SIZES < (high - low) * abs(d) < math.inf or abs(low) > high:
+        return
+    size = _size_by_its_glyphs(font, spec) or high - low
+    # (a box holds the glyphs in use alone, a hyphen or a brace of three sizes; the widest glyph is no hair)
+    if not 0.03 * size < high - low < 5 * size or not 0.1 * size < max(font.widths.values(), default=0) < 10 * size:
+        return
+    font.hscale, font.vscale = a / (size * abs(d)), 1 / size
+    setattr(font, _SIZE_IN_DOTS, size * d)
+    _take_the_signs_of_tex(font, spec, size)
+
+
+def _names_of_glyphs(spec: dict) -> dict[int, str]:
+    """The glyph of each code of a Type 3 font."""
+    names: dict[int, str] = {}
+    code = 0
+    for entry in map(resolve1, resolve1(resolve1(spec["Encoding"])["Differences"])[:_NAMES_OF_A_FONT]):
+        if isinstance(entry, int):
+            code = entry
+        else:
+            names[code] = literal_name(entry)
+            code += 1
+    return names
+
+
+def _box_of_a_glyph(glyph: object) -> tuple[float, float] | None:
+    """From where to where up the line a glyph reaches, by what it states (`d1`)."""
+    glyph = resolve1(glyph)
+    drawn = (glyph.data if glyph.rawdata is None else glyph.rawdata) if isinstance(glyph, PDFStream) else None
+    box = _BOX_OF_A_GLYPH.match(glyph.get_data()[:200]) if drawn and len(drawn) <= _GLYPH_BYTES else None
+    return (float(box[1]), float(box[2])) if box is not None else None
+
+
+# The characters Computer Modern has at other codes than ASCII, or where ASCII has none (TeX's OT1): the least and the greatest width,
+# and from where at least to where up the line the glyph reaches, in sizes
+_TEX_SIGNS = {11: ("ff", 0.5, 0.78, -0.3, 0.65), 12: ("fi", 0.48, 0.74, -0.3, 0.65), 13: ("fl", 0.48, 0.74, -0.3, 0.65),
+              14: ("ffi", 0.73, 1.1, -0.3, 0.65), 15: ("ffl", 0.73, 1.1, -0.3, 0.65), 92: ("\u201c", 0.4, 0.7, 0.3, 0.6),
+              123: ("\u2013", 0.4, 0.7, 0.18, 0.2), 124: ("\u2014", 0.8, 1.3, 0.18, 0.2), 34: ("\u201d", 0.4, 0.7, 0.3, 0.6)}
+# An `i`, a full stop or a comma is narrower than the first of these in every font but those of a typewriter; a full stop and a comma
+# reach no higher than the second, and a glyph that reaches lower than the third hangs under the line, in sizes
+_NARROW, _TOP_OF_A_STOP, _UNDER_THE_LINE = 0.42, 0.2, -0.1
+_DIGITS_OF_36 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def _take_the_signs_of_tex(font: pdffont.PDFType3Font, spec: dict, size: float) -> None:
+    """Gives a font of text of TeX counted in dots (`_measure_dots`) its ligatures, opening quotes and dashes.
+
+    dvips and Distiller name a glyph by its number ('AC' or '#0C' for 12), so pdfminer read the code as if it were ASCII: 'first' was 'rst',
+    'efficient' 'eÆcient' (the name 'AE' of 14 is that of a letter), an opening quote a backslash and a dash a brace.
+    Each glyph has to be as wide and to stand as high as the sign in Computer Modern. Left as they are: a font of a typewriter, which has
+    straight quotes and arrows at those codes, and is known by an `i`, a full stop or a comma that is not narrow; a glyph that hangs under
+    the line, as the ligatures of italics do, where the `f` of the font does not (small capitals have arrows there), or no full stop or
+    comma lies on the line at its code (formulas have a beta there, as large as 'fi'); and the straight quote of a font without another
+    of these signs, which may be of an encoding that has one.
+    Pinned by: test_pdf_printer_dots.py::TestSignsOfTex (docs/decisions/pdf-fonts.md)"""
+    if "ToUnicode" in spec or not any(0 < font.widths.get(ord(character), 0) < _NARROW * size for character in "il.,"):
+        return
+    names, glyphs = _names_of_glyphs(spec), resolve1(spec["CharProcs"])
+    signs: dict[int, str] = {}
+
+    def box_at(code: int) -> tuple[float, float]:
+        low, high = _box_of_a_glyph(glyphs.get(names.get(code))) or (0.0, math.inf)
+        return low / size, high / size
+
+    of_italics = box_at(ord("f"))[0] < _UNDER_THE_LINE and min(box_at(ord("."))[1], box_at(ord(","))[1]) < _TOP_OF_A_STOP
+    for code, (sign, least, most, lowest, highest) in _TEX_SIGNS.items():
+        name = names.get(code)
+        if name not in (chr(code), f"#{code:02X}", chr(65 + code // 36) + _DIGITS_OF_36[code % 36]) or code == ord('"') and not signs:
+            continue
+        low, high = box_at(code)
+        if (least <= font.widths.get(code, 0) / size <= most and lowest <= low and highest <= high < math.inf
+                and (low > _UNDER_THE_LINE or of_italics)):
+            signs[code] = sign
+    font.cid2unicode = {**font.cid2unicode, **signs}  # (a new one: fonts of one encoding share it)
+
+
+def _size_by_its_glyphs(font: pdffont.PDFType3Font, spec: dict) -> float:
+    """The size of a Type 3 font in the units of its glyphs, 0 when nothing says it."""
+    names = _names_of_glyphs(spec)
+    glyphs = resolve1(spec["CharProcs"])
+    by_letters, by_marks = [], []
+    for code, name in names.items():
+        text = font.cid2unicode.get(code, "")
+        if text in _WIDTH_OF_A_MARK:
+            by_marks.append(font.widths.get(code, 0) / _WIDTH_OF_A_MARK[text])
+        elif text in _TOPS_OF_LETTERS and len(by_letters) < _LETTERS_ASKED and (box := _box_of_a_glyph(glyphs.get(name))):
+            by_letters.append(box[1] / _TOPS_OF_LETTERS[text])
+    sizes = sorted(size for size in by_letters or by_marks if size > 0)
+    return sizes[len(sizes) // 2] if sizes else 0.0
+
+
+def _in_sizes(arguments: tuple, font: object) -> tuple:
+    """The arguments of `render_char` for a font measured by `_measure_dots`: its size, and the matrix that sets it on its feet."""
+    size = getattr(font, _SIZE_IN_DOTS)
+    matrix, _, fontsize, scaling, rise, *others = arguments
+    if size < 0:
+        a, b, c, d, e, f = matrix
+        matrix, rise = (a, b, -c, -d, e, f), -rise
+    return matrix, font, fontsize * abs(size), scaling, rise, *others
 # The name matplotlib gives a glyph its font has no name for: 'uni' and the number of the glyph in eight digits, at most FFFF. As
 # the name of characters it would say U+0000 and another one, which nobody writes
 _GLYPH_NUMBER_NAME = re.compile(r"uni0000[0-9a-fA-F]{4}")
@@ -2767,6 +2897,13 @@ def _type3_font_with_descriptor_descent(self: pdffont.PDFType3Font, rsrcmgr: obj
     The characters are those of the codes where the glyphs are named by number (`_characters_of_its_codes`)."""
     _type3_font_init(self, rsrcmgr, spec)
     self.cid2unicode = _characters_of_its_codes(spec) or self.cid2unicode
+    _take_the_descent(self, spec)
+    with contextlib.suppress(Exception):  # (a font that cannot be measured is read as pdfminer reads it)
+        _measure_dots(self, spec)
+
+
+def _take_the_descent(self: pdffont.PDFType3Font, spec: dict) -> None:
+    """The part of `_type3_font_with_descriptor_descent` about the descent."""
     try:
         descriptor = resolve1(spec.get("FontDescriptor"))
         descent = resolve1(descriptor.get("Descent")) if isinstance(descriptor, dict) else None
