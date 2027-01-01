@@ -216,6 +216,7 @@ def _join_row_fragments(page: _Page) -> None:
                                                 x0=min(line.x0 for line in row), x1=max(line.x1 for line in row),
                                                 text=_row_text(row, separator), size=size,
                                                 bold=item.bold if item is not None else False,
+                                                face=item.face if item is not None else None,
                                                 space_at_end=item.space_at_end if item is not None else None,
                                                 gone=all(line.gone for line in row))
     page.lines = [replaced.get(id(line), line) for line in page.lines if replaced.get(id(line), line) is not None]

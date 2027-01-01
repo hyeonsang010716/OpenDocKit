@@ -54,6 +54,7 @@ src/opendockit/
     ├── _pdf_ruled_tables.py # tables drawn with rules: which found tables are real, inner tables, column sections
     ├── _pdf_group_headers.py # the names over groups of columns of a table without a grid, and the names under them left above it
     ├── _pdf_header_bands.py # the header of a table without a grid read from between its top rule and the rule under it
+    ├── _pdf_heading_face.py # the font and colour a document keeps for its headings: lines in it at the size of the text
     ├── _pdf_titled_parts.py # the parts of a ruled table under titles without borders
     ├── _pdf_wide_spacing.py # spaces between East Asian characters that are only the character spacing of a line
     ├── _pdf_names_above.py # the names left over a table without a grid that begins with values, and its parts under titles
