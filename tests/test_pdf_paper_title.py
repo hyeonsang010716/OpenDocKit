@@ -68,10 +68,15 @@ class TestTheTitleOfAPaper:
     def test_the_abstract_opens_in_any_of_its_ways(self, opener):
         assert _headings(_paper([_THREE, _AUTHORS], opener=opener))[0] == f"# {_WHOLE}"
 
+    def test_a_title_over_an_abstract_without_a_name_and_the_first_section_is_a_heading(self):
+        data = _paper([_THREE, _AUTHORS], opener=None)
+
+        assert _headings(data) == [f"# {_WHOLE}", "## 1 Introduction", "## 2 Method"]
+
     def test_the_sections_stand_one_level_under_the_title(self):
         """With the title a paragraph, the sections were the first level of the document."""
         assert _headings(_paper([_THREE, _AUTHORS]))[2:] == ["## 1 Introduction", "## 2 Method"]
-        assert _headings(_paper([_THREE, _AUTHORS], opener=None))[-2:] == ["# 1 Introduction", "# 2 Method"]
+        assert _headings(_paper([_THREE, _AUTHORS], opener=None, first="1 Purpose"))[-2:] == ["# 1 Purpose", "# 2 Method"]
 
     @pytest.mark.parametrize("font", ["Helvetica", "Helvetica-Bold"])
     def test_a_title_a_little_larger_than_the_text_is_a_heading(self, font):
@@ -170,13 +175,13 @@ class TestParagraphsThatStayText:
 
     def test_without_an_abstract_a_long_large_paragraph_is_text(self):
         """The sentence on a cover, a flyer or a slide is set so as often as a title."""
-        data = _paper([_THREE, _AUTHORS], opener=None)
+        data = _paper([_THREE, _AUTHORS], opener=None, first="1 Purpose")
 
         assert not any("Reading" in heading for heading in _headings(data))
         assert "Reading the rows of a table from the rules of its grid\nand from the places" in convert(data, "a.pdf").text
 
     def test_a_line_of_contents_opens_no_abstract(self):
-        data = _paper([_THREE, _AUTHORS], opener="Abstract . . . . . . . . . . . . 3")
+        data = _paper([_THREE, _AUTHORS], opener="Abstract . . . . . . . . . . . . 3", first="1 Purpose")
 
         assert not any("Reading" in heading for heading in _headings(data))
 
