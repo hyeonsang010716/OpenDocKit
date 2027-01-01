@@ -105,14 +105,18 @@ def _take_author_grids(page: _Page, runs: list[list[list[_Line]]], used: set[int
 
 def _lists_the_authors(run: list[list[_Line]]) -> bool:
     """Whether a run of aligned rows is the authors of a paper one after the other, a comma after each: every piece with a
-    letter reads as names (`_reads_as_names`) and ends with a comma but the last, and the others are their raised marks.
+    letter reads as names (`_reads_as_names`) and ends with a comma but the last, and the others are set smaller than the
+    names (`_NAME_SIZE_SLACK`), as their raised marks are. Figures as large as the names beside them are the values of a table.
 
     Where two lines of such names begin at the same places, they were the rows of a table, and the raised marks between them,
     which stand higher, were its first row: '1', '2', '2,3' over the names.
     Pinned by: test_pdf_author_grid.py::TestAuthorsListedAcross."""
     names = [piece for row in run for piece in sorted(row, key=lambda line: line.x0) if any(map(str.isalpha, piece.text))]
+    smallest = min((piece.size for piece in names), default=0.0)
     return (len(names) >= _LISTED_AUTHORS_MIN and all(piece.text.rstrip().endswith(",") for piece in names[:-1])
-            and all(map(_reads_as_names, names)))
+            and all(map(_reads_as_names, names))
+            and all(piece.size < smallest - _NAME_SIZE_SLACK for row in run for piece in row
+                    if not any(map(str.isalpha, piece.text))))
 
 
 def _columns_with_an_address(rows: list[list[_Line]]) -> int:

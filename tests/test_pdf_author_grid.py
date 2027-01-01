@@ -244,6 +244,7 @@ class TestAuthorsListedAcross:
         assert not _lists_the_authors(_run(marks, names[0]))  # two names are too few
         assert not _lists_the_authors(_run(marks, *names, (("Total of the year 2024,", 100, 60, 12),)))
         assert not _lists_the_authors(_run(marks))
+        assert not _lists_the_authors(_run((("1998", 180, 20, 12),), *names))  # the values of a table
 
 
 class TestTablesThatStay:

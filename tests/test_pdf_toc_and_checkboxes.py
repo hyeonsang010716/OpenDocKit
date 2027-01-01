@@ -521,7 +521,7 @@ class TestIconsAreNoBoxes:
         assert "김하나" in text
         assert not any(mark in text for mark in "☑☐•◦▪▫")
 
-    @pytest.mark.parametrize("url", ["https://example.org/survey?choice=2", "https://example.org/orcid.org/", "https://notorcid.org/1",
+    @pytest.mark.parametrize("url", ["https://example.org/survey?choice=2", "https://example.org/orcid.org/", "https://notorcid.org/1", "https://orcid.org/register",
                                      "https://example.org/journal/12/article"])
     @pytest.mark.parametrize("link", [(60, 699, 72, 711), (50, 690, 130, 726)], ids=["the box alone", "a card"])
     def test_a_box_that_links_anywhere_else_stays_one(self, url, link):
@@ -559,6 +559,28 @@ class TestIconsAreNoBoxes:
 
         assert "☑" not in text
         assert ("# Mary Smith and others" in text) is heading
+
+    @pytest.mark.parametrize(("gap", "heading"), [(4, False), (40, True)])
+    def test_a_title_in_the_next_column_stays_one(self, gap, heading):
+        """A name with its sign in the margin, and the title beside it: a line as high as a title is looked for no further off."""
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        pdf.setFillColorRGB(0.45, 0.75, 0.27)
+        pdf.roundRect(100, 779, 12, 12, 5, stroke=0, fill=1)
+        pdf.setFillColorRGB(0.95, 0.9, 0.5)
+        pdf.rect(102, 781, 6, 3, stroke=0, fill=1)
+        pdf.linkURL("https://orcid.org/0000-0002-1825-0097", (100, 779, 112, 791))
+        pdf.setFillColorRGB(0, 0, 0)
+        pdf.setFont("Helvetica-Bold", 20)
+        pdf.drawString(112 + gap, 778, "Reading the rows of a table")
+        pdf.setFont("Helvetica", 10)
+        for row in range(8):
+            pdf.drawString(112 + gap, 740 - 12 * row, "The rows of a table are read from the page, and its rules say where they end.")
+        pdf.save()
+
+        assert ("# Reading the rows of a table" in convert(buffer.getvalue(), "a.pdf").text) is heading
 
     def test_a_link_beside_the_box_says_nothing(self):
         assert "☑" in self._convert(link=(76, 698, 110, 712))

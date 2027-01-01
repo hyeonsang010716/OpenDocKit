@@ -139,11 +139,13 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
     return icons
 
 
-# The sites the signs of an author and of an article link to
-_AUTHOR_ADDRESS = re.compile(r"https?://(?:[\w-]+\.)*orcid\.org(?:[/?#]|$)", re.I)
+# The pages the signs of an author (with the number of the author) and of an article link to
+_AUTHOR_ADDRESS = re.compile(r"https?://(?:[\w-]+\.)*orcid\.org/(?:\d{4}-){3}\d{3}[\dX]\b", re.I)
 _ARTICLE_ADDRESS = re.compile(r"https?://(?:[\w-]+\.)*crossmark(?:\.crossref)?\.org(?:[/?#]|$)", re.I)
 # A link over a logo is this many times as high as a piece of it at least
 _LOGO_LINK_MIN = 2.0
+# The authors go on after the sign of one of them within this many heights of their line: a line further off is another column
+_AFTER_A_SIGN_MAX = 1.0
 
 
 class _Sign(NamedTuple):
@@ -160,7 +162,8 @@ def _sign_links(page: object) -> list[_Sign]:
     (`_pdf_paper_title._leads_to_a_journal`), which lie over its logo.
 
     Deliberate: where the link leads is asked, not where it lies. The words of a list, or a whole card with its ticks, may be
-    links, and each choice of a survey sent as a mail is one (Pinned by:
+    links, and each choice of a survey sent as a mail is one. Known accepted gap: the ticks on a card that links to the page of
+    a journal, twice as high as they are, are taken for its logo (Pinned by:
     test_pdf_toc_and_checkboxes.py::TestIconsAreNoBoxes::test_a_box_that_links_anywhere_else_stays_one)."""
     found = []
     for place, address in _link_boxes(page):
@@ -185,10 +188,11 @@ def _mark_after_a_sign(box: dict, spanning: "_LinesSpanning") -> None:
     The sign cuts the line of the authors in pieces (', Mary Smith^2'), which are as large as headings. While the sign was read
     as a box or its dot as a bullet they were items of a list; without the mark they were headings of the paper, and its
     sections went a level down under them (Pinned by:
-    test_pdf_toc_and_checkboxes.py::TestIconsAreNoBoxes::test_the_line_after_the_sign_of_an_author_is_no_heading)."""
+    test_pdf_toc_and_checkboxes.py::TestIconsAreNoBoxes::test_the_line_after_the_sign_of_an_author_is_no_heading). The title in
+    the next column is none of them (test_a_title_in_the_next_column_stays_one)."""
     middle = (box["top"] + box["bottom"]) / 2
     line = min((line for line in spanning.at(middle) if line.top <= middle <= line.bottom
-                and box["x1"] - 0.5 <= line.x0 <= box["x1"] + line.height * _MARKER_GAP_RATIO), key=lambda line: line.x0, default=None)
+                and box["x1"] - 0.5 <= line.x0 <= box["x1"] + line.height * _AFTER_A_SIGN_MAX), key=lambda line: line.x0, default=None)
     if line is not None:
         line.after_a_sign = True
 
