@@ -1977,26 +1977,31 @@ pdfminer_layout.uniq = _uniq_counted
 # (known limitation).
 # Pinned by: test_pdf.py::TestHorizontalWatermark::test_black_watermark_made_faint_by_transparency_is_dropped
 _FILL_ALPHA = "_opendockit_fill_alpha"
+_STROKE_ALPHA = "_opendockit_stroke_alpha"  # `/CA`, for the shapes nobody sees (`_paint_path_inside_its_clip`)
 _copy_graphic_state = PDFGraphicState.copy
 
 
 def _set_graphic_state(self: PDFPageInterpreter, name: object) -> None:
-    """`gs` operator: reads only the fill opacity `/ca` from the resources' ExtGState dictionary (pdfminer reads nothing)."""
+    """`gs` operator: reads only the opacity of fills `/ca` and of lines `/CA` from the resources' ExtGState dictionary
+    (pdfminer reads nothing)."""
     try:
         states = resolve1(self.resources.get("ExtGState"))
         state = resolve1(states.get(getattr(name, "name", name))) if isinstance(states, dict) else None
-        alpha = resolve1(state.get("ca")) if isinstance(state, dict) else None
+        alphas = {name: resolve1(state.get(key)) for name, key in ((_FILL_ALPHA, "ca"), (_STROKE_ALPHA, "CA"))} if isinstance(
+            state, dict) else {}
     except Exception:  # noqa: BLE001 — broken resources are drawn without opacity (same as before)
         return
-    if isinstance(alpha, int | float) and not isinstance(alpha, bool):
-        setattr(self.graphicstate, _FILL_ALPHA, min(max(float(alpha), 0.0), 1.0))
+    for name, alpha in alphas.items():
+        if isinstance(alpha, int | float) and not isinstance(alpha, bool):
+            setattr(self.graphicstate, name, min(max(float(alpha), 0.0), 1.0))
 
 
 def _copy_with_fill_alpha(self: PDFGraphicState) -> PDFGraphicState:
     copied = _copy_graphic_state(self)
-    alpha = getattr(self, _FILL_ALPHA, None)
-    if alpha is not None:
-        setattr(copied, _FILL_ALPHA, alpha)
+    for name in (_FILL_ALPHA, _STROKE_ALPHA):
+        alpha = getattr(self, name, None)
+        if alpha is not None:
+            setattr(copied, name, alpha)
     clip = getattr(self, _CLIP, None)
     if clip is not None:
         setattr(copied, _CLIP, clip)
@@ -2620,6 +2625,7 @@ PDFPageAggregatorWithMarkedContent.render_image = _render_image_with_its_clip
 
 
 _CLIP_SLACK = 2.0  # points a shape may stand out of its clip or of the page
+_SEEN_ALPHA = 1 / 255  # the least opacity a page drawn in 256 shades shows anything of
 _TEXT_AREA = 0.6  # of the page, across or upwards: the clip of its text is longer, one of a band or a tile is not
 _THIN = 3.0  # a filled box no wider than this is a line
 _PAINTING = "_opendockit_painting"  # on the device while it paints a path of several boxes, for which it calls itself
@@ -2629,7 +2635,8 @@ _GROUNDS = "_opendockit_grounds"  # on the device: the last white boxes that ran
 _paint_path = PDFPageAggregatorWithMarkedContent.paint_path
 
 
-def _paint_path_inside_its_clip(self: PDFPageAggregatorWithMarkedContent, gstate: object, *args: object) -> None:
+def _paint_path_inside_its_clip(self: PDFPageAggregatorWithMarkedContent, gstate: object, stroke: bool, fill: bool,
+                                *args: object) -> None:
     """A shape outside the clip in force is not on the page, and one that runs off the page is cut to the clip.
 
     A web page printed to a PDF draws a table that goes on over several pages whole on each of them, from far above the
@@ -2641,7 +2648,16 @@ def _paint_path_inside_its_clip(self: PDFPageAggregatorWithMarkedContent, gstate
     page does not show, and a page drawn in bands or tiles would get one through its words at every seam. For the same
     reason a clip that is not most of the page (`_TEXT_AREA`) cuts nothing along that way. The
     shapes are looked at when the whole path is painted: the device puts the tag of the path on the last shape there is,
-    which would be the letter before it (Pinned by: test_pdf_clipped_shapes.py)."""
+    which would be the letter before it (Pinned by: test_pdf_clipped_shapes.py).
+
+    What is painted wholly transparent is not on the page either. Google Slides draws a box of that kind under each of its
+    texts, and their sides, each a little over or under the next, cut the rows of a table set in such texts to pieces
+    (Pinned by: test_pdf_invisible_shapes.py)."""
+    stroke = stroke and getattr(gstate, _STROKE_ALPHA, 1.0) >= _SEEN_ALPHA
+    fill = fill and getattr(gstate, _FILL_ALPHA, 1.0) >= _SEEN_ALPHA
+    if not stroke and not fill:
+        return
+    args = (stroke, fill, *args)
     clip = getattr(gstate, _CLIP, None)
     shapes = getattr(self.cur_item, "_objs", None)
     if clip is None or shapes is None or self.__dict__.get(_PAINTING):
