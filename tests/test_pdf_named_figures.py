@@ -302,13 +302,15 @@ class TestADrawingInADrawing:
         assert not _is_table(text)
         assert "peak" in text
 
-    def test_one_in_a_drawing_that_holds_the_text_of_the_page_is_none(self) -> None:
-        """A page set as one drawing: the drawings in it are not asked, whatever the page writes under them."""
+    @pytest.mark.parametrize("high", [842, 800])
+    def test_one_in_a_drawing_that_holds_the_text_of_the_page(self, high: int) -> None:
+        """A page set as one drawing is the page (`_take_the_page_out_of_its_form`), and the drawings in it are asked as
+        those of a page. Those in a drawing smaller than the page are not, whatever the page writes under them."""
         def draw(canvas: Canvas) -> None:
             canvas.beginForm("inner", 0, 0, _WIDTH, _HEIGHT)
             _labels(canvas)
             canvas.endForm()
-            canvas.beginForm("sheet", 0, 0, 595, 842)
+            canvas.beginForm("sheet", 0, 0, 595, high)
             canvas.setFont("Helvetica", 11)
             for number, line in enumerate(_ACCOUNT):
                 canvas.drawString(72, 760 - 14 * number, line)
@@ -321,7 +323,7 @@ class TestADrawingInADrawing:
             _caption(canvas)
 
         text = _convert(draw, body=())
-        assert _is_table(text)
+        assert _is_table(text) == (high < 842)
         assert text.rstrip().endswith(_CAPTION)  # (right under the drawing in it)
 
 

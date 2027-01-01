@@ -1,5 +1,6 @@
 """Formulas of pages set by TeX, written in LaTeX (`_pdf_formulas`). The pages are drawn as TeX draws them: every letter in the font of its
 kind, raised and lowered letters smaller and off the base line, the rule of a fraction as a thin rectangle."""
+from types import SimpleNamespace
 
 import pytest
 
@@ -7,6 +8,7 @@ from opendockit import ConvertOptions, convert
 from opendockit.extractors import _pdf_formulas
 from opendockit.extractors._pdf_formula_fonts import _as_meant, _formula_font, _in_latex, _sign_by_number
 from opendockit.extractors._pdf_formula_text import _FORMULAS, _goes_on_small, _is_formula_alone, _last_letter, _note_formula
+from opendockit.extractors._pdf_formulas import _has_a_formula_at_it
 from opendockit.extractors._pdf_outline import _squeezed
 from tests.test_pdf import _raw_pdf
 
@@ -155,6 +157,26 @@ class TestFormulasOfALine:
         page = _Sheet(left=40).put("of ").put("F").lowered("2,2").put(" and ").put("x", "italic").lowered("i").put(" here")
 
         assert page.text() == "of F_{2,2} and $x_i$ here"
+
+
+class TestNamesWithRaisedMarks:
+    def test_the_number_of_an_author_makes_no_formula_of_the_name(self):
+        page = _Sheet().put("Luca Bindini").raised("1[0009")
+        for part in ("0008", "7024", "2888]"):
+            page.raised("minus", "signs").raised(part)
+
+        assert "$" not in page.put(" and others").text()
+
+    def test_other_raised_numbers_in_brackets_are_a_formula(self):
+        assert "$" in _Sheet().put("Bindini").raised("1[0009").raised("minus", "signs").raised("8]").put(" and others").text()
+
+    @pytest.mark.parametrize("mark", ["\u00b6", "\u00a7", "\u2660", "\u2661", r"\natural", r"\star"])
+    def test_the_marks_papers_give_their_authors(self, mark):
+        name = SimpleNamespace(base=100.0, scripts=[SimpleNamespace(text=text, font="signs", base=104.0) for text in (mark, "*")])
+
+        assert not _has_a_formula_at_it(name)
+        name.scripts.append(SimpleNamespace(text=r"\infty", font="signs", base=104.0))
+        assert _has_a_formula_at_it(name)
 
 
 class TestFractionsAndLargeSigns:
