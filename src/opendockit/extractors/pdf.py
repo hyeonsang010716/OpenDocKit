@@ -186,6 +186,7 @@ from opendockit.extractors._pdf_named_tables import (
 from opendockit.extractors._pdf_names_above import _join_names_above
 from opendockit.extractors._pdf_names_over_cells import _join_names_over_cells
 from opendockit.extractors._pdf_outline import _mark_outline_headings, _outline_titles
+from opendockit.extractors._pdf_paper_title import _journals_cited
 from opendockit.extractors._pdf_paragraphs import (
     _DATES_HEAD_SECTIONS,
     _WORDS,
@@ -837,6 +838,8 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
                     extraction: Extraction) -> tuple[list[_Page], float]:
     """The structure looked for over the pages read: margins that repeat, tables, reading order, notes, headings the
     outline names. The pages whose text layer is not trusted, and the size of the body text."""
+    for page in pages:
+        page.journals = _journals_cited(page.lines)
     if options.remove_repeated_page_lines:
         filled = [(page, [*page.lines, *page.tables]) for page in pages if page.values_in_place]
         lowest = [max((block.bottom for block in (*page.lines, *page.tables)), default=0.0) for page in pages]

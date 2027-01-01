@@ -2370,7 +2370,7 @@ def _heading_key(paragraph: _Paragraph, heading_levels: dict[_HeadingKey, int], 
     return None
 
 
-def _mark_the_title(paragraphs: list[_Paragraph], body_size: float) -> _Paragraph | None:
+def _mark_the_title(paragraphs: list[_Paragraph], body_size: float, cited: frozenset[str] = frozenset()) -> _Paragraph | None:
     """Mark the title of a paper among the paragraphs of a page (`_pdf_paper_title._title_of_the_paper`) where it is
     longer than a heading may be (`_heading_shaped` refuses it): `_Line.title` on each of its lines, by which
     `_heading_shaped` forgives its length and `_slightly_larger_text` takes it for no sentence. The paragraph that
@@ -2381,7 +2381,7 @@ def _mark_the_title(paragraphs: list[_Paragraph], body_size: float) -> _Paragrap
     at the same level, and its size became a heading size of the document: eight labels of a drawing set at that size
     in half points (11.28 pt beside its 11.52) were headings, '## Co' and '## 1373 K' (Pinned by:
     test_pdf_paper_title.py::TestTheTitleOfAPaper::test_a_title_that_is_a_heading_by_its_shape_is_left_as_it_was)."""
-    title = _title_of_the_paper(paragraphs, body_size)
+    title = _title_of_the_paper(paragraphs, body_size, cited)
     if title is None or _heading_shaped(title, body_size):
         return None
     for line in title.lines:
@@ -2421,7 +2421,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
             continue
         # the paragraphs as they are written (`_render_page`): a head by its mark is one of its own, and text to the titles
         paragraphs, _, _ = _paragraphs_with_heads(page, line_gap, body_size, pages[number + 1] if number + 1 < len(pages) else None)
-        title = _mark_the_title(paragraphs, body_size)
+        title = _mark_the_title(paragraphs, body_size, page.journals)
         side_by_side = _side_by_side_lines(page.lines, paragraphs, body_size)
         previous = None
         # a document that sets its body in bold has no headings at the body size: a numbered one would open them to every bold line
@@ -2438,7 +2438,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
                 found.append(None)
             previous = paragraph
         labels = (_label_runs(page, paragraphs, found) | _labels_in_drawings(page, paragraphs) | _bylines(paragraphs, found)
-                  | _names_of_the_journal(paragraphs, body_size))
+                  | _names_of_the_journal(paragraphs, body_size, page.journals))
         page.labels = frozenset(id(line) for index in labels for line in paragraphs[index].lines)
         page.section_heads = {}
         numbered_lines += _numbered_lines(page, paragraphs, body_size, over_the_break,

@@ -633,6 +633,8 @@ class _Page:
     # before and after the text of the page.
     head_lines: list[str] = field(default_factory=list)
     foot_lines: list[str] = field(default_factory=list)
+    # The names of the journals the page cites with a volume or a DOI (`_pdf_paper_title._journals_cited`)
+    journals: frozenset[str] = frozenset()
     # Page of a document whose text layer does not hold the body (_untrusted_text_layer_pages). The whole page is handed over as
     # an image even though it has characters. So is a page that has lost its text (`lost_text`).
     text_untrusted: bool = False

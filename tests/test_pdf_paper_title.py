@@ -8,7 +8,7 @@ import pytest
 from opendockit import convert
 from opendockit.extractors._pdf_bylines import _LARGER_BY
 from opendockit.extractors._pdf_model import _Line, _Paragraph
-from opendockit.extractors._pdf_paper_title import _names_of_the_journal, _title_of_the_paper
+from opendockit.extractors._pdf_paper_title import _journals_cited, _names_of_the_journal, _title_of_the_paper
 from opendockit.extractors._pdf_paragraphs import _heading_shaped, _mark_the_title, _slightly_larger_text
 from tests.test_pdf_bylines import _BODY, _headings, _paper
 
@@ -634,3 +634,49 @@ class TestTheNameOfTheJournal:
 
     def test_a_link_under_the_title_is_no_name(self):
         assert not _names_of_the_journal(self._page(("Document", _HOME), name=("Document",), top=200.0), 10.0)
+
+
+class TestTheNameOfTheJournalThePageCites:
+    """A name that is no link is told by the line in which the page cites the article, at its head or its foot."""
+
+    @staticmethod
+    def _paper(line: str, *, title: tuple[str, float, str] = _THREE) -> bytes:
+        return _paper([("DOCUMENT ROWS", 25.0, "Helvetica-Bold"), title, _AUTHORS], after=[(line, 8.0, "Helvetica")])
+
+    @pytest.mark.parametrize("line", ["Document Rows | https://doi.org/10.1000/rows.0295 December 1, 2026 1 / 19", "Document Rows (2026) 22:277",
+                                      "Document Rows 9 (2026) e17271", "Document Rows 2026, 13, 641.", "Document Rows, 40(2): 707-727",
+                                      "Document Rows, Vol. 5, No. 2, May 2026"])
+    def test_the_title_is_the_first_heading_and_the_name_is_none(self, line):
+        data = self._paper(line)
+
+        assert _headings(data)[0] == f"# {_WHOLE}"
+        assert "\nDOCUMENT ROWS\n" in convert(data, "a.pdf").text
+
+    def test_the_line_may_be_repeated_on_every_page(self):
+        """It is taken away as a footer, and read before."""
+        import pypdfium2
+
+        page = pypdfium2.PdfDocument(self._paper("Document Rows | https://doi.org/10.1000/rows.0295"))
+        pages = pypdfium2.PdfDocument.new()
+        for _ in range(4):
+            pages.import_pages(page)
+        buffer = BytesIO()
+        pages.save(buffer)
+
+        assert _headings(buffer.getvalue())[0] == f"# {_WHOLE}"
+
+    @pytest.mark.parametrize("line", ["Document Rows, 2026", "Document Rows and Columns (2026) 22:277", "In Document Rows (2026) 22:277", "Document Rows"])
+    def test_any_other_line_is_no_witness(self, line):
+        assert _headings(self._paper(line))[0] == "# DOCUMENT ROWS"
+
+    @pytest.mark.parametrize("size", [20.0, 12.0])
+    def test_an_address_under_a_title_cites_nothing(self, size):
+        """The DOI on a line of its own after the title, or after the authors."""
+        data = _paper([("Document Rows", size, "Helvetica-Bold"), ("https://doi.org/10.1000/rows.0295", 8.0, "Helvetica"), _AUTHORS])
+
+        assert _headings(data)[0].endswith("# Document Rows")
+
+    def test_a_long_line_is_read_in_linear_time(self):
+        lines = [_Line(top=0, bottom=10, x0=0, x1=10, text="a 1 (1" * 40_000, size=10)] * 200
+
+        assert _journals_cited(lines) == frozenset()
