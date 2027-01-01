@@ -95,6 +95,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: the name of an author with an ORCID number, a pilcrow or a card suit raised at it is text, not a formula.
 - PDF: on a page of two columns, a legend, a tick or the number of an equation is no longer joined to the line of text at its height in
   the other column. The numbers of equations stand behind their own equation more often.
 - PDF: a justified line torn after a full stop, where LaTeX leaves a wider gap, is joined again: references of papers came out as
