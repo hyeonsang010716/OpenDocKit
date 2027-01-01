@@ -449,6 +449,89 @@ class TestRuledGridWithShadedRows:
         assert "| | | Subtotal | 4,987 |\n| | | Tax | 498 |\n| | | Total | 5,485 |" in text
 
 
+class TestRuledGridWithMergedCells:
+    """A form whose cells are ruled and whose header is shaded, with a column that only some of its rows have: the cells of the
+    others are merged over it, and its rule is drawn over less than half of the table. The last column holds a text and, at its
+    right end, the points for it, which look like columns inside one cell beside a name merged over several rows."""
+
+    _EDGES = [60, 160, 230, 330, 500]
+    # the cells by their rows and columns: (first row, last row + 1, first column, last column + 1, text, points)
+    _CELLS = [(0, 1, 0, 1, "Kind", ""), (0, 1, 1, 3, "Item", ""), (0, 1, 3, 4, "Detail", ""),
+              (1, 3, 0, 1, "Course", ""), (1, 3, 1, 2, "Head", ""), (1, 3, 2, 3, "attends", ""),
+              (1, 2, 3, 4, "in full", "(10)"), (2, 3, 3, 4, "not at all", "(0)"),
+              (3, 7, 0, 1, "Method", ""), (3, 7, 1, 3, "How it is taught", ""),
+              (3, 4, 3, 4, "by a teacher", "(20)"), (4, 5, 3, 4, "by a lecturer", "(15)"),
+              (5, 6, 3, 4, "by the staff", "(10)"), (6, 7, 3, 4, "on a screen", "(5)")]
+
+    def _text(self, rules: bool = True) -> str:
+        edges = self._EDGES
+
+        def draw(pdf, index):
+            from reportlab.lib import colors
+
+            pdf.setFont("Helvetica", 10)
+            pdf.drawString(60, 800, "How the points are given.")
+            for first_row, last_row, first, last, text, points in self._CELLS:
+                top, bottom = 760 - 20 * first_row, 760 - 20 * last_row
+                if first_row == 0:
+                    pdf.setFillColor(colors.HexColor("#D9D9D9"))
+                    pdf.rect(edges[first], bottom, edges[last] - edges[first], top - bottom, stroke=0, fill=1)
+                    pdf.setFillColor(colors.black)
+                pdf.drawString(edges[first] + 4, (top + bottom) / 2 - 4, text)
+                pdf.drawRightString(edges[last] - 6, (top + bottom) / 2 - 4, points)
+                if rules:
+                    for x0, y0, x1, y1 in ((first, top, last, top), (first, bottom, last, bottom)):
+                        pdf.line(edges[x0], y0, edges[x1], y1)
+                    for x in (edges[first], edges[last]):
+                        pdf.line(x, top, x, bottom)
+
+        return convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+    def test_the_form_is_read_from_its_rules(self):
+        text = self._text()
+
+        assert '<td rowspan="2">Course</td><td rowspan="2">Head</td><td rowspan="2">attends</td>' in text
+        assert '<td rowspan="4">Method</td><td rowspan="4" colspan="2">How it is taught</td>' in text
+        assert text.count("<table>") == 1 and text.index("in full") < text.index("(10)") < text.index("not at all")
+
+    def test_rows_without_rules_under_a_shaded_header_are_not_taken_for_merged_cells(self):
+        """Nothing is drawn: the table is left to the borderless search, as before."""
+        text = self._text(rules=False)
+
+        assert "rowspan" not in text
+        assert "in full" in text and "on a screen" in text
+
+
+def test_columns_of_text_in_a_box_beside_ruled_names_are_not_taken_for_a_merged_cell():
+    """The header is shaded and ruled, and the rows below are one box with a rule after the names alone: the box beside them
+    lies across the other columns, but its lines are in columns themselves."""
+    edges = [60, 138, 288, 388, 488]
+
+    def draw(pdf, index):
+        from reportlab.lib import colors
+
+        pdf.setFont("Helvetica", 10)
+        for column, text in enumerate(("City", "2021", "2022", "2023")):
+            pdf.setFillColor(colors.HexColor("#D9D9D9"))
+            pdf.rect(edges[column], 730, edges[column + 1] - edges[column], 30, stroke=0, fill=1)
+            pdf.setFillColor(colors.black)
+            pdf.line(edges[column], 730, edges[column], 760)
+            pdf.drawString(edges[column] + 4, 742, text)
+        for line in range(5):
+            for column, text in enumerate((f"Town{line}", f"{100 + line}", f"{200 + line} per cent of all", f"{300 + line}")):
+                # the third column starts before its name, over the rule that ends with the header
+                pdf.drawString((64, 148, 250, 418)[column], 718 - 14 * line, text)
+        for y in (760, 730, 654):
+            pdf.line(60, y, 488, y)
+        for x, top in ((60, 730), (138, 730), (488, 760)):
+            pdf.line(x, 654, x, top)
+
+    text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+    for line in range(5):
+        assert f"| Town{line} | {100 + line} | {200 + line} per cent of all | {300 + line} |" in text
+
+
 @pytest.mark.timing
 def test_many_bands_on_a_page_with_many_letters_take_linear_time():
     """Every band scanned all the characters of the page, so a large page with many shaded bands and tables (a 1500pt

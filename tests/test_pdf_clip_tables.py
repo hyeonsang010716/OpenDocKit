@@ -148,6 +148,121 @@ class TestClipsAndRules:
         assert _CELL_CLIPS.get() is False
 
 
+class TestClipsOfSomeCells:
+    """Hangul's export clips some tables in their shaded cells alone; the other cells are shown by the rules."""
+
+    _WIDE = ((72, 172), (172, 272), (272, 400))
+
+    def _page(self, rows: int, clipped: int = 1, names_too: bool = False) -> str:
+        names = [("Name", "Role", "Phone"), *((f"Kim{n}", f"Lead{n}", f"12{n}") for n in range(rows))]
+        cells = [(x0, 90 + 30 * index, x1, 120 + 30 * index, text)
+                 for index, row in enumerate(names) for (x0, x1), text in zip(self._WIDE, row, strict=True)]
+        # a header cell of two lines: one row of boxes is a table only so
+        cells[0] = (*cells[0][:4], ["Na", "me"])
+        runs, clips = _cells(*cells)
+        drawn = _rules(*(cell[:4] for cell in cells))
+        kept = {number: box for number, box in clips.items() if number <= 1 + 3 * clipped or (names_too and box[0] == 72)}
+        return convert(pdf_of_glyphs(runs, producer=_HANCOM, clips=kept, around=(drawn, b"")), "a.pdf", _OPTIONS).text
+
+    def test_the_rows_below_a_clipped_header_are_rows_of_its_table(self):
+        text = self._page(4)
+
+        assert "Role | Phone |" in text
+        for n in range(4):
+            assert f"| Kim{n} | Lead{n} | 12{n} |" in text
+        assert text.count("| --- | --- | --- |") == 1
+
+    def test_two_clipped_rows_of_a_header_are_no_table_of_their_own(self):
+        text = self._page(5, clipped=2)
+
+        assert [line for line in text.splitlines() if "Kim4" in line] == ["| Kim4 | Lead4 | 124 |"]
+        assert text.count("| --- | --- | --- |") == 1
+
+    def test_the_figures_beside_clipped_names_are_columns_of_the_table(self):
+        """The header and the names of the rows are shaded and clipped: as many rows as the table has, without a figure."""
+        text = self._page(4, names_too=True)
+
+        for n in range(4):
+            assert f"| Kim{n} | Lead{n} | 12{n} |" in text
+        assert text.count("| --- | --- | --- |") == 1
+
+    def test_a_merged_cell_the_rules_cut_in_two_is_whole_as_it_was_clipped(self):
+        cells = [(72, 90, 272, 120, ["Con", "tact"]), (272, 90, 400, 120, "Phone"),
+                 *((x0, 120 + 30 * n, x1, 150 + 30 * n, text) for n in range(4)
+                   for (x0, x1), text in zip(self._WIDE, (f"Kim{n}", f"Lead{n}", f"12{n}"), strict=True))]
+        runs, clips = _cells(*cells)
+        drawn = _rules((72, 90, 172, 120), (172, 90, 272, 120), (272, 90, 400, 120), *(cell[:4] for cell in cells[2:]))
+        kept = {number: box for number, box in clips.items() if box[3] == 842 - 90}
+
+        text = convert(pdf_of_glyphs(runs, producer=_HANCOM, clips=kept, around=(drawn, b"")), "a.pdf", _OPTIONS).text
+
+        assert '<th colspan="2">Con<br>tact</th><th>Phone</th>' in text
+        for n in range(4):
+            assert f"<td>Kim{n}</td><td>Lead{n}</td><td>12{n}</td>" in text
+
+    def _with(self, more: list[tuple], drawn: bytes = b"", without: tuple = ()) -> str:
+        """The page of four ruled rows under a clipped header, with cells more (each ruled) and without those at `without`."""
+        names = [(["Na", "me"], "Role", "Phone"), *((f"Kim{n}", f"Lead{n}", f"12{n}") for n in range(4))]
+        cells = [(x0, 90 + 30 * index, x1, 120 + 30 * index, text) for index, row in enumerate(names)
+                 for column, ((x0, x1), text) in enumerate(zip(self._WIDE, row, strict=True)) if (index, column) not in without]
+        runs, clips = _cells(*cells, *more)
+        kept = {number: box for number, box in clips.items() if box[3] == 842 - 90}
+        drawn += _rules(*(cell[:4] for cell in (*cells, *more) if cell[3] > cell[1] + 15))
+        return convert(pdf_of_glyphs(runs, producer=_HANCOM, clips=kept, around=(drawn, b"")), "a.pdf", _OPTIONS).text
+
+    def test_a_last_row_without_a_rule_under_it_stays_in_the_table(self):
+        last = [(x0, 240, x1, 254, text) for (x0, x1), text in zip(self._WIDE, ("Zed", "Lex", "550"), strict=True)]
+        sides = b"".join(b"%g %g m %g %g l S\n" % (x, 842 - 240, x, 842 - 270) for x in (72, 172, 272, 400))
+
+        text = self._with(last, sides)
+
+        assert "| Kim3 | Lead3 | 123 |\n| Zed | Lex | 550 |" in text
+
+    _INNER = [(f"n{row}{column}", row, column) for row in range(3) for column in range(2)]
+
+    def test_a_ruled_table_inside_one_of_its_cells_is_read_cell_by_cell(self):
+        row = [(72, 240, 172, 330, "Kim9"), (172, 240, 272, 330, "Lead9"), (272, 240, 400, 330, "")]
+        inner = [(280 + 50 * column, 250 + 20 * n, 330 + 50 * column, 270 + 20 * n, text) for text, n, column in self._INNER]
+
+        text = self._with([*row, *inner])
+
+        assert "| Role | Phone | |" in text
+        for n in range(3):
+            assert f"| Kim9 | Lead9 | n{n}0 | n{n}1 |" in text
+
+    def test_a_table_in_a_notch_of_the_ruled_one_leaves_both(self):
+        """Completed, the table would be a box around the other one, and both would be loose text."""
+        inner = [(290 + 50 * column, 160 + 20 * n, 340 + 50 * column, 180 + 20 * n, text) for text, n, column in self._INNER]
+
+        text = self._with(inner, without=((2, 2), (3, 2), (4, 2)))
+
+        assert "| Role | Phone |" in text and "| Kim0 | Lead0 | 120 |" in text
+        for n in range(3):
+            assert f"| n{n}0 | n{n}1 |" in text
+
+    def test_the_field_of_a_chart_under_clipped_cells_is_no_part_of_their_table(self):
+        """Two curves run through the grid: its labels are text, not cells of the table above it."""
+        cells = [(72, 90, 172, 120, ["Na", "me"]), (172, 90, 272, 120, "Role"), (272, 90, 400, 120, "Phone"),
+                 *((x0, 120 + 30 * n, x1, 150 + 30 * n, f"{9 - n}0" if x0 == 72 else "low" if n % 2 and x0 == 172 else "")
+                   for n in range(6) for x0, x1 in self._WIDE)]
+        runs, clips = _cells(*cells)
+        curves = b"".join(b"80 %g m 150 %g l 230 %g l 310 %g l 390 %g l S\n" % tuple(842 - y - shift for y in (290, 170, 250, 140, 220))
+                          for shift in (0, 12))
+        kept = {number: box for number, box in clips.items() if box[3] == 842 - 90}
+
+        text = convert(pdf_of_glyphs(runs, producer=_HANCOM, clips=kept, around=(_rules(*(cell[:4] for cell in cells)) + curves, b"")),
+                       "a.pdf", _OPTIONS).text
+
+        assert "| Role | Phone |" in text and "| 90 |" not in text and "low" in text
+
+    def test_a_table_with_two_rows_past_its_clips_is_still_read_from_them(self):
+        """Two rows joined to the clipped cells by their rules can be a box of their own."""
+        text = self._page(2)
+
+        assert text.count("| --- | --- | --- |") == 1
+        assert "| Kim0 |" not in text and "Kim0 Lead0 120" in text and "Kim1 Lead1 121" in text
+
+
 def _char(x: float, top: float, text: str = "a") -> dict:
     return {"x0": x, "x1": x + 5, "top": top, "bottom": top + 10, "text": text}
 

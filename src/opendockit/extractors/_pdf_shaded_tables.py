@@ -586,6 +586,11 @@ def _has_drawn_columns(page: object, table: object) -> bool:
     neighbouring column ('| | 56,306 Delta North |') and a last row of one cell fell out of the table. The table stays as
     the rules give it and the total lines stay outside it, as they do under a grid without shading (Pinned by:
     test_pdf_shaded_tables.py::TestRuledGridWithShadedRows).
+
+    A cell merged over a boundary, but not over the whole width, has no rule there: its height is not asked for. A column that
+    only some rows of a form have was drawn over less than half of the table, and the form was left to the borderless search
+    (Pinned by: test_pdf_shaded_tables.py::TestRuledGridWithMergedCells). A row that is one cell still counts, and so does a
+    cell with columns of text in it: that is how rows without rules come out under a ruled header.
     """
     edges = _column_edges(table)
     _, top, _, bottom = table.bbox
@@ -601,9 +606,25 @@ def _has_drawn_columns(page: object, table: object) -> bool:
         for _, start, end in sorted((rule for rule in drawn if abs(rule[0] - edge) <= 1.5), key=lambda rule: rule[1]):
             covered += max(0.0, end - max(start, reached))
             reached = max(reached, end)
-        if covered < (bottom - top) / 2:
+        if covered < (bottom - top) / 2 and covered < (bottom - top - _merged_over(page, table, edge, edges)) / 2:
             return False
     return len(edges) >= 3
+
+
+def _merged_over(page: object, table: object, edge: float, edges: list[float]) -> float:
+    """The height over which a cell of the table lies across the column boundary `edge` without being as wide as the table. A
+    cell whose lines are split into columns themselves (`_split_by_one_strip`) is not merged: nothing is drawn between them."""
+    height, reached = 0.0, table.bbox[1]
+    tops, ordered, tallest = _chars_by_top(page)
+    for x0, top, x1, bottom in sorted(table.cells, key=lambda cell: cell[1]):
+        if x0 < edge - 1.5 and x1 > edge + 1.5 and (x0 > edges[0] + 1.5 or x1 < edges[-1] - 1.5):
+            held = [char for char in ordered[bisect_left(tops, top - tallest):bisect_left(tops, bottom)]
+                    if x0 <= (char["x0"] + char["x1"]) / 2 <= x1 and top <= (char["top"] + char["bottom"]) / 2 <= bottom]
+            if _split_by_one_strip(held):
+                continue
+            height += max(0.0, bottom - max(top, reached))
+            reached = max(reached, bottom)
+    return height
 
 
 def _with_merged_column_fragments(page: object, tables: list[object], shades: list[dict],
