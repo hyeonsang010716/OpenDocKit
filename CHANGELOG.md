@@ -104,6 +104,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: the degree sign of a temperature drawn as a small raised `o` is written `°` (`37 °C`, not `37 ^oC`).
 - Commas and quotes stored as control characters (U+0082 and others) between Chinese, Japanese or Korean letters are written; they were removed.
 - PDF: a page that holds nothing but a pale slanted watermark, set on it twice or more, is empty; the watermark was written as its text, with a warning that the page could not be analysed.
+- PDF: three or more columns of Chinese or Japanese text are read column by column. They were written as a table with a row for each line.
+- PDF: two columns of text inside a drawn box are read one after the other. The box was taken for a table, and its lines were read across
+  both columns.
 - PDF: a block of figures in one cell of a table that is ruled only under its head and behind its names is read as its rows and columns.
   Statistics, rate tables and timetables came out with dozens of numbers in one cell.
 - PDF: names of rows that stand in one cell beside ruled rows of figures are each written beside their own, as in the balance sheets of

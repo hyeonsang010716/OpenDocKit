@@ -286,3 +286,50 @@ class TestBorderThroughRunningText:
         text = convert(_korean_pdf(draw), "a.pdf").text
 
         assert "| Berth 4 | let |" in text and "| Berth 10 | let |" in text
+
+
+class TestColumnsOfTextInAFrame:
+    """A box of a report with a title and two columns of text: its largest cell is no cell, but a part of the page."""
+
+    _LEFT = ["The society met in the spring to", "speak about the bridge over the", "river. Most members wanted the", "old stones to stay where they",
+             "are, while the railings were to", "be replaced by lighter ones.", "the work began in June and was", "done before the first frost. The",
+             "children of the school came to", "see it on the last of the days."]
+    _RIGHT = ["A second group looked after the", "garden behind the hall. There", "children plant beans and peas", "and flowers. They asked for a",
+              "new fence because the deer come", "down from the hill at night. The", "money for it was given by shops", "of the village and by a family",
+              "that did not want to be named", "here or in the minutes of it."]
+    _ARTICLES = ["Steel bracket for shelves", "Oak board, planed twice", "Screws in a box of fifty", "Wall plugs of grey nylon", "Paint for the metal parts",
+                 "Brush with a long handle", "Sandpaper of a fine grain", "Spirit level of aluminium", "Pencil for all the marks", "Gloves made of leather"]
+    _REMARKS = ["Holds up to forty kilograms", "Two metres long, untreated", "For wood and for plaster", "Fits the screws of this kit", "Dries within three hours",
+                "Washes out with water only", "Use it before the painting", "Turn it once to check it", "Comes without a sharpener", "One size for every hand"]
+
+    @staticmethod
+    def _text(left: list[str], right: list[str], *, step: float = 0) -> str:
+        def draw(pdf, index):
+            for x, y, width, height in ((50, 700, 250, 20), (300, 700, 250, 20), (50, 530, 500, 170)):
+                pdf.rect(x, y, width, height)
+            pdf.drawString(56, 706, "First")
+            pdf.drawString(306, 706, "Second")
+            for number, (one, other) in enumerate(zip(left, right, strict=True)):
+                pdf.drawString(56, 684 - 15 * number, one)
+                pdf.drawString(306, 684 - step - 15 * number, other)
+
+        return convert(_korean_pdf(draw), "box.pdf").text
+
+    @pytest.mark.parametrize("step", [0, 6])
+    def test_each_column_is_read_to_its_end(self, step):
+        text = self._text(self._LEFT, self._RIGHT, step=step)
+
+        assert "|" not in text and "<td" not in text
+        assert "speak about the bridge over the\nriver. Most members" in text and "garden behind the hall. There\nchildren plant" in text
+
+    @pytest.mark.parametrize(("left", "right"), [
+        (_ARTICLES, _REMARKS),
+        ([text.lower() for text in _ARTICLES], [text.lower() for text in _REMARKS]),
+        (_ARTICLES, _RIGHT),
+        (_LEFT, _REMARKS),
+    ])
+    def test_a_table_ruled_around_its_body_alone_keeps_its_lines_together(self, left, right):
+        assert f"{left[2]} {right[2]}" in self._text(left, right)
+
+    def test_a_few_lines_are_no_columns(self):
+        assert f"{self._LEFT[2]} {self._RIGHT[2]}" in self._text(self._LEFT[:7], self._RIGHT[:7])
