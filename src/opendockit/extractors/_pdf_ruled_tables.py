@@ -4,12 +4,12 @@ rules, tables open at the sides, text wrapped inside a cell, and the highlights 
 
 from bisect import bisect_left, bisect_right, insort
 from collections import Counter
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from itertools import pairwise
 import math
 import statistics
 
-from pdfplumber.table import TableFinder, TableSettings
+from pdfplumber.table import Table, TableFinder, TableSettings
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_broken_rules import _with_rows_between_breaks
@@ -406,6 +406,82 @@ def _not_ruled_beyond(page: object, tables: list) -> list:
     return [table for table in tables if not beyond(table)]
 
 
+# So many rows of a ruled table have text in two cells or more that no clip shows: the clipped cells are a part of it. A title box
+# joined to a table is a row with one cell
+_ROWS_PAST_THE_CLIPS = 3
+
+
+def _with_ruled_cells_around(page: object, stated: list, ruled: list, read: Callable[[object], tuple[list, list] | None]) -> list:
+    """The clip tables, those that are a part of a table of the rules (`ruled`, those that lie over one; `read` gives the rows of
+    a table, None for a box of the layout) completed with its other cells: every clipped cell is a cell of it or some of its
+    cells together (`_cells_around`), and `_ROWS_PAST_THE_CLIPS` of its rows have two written cells or more that no clip shows.
+
+    Deliberate: Hangul clips some tables in their shaded cells alone. The header, or the header and the names of the rows, was
+    the whole table, and the other cells were other tables or loose text (Pinned by: test_pdf_clip_tables.py::TestClipsOfSomeCells).
+    """
+    left = list(stated)
+    for whole in ruled:
+        over = [table for table in left if _overlapping(table.bbox, whole.bbox)]
+        cells = _cells_around(list(whole.cells), [cell for table in over for cell in table.cells]) if over else None
+        if cells is None or (rows := read(whole)) is None:
+            continue
+        if _rows_written_in(whole, rows[0], set(cells[1])) >= _ROWS_PAST_THE_CLIPS:
+            clipped, around = cells
+            left = [table for table in left if not any(table is part for part in over)] + [Table(page, clipped + around)]
+    return left
+
+
+def _lies_over_cells(box: tuple, table: object) -> bool:
+    """Whether a box lies over cells of a table and not inside one of them: another reading of its rows. A table inside one cell, or
+    beside the cells in a notch of the table, is a table of its own."""
+    over = [cell for cell in table.cells if _overlapping(box, cell)]
+    return bool(over) and not any(_encloses(cell, box) for cell in over)
+
+
+def _read_unless_drawn(table: object, read: tuple[list, list] | None, strokes: Sequence[_Stroke]) -> tuple[list, list] | None:
+    """The rows `read` of a table, None when its grid is the field of a chart (as `_real_tables` asks)."""
+    return None if read is None or (not _is_written_grid(read[0]) and _is_drawing(list(table.cells), strokes)) else read
+
+
+def _has_one_in_a_notch(table: object, others: list) -> bool:
+    """Whether another table stands in the box around a table and over none of its cells. The table would be a box around it and be
+    left out (`_with_inner_tables`), with the clipped cells it was to complete."""
+    return any(_overlapping(other.bbox, table.bbox) and not any(_overlapping(other.bbox, cell) for cell in table.cells) for other in others)
+
+
+def _cells_around(ruled: list[tuple], clipped: list[tuple]) -> tuple[list[tuple], list[tuple]] | None:
+    """The `clipped` cells at the edges the rules give them, and the cells of `ruled` that lie in none of them; None when one of
+    the clipped cells is not, within `_SAME_CELL`, the box around the ruled cells in it, or a ruled cell lies over its side."""
+    inside: list[list[tuple]] = [[] for _ in clipped]
+    around = []
+    for cell in ruled:
+        x, y = (cell[0] + cell[2]) / 2, (cell[1] + cell[3]) / 2
+        home = next((index for index, box in enumerate(clipped) if box[0] < x < box[2] and box[1] < y < box[3]), None)
+        if home is not None:
+            inside[home].append(cell)
+        else:
+            around.append(cell)
+    placed = []
+    for box, held in zip(clipped, inside, strict=True):
+        if not held:
+            return None
+        joined = (min(cell[0] for cell in held), min(cell[1] for cell in held), max(cell[2] for cell in held), max(cell[3] for cell in held))
+        if any(abs(a - b) > _SAME_CELL for a, b in zip(joined, box, strict=True)):
+            return None
+        placed.append(joined)
+    if any(min(cell[2], box[2]) - max(cell[0], box[0]) > _SAME_CELL and min(cell[3], box[3]) - max(cell[1], box[1]) > _SAME_CELL
+           for cell in around for box in placed):
+        return None
+    return placed, around
+
+
+def _rows_written_in(table: object, rows: list[list[str | None]], cells: set[tuple]) -> int:
+    """How many rows of a ruled table (cell text `rows`) have text in two or more of `cells`."""
+    # from the last row up: a first row can have been dropped (`_cell_rows`)
+    return sum(sum(bool(cell in cells and text and text.strip()) for cell, text in zip(row.cells, texts, strict=False)) >= 2
+               for row, texts in zip(reversed(table.rows), reversed(rows), strict=False))
+
+
 # How far (pt) a rule may lie from the edge of a clip table and still be its edge, and how many rules in one band are
 # looked at before the rules are read instead
 _CLIP_RULE_SLACK = 1.0
@@ -469,12 +545,10 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
         # read; the rules are read to the end first (an open-sided table too), and a box of them that is a frame of the
         # layout, no table, does not count (Pinned by: test_pdf_clip_tables.py::TestWordClips)
         stated = []
-    # a table that is left out in the end is not closed first: closing only adds to it
-    regular = [table if left_out(table) else _closed_at_open_ends(page, _closed_at_the_bottom(page, table))
-               for table in ruled]
+    regular = [_closed_at_open_ends(page, _closed_at_the_bottom(page, table)) for table in ruled]
     open_sided = [table for table in _open_sided_tables(page)
                   if not any(_is_inner_part(table.bbox, closed.bbox) for closed in regular)]
-    regular = [table if left_out(table) else _with_short_rules_through(page, table) for table in regular]
+    regular = [_with_short_rules_through(page, table) for table in regular]
     open_sided = [_with_short_rules_through(page, table) for table in open_sided]
     found = _with_shaded_rows(page, open_sided + [table for table in regular
                                                   if not any(_encloses(other.bbox, table.bbox) for other in open_sided)])
@@ -491,7 +565,12 @@ def _real_tables(page: object, strokes: Sequence[_Stroke] = (),
         stated = _not_ruled_beyond(page, [table for table in clipped
                                           if not any(_overlapping(table.bbox, other.bbox) for other in read)])
     if stated:
-        found = stated + [table for table in found if not left_out(table)]
+        clips, beside = stated, [table for table in found if not left_out(table)]
+        stated = _with_ruled_cells_around(page, clips, [table for table in found if left_out(table)],
+                                          lambda table: None if _has_one_in_a_notch(table, beside) else _read_unless_drawn(
+                                              table, _read_as_a_table(page, table, page_area), strokes))
+        joined = [table for table in stated if not any(table is clip for clip in clips)]
+        found = stated + [table for table in beside if not any(_lies_over_cells(table.bbox, whole) for whole in joined)]
     candidates, labels = [], set()
     for table in found:
         read = _read_as_a_table(page, table, page_area)

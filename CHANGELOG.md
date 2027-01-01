@@ -91,6 +91,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: a table that Hangul clipped only in its shaded cells is read whole. Its header was the table, and the rows below it, or the
+  figures beside their names, were other tables or loose lines.
+- PDF: a ruled form with a shaded header is read as one table when a column runs through only some of its rows. Its cells came
+  out in several tables and loose lines.
 - PDF: a letter, notice or article set with wider lines than the rest of its document is read in paragraphs. Each of its lines was one, its
   sentences cut in the middle.
 - PDF: text a reviewer struck out with the tool of a viewer (Acrobat, Preview, a browser) is written `~~text~~`; it read as if it still held.
