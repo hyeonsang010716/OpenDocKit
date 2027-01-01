@@ -49,9 +49,10 @@ _STEP_APART = 8.0   # in sizes: a step of several lines stands between two numbe
 
 
 # The number of a section set a gap before its title on the same line, with no mark after it: '12', '4.3.1', 'B.4',
-# 'IV' (`_marker_rows`, `_heads_a_title`). A number with its mark ('3.') is a list number above. A roman numeral is one
+# 'IV' (`_marker_rows`, `_heads_a_title`), or of two parts or more with a full stop ('2.4.'). One part with its mark ('3.') is a
+# list number above. A roman numeral is one
 # from I to XXXIX as it is written: any run of the letters took 'CIVIL', 'XL' and 'C' (a grade) for numbers.
-_SECTION_NUMBER = re.compile(r"^(?:[1-9]\d{0,2}(?:\.\d{1,3}){0,4}|[A-Z](?:\.\d{1,3}){1,4}|(?=[IVX])X{0,3}(?:IX|IV|V?I{0,3}))$")
+_SECTION_NUMBER = re.compile(r"^(?:[1-9]\d{0,2}(?:(?:\.\d{1,3}){1,4}\.?)?|[A-Z](?:\.\d{1,3}){1,4}\.?|(?=[IVX])X{0,3}(?:IX|IV|V?I{0,3}))$")
 # The title such a number heads: it starts with a capital letter or a letter that has no case, and is this long at most
 _SECTION_TITLE_MAX = 120
 # Behind a number of two parts or more the title may also start with a small letter, a figure or one of these (the name of a
@@ -62,6 +63,14 @@ _WORD = re.compile(r"[^\W\d_]{2}")
 # before 'Location of crossing' at 11pt), never larger: a large figure before a label is the figure of a chart
 # (`_heads_a_title`)
 _SECTION_NUMBER_SMALLER = 0.25
+# The bar some publishers set between the number and the title ('2.1 | Study design')
+_BAR_BEFORE_A_TITLE = re.compile(r"^\|\s*(?=\S)")
+# A number and a title that are not bold: the title is in capitals, with a word of this many letters at least, the two have one
+# size (within a tenth of a point) and stand this many heights apart at most; a number of one part is larger than the text by
+# this ratio, one of more parts no smaller than it (`_heads_a_title_in_capitals`)
+_CAPITALS_WORD = re.compile(r"[^\W\d_]{5}")
+_CAPITALS_GAP = 2.0
+_CAPITALS_LARGER = 1.15
 
 
 _EQUATION_NUMBER = re.compile(r"^\(\d{1,3}(?:[.\-]\d{1,3})?[a-z]?\)$")  # equation number '(1)', '(2.3)', '(4a)'
@@ -1115,7 +1124,8 @@ def _marker_rows(lines: list[_Line], used: set[int]) -> list[list[_Line]]:
     # A bold line that is the number of a section may head a title (`_heads_a_title`). It is looked at before the other
     # markers and stays a line like any other when it heads none: as a marker whatever stood beside it, 'IV' and 'XL'
     # were no longer the items of the bullets before them.
-    numbers = [line for line in lines if id(line) not in used and not is_marker(line) and line.bold and _SECTION_NUMBER.match(line.text)]
+    numbers = [line for line in lines if id(line) not in used and not is_marker(line) and _SECTION_NUMBER.match(line.text)
+               and (line.bold or "." in line.text)]
     markers = [*numbers, *(line for line in lines if id(line) not in used and is_marker(line))]
     texts = sorted((line for line in lines if id(line) not in used and not is_marker(line)) if markers else (),
                    key=lambda line: line.top)
@@ -1124,6 +1134,7 @@ def _marker_rows(lines: list[_Line], used: set[int]) -> list[list[_Line]]:
     found: list[list[_Line]] = []
     taken: set[int] = set()
     heading = {id(line) for line in numbers}
+    text_size = _size_of_the_text(lines) if markers else 0.0
 
     for marker in markers:
         if id(marker) in taken:
@@ -1146,7 +1157,7 @@ def _marker_rows(lines: list[_Line], used: set[int]) -> list[list[_Line]]:
                         and marker.x0 - marker.height * _MARKER_GAP_RATIO <= line.x1 <= marker.x0 + 1
                         and abs((line.top + line.bottom) / 2 - middle) <= min(line.height, marker.height) / 2),
                        key=lambda line: line.x1, default=None)
-        if item is None or (not _heads_a_title(marker, item) and (
+        if item is None or (not _heads_a_title(marker, item, text_size) and (
                 id(marker) in heading or (step or _BARE_NUMBER.match(marker.text)) and not _numbered_in_turn(marker, lines))):
             continue
         taken.add(id(marker))
@@ -1155,7 +1166,29 @@ def _marker_rows(lines: list[_Line], used: set[int]) -> list[list[_Line]]:
     return found
 
 
-def _heads_a_title(marker: _Line, item: _Line) -> bool:
+def _size_of_the_text(lines: list[_Line]) -> float:
+    """The size most of the letters of the lines are set in (to half a point)."""
+    letters: dict[float, int] = {}
+    for line in lines:
+        size = round(line.size * 2) / 2
+        letters[size] = letters.get(size, 0) + len(line.text)
+    return max(letters, key=lambda size: (letters[size], size), default=0.0)
+
+
+def _heads_a_title_in_capitals(marker: _Line, item: _Line, text_size: float) -> bool:
+    """Whether a number that is not bold heads the title `item`, in capitals and as large as it ('1' and 'INTRODUCTION').
+
+    Papers of several conferences set the titles of their sections in small capitals, larger than the text and not bold.
+    pdfminer measures the gap between two letters by the wider one, and 'I' is narrow: of all the titles of such a paper
+    '1 INTRODUCTION' alone came apart (Pinned by: test_pdf_headings.py::TestSectionNumberSetApart)."""
+    size = text_size * (_CAPITALS_LARGER if "." not in marker.text else 1.0)
+    return (abs(marker.size - item.size) <= 0.1 and marker.size >= size - 0.1 > 0
+            and item.x0 - marker.x1 <= marker.height * _CAPITALS_GAP
+            and item.text.upper() == item.text and _CAPITALS_WORD.search(item.text) is not None
+            and item.text[0].isalpha() and len(item.text) <= _SECTION_TITLE_MAX)
+
+
+def _heads_a_title(marker: _Line, item: _Line, text_size: float) -> bool:
     """Whether `marker` is the number of a section set a gap before its title `item`: both in bold, the number at the
     size of the title, or a little smaller when it has two parts or more (`_SECTION_NUMBER_SMALLER`), the title short
     and starting like one.
@@ -1177,11 +1210,16 @@ def _heads_a_title(marker: _Line, item: _Line) -> bool:
     letters before Korean ones ('3.2 pandas 사용법'). Behind a number of two parts or more such a line is its title when
     it holds a word (`_SECTION_TITLE_OPENS`, `_WORD`): two figures side by side ('381.8' and '256.4') are the values of a
     chart, and behind a number of one part a line that starts small is the rest of a row of figures ('3' and 'per cent
-    of the total')."""
-    title = item.text.lstrip()
+    of the total'). A bar may stand before the title, as one publisher sets it ('2.1 | Study design',
+    `_BAR_BEFORE_A_TITLE`). Without bold only a title in capitals has its number (`_heads_a_title_in_capitals`)."""
+    if not _SECTION_NUMBER.match(marker.text):
+        return False
+    if not marker.bold and not item.bold:
+        return _heads_a_title_in_capitals(marker, item, text_size)
+    title = _BAR_BEFORE_A_TITLE.sub("", item.text.lstrip())
     parts = "." in marker.text
     smaller = item.size * _SECTION_NUMBER_SMALLER if parts else 0.0
-    return bool(_SECTION_NUMBER.match(marker.text) and marker.bold and item.bold
+    return bool(marker.bold and item.bold
                 and -0.5 <= item.size - marker.size <= max(0.5, smaller)
                 and title and len(title) <= _SECTION_TITLE_MAX
                 and (title[0].isalpha() and title[0] == title[0].upper()

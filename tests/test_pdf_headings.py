@@ -917,6 +917,51 @@ class TestLargeCaptions:
         assert "# Table of Contents" in text and "# Figures and their sources" in text
 
 
+class TestTitleOverItsFirstSubsection:
+    """The title of a section and the title of its first subsection right under it, at the size and the spacing of the
+    text: two lines of one paragraph to the eye of a rule on gaps, and neither was a heading."""
+
+    @staticmethod
+    def _page(first: str, second: str, first_font: str = "Times-Bold", second_font: str = "Times-Italic", under: list | None = None) -> str:
+        return _text([*_body(80), (150, first, 10, first_font), (162.5, second, 10, second_font),
+                      *(under if under is not None else _body(181)), *_body(300)])
+
+    @pytest.mark.parametrize("first, second", [("2. Materials and Methods", "2.1. Study Design"), ("3 Results", "3.1 Patients"),
+                                               ("2. Studies on SARS-CoV-2", "2.1. Patients")])
+    def test_both_are_headings(self, first, second):
+        text = self._page(first, second)
+
+        assert f"# {first}\n\n" in text and f"# {second}\n\nThe next step" in text
+
+    def test_two_slanted_titles_are_headings(self):
+        text = self._page("2.2. Modeling of the Coal", "2.2.1. Carbon Atoms", first_font="Times-Italic")
+
+        assert "# 2.2. Modeling of the Coal\n\n" in text and "# 2.2.1. Carbon Atoms\n\nThe next step" in text
+
+    def test_a_title_of_two_lines_over_its_first_subsection(self):
+        text = _text([*_body(80), (150, "2. Materials of the Study and All of the Methods That Were", 10, "Times-Bold"),
+                      (162.5, "Used in the Laboratory", 10, "Times-Bold"), (175, "2.1. Study Design", 10, "Times-Italic"), *_body(194)])
+
+        assert "Used in the Laboratory\n\n" in text and "# 2.1. Study Design\n\nThe next step" in text
+
+    def test_the_clauses_of_a_contract_are_no_headings(self):
+        """Neither line is bold or slanted."""
+        text = self._page("2. Term and Termination of the Agreement", "2.1. Beginning", "Times-Roman", "Times-Roman")
+
+        assert "2.1. Beginning" in text and "#" not in text
+
+    def test_the_entries_of_a_list_of_contents_stay_together(self):
+        """The number of a page ends both, or the second subsection follows the first at once."""
+        assert "2. Materials and Methods 14\n2.1. Design 15" in self._page("2. Materials and Methods 14", "2.1. Design 15")
+        entries = [(175 + 12.5 * index, text, 10, "Times-Italic") for index, text in enumerate(("2.2. Patients", "2.3. Statistics"))]
+        assert "2. Materials and Methods\n2.1. Design\n2.2. Patients" in self._page("2. Materials and Methods", "2.1. Design", under=entries)
+
+    def test_another_number_under_a_title_is_left_where_it_was(self):
+        """'3.1' is no subsection of '2', and '2.2' not the first."""
+        assert "2. Materials and Methods\n3.1. Design" in self._page("2. Materials and Methods", "3.1. Design")
+        assert "2. Materials and Methods\n2.2. Design" in self._page("2. Materials and Methods", "2.2. Design")
+
+
 class TestSectionNumberSetApart:
     """A book and a paper set the number of a section a tab or an em before its title, with no mark after it. pdfminer
     reads the two as lines of their own: the number came out as a paragraph before a heading that had lost it ('12'
@@ -950,6 +995,23 @@ class TestSectionNumberSetApart:
         mixed = self._page("12", "Conclusion", 26, number_font="Times-Roman")
 
         assert "12 Conclusion" not in plain and "12 Conclusion" not in mixed
+
+    def test_a_number_before_a_title_in_capitals_is_one_heading(self):
+        """'1' and 'INTRODUCTION' larger than the text and not bold; '3.1' at the size of the text."""
+        larger = {"font": "Times-Roman", "size": 13}
+        assert "# 1 INTRODUCTION\n" in self._page("1", "INTRODUCTION", 15, **larger)
+        assert "3.1 IMPLEMENTATION DETAILS\n" in self._page("3.1", "IMPLEMENTATION DETAILS", 15, font="Times-Roman")
+
+    def test_a_number_before_other_capitals_is_left_where_it_was(self):
+        """At the size of the text a number of one part is a value; 'IDLE' is a label; a number of another size is none of it."""
+        assert "1 INTRODUCTION" not in self._page("1", "INTRODUCTION", 15, font="Times-Roman")
+        assert "2.5 IDLE" not in self._page("2.5", "IDLE", 15, font="Times-Roman")
+        assert "3 INTRODUCTION" not in self._page("3", "INTRODUCTION", 15, font="Times-Roman", size=14, number_size=13)
+        assert "3.1 IMPLEMENTATION" not in self._page("3.1", "IMPLEMENTATION", 15, font="Times-Roman", size=8)
+
+    @pytest.mark.parametrize("number, title", [("2", "| METHODS"), ("2.1", "| Study design"), ("2.4.", "Idioms and Their Translation")])
+    def test_a_bar_before_the_title_and_a_full_stop_after_the_number(self, number, title):
+        assert f"# {number} {title}\n\nThe next step" in self._page(number, title, 14)
 
     def test_a_larger_number_is_left_where_it_was(self):
         """A large figure before a label is the figure of a chart."""

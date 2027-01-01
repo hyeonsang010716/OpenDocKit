@@ -719,12 +719,45 @@ def _position_in_column(items: list[tuple[float, str, bool]], spans: list[tuple[
 
 def _group_paragraphs(lines: list[_Line], line_gap: _LineGap) -> list[_Paragraph]:
     paragraphs: list[_Paragraph] = []
-    for line in lines:
-        if paragraphs and _continues(paragraphs[-1].lines[-1], line, line_gap):
+    for index, line in enumerate(lines):
+        if (paragraphs and _continues(paragraphs[-1].lines[-1], line, line_gap)
+                and not _opens_the_first_subsection(paragraphs[-1], line, lines[index + 1] if index + 1 < len(lines) else None)):
             paragraphs[-1].lines.append(line)
         else:
             paragraphs.append(_Paragraph([line]))
     return paragraphs
+
+
+# How many lines the title of a section has at most over the title of its first subsection (`_opens_the_first_subsection`)
+_STACKED_TITLE_LINES = 3
+# The end of an entry of a list of contents: the number of its page, or the dots before it
+_CONTENTS_END = re.compile(r"(?:\s(?:\d{1,4}|[ivxlc]{1,6}|[IVXLC]{1,6})|\.{3,}|\u2026)$")
+
+
+def _opens_the_first_subsection(above: _Paragraph, line: _Line, after: _Line | None) -> bool:
+    """Whether `line` is the title of the first subsection of the section whose title is the whole paragraph `above`
+    ('2. Materials and Methods' and right under it '2.1. Study Design'), so that it starts a paragraph of its own.
+
+    The journals of MDPI set the two in the size and the spacing of the text, the first in bold and the second slanted:
+    they were two lines of one paragraph, and neither was a heading. The numbers say what they are: the second is the
+    number of the first with a '1' after it. Not in a list of contents (both lines end with the number of a page, or
+    the second subsection follows at once), and not where neither line is bold or slanted: the clauses of a contract
+    (Pinned by: test_pdf_headings.py::TestTitleOverItsFirstSubsection)."""
+    first = above.lines[0]
+    if len(above.lines) > _STACKED_TITLE_LINES or first.outline_entry >= 0 or not (first.bold or first.italic or line.bold or line.italic):
+        return False
+    return _numbered_over_its_first(first.text, above.lines[-1].text, line.text, after.text if after is not None else "")
+
+
+def _numbered_over_its_first(text: str, end: str, under: str, after: str) -> bool:
+    """Whether the line `under` has the number of the title `text` (whose last line is `end`) with a '1' after it, and
+    the two are no entries of a list of contents (`after`: the line that follows them)."""
+    if not text[:1].isdigit() or not under[:1].isdigit():
+        return False
+    number = _section_number(text)
+    if not number or _section_number(under) != (*number, 1) or _section_number(after) == (*number, 2):
+        return False
+    return not (_CONTENTS_END.search(end.rstrip()) and _CONTENTS_END.search(under.rstrip()))
 
 
 # The mark of an item or a note under the head of a section of a Korean report ('○ …', 'ㅇ …', '- …', '* …', '※ …'): no
@@ -2143,6 +2176,11 @@ def _numbered_headings(paragraphs: list[_Paragraph], body_size: float, section_l
         if roman and after and first.italic and first.text.strip()[0] in section_letters and first.top >= line.bottom - 1:
             found.add(id(paragraph))  # 'II. MODEL' with 'A. Notation' right under it
             continue
+        if line.italic and abs(line.x0 - first.x0) <= line.size * 0.5 and first.top >= line.bottom - 1:
+            after_first = following.lines[1:] or (paragraphs[index + 2].lines if index + 2 < len(paragraphs) else [])
+            if _numbered_over_its_first(line.text.strip(), line.text, first.text.strip(), after_first[0].text if after_first else ""):
+                found.add(id(paragraph))  # '2.2. Modeling' slanted, with '2.2.1. Analysis' right under it
+                continue
         if len(following.lines) < 2 and first.x1 - first.x0 < (line.x1 - line.x0) * 1.5:
             continue
         # the body is under the title, which stands at its left edge or at its middle: a numbered line set in from the
