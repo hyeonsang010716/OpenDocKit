@@ -944,17 +944,37 @@ class TestTitleOverItsFirstSubsection:
 
         assert "Used in the Laboratory\n\n" in text and "# 2.1. Study Design\n\nThe next step" in text
 
+    def test_three_titles_one_under_the_other(self):
+        text = _text([*_body(80), (150, "3. Treatment of All of the Patients", 10, "Times-Bold"), (162.5, "3.1. Chemotherapy and More", 10, "Times-Italic"),
+                      (175, "3.1.1. Efficacy", 10, "Times-Italic"), *_body(194)])
+
+        assert all(f"# {title}\n\n" in text for title in (
+            "3. Treatment of All of the Patients", "3.1. Chemotherapy and More", "3.1.1. Efficacy"))
+
     def test_the_clauses_of_a_contract_are_no_headings(self):
         """Neither line is bold or slanted."""
         text = self._page("2. Term and Termination of the Agreement", "2.1. Beginning", "Times-Roman", "Times-Roman")
 
-        assert "2.1. Beginning" in text and "#" not in text
+        assert "2. Term and Termination of the Agreement\n2.1. Beginning" in text and "#" not in text
 
     def test_the_entries_of_a_list_of_contents_stay_together(self):
         """The number of a page ends both, or the second subsection follows the first at once."""
         assert "2. Materials and Methods 14\n2.1. Design 15" in self._page("2. Materials and Methods 14", "2.1. Design 15")
         entries = [(175 + 12.5 * index, text, 10, "Times-Italic") for index, text in enumerate(("2.2. Patients", "2.3. Statistics"))]
         assert "2. Materials and Methods\n2.1. Design\n2.2. Patients" in self._page("2. Materials and Methods", "2.1. Design", under=entries)
+
+    def test_chapters_of_one_subsection_in_a_list_of_contents_stay_together(self):
+        """Without numbers of pages, chapter after chapter: the next number follows at once."""
+        lines = [(100 + 12.5 * (2 * chapter + part), text, 10, font) for chapter in range(4) for part, (text, font) in enumerate((
+            (f"{chapter + 1}. The chapter on the matter", "Times-Bold"), (f"{chapter + 1}.1. Part of it", "Times-Italic")))]
+
+        assert "#" not in _text([*lines, *_body(230)])
+        apart = [(y + 10 * (index // 2), *rest) for index, (y, *rest) in enumerate(lines)]
+        assert "#" not in _text([*apart, *_body(260)])
+        deeper = [(100 + 12.5 * (3 * chapter + part), text, 10, font) for chapter in range(3) for part, (text, font) in enumerate((
+            (f"{chapter + 1}. The chapter on the matter", "Times-Bold"), (f"{chapter + 1}.1. Part of it", "Times-Italic"),
+            (f"{chapter + 1}.1.1. Piece", "Times-Italic")))]
+        assert "#" not in _text([*deeper, *_body(230)])
 
     def test_another_number_under_a_title_is_left_where_it_was(self):
         """'3.1' is no subsection of '2', and '2.2' not the first."""
@@ -1008,6 +1028,12 @@ class TestSectionNumberSetApart:
         assert "2.5 IDLE" not in self._page("2.5", "IDLE", 15, font="Times-Roman")
         assert "3 INTRODUCTION" not in self._page("3", "INTRODUCTION", 15, font="Times-Roman", size=14, number_size=13)
         assert "3.1 IMPLEMENTATION" not in self._page("3.1", "IMPLEMENTATION", 15, font="Times-Roman", size=8)
+        assert "3.1 Implementation" not in self._page("3.1", "Implementation", 15, font="Times-Roman")
+        assert "3.1 IMPLEMENTATION" not in self._page("3.1", "IMPLEMENTATION", 26, font="Times-Roman")
+
+    def test_a_price_is_no_number_of_a_section(self):
+        for price in ("4.50", "4.05"):
+            assert f"{price} IBERIAN HAM" not in self._page(price, "IBERIAN HAM", 15, font="Times-Roman")
 
     @pytest.mark.parametrize("number, title", [("2", "| METHODS"), ("2.1", "| Study design"), ("2.4.", "Idioms and Their Translation")])
     def test_a_bar_before_the_title_and_a_full_stop_after_the_number(self, number, title):

@@ -71,6 +71,8 @@ _BAR_BEFORE_A_TITLE = re.compile(r"^\|\s*(?=\S)")
 _CAPITALS_WORD = re.compile(r"[^\W\d_]{5}")
 _CAPITALS_GAP = 2.0
 _CAPITALS_LARGER = 1.15
+# ... and a number whose last part is greater than this, or starts with a nought, is a price ('4.50', '4.05')
+_CAPITALS_PART_MAX = 30
 
 
 _EQUATION_NUMBER = re.compile(r"^\(\d{1,3}(?:[.\-]\d{1,3})?[a-z]?\)$")  # equation number '(1)', '(2.3)', '(4a)'
@@ -1181,6 +1183,9 @@ def _heads_a_title_in_capitals(marker: _Line, item: _Line, text_size: float) -> 
     Papers of several conferences set the titles of their sections in small capitals, larger than the text and not bold.
     pdfminer measures the gap between two letters by the wider one, and 'I' is narrow: of all the titles of such a paper
     '1 INTRODUCTION' alone came apart (Pinned by: test_pdf_headings.py::TestSectionNumberSetApart)."""
+    last = marker.text.rstrip(".").rpartition(".")
+    if last[1] and (int(last[2]) > _CAPITALS_PART_MAX or last[2].startswith("0")):
+        return False
     size = text_size * (_CAPITALS_LARGER if "." not in marker.text else 1.0)
     return (abs(marker.size - item.size) <= 0.1 and marker.size >= size - 0.1 > 0
             and item.x0 - marker.x1 <= marker.height * _CAPITALS_GAP
