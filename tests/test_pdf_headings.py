@@ -474,6 +474,68 @@ class TestAddressesSetLarge:
         assert "# Head office" not in text and "# Springfield" not in text and "# Open daily" not in text
 
 
+class TestEastAsianSentences:
+    """A line that ends with the full stop or a comma of Japanese or Chinese is a sentence, however it is set."""
+
+    @staticmethod
+    def _japanese(lines: list[tuple[float, str, float]]) -> str:
+        from io import BytesIO
+
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+        from reportlab.pdfgen import canvas
+
+        pdfmetrics.registerFont(UnicodeCIDFont("HeiseiMin-W3"))
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        body = [(500 + 16 * number, "\u4f1a\u793e\u306f\u4eca\u5e74\u3082\u5404\u5730\u3067\u88fd\u54c1\u3092\u8ca9\u58f2\u3057\u3066\u3044\u307e\u3059\u3002" * 2, 10.0) for number in range(12)]
+        for top, text, size in [*lines, *body]:
+            pdf.setFont("HeiseiMin-W3", size)
+            pdf.drawString(60, 842 - top - size, text)
+        pdf.save()
+        return convert(buffer.getvalue(), "a.pdf").text
+
+    @pytest.mark.parametrize("stop", ["\u3002", "\u3001", "\uff0c", "\uff1b"])
+    def test_a_sentence_set_large_is_no_heading(self, stop):
+        text = self._japanese([(80, "\u8ca9\u58f2\u306e\u72b6\u6cc1", 20), (160, "\u679a\u6570\u3092\u78ba\u8a8d\u3057\u307e\u3059" + stop, 14)])
+
+        assert "# \u8ca9\u58f2\u306e\u72b6\u6cc1" in text
+        assert "\u679a\u6570\u3092\u78ba\u8a8d\u3057\u307e\u3059" + stop in text and "# \u679a\u6570" not in text
+
+    def test_a_sentence_at_the_size_of_the_titles_is_none(self):
+        text = self._japanese([(80, "\u8ca9\u58f2\u306e\u72b6\u6cc1", 16), (160, "\u679a\u6570\u3092\u78ba\u8a8d\u3057\u307e\u3059\u3002", 16), (240, "\u914d\u5f53\u65b9\u91dd", 16)])
+
+        assert "# \u8ca9\u58f2\u306e\u72b6\u6cc1" in text and "# \u914d\u5f53\u65b9\u91dd" in text and "# \u679a\u6570" not in text
+
+    @pytest.mark.parametrize(("words", "title", "written"), [
+        ("\u679a\u6570\u3092\u78ba\u8a8d\u3057\u307e\u3059", False, True), ("\u679a\u6570\u3092\u78ba\u8a8d\u3057\u307e\u3059\u3002", False, False),
+        ("\u679a\u6570\u3092\u78ba\u8a8d\u3057\u307e\u3059\uff61", False, False), ("\u65e5\u672c\u306e\u7814\u7a76\u3002", True, True)])
+    @pytest.mark.parametrize("bold", [False, True])
+    def test_which_paragraphs_are_written_as_headings(self, words, title, written, bold):
+        from opendockit.extractors._pdf_model import _Line, _Paragraph
+        from opendockit.extractors._pdf_paragraphs import _heading_key
+
+        size = 10.0 if bold else 16.0
+        line = _Line(top=0, bottom=size, x0=60, x1=300, text=words, size=size, bold=bold, title=title)
+
+        assert (_heading_key(_Paragraph([line]), {(size, bold): 1}, 10.0) == (size, bold)) is written
+
+    def test_its_size_is_no_heading_size(self):
+        """The title set smaller than the sentence is the second heading of the document, not the third."""
+        text = self._japanese([(80, "\u8ca9\u58f2\u306e\u72b6\u6cc1", 20), (160, "\u679a\u6570\u3092\u78ba\u8a8d\u3057\u307e\u3059\u3002", 16),
+                               (240, "\u914d\u5f53\u65b9\u91dd", 13)])
+
+        assert "\n## \u914d\u5f53\u65b9\u91dd" in text
+
+    def test_the_other_lines_of_a_text_set_large_stay_text(self):
+        """Each of its lines is a paragraph. They are told by standing in a row, which the last one still closes."""
+        lines = ["\u6771\u5317\u306e\u5927\u5b66\u306f\u7523\u696d\u754c\u3068\u9023\u643a\u3057\u3066", "\u7814\u7a76\u306e\u6210\u679c\u3092\u793e\u4f1a\u306b\u5c4a\u3051\u308b\u305f\u3081\u306b",
+                 "\u65b0\u3057\u3044\u4e8b\u696d\u306e\u5275\u51fa\u306b\u5411\u3051\u3066\u5171\u306b", "\u8ca2\u732e\u3057\u3066\u307e\u3044\u308a\u307e\u3059\u3002"]
+        text = self._japanese([(80 + 60 * number, line, 11.8) for number, line in enumerate(lines)])
+
+        assert all(line in text and f"# {line}" not in text for line in lines)
+
+
 class TestTitlesCutShort:
     """A bold line of its own that ends in three full stops is a title cut short where it was copied, not a sentence."""
 

@@ -224,6 +224,7 @@ from opendockit.extractors._pdf_price_lists import _extract_price_lists
 from opendockit.extractors._pdf_reading_order import (
     _read_alternating_sides_in_turn,
     _read_columns_in_turn,
+    _read_halves_of_columns_together,
     _read_lone_lines_in_place,
     _read_sidebar_first,
 )
@@ -914,6 +915,7 @@ def _find_tables_and_order(page: _Page, stated: Collection[str]) -> None:
     if in_turn:
         return
     _read_columns_in_turn(page)
+    _read_halves_of_columns_together(page)
     _read_alternating_sides_in_turn(page)
     _read_lone_lines_in_place(page)
     _read_sidebar_first(page)

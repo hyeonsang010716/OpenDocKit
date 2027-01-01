@@ -129,6 +129,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Commas and quotes stored as control characters (U+0082 and others) between Chinese, Japanese or Korean letters are written; they were removed.
 - PDF: a page that holds nothing but a pale slanted watermark, set on it twice or more, is empty; the watermark was written as its text, with a warning that the page could not be analysed.
 - PDF: three or more columns of Chinese or Japanese text are read column by column. They were written as a table with a row for each line.
+- PDF: a sentence of Japanese or Chinese set large or in bold is no heading. Its full stop was not read as one.
 - PDF: two columns of text inside a drawn box are read one after the other. The box was taken for a table, and its lines were read across
   both columns.
 - PDF: a block of figures in one cell of a table that is ruled only under its head and behind its names is read as its rows and columns.
@@ -353,6 +354,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - CSV: a comma file whose records are cut by line breaks inside values keeps the comma of its header. It was split at the `;`
   of a list in one column, every row one cell or three. A comma followed by a tab (`0.000,<tab>11.000`) is one delimiter: every
   value kept the comma at its end.
+- PDF: a page of two columns that was read in halves (left above, right above, left below, right below) is read column by column where a
+  sentence or the numbers of sections, equations or references show it.
 
 ## [0.4.5] - 2026-12-20
 
