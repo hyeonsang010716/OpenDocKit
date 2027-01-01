@@ -26,6 +26,9 @@ _NEXT_LINE_GAP = 0.5
 # The names of the next row of authors begin at most this many of their sizes under the row over them
 _NEXT_ROW_GAP = 1.5
 
+# The authors written one after the other across the page are this many at least before they are no table
+_LISTED_AUTHORS_MIN = 3
+
 # This many lines one under another that begin at one place and end at one place (`_ONE_WIDTH`) are a paragraph
 _PARAGRAPH_LINES = 4
 _ONE_WIDTH = 1.0
@@ -98,6 +101,18 @@ def _take_author_grids(page: _Page, runs: list[list[list[_Line]]], used: set[int
             del page.tables[made:]
             used.intersection_update(before)
     return [run for run in runs if not any(_is_taken(piece, used) for row in run for piece in row)]
+
+
+def _lists_the_authors(run: list[list[_Line]]) -> bool:
+    """Whether a run of aligned rows is the authors of a paper one after the other, a comma after each: every piece with a
+    letter reads as names (`_reads_as_names`) and ends with a comma but the last, and the others are their raised marks.
+
+    Where two lines of such names begin at the same places, they were the rows of a table, and the raised marks between them,
+    which stand higher, were its first row: '1', '2', '2,3' over the names.
+    Pinned by: test_pdf_author_grid.py::TestAuthorsListedAcross."""
+    names = [piece for row in run for piece in sorted(row, key=lambda line: line.x0) if any(map(str.isalpha, piece.text))]
+    return (len(names) >= _LISTED_AUTHORS_MIN and all(piece.text.rstrip().endswith(",") for piece in names[:-1])
+            and all(map(_reads_as_names, names)))
 
 
 def _columns_with_an_address(rows: list[list[_Line]]) -> int:
