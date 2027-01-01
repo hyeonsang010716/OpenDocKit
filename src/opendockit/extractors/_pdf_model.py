@@ -202,6 +202,10 @@ _MIN_FIGURE_POINTS = 40
 _PDFIUM_LOCK = threading.RLock()
 
 
+# The family of a font and the colour it is drawn in
+_Face = tuple[str, tuple[float, ...]]
+
+
 @dataclass(slots=True)
 class _Line:
     top: float
@@ -233,6 +237,8 @@ class _Line:
     bold: bool = False
     # Whether the line is set in a slanted face (`_is_italic_line`)
     italic: bool = False
+    # The family of the font and the colour its letters are drawn in (`_pdf_heading_face._face_of`)
+    face: _Face | None = None
     # The depth of the outline entry whose title this line is, or is part of (`_pdf_outline`); 0 for none
     outline_level: int = 0
     # The number of that outline entry, so that two titles of one depth side by side stay two
