@@ -143,6 +143,13 @@ _GOING_ON_SHARE = 1 / 3
 _SET_WIDER_MAX = 1.2
 _IN_STEP = 0.08
 _SEEN_TO_GO_ON = 2
+# The widest gap a sentence goes on over, in line heights; the least width of a full line and how far apart two lines of a
+# column start at most, in text sizes; and how many other lines show the edge they run to
+_WIDER_GAP_MAX = 0.75
+_FULL_LINE_MIN = 15.0
+_SAME_LEFT = 0.5
+_LINES_AT_THE_EDGE = 3
+_AN_ADDRESS = re.compile(r"\S*(?:@|://|[^\W_]\.[^\W_])")  # 'www.example.org' under the address of an office: its own line
 _AN_ITEM = re.compile(r"\s*(?:\(?(?:[A-Za-z]|\d{1,3}|[ivxIVX]{1,5})[.)]|\d{1,3}(?:\.\d{1,3})+\.?|\[\d{1,3}\]|[A-Z]:|o"
                       r"|[\u2022\u25cf\u25cb\u25e6\u25aa\u25ab\u25a0\u25a1\u25c6\u25c7\u25ba\u25b6\u27a2\u27a4\u2713\u2714*\u2013\u2014-])\s"
                       r"|\s*[\u2460-\u24ff]")
@@ -280,6 +287,42 @@ def _mark_texts_set_wider(pages: list[_Page], line_gap: _LineGap, body_size: flo
                                      and not (_A_PART.match(below.text) and above.text.rstrip()[-1:] in ".;:"))
             # (the last line of a run may be the first of the next, at another gap)
             run = [] if line is None else [run[-1], line] if run and _in_step(run[-1:], line) else [line]
+
+
+def _mark_sentences_over_wider_gaps(pages: list[_Page], line_gap: _LineGap, body_size: float) -> None:
+    """Marks the line a sentence of running text goes on in (`_Line.goes_on`) over a gap a little wider than usual.
+
+    A formula in a line moves the next one away by a few tenths of a point more than lines of a paragraph are apart, and
+    the sentence was cut into two paragraphs. The line above ends in a small letter or a comma and is a full one: it runs
+    to an edge that other lines of its column run to as well, so that the first word of the next line, which begins with
+    a small letter at the same left edge, had no room in it (`_is_full`).
+
+    Deliberate: a title (larger than the body, or bold) is left as it is, since how many lines it has decides whether it
+    is one, and so are an item of a list and a line that
+    opens with an address. Entries in small letters, one a line, end and begin like a sentence, but at
+    no common edge (Pinned by: test_pdf_text_and_small_print.py::TestASentenceOverAWiderGap)."""
+    for page in (page for page in pages if not page.simple):
+        for above, below in pairwise(page.lines):
+            size = above.size
+            if (not size or abs(size - below.size) > 0.3 or above.bold or below.bold or size >= body_size * _HEADING_SIZE_RATIO
+                    or abs(above.x0 - below.x0) > size * _SAME_LEFT or above.x1 - above.x0 < size * _FULL_LINE_MIN):
+                continue
+            end = above.text.rstrip()[-1:]
+            if (line_gap.allowed(size, above.height) < below.top - above.bottom <= above.height * _WIDER_GAP_MAX
+                    and (end.islower() or end == ",") and _goes_on_small(below.text)
+                    and not _AN_ITEM.match(below.text) and not _AN_ADDRESS.match(below.text)
+                    and _is_full(above, below, page.lines)):
+                below.goes_on = True
+
+
+def _is_full(above: _Line, below: _Line, lines: list[_Line]) -> bool:
+    """Whether `above` left no room for the first word of `below`, by the edge the lines of its column run to: three other
+    lines or more that start where it does end within that word of its end, and none farther."""
+    word = (below.x1 - below.x0) * (len(below.text.split(maxsplit=1)[0]) + 1) / len(below.text)
+    others = [line.x1 for line in lines if line is not above and line is not below
+              and abs(line.x0 - above.x0) <= above.size * _SAME_LEFT and abs(line.size - above.size) <= 0.3]
+    return (max((*others, below.x1)) - above.x1 < word
+            and sum(above.x1 - end < word for end in others) >= _LINES_AT_THE_EDGE)
 
 
 def _is_running_text(run: list[_Line]) -> bool:

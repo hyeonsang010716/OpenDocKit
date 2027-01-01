@@ -8,8 +8,8 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 
 from opendockit import convert
-from opendockit.extractors._pdf_margins import _body_font_size, _typical_line_gap
-from opendockit.extractors._pdf_model import _LineGap
+from opendockit.extractors._pdf_margins import _body_font_size, _mark_sentences_over_wider_gaps, _typical_line_gap
+from opendockit.extractors._pdf_model import _Line, _LineGap
 
 
 _TEXT = [
@@ -205,3 +205,68 @@ class TestATextSetWiderThanItsDocument:
         entries = [f"Entry number {number} of the register, with the name of its owner" for number in range(5)]
 
         assert self._read(entries) == entries
+
+
+class TestASentenceOverAWiderGap:
+    """A formula in a line moves the next one away by a few tenths of a point more than lines of a paragraph are apart."""
+
+    _ABOVE = "the map is defined for each pair of points, and we take here the"
+    _BELOW = "example of the operator that was defined in the section before."
+
+    @staticmethod
+    def _goes_on(above: str = _ABOVE, below: str = _BELOW, *, gap: float = 6.0, size: float = 10.0, left: float = 72.0, end: float = 540.0,
+                 x0: float | None = None, x1: float = 540.0, bold: tuple[bool, bool] = (False, False), others: tuple[float, ...] = (540.0, 538.0, 541.0),
+                 below_size: float | None = None) -> bool:
+        lines = [_Line(100.0 + index * 12, 110.0 + index * 12, left, other, "Some other line of the same column.", size) for index, other in enumerate(others)]
+        pair = [_Line(300.0, 310.0, left, end, above, size), _Line(310.0 + gap, 320.0 + gap, left if x0 is None else x0, x1, below, below_size or size)]
+        pair[0].bold, pair[1].bold = bold
+        _mark_sentences_over_wider_gaps([SimpleNamespace(simple=False, lines=[*lines, *pair])], _LineGap(0.2, {}), 10.0)
+        return pair[1].goes_on
+
+    @pytest.mark.parametrize("above", [_ABOVE, "in which the first of them is the smallest one of all the numbers,"])
+    def test_a_sentence_goes_on_in_small_letters(self, above):
+        assert self._goes_on(above)
+
+    def test_its_last_line_may_be_short(self):
+        assert self._goes_on(below="example of it.", x1=140.0)
+
+    def test_lines_as_near_as_usual_are_not_asked(self):
+        assert not self._goes_on(gap=2.0)
+
+    def test_a_gap_of_most_of_a_line_is_one_between_paragraphs(self):
+        assert not self._goes_on(gap=8.0)
+
+    @pytest.mark.parametrize("above", ["the operator was defined in the section before this one.", "the operators are defined in the section before as:"])
+    def test_a_line_that_ends_a_sentence(self, above):
+        assert not self._goes_on(above)
+
+    @pytest.mark.parametrize("below", ["The operator was defined before.", "h. disrupting the activities of the day", "b) disrupting the activities of the day",
+                                       "www.example.org", "office@example.org is the address"])
+    def test_a_new_sentence_an_item_and_an_address(self, below):
+        assert not self._goes_on(below=below)
+
+    def test_a_line_set_in(self):
+        assert not self._goes_on(x0=90.0)
+
+    @pytest.mark.parametrize("bold", [(True, True), (False, True), (True, False)])
+    def test_lines_in_bold(self, bold):
+        """How many lines a title has decides whether it is one."""
+        assert not self._goes_on(bold=bold)
+
+    def test_lines_larger_than_the_body(self):
+        assert not self._goes_on(size=14.0)
+
+    def test_a_line_of_another_size(self):
+        """A caption or a note under the text."""
+        assert not self._goes_on(below_size=9.0)
+
+    def test_a_narrow_line(self):
+        """Labels and cells."""
+        assert not self._goes_on(left=420.0)
+
+    def test_an_entry_that_leaves_room_for_the_next_word(self):
+        """Entries in small letters, one a line, end and begin like a sentence."""
+        assert not self._goes_on(end=400.0)
+
+    def test_an_edge_no_other_line_shows(self):
+        assert not self._goes_on(others=(540.0, 400.0, 410.0, 380.0))
