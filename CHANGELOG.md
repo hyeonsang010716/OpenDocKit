@@ -93,6 +93,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: a justified line torn after a full stop, where LaTeX leaves a wider gap, is joined again: references of papers came out as
+  'In Proceedings of the 34th In-' before 'intensive nlp tasks.'.
 - PDF: a ruled table is no longer left out when a part of it, or all of it, is found a second time. Its cells were loose lines, or only
   a part of it was a table.
 - PDF: old papers made by dvips and Distiller are read in paragraphs, headings and tables. The size of their letters was
