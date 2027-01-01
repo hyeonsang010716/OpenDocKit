@@ -34,21 +34,34 @@ _CELLS_FOR_A_LINE = 10
 _DOUBTFUL = 0.1
 # How far (pt) a picture or a merged cell may reach past the cells it belongs to.
 _BESIDE = 2.0
+# A line whose middle is this near (pt) to the end of a row stands across it.
+_LINE_AT_AN_EDGE = 1.5
 # Lines of a text in the first cell at most: where every one of more is as long as the column, they are names of one length.
 _LINES_OF_A_TEXT = 6
 # Words a name goes on after: articles, prepositions and conjunctions.
 _GOES_ON = frozenset("an and at by for from in of on or the to with & und der die das des den von für la le les du et del di da".split())
+# What ends a line of a text that goes on in the next one: a comma, and the comma and full stop of Chinese and Japanese.
+_GOES_ON_BEHIND = frozenset(",\u3001\u3002\uff0c")
+_ITEM = re.compile(r"[-\u2013\u2022\u00b7\u30fb*]\s*[^\W\d]")
+# The full stop of Chinese and Japanese, or one behind a Korean word, with more of the text behind it.
+_SENTENCE_ENDS = re.compile(r"\u3002[^\s\u3002)\uff09]|[\uac00-\ud7a3]\.\s*[\uac00-\ud7a3]")
+_STOP = re.compile(r"[a-z]{2}\.[A-Z][a-z]")  # the letters of a line, without its spaces
 # What is written for a value that is not there.
 _NO_VALUE = re.compile(r"n/?a|n\.a\.|nil|none|all", re.IGNORECASE)
 
 
-def _with_rows_of_values(page: object, table: object) -> object:
-    """The table with the rows of its cells that nothing drawn parts, or `table` itself when there are none.
+def _with_rows_of_values(page: object, table: object, stacked: bool = False) -> object:
+    """The table with the rows of its cells that nothing drawn parts, or `table` itself when there are none. `stacked`: its
+    columns were read from the figures too (`_with_stacked_columns`), and a text beside them has to show that it is none.
 
     A rate table or a statistic is often ruled between its columns only, or under every fifth row: its rows became one row
     whose cells held a list of figures each, joined with spaces where the column is narrow, and nothing said any more which
     figure goes with which name. As many lines in every cell is no sign of rows (lists and forms have it everywhere): figures
     side by side at one height, three times or more, with nothing in the row out of step with them, are.
+
+    The names of these rows may stand in one cell with those of the rows above and below, where the rules begin at the figures
+    (the balance sheets of Japanese associations). It is parted at the same heights when the part of it beside the figures holds
+    their names, line for line. A cell beside a column of names is the title of a group, however many lines it has.
 
     Pinned by: test_pdf_value_rows.py."""
     if not getattr(table, "rows", None) or len(table.columns) < _VALUE_COLUMNS_MIN:
@@ -56,22 +69,98 @@ def _with_rows_of_values(page: object, table: object) -> object:
     parted: dict[tuple, list[float]] = {}
     nearby = _BoxIndex(table.cells)
     lines_over: dict[tuple, float] = {}  # of the cells over several rows, read once each
-    for (upper, lower), cells in _rows_of_cells(table):
-        if len(cells) >= _VALUE_COLUMNS_MIN:
-            edges = _edges_between_values(page, cells, upper, lower)
-            for cell in _cells_over(nearby, cells, upper, lower) if edges else ():
-                if cell not in lines_over:
-                    lines_over[cell] = _lines_of_names(page, cell)
-                # names at the left, for half of the rows or more, or text from the top to the bottom: the values would be parted from them
-                if lines_over[cell] == math.inf or cell[2] <= cells[0][0] + _BESIDE and lines_over[cell] * 2 > max(len(edges) - 1, _ROWS_MIN):
-                    edges = []
-                    break
-            if edges:
-                parted.update(dict.fromkeys(cells, edges))
+    rows = _rows_of_cells(table)
+    ends = [row[0] for row, _ in rows] + [row[1] for row, _ in rows[-1:]]
+    # where cells of several rows run past each other: no cell is as high as what lies between their ends
+    broken = [(row[0] + row[1]) / 2 for row, cells in rows if not cells and row[1] - row[0] > _BESIDE * 2]
+    texts: set[tuple] = set()
+    names: dict[tuple, set[float]] = {}  # the edges of the rows in a cell that holds the names of several rows of the table
+    for (upper, lower), cells in rows:
+        if len(cells) < _VALUE_COLUMNS_MIN or not (edges := _edges_between_values(page, cells, upper, lower, stacked)):
+            continue
+        named = []
+        for cell in _cells_over(nearby, cells, upper, lower):
+            if cell not in lines_over:
+                lines_over[cell] = _lines_of_names(page, cell)
+            at_the_left = cell[2] <= cells[0][0] + _BESIDE
+            if at_the_left and lines_over[cell] == math.inf and bisect_left(broken, cell[1]) == bisect_left(broken, cell[3]):
+                named.append(cell)
+            # names at the left, for half of the rows or more, or text from the top to the bottom: the values would be parted from them
+            elif lines_over[cell] == math.inf or at_the_left and lines_over[cell] * 2 > max(len(edges) - 1, _ROWS_MIN):
+                edges = []
+                break
+        if edges and named:
+            edges = _edges_with_names(page, sorted(named), cells, (upper, lower), ends)
+            texts.update(cell for cell in named if not edges and _is_a_text_beside(page, cell, cells[0], upper, lower))
+        if edges:
+            parted.update(dict.fromkeys(cells, edges))
+            for cell in named:
+                names.setdefault(cell, {cell[1], cell[3], *_between(ends, cell)}).update(edges[1:-1])
+    for cell in texts & names.keys():  # beside some of the rows its lines are those of a text: so they are beside the others
+        for other in [other for other in parted if cell[1] - 1 <= other[1] and other[3] <= cell[3] + 1]:
+            del parted[other]
+        del names[cell]
     if not parted:
         return table
+    parted.update((cell, sorted(edges)) for cell, edges in names.items())
     return Table(table.page, [(cell[0], upper, cell[2], lower) for cell in table.cells
                               for upper, lower in pairwise(parted.get(cell, (cell[1], cell[3])))])
+
+
+def _edges_with_names(page: object, named: list[tuple], cells: list[tuple], row: tuple[float, float], ends: list[float]) -> list[float]:
+    """The edges of the rows of values in the `cells` of one row of the table and in the parts beside them of the cells `named`,
+    which hold the names of several rows of the table; [] when they are not names of these values, line for line, or when a line
+    of theirs stands across one of the `ends` of the rows of the table."""
+    if not _are_values(_lines_in(page, cells[0])):
+        return []
+    middles, ordered = _text_by_middle(page)
+    pieces = [(cell[0], row[0], cell[2], row[1]) for cell in named]
+    for cell, piece in zip(named, pieces, strict=True):
+        if _is_a_text(_lines_in(page, piece)):
+            return []
+        for edge in _between(ends, cell):
+            near = ordered[bisect_left(middles, edge - _LINE_AT_AN_EDGE):bisect_right(middles, edge + _LINE_AT_AN_EDGE)]
+            if any(cell[0] <= _centre(char) <= cell[2] and char["text"].strip() for char in near):
+                return []
+    return _edges_between_values(page, [*pieces, *cells], *row)
+
+
+def _lines_in(page: object, cell: tuple) -> list[list[dict]]:
+    middles, ordered = _text_by_middle(page)
+    return _lines([char for char in ordered[bisect_left(middles, cell[1]):bisect_right(middles, cell[3])]
+                   if cell[0] <= _centre(char) <= cell[2] and char["text"].strip()])
+
+
+def _is_a_text_beside(page: object, cell: tuple, values: tuple, upper: float, lower: float) -> bool:
+    """Whether the lines of a cell from `upper` to `lower`, beside a cell of `values`, are those of a text: one goes on in the
+    next (`_long_lines`), or they have the marks of one. A Japanese name as long as its cell is none ('（うち基本財産への充当額）')."""
+    piece = (cell[0], upper, cell[2], lower)
+    lines, rows = _lines_in(page, piece), _lines_in(page, values)
+    if not lines or not rows:
+        return False
+    height = statistics.median(line[0]["bottom"] - line[0]["top"] for line in rows)
+    return _is_a_text(lines) or _reads_on(_long_lines(piece, lines), [_middle(line) for line in rows], height * _IN_STEP)
+
+
+def _is_no_column(lines: list[list[dict]]) -> bool:
+    """Whether lines beside rows of figures are none of their columns: a text, or a list with its marks; or some begin with a
+    small letter and some with a capital, for they are one text ('Shake the bottle' over 'before use.')."""
+    starts = [line[0]["text"][:1] for line in lines]
+    return (_is_a_text(lines) or any(map(str.islower, starts[1:])) and any(map(str.isupper, starts))
+            or sum(bool(_ITEM.match("".join(char["text"] for char in line))) for line in lines) > 1)
+
+
+def _is_a_text(lines: list[list[dict]]) -> bool:
+    """Whether two lines or more end in a comma or hold the end of a sentence ('Misc. Income' is one line of its kind); one is
+    enough where no abbreviation ends in a full stop."""
+    texts = ["".join(char["text"] for char in line).strip() for line in lines]
+    return (sum(text[-1:] in _GOES_ON_BEHIND for text in texts[:-1]) > 1 or any(map(_SENTENCE_ENDS.search, texts))
+            or sum(bool(_STOP.search(text)) for text in texts) > 1)
+
+
+def _between(ends: list[float], cell: tuple) -> list[float]:
+    """Those of the ends of the rows of the table that lie within a cell."""
+    return ends[bisect_right(ends, cell[1] + _BESIDE):bisect_left(ends, cell[3] - _BESIDE)]
 
 
 def _cells_over(nearby: _BoxIndex, cells: list[tuple], upper: float, lower: float) -> list[tuple]:
@@ -92,7 +181,7 @@ def _lines_of_names(page: object, cell: tuple) -> float:
     return 0 if any(map(_is_sideways, inside)) else len(_lines(inside))
 
 
-def _edges_between_values(page: object, cells: list[tuple], upper: float, lower: float) -> list[float]:
+def _edges_between_values(page: object, cells: list[tuple], upper: float, lower: float, stacked: bool = False) -> list[float]:
     """The edges of the rows of values in the `cells` of one row of the table from `upper` to `lower`, or []."""
     middles, ordered = _text_by_middle(page)
     first, last = bisect_left(middles, upper), bisect_right(middles, lower)
@@ -130,6 +219,8 @@ def _edges_between_values(page: object, cells: list[tuple], upper: float, lower:
         return []
     if any(not _in_step(lines, heights, slack) for _, lines in columns[1 if named else 0:]):
         return []
+    if stacked and (_is_a_text(columns[0][1]) or any(_is_no_column(lines) for _, lines in columns[1:] if not _are_values(lines))):
+        return []
     tops = [(line[0]["top"], line[0]["bottom"]) for line in rows]
     if named:
         entries = _entries(*columns[0], heights, slack)
@@ -166,13 +257,22 @@ def _extent(line: list[dict]) -> tuple[float, float]:
 def _runs_on(cell: tuple, lines: list[list[dict]], heights: list[float], slack: float) -> bool:
     """Whether a line of a cell goes on in the next one, with values beside both: it leaves no room for the next word
     (`_soft_wrapped`), which begins with a small letter. In a script without capitals every line has to be as long."""
-    right = _right_end(cell, lines)
-    long = [(line, following) for line, following in pairwise(lines)
-            if _soft_wrapped(line, following, right, _text_from_chars(following))]
-    if any((following[0]["text"][:1].islower() or _ends_open(line)) and _row_at(heights, _middle(line), slack) >= 0
-           and _row_at(heights, _middle(following), slack) >= 0 for line, following in long):
+    long = _long_lines(cell, lines)
+    if _reads_on(long, heights, slack):
         return True
     return len(long) == len(lines) - 1 > 0 and len(lines) <= _LINES_OF_A_TEXT and all(map(_has_no_capitals, lines))
+
+
+def _long_lines(cell: tuple, lines: list[list[dict]]) -> list[tuple[list[dict], list[dict]]]:
+    """The lines that leave no room for the first word of the next one, each with that one."""
+    right = _right_end(cell, lines)
+    return [(line, following) for line, following in pairwise(lines) if _soft_wrapped(line, following, right, _text_from_chars(following))]
+
+
+def _reads_on(long: list[tuple[list[dict], list[dict]]], heights: list[float], slack: float) -> bool:
+    """Whether one of the long lines goes on in the next one by its words, with values beside both."""
+    return any((following[0]["text"][:1].islower() or _ends_open(line)) and _row_at(heights, _middle(line), slack) >= 0
+               and _row_at(heights, _middle(following), slack) >= 0 for line, following in long)
 
 
 def _has_no_capitals(line: list[dict]) -> bool:

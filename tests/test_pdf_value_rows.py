@@ -56,6 +56,11 @@ class TestRowsOfValues:
             "| Territory | Accident | Illness |", "| North | 30.31 | 100.22 |", "| South | 29.02 | 91.07 |",
             "| East | 25.69 | 86.01 |", "| West | 22.26 | 77.81 |"]
 
+    def test_names_that_end_in_commas(self):
+        """'Norway, Oslo,': where the columns are ruled, the figures say the rows whatever the names look like."""
+        rows = [[f"{name}, rural,", *values] for name, *values in _RATES]
+        assert "| South, rural, | 29.02 | 91.07 |" in _rows(_table(_cells(rows), lines=4))
+
     def test_a_value_that_is_missing_leaves_its_cell_empty(self):
         rows = [list(row) for row in _RATES]
         rows[1][2] = ""
@@ -174,7 +179,7 @@ def _with_first_cell_over_two_rows(names: list[str]) -> bytes:
 class TestCellsBesideTheValues:
     def test_names_in_a_cell_over_several_ruled_rows_are_not_left_alone(self):
         text = _text(_with_first_cell_over_two_rows(["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"]))
-        assert "| 10 | 11 |" not in text
+        assert "| Alpha | 10 | 11 |" in text and "| Zeta | 60 | 61 |" in text
 
     def test_a_group_over_several_ruled_rows_is_written_on_each(self):
         assert _text(_with_first_cell_over_two_rows(["Seoul"])).count("Seoul") == 6
