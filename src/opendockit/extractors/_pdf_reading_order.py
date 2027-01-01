@@ -146,6 +146,7 @@ _NUMBER_OF_A_CLAUSE = re.compile(r"\s*(?:\d{1,2}(?:\.\d{1,2})*[.)]?|\(\d{1,2}\)|
 _SECTION = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+[A-Z][^.]{2,70}$")
 _EQUATION = re.compile(r"(?:^|[$=].*)\((\d{1,3})\)$")
 _REFERENCE = re.compile(r"^\[(\d{1,3})\](?:\s|$)")
+_HEADING = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?|[IVX]{1,5}\.|[A-Z]\.(?:\d{1,2}\.?)*)\s+[A-Z][^.:;,]{2,70}$")
 _SENTENCE_LETTERS = 15   # a label of a figure is shorter
 
 
@@ -158,10 +159,11 @@ def _read_halves_of_columns_together(page: _Page) -> None:
     page on which one section stands in two columns over the next one is read like that rightly, so halves are joined
     only on evidence (Deliberate): a sentence goes on from the upper half to the lower one of its column (`_goes_on`),
     or the lower left half holds a smaller number of a section, an equation or a reference than the upper right one,
-    which was read before it (`_numbers_out_of_turn`). Where a sentence also goes on from the lower left half to the
-    lower right one, the evidence is none. Shape alone is none: a rule that went by it needed four more conditions and
-    still took a page of the benchmark's holdout half apart. Nothing is joined past a table, a picture, a rule or a
-    filled band that reaches over the gap, nor in texts that stand side by side (`_are_parallel_texts`,
+    which was read before it (`_numbers_out_of_turn`), or an upper half ends with the heading of a section, which its
+    text must follow (`_announces`). Where a sentence also goes on from the lower left half to the lower right one, the
+    evidence is none. Shape alone is none: a rule that went by it needed four more conditions and still
+    took a page of the benchmark's holdout half apart. Nothing is joined past a table, a picture, a rule or a filled
+    band that reaches over the gap, nor in texts that stand side by side (`_are_parallel_texts`,
     `_read_side_by_side`), nor on a page of three columns (`_holds_two_columns`) (Pinned by:
     test_pdf_halves_of_columns.py)."""
     if page.simple or page.two_pages or len(page.lines) > _RUNNING_PAGE_LINES_MAX:
@@ -202,7 +204,8 @@ def _read_halves_of_columns_together(page: _Page) -> None:
             index += 1
             continue
         if _goes_on(lower_left, lower_right) or not (
-                _goes_on(upper_left, lower_left) or _goes_on(upper_right, lower_right) or _numbers_out_of_turn(upper_right, lower_left)):
+                _goes_on(upper_left, lower_left) or _goes_on(upper_right, lower_right) or _numbers_out_of_turn(upper_right, lower_left)
+                or _announces(upper_left) or _announces(upper_right)):
             index += 1
             continue
         runs[index:index + 4] = [(True, upper_left + lower_left), (False, upper_right + lower_right)]
@@ -244,6 +247,13 @@ def _goes_on(upper: list[_Line], lower: list[_Line]) -> bool:
     """Whether a sentence plainly goes on from the one part to the other: no mark at its end, and a small letter after it."""
     last, first = upper[-1].text.rstrip(), lower[0].text.lstrip()
     return len(last) >= _SENTENCE_LETTERS and len(first) >= _SENTENCE_LETTERS and (last[-1].islower() or last[-1] in ",-") and first[0].islower()
+
+
+def _announces(upper: list[_Line]) -> bool:
+    """Whether a part ends with the heading of a section, whose text must follow. A colon is no such end: a column is
+    often broken after one, and hardly ever after a heading."""
+    last = upper[-1].text.strip()
+    return len(last) >= _SENTENCE_LETTERS and _HEADING.search(last) is not None
 
 
 def _are_halves(upper: list[_Line], lower: list[_Line], across: list[tuple[float, float]]) -> bool:
