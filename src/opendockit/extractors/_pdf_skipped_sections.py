@@ -7,15 +7,16 @@ from itertools import pairwise
 import re
 from typing import NamedTuple
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_model import _Line, _Page, _Paragraph
 
 
 _Number = tuple[int, ...]
 
 # A title is this many words, characters and lines long at most; the letters of Chinese, Japanese and Korean, which set no
-# space between words or few, count four times
+# space between words or few, count three times
 _SKIPPED_TITLE_WORDS = 20
-_SKIPPED_TITLE_LENGTH = 160
+_SKIPPED_TITLE_LENGTH = 120
 _SKIPPED_TITLE_LINES = 3
 # ... and set no smaller than this share of the size of the text
 _SKIPPED_TITLE_SIZE = 0.9
@@ -58,7 +59,7 @@ def _reads_as_a_title(paragraph: _Paragraph, body_size: float, a_sentence: Calla
     return (len(paragraph.lines) <= _SKIPPED_TITLE_LINES and match is not None and _A_WORD.search(match["title"]) is not None
             and match["title"][0] == match["title"][0].upper()
             and len(text.split()) <= _SKIPPED_TITLE_WORDS
-            and sum(4 if char > "\u2e7f" else 1 for char in text) <= _SKIPPED_TITLE_LENGTH
+            and sum(3 if char > "\u2e7f" else 1 for char in text) <= _SKIPPED_TITLE_LENGTH
             and paragraph.lines[0].size >= body_size * _SKIPPED_TITLE_SIZE
             and not text.endswith(_NEVER_ENDS_A_TITLE) and not _EAST_ASIAN_CLAUSE.search(text) and not a_sentence(text))
 
