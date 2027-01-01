@@ -476,13 +476,13 @@ class TestPiecesOfLogos:
 
 
 class TestIconsAreNoBoxes:
-    """A filled shape without an outline is a box only by the tick in it, and a tick is one piece, or two bars. An icon has
-    more: the sign of an ORCID after an author, the badge of CrossMark beside a title."""
+    """The sign of an ORCID after an author, the logo of a journal, the badge of CrossMark beside a title: small filled shapes
+    with a mark in them, which are links or have their words drawn as shapes."""
 
     @staticmethod
-    def _convert(pieces=(), *, outline=0, strokes=0, letters=0, copies=1):
-        """A green round box before a name, with `pieces` (x, y, width, height) filled in white and `strokes` lines in it, or on a badge
-        with `letters` drawn as shapes."""
+    def _convert(*, link=None, url="https://orcid.org/0000-0002-1825-0097", letters=0, outline=0, dot=False):
+        """A green round shape with a mark in it before a name. `link` is the rectangle of a link (x0, y0, x1, y1), `letters` the
+        number of letters drawn as shapes in the frame around it."""
         def draw(pdf, index):
             pdf.drawString(60, 780, "본문은 이 줄에서 시작합니다.")
             if letters:
@@ -494,81 +494,41 @@ class TestIconsAreNoBoxes:
                     path.lineTo(53.5 + 1.2 * letter, 690)
                     path.close()
                     pdf.drawPath(path, stroke=0, fill=1)
-            for copy in range(copies):
-                pdf.setFillColorRGB(0.45, 0.75, 0.27)
-                pdf.roundRect(60, 699, 12, 12, 5, stroke=outline, fill=1)
-                pdf.setFillColorRGB(0.95, 0.95, 0.9)
-                pdf.setStrokeColorRGB(1, 1, 1)
-                for x, y, width, height in pieces:
-                    pdf.rect(60 + x + 0.3 * copy, 699 + y, width, height, stroke=0, fill=1)
-                for stroke in range(strokes):
-                    pdf.line(62 + 1.5 * stroke, 701, 64 + 1.5 * stroke, 708)
-                pdf.setStrokeColorRGB(0, 0, 0)
+            pdf.setFillColorRGB(0.45, 0.75, 0.27)
+            pdf.roundRect(60, 699, 12, 12, 5, stroke=outline, fill=1)
+            pdf.setFillColorRGB(0.95, 0.9, 0.5)
+            pdf.rect(62, 701, 6, 3, stroke=0, fill=1)
+            if dot:
+                pdf.circle(69, 704.5, 1.5, stroke=0, fill=1)
             pdf.setFillColorRGB(0, 0, 0)
             pdf.drawString(82 if letters else 76, 701, "김하나")
+            if link:
+                pdf.linkURL(url, link)
 
         return convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
 
-    _SIGN = ((2, 2, 1.2, 5), (2, 8, 2.1, 2.1), (4.5, 2, 5.5, 7), (6, 3.5, 2.5, 4))
-
-    def test_the_sign_of_an_author_is_an_icon(self):
-        """Neither its shape is a box nor the dot of its i a bullet."""
-        text = self._convert(self._SIGN)
+    @pytest.mark.parametrize("link", [(60, 699, 72, 711), (58, 697, 74, 713), (50, 690, 130, 726)], ids=["the icon", "a little more", "a logo"])
+    @pytest.mark.parametrize("outline", [0, 1])
+    def test_a_shape_that_is_a_link_is_an_icon(self, link, outline):
+        """Nor is a dot of it a bullet."""
+        text = self._convert(link=link, outline=outline, dot=True)
 
         assert "김하나" in text
         assert not any(mark in text for mark in "☑☐•◦▪▫")
 
-    @pytest.mark.parametrize("pieces", [((2, 2, 6, 3),), ((2, 2, 2, 6), (4, 2, 5, 2)), ((1.5, 1.5, 9, 9), (4, 2, 2, 6), (6, 2, 3, 2)),
-                                        ((0, 0, 12, 0.7), (0, 11.3, 12, 0.7), (0, 0, 0.7, 12), (11.3, 0, 0.7, 12), (3, 3, 6, 3))],
-                             ids=["a tick", "a tick of two bars", "a white inside", "a border of four sides"])
-    def test_a_tick_is_a_mark(self, pieces):
-        assert "☑ 김하나" in self._convert(pieces)
+    @pytest.mark.parametrize("link", [None, (60, 698, 140, 712), (76, 698, 110, 712), (200, 400, 212, 412)],
+                             ids=["no link", "the whole line", "the words", "elsewhere"])
+    def test_a_box_that_is_no_link_stays_one(self, link):
+        """An item of a list whose words are a link is as high as its line."""
+        assert "☑" in self._convert(link=link)
 
-    def test_a_tick_by_hand_may_have_many_strokes(self):
-        assert "☑ 김하나" in self._convert(strokes=5)
-
-    def test_a_tick_drawn_over_and_over_is_one(self):
-        assert "☑ 김하나" in self._convert(((2, 2, 2, 6), (4.6, 2, 5, 2)), copies=3)
-
-    def test_a_box_with_an_outline_holds_what_it_holds(self):
-        assert "☑ 김하나" in self._convert(self._SIGN, outline=1)
+    def test_a_link_to_no_page_says_nothing(self):
+        assert "☑" in self._convert(link=(60, 699, 72, 711), url="javascript:void(0)")
 
     @pytest.mark.parametrize(("letters", "marked"), [(5, True), (18, False)])
     def test_the_mark_on_a_badge_is_no_tick(self, letters, marked):
         """A badge has its words drawn as shapes under the mark."""
-        assert ("☑" in self._convert(((2, 2, 6, 3),), letters=letters)) is marked
-
-    def test_the_boxes_on_the_tint_of_a_cell_stay(self):
-        """One under another, each with its outline: no picture."""
-        def draw(pdf, index):
-            pdf.drawString(60, 780, "본문은 이 줄에서 시작합니다.")
-            pdf.setFillColorRGB(0.85, 0.9, 1)
-            pdf.rect(60, 690, 60, 60, stroke=1, fill=1)
-            pdf.setFillColorRGB(0, 0, 0)
-            for row, label in enumerate(("승인", "반려", "보류")):
-                pdf.roundRect(108, 732 - 18 * row, 9, 9, 2, stroke=1, fill=0)
-                pdf.line(110, 734 - 18 * row, 115, 739 - 18 * row)
-                pdf.drawString(124, 733 - 18 * row, label)
-
-        text = convert(_korean_pdf(draw), "a.pdf").text
-
-        assert all(f"☑ {label}" in text for label in ("승인", "반려", "보류"))
-
-    @pytest.mark.parametrize(("cells", "marked"), [(1, True), (4, False)])
-    def test_a_box_with_an_outline_on_a_picture_is_a_piece_of_it(self, cells, marked):
-        def draw(pdf, index):
-            pdf.drawString(60, 780, "본문은 이 줄에서 시작합니다.")
-            pdf.setFillColorRGB(0.1, 0.2, 0.5)
-            pdf.rect(60, 690, 34, 34, stroke=0, fill=1)
-            pdf.setStrokeColorRGB(1, 0.5, 0.5)
-            for cell in range(cells):
-                x, y = 82 - 11 * (cell % 2), 700 + 11 * (cell // 2)
-                pdf.roundRect(x, y, 9, 9, 3, stroke=1, fill=0)
-                pdf.line(x + 2, y + 3, x + 7, y + 6)
-            pdf.setFillColorRGB(0, 0, 0)
-            pdf.drawString(98, 701, "영양 연구")
-
-        assert ("☑ 영양 연구" in convert(_korean_pdf(draw), "a.pdf").text) is marked
+        assert ("☑" in self._convert(letters=letters)) is marked
 
 
 class TestBulletsDrawnAsCircles:

@@ -7,6 +7,7 @@ import math
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_box_stacks import may_be_stack, stacks
+from opendockit.extractors._pdf_links import _link_boxes
 from opendockit.extractors._pdf_model import (
     _BULLET_START,
     _CHECKBOX_GAP_RATIO,
@@ -43,7 +44,7 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
     Known accepted gap: boxes inside ruled table cells and boxes wedged between words and grouped into one line are not
     considered. A square bullet drawn only as an outline becomes ☐.
 
-    Gives the places of the icons that were no boxes (`_is_an_icon`), whose dots are no bullets either.
+    Gives the places of the icons that were no boxes (`_under_a_link`, `_badges`), whose dots are no bullets either.
     """
     rects = page.rects
     boxes = [rect for rect in rects
@@ -105,21 +106,22 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
     # the same row — circle bullets placed one per line are not boxes.
     rows = _GroupRows(curve_boxes)
     tiles = _tiles(page) if curve_boxes else []
-    pictures = _pictures(page, tiles, curve_boxes) if tiles else []
-    pieces: _MarkIndex | None = None
+    links = [place for place, _ in _link_boxes(page)] if curve_boxes else []
     badges: list[tuple[float, float, float, float]] | None = None
     for group in curve_boxes:
         box = group[0]
         outlined = any(member.get("stroke") for member in group)
-        if any(_encloses(tile, _bbox(box)) for tile in (pictures if outlined else tiles)):
+        if tiles and not outlined and any(_encloses(tile, _bbox(box)) for tile in tiles):
+            continue
+        if links and _under_a_link(box, links):
+            icons.append(_bbox(box))
             continue
         if written and _is_written(box, written):
             continue
         ticked = any(all(mark is not member for member in group) and _ticks(box, mark) for mark in marks.around(box))
         if ticked and not outlined:
-            pieces = pieces or _MarkIndex([shape for shape in (*page.curves, *rects) if shape.get("fill")])
             badges = _badges(page, tables) if badges is None else badges
-            if _is_an_icon(box, pieces) or any(_encloses(badge, _bbox(box)) for badge in badges):
+            if any(_encloses(badge, _bbox(box)) for badge in badges):
                 icons.append(_bbox(box))
                 continue
         if not ticked and not (outlined
@@ -131,28 +133,22 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
     return icons
 
 
-# A filled box without an outline holds this many filled pieces at most: a tick is one or two bars
-_TICK_PIECES_MAX = 2
+# A link over an icon alone is this many times as large as it at most, and one over a logo this many times as high as a piece of it
+_ICON_LINK_MAX = 1.5
+_LOGO_LINK_MIN = 2.0
 
 
-def _is_an_icon(box: dict, shapes: "_MarkIndex") -> bool:
-    """Whether a filled shape without an outline holds more than a tick: more than `_TICK_PIECES_MAX` filled pieces at different
-    places. Not counted are the lines drawn without a fill (a tick by hand may have many), what stands in the middle of the
-    box (its white inside, a ring, the dot of a radio button: `_in_the_middle`) and the thin sides of its border (`_on_a_side`).
+def _under_a_link(box: dict, links: list[tuple[float, float, float, float]]) -> bool:
+    """Whether a box is an icon that is a link to a page of the web, or a piece of a logo that is one.
 
-    Deliberate: such a shape is a box only by its tick. Chrome draws a ticked box as a filled one with one white line in it, and
-    icons of the web have one path. The sign of an ORCID has the two parts of its i, its D and the hole of the D: it was a
-    ticked box after the name of an author (Pinned by: test_pdf_toc_and_checkboxes.py::TestIconsAreNoBoxes)."""
-    whole = _bbox(box)
-    places: list[tuple[float, ...]] = []
-    for shape in shapes.around(box):
-        piece = _bbox(shape)
-        if (_encloses(whole, piece) and not _in_the_middle(whole, piece) and not _on_a_side(whole, piece)
-                and not any(max(abs(a - b) for a, b in zip(place, piece, strict=True)) <= 1.0 for place in places)):
-            places.append(piece)
-            if len(places) > _TICK_PIECES_MAX:
-                return True
-    return False
+    Deliberate: no box to tick is a link. The sign of an ORCID after an author links to the page of the author, and it was a
+    ticked box; the logo of a journal links to the journal. A link over a whole line, the box of an item with its words, is
+    neither: it is as high as the line and wider than the box (Pinned by: test_pdf_toc_and_checkboxes.py::TestIconsAreNoBoxes)."""
+    x, y = (box["x0"] + box["x1"]) / 2, (box["top"] + box["bottom"]) / 2
+    side = max(box["width"], box["height"])
+    return any(x0 <= x <= x1 and top <= y <= bottom
+               and (max(x1 - x0, bottom - top) <= side * _ICON_LINK_MAX or bottom - top >= side * _LOGO_LINK_MIN)
+               for x0, top, x1, bottom in links)
 
 
 # The frame of a badge holds this many letters drawn as shapes at least
@@ -174,23 +170,10 @@ def _badges(page: object, tables: list[tuple[float, float, float, float]]) -> li
     return [frame for frame in frames if sum(_encloses(frame, letter) for letter in small) >= _BADGE_LETTERS]
 
 
-def _in_the_middle(whole: tuple[float, ...], piece: tuple[float, ...]) -> bool:
-    """Whether a piece is as wide as high, within 1pt, and its centre that of the box, within 0.5pt."""
-    return (abs((piece[2] - piece[0]) - (piece[3] - piece[1])) <= 1.0
-            and all(abs(piece[side] + piece[side + 2] - whole[side] - whole[side + 2]) <= 1.0 for side in (0, 1)))
-
-
-def _on_a_side(whole: tuple[float, ...], piece: tuple[float, ...]) -> bool:
-    """Whether a piece lies within 1pt of one side of the box."""
-    return any(abs(piece[side] - whole[edge]) <= 1.0 and abs(piece[side + 2] - whole[edge]) <= 1.0 for side in (0, 1) for edge in (side, side + 2))
-
-
 # The side of a tile a logo is drawn on
 _TILE_SIDE = (18.0, 72.0)
 # A page with more of them is a mosaic or a heat map, each square of it asked for every shape of the page
 _TILES_MAX = 50
-# A tile with this many shapes on it, itself among them, may hold a picture
-_PICTURE_SHAPES = 7
 # The corners of a tile drawn as a path enclose this share of its box at least: the four of a circle half of it
 _TILE_FILLED = 0.4
 
@@ -201,7 +184,7 @@ def _tiles(page: object) -> list[tuple[float, float, float, float]]:
     Deliberate: a shape painted on one without an outline is a piece of the picture. The journals of MDPI print such a tile
     before their name: a hexagon of its drawing with a bond inside it was a box with its tick ('\u2611 nutrients'), and a dot of
     it a bullet. The dots of icons before the titles of sections made items of a list of them. A box drawn with an outline
-    stays one on any ground but a picture (`_pictures`), and so does a box on the ground of its row or card, which holds its label (Pinned by:
+    stays one on any ground, and so does a box on the ground of its row or card, which holds its label (Pinned by:
     test_pdf_toc_and_checkboxes.py::TestPiecesOfLogos)."""
     found = [_bbox(shape) for shape in (*page.rects, *page.curves)
              if shape.get("fill") and _TILE_SIDE[0] <= shape["width"] <= _TILE_SIDE[1] and abs(shape["width"] - shape["height"]) <= 1.5
@@ -210,23 +193,6 @@ def _tiles(page: object) -> list[tuple[float, float, float, float]]:
         return []
     centres = [((char["x0"] + char["x1"]) / 2, (char["top"] + char["bottom"]) / 2) for char in page.chars if char["text"].strip()]
     return [tile for tile in dict.fromkeys(found) if not any(tile[0] <= x <= tile[2] and tile[1] <= y <= tile[3] for x, y in centres)]
-
-
-def _pictures(page: object, tiles: list[tuple[float, float, float, float]],
-              groups: list[list[dict]]) -> list[tuple[float, float, float, float]]:
-    """The `tiles` that hold a picture, on which a box with an outline is a piece too: `_PICTURE_SHAPES` shapes or more, with
-    shapes that could be boxes (`groups`) at different distances from the left. The cells drawn with their outlines before the
-    name of the journal 'cancers' were empty boxes; the boxes on the tint of a form's cell stand in one column."""
-    found = []
-    shapes: list[tuple[float, float, float, float]] = []
-    for tile in tiles:
-        lefts = [group[0]["x0"] for group in groups if _encloses(tile, _bbox(group[0]))]
-        if not lefts or max(lefts) - min(lefts) <= 2.0:
-            continue
-        shapes = shapes or [_bbox(shape) for shape in (*page.curves, *page.rects, *page.lines)]
-        if sum(_encloses(tile, shape) for shape in shapes) >= _PICTURE_SHAPES:
-            found.append(tile)
-    return found
 
 
 def _fills_its_box(shape: dict) -> bool:
