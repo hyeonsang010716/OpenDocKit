@@ -6,6 +6,7 @@ from bisect import bisect_left, bisect_right, insort
 from collections.abc import Callable
 from itertools import accumulate
 import math
+import re
 import statistics
 
 from opendockit._compat import sum
@@ -139,6 +140,116 @@ def _read_columns_in_turn(page: _Page) -> None:
             ordered += [*left, *right, line]
             left, right = [], []
     page.lines = [*ordered, *left, *right, *(line for line in page.lines if line.top >= below_top)]
+
+
+_NUMBER_OF_A_CLAUSE = re.compile(r"\s*(?:\d{1,2}(?:\.\d{1,2})*[.)]?|\(\d{1,2}\)|\(?[a-z]\)|[\u2460-\u2473\u2474-\u2487])(?=\s)")
+_SECTION = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+[A-Z][^.]{2,70}$")
+_EQUATION = re.compile(r"(?:^|[$=].*)\((\d{1,3})\)$")
+_REFERENCE = re.compile(r"^\[(\d{1,3})\](?:\s|$)")
+_SENTENCE_LETTERS = 15   # a label of a figure is shorter
+
+
+def _read_halves_of_columns_together(page: _Page) -> None:
+    """Read two columns of running text that were read in halves one after the other.
+
+    Where both columns leave a little space at about one height (a heading here, a formula there), pdfminer cuts the
+    page across: the left column down to there, the right one down to there, then the rest of the left and of the
+    right. A sentence of the left column went on after half of the right one, and section 4 came after section 4.3. A
+    page on which one section stands in two columns over the next one is read like that rightly, so halves are joined
+    only on evidence (Deliberate): a sentence goes on from the upper half to the lower one of its column (`_goes_on`),
+    or the lower left half holds a smaller number of a section, an equation or a reference than the upper right one,
+    which was read before it (`_numbers_out_of_turn`). Where a sentence also goes on from the lower left half to the
+    lower right one, the evidence is none. Shape alone is none: a rule that went by it needed four more conditions and
+    still took a page of the benchmark's holdout half apart. Nothing is joined past a table, a picture, a rule or a
+    filled band that reaches over the gap, nor in texts that stand side by side (`_are_parallel_texts`,
+    `_read_side_by_side`), nor on a page of three columns (`_holds_two_columns`) (Pinned by:
+    test_pdf_halves_of_columns.py)."""
+    if page.simple or page.two_pages or len(page.lines) > _RUNNING_PAGE_LINES_MAX:
+        return
+    wide = [line for line in page.lines if page.width * _TABLE_CELL_MAX_RATIO <= line.x1 - line.x0 <= page.width / 2]
+    lefts = [line for line in wide if line.x0 + line.x1 < page.width]
+    rights = [line for line in wide if line.x0 + line.x1 >= page.width]
+    if not lefts or not rights or not _are_running_text(lefts, rights, page.width):
+        return
+    if _are_parallel_texts([line for line in page.lines if line.x0 + line.x1 < page.width],
+                           [line for line in page.lines if line.x0 + line.x1 >= page.width]):
+        return
+    left, right = _running_edges(lefts), _running_edges(rights)
+    gutter = (left[1] + right[0]) / 2
+    if left[1] >= right[0] or _read_side_by_side(page.lines, left[1], right[0]) or any(
+            _holds_two_columns(side, page.width) for side in _sides(page.lines, left[1], right[0])):
+        return
+    runs: list[tuple[bool | None, list[_Line]]] = []
+    for line in page.lines:
+        # The numbers and bullets that hang before the right column stand in the gap: they are asked for first
+        side = False if line.x0 >= left[1] else True if line.x1 <= right[0] else None
+        if runs and runs[-1][0] == side:
+            runs[-1][1].append(line)
+        else:
+            runs.append((side, [line]))
+    across = [*((table.top, table.bottom) for table in page.tables if table.x0 < gutter < table.x1),
+              *((figure[1], figure[3]) for figure in page.figures if figure[0] < gutter < figure[2]),
+              *((top, top) for top, x0, x1 in page.rules if x0 < gutter < x1),
+              *((top, bottom) for top, bottom, x0, x1 in page.bands if x0 < gutter < x1)]
+    index = 0
+    while index + 3 < len(runs):
+        parts = runs[index:index + 4]
+        if [side for side, _ in parts] != [True, False, True, False]:
+            index += 1
+            continue
+        upper_left, upper_right, lower_left, lower_right = (lines for _, lines in parts)
+        if not (_are_halves(upper_left, lower_left, across) and _are_halves(upper_right, lower_right, across)):
+            index += 1
+            continue
+        if _goes_on(lower_left, lower_right) or not (
+                _goes_on(upper_left, lower_left) or _goes_on(upper_right, lower_right) or _numbers_out_of_turn(upper_right, lower_left)):
+            index += 1
+            continue
+        runs[index:index + 4] = [(True, upper_left + lower_left), (False, upper_right + lower_right)]
+    page.lines = [line for _, lines in runs for line in lines]
+
+
+def _numbers_out_of_turn(before: list[_Line], after: list[_Line]) -> bool:
+    """Whether a section, an equation or a reference of the part read later has a smaller number than one of the part read before it."""
+    for kind in (_SECTION, _EQUATION, _REFERENCE):
+        first, second = ([tuple(map(int, match[1].split("."))) for line in lines if (match := kind.search(line.text))] for lines in (before, after))
+        if first and second and min(second) < max(first):
+            return True
+    return False
+
+
+def _are_parallel_texts(lefts: list[_Line], rights: list[_Line]) -> bool:
+    """Whether the right column says what the left one says: a contract in two languages, a statute in its old and new wording. They are
+    written in two scripts, or the lines that stand at one height open alike ('4.2 The Supplier', '4.2 Der Lieferant')."""
+    def unlike_latin(lines: list[_Line]) -> float:
+        letters = [letter for line in lines for letter in line.text if letter.isalpha()]
+        return sum(1 for letter in letters if letter > "\u02ff") / max(len(letters), 1)
+
+    if abs(unlike_latin(lefts) - unlike_latin(rights)) > 0.5:
+        return True
+    openings: dict[str, list[float]] = {}
+    for line in lefts:
+        if opening := _opening(line):
+            openings.setdefault(opening, []).append(line.top)
+    return sum(1 for line in rights if any(abs(top - line.top) <= line.height for top in openings.get(_opening(line), ()))) >= 2
+
+
+def _opening(line: _Line) -> str:
+    """The number a line opens with, or else its first letters."""
+    numbered = _NUMBER_OF_A_CLAUSE.match(line.text)
+    return numbered[0].strip() if numbered else line.text.strip()[:12] if len(line.text.strip()) >= 12 else ""
+
+
+def _goes_on(upper: list[_Line], lower: list[_Line]) -> bool:
+    """Whether a sentence plainly goes on from the one part to the other: no mark at its end, and a small letter after it."""
+    last, first = upper[-1].text.rstrip(), lower[0].text.lstrip()
+    return len(last) >= _SENTENCE_LETTERS and len(first) >= _SENTENCE_LETTERS and (last[-1].islower() or last[-1] in ",-") and first[0].islower()
+
+
+def _are_halves(upper: list[_Line], lower: list[_Line], across: list[tuple[float, float]]) -> bool:
+    """Whether one part of a column stands wholly over the other, with nothing of `across` (top, bottom) between them."""
+    end, start = max(line.bottom for line in upper), min(line.top for line in lower)
+    return end - min(upper[-1].height, lower[0].height) / 2 <= start and not any(top < start and bottom > end for top, bottom in across)
 
 
 def _two_pages_on_a_sheet(page: _Page) -> float | None:

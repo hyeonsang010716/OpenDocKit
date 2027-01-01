@@ -1057,12 +1057,80 @@ def _join_digits_at_their_step(device: object) -> None:
             low.set_bbox((x0, y0, high.x0 - left, y1) if level else (x0, y0, x1, high.y0 - left))
 
 
+_PAGE_IN_A_FORM = 0.02       # how far the sides of a form may lie from those of the page it is, in sides of the page
+_HELD_BY_THE_FORM = 0.9     # of the characters of the page, those the form holds at least
+_FORMS_AROUND_A_PAGE = 4
+_FOOT_OF_A_PAGE = 0.1       # of its height: where the number of the page is stamped, and no caption of a figure in the form
+
+
+def _take_the_page_out_of_its_form(page: object) -> None:
+    """Puts what a form as large as the page holds on the page itself, when the page has next to nothing beside it.
+
+    A publisher that stamps page numbers and the name of the proceedings on finished papers draws each page of them as
+    one form and the stamp beside it (as in the published papers of the ACL Anthology). pdfminer lays a form out by
+    itself, as the drawing it is elsewhere, and what mends the lines and the order of a page leaves the lines of a
+    drawing as they are (`_pdf_pieces._rejoined_lines`): the same paper read from its author's file came out better. A
+    figure within the page stays a form (Pinned by: test_pdf_page_in_a_form.py)."""
+    for _ in range(_FORMS_AROUND_A_PAGE):
+        objs = getattr(page, "_objs", None)
+        if not isinstance(page, LTPage) or not isinstance(objs, list):
+            return
+        least = max(_characters_in(page) * _HELD_BY_THE_FORM, 1)
+        at = next((index for index, obj in enumerate(objs) if isinstance(obj, LTFigure) and _is_as_large_as(obj, page)
+                   and _characters_in(obj) >= least), None)
+        if at is None:
+            return
+        form = objs[at]
+        stamped = _stamped_under(page, form)
+        objs[:] = [obj for held in objs for obj in (form._objs if held is form else (held,)) if id(obj) not in stamped]
+        if stamped:
+            foot = LTFigure("foot", page.bbox, (1, 0, 0, 1, 0, 0))
+            foot._objs = list(stamped.values())
+            objs.append(foot)
+
+
+def _stamped_under(page: LTPage, form: LTFigure) -> dict[int, LTChar]:
+    """The characters of the page under all those of the form, by their id: the number of the page. They are kept in a form
+    of their own. On the page they are put into a text with the column they stand nearer to, and where the left column
+    begins under a figure the number drew the right one before it
+    (Pinned by: test_pdf_page_in_a_form.py::test_the_number_under_the_columns_does_not_turn_them_round)."""
+    beside = [obj for obj in page._objs if isinstance(obj, LTChar)]
+    if not beside:
+        return {}
+    lowest = min((char.y0 for char in _characters(form) if char.get_text().strip()), default=page.y0)
+    foot = min(lowest, page.y0 + page.height * _FOOT_OF_A_PAGE)
+    return {id(char): char for char in beside if char.y1 <= foot}
+
+
+def _is_as_large_as(figure: LTFigure, page: LTPage) -> bool:
+    across, up = page.width * _PAGE_IN_A_FORM, page.height * _PAGE_IN_A_FORM
+    return (figure.x0 <= page.x0 + across and figure.x1 >= page.x1 - across
+            and figure.y0 <= page.y0 + up and figure.y1 >= page.y1 - up)
+
+
+def _characters(container: LTPage | LTFigure) -> Iterator[LTChar]:
+    """The characters of a page or a form and of the forms in it."""
+    waiting = [container]
+    while waiting:
+        for held in waiting.pop()._objs:
+            if isinstance(held, LTFigure):
+                waiting.append(held)
+            elif isinstance(held, LTChar):
+                yield held
+
+
+def _characters_in(container: LTPage | LTFigure) -> int:
+    return sum(1 for _ in _characters(container))
+
+
 _end_page_as_drawn = PDFPageAggregatorWithMarkedContent.end_page
 
 
 def _end_page_with_whole_numbers(self: PDFPageAggregatorWithMarkedContent, page: object) -> None:
-    """Joins the digits of a number (`_join_digits_at_their_step`) before the characters of the page are put on lines."""
+    """Joins the digits of a number (`_join_digits_at_their_step`) and takes the page out of the form it is drawn as
+    (`_take_the_page_out_of_its_form`) before the characters of the page are put on lines."""
     _join_digits_at_their_step(self)
+    _take_the_page_out_of_its_form(getattr(self, "cur_item", None))
     _end_page_as_drawn(self, page)
 
 

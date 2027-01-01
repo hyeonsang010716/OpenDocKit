@@ -74,7 +74,9 @@ _ONE_ALPHABET = re.compile(r"(\\math[a-z]+)\{([A-Za-z]+)\}(?:\1\{([A-Za-z]+)\})"
 _ENDS_IN_A_NAME = re.compile(r"\\[A-Za-z]+$")
 # A sign nobody knows, and those that say nothing without what is under them
 _NOTHING_ALONE = frozenset(("", _UNKNOWN, r"\sqrt", r"\widehat", r"\widetilde"))
-_FOOTNOTE_MARKS = frozenset(("*", r"\dagger", r"\ddagger", r"\|", "'"))
+_FOOTNOTE_MARKS = frozenset(("*", r"\dagger", r"\ddagger", r"\|", "'", "\u00a7", "\u00b6", r"\star", r"\natural", r"\flat", r"\sharp",
+                            *"\u2660\u2661\u2662\u2663\u2664\u2665\u2666\u2667"))   # paragraph, pilcrow, the suits of cards
+_ORCID = re.compile(r"\[(?:\d{4}-){3}\d{3}[\dX]\]")   # raised at the name of an author: '[0009-0008-7024-2888]'
 _OPENS, _CLOSES = {"(": ")", "[": "]", r"\{": r"\}", r"\langle": r"\rangle"}, {")": "(", "]": "[", r"\}": r"\{", r"\rangle": r"\langle"}
 
 
@@ -516,7 +518,10 @@ def _ends_between(glyphs: list[_Glyph], index: int, gap: float) -> bool:
 
 
 def _has_a_formula_at_it(glyph: _Glyph) -> bool:
-    """Whether what is raised or lowered at the last letter of a word is a formula, not the mark of a footnote or of an address ('a, b')."""
+    """Whether what is raised or lowered at the last letter of a word is a formula, not the mark of a footnote or of an address ('a, b'),
+    nor the number of an author (`_ORCID`) (Pinned by: test_pdf_formulas.py::TestNamesWithRaisedMarks)."""
+    if _ORCID.search("".join(script.text for script in glyph.scripts)):
+        return False
     return any(script.font and script.text not in _FOOTNOTE_MARKS and (script.base < glyph.base or not script.text.isalnum() and script.text != ",")
                for script in glyph.scripts)
 

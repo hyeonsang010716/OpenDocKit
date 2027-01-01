@@ -95,8 +95,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: the name of an author with an ORCID number, a pilcrow or a card suit raised at it is text, not a formula.
 - PDF: on a page of two columns, a legend, a tick or the number of an equation is no longer joined to the line of text at its height in
   the other column. The numbers of equations stand behind their own equation more often.
+- PDF: a page that a publisher drew whole as one form, with its page number stamped beside it (as in the published papers of the ACL
+  Anthology), is read as a page and not as a drawing: lines were torn at wide gaps and labels of figures came out as tables.
 - PDF: a justified line torn after a full stop, where LaTeX leaves a wider gap, is joined again: references of papers came out as
   'In Proceedings of the 34th In-' before 'intensive nlp tasks.'.
 - PDF: a ruled table is no longer left out when a part of it, or all of it, is found a second time. Its cells were loose lines, or only
@@ -126,6 +129,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Commas and quotes stored as control characters (U+0082 and others) between Chinese, Japanese or Korean letters are written; they were removed.
 - PDF: a page that holds nothing but a pale slanted watermark, set on it twice or more, is empty; the watermark was written as its text, with a warning that the page could not be analysed.
 - PDF: three or more columns of Chinese or Japanese text are read column by column. They were written as a table with a row for each line.
+- PDF: a sentence of Japanese or Chinese set large or in bold is no heading. Its full stop was not read as one.
 - PDF: two columns of text inside a drawn box are read one after the other. The box was taken for a table, and its lines were read across
   both columns.
 - PDF: a block of figures in one cell of a table that is ruled only under its head and behind its names is read as its rows and columns.
@@ -349,6 +353,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - CSV: a comma file whose records are cut by line breaks inside values keeps the comma of its header. It was split at the `;`
   of a list in one column, every row one cell or three. A comma followed by a tab (`0.000,<tab>11.000`) is one delimiter: every
   value kept the comma at its end.
+- PDF: a page of two columns that was read in halves (left above, right above, left below, right below) is read column by column where a
+  sentence or the numbers of sections, equations or references show it.
 
 ## [0.4.5] - 2026-12-20
 
