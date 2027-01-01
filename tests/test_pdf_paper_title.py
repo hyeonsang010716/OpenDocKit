@@ -8,7 +8,7 @@ import pytest
 from opendockit import convert
 from opendockit.extractors._pdf_bylines import _LARGER_BY
 from opendockit.extractors._pdf_model import _Line, _Paragraph
-from opendockit.extractors._pdf_paper_title import _names_of_the_journal, _title_of_the_paper
+from opendockit.extractors._pdf_paper_title import _journals_cited, _names_of_the_journal, _title_of_the_paper
 from opendockit.extractors._pdf_paragraphs import _heading_shaped, _mark_the_title, _slightly_larger_text
 from tests.test_pdf_bylines import _BODY, _headings, _paper
 
@@ -634,3 +634,82 @@ class TestTheNameOfTheJournal:
 
     def test_a_link_under_the_title_is_no_name(self):
         assert not _names_of_the_journal(self._page(("Document", _HOME), name=("Document",), top=200.0), 10.0)
+
+
+class TestTheNameOfTheJournalThePageCites:
+    """A name that is no link is told by the line in which the page cites the article, at its head or its foot."""
+
+    @staticmethod
+    def _paper(line: str, *, title: tuple[str, float, str] = _THREE) -> bytes:
+        return _paper([("DOCUMENT ROWS", 25.0, "Helvetica-Bold"), title, _AUTHORS], after=[(line, 8.0, "Helvetica")])
+
+    @pytest.mark.parametrize("line", ["Document Rows | https://doi.org/10.1000/rows.0295 December 1, 2026 1 / 19", "Document Rows (2026) 22:277",
+                                      "Document Rows 9 (2026) e17271", "Document Rows 2026, 13, 641.", "Document Rows, 40(2): 707-727",
+                                      "Document Rows, Vol. 5, No. 2, May 2026"])
+    def test_the_title_is_the_first_heading_and_the_name_is_none(self, line):
+        data = self._paper(line)
+
+        assert _headings(data)[0] == f"# {_WHOLE}"
+        assert "\nDOCUMENT ROWS\n" in convert(data, "a.pdf").text
+
+    def test_the_line_may_be_repeated_on_every_page(self):
+        """It is taken away as a footer, and read before."""
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for number in range(4):
+            lines = [("DOCUMENT ROWS", 25.0), *((line, 17.0) for line in _THREE[0].split("\n")), ("Abstract", 10.0)] if number == 0 else []
+            top = 770.0
+            for text, size in [*lines, *((f"{number} {line}", 10.0) for line in _BODY * 3)]:
+                pdf.setFont("Helvetica", size)
+                pdf.drawString(72, top, text)
+                top -= size * (2.5 if size == 25.0 or text == "Abstract" else 1.2)
+            pdf.setFont("Helvetica", 8)
+            pdf.drawString(72, 30, "Document Rows | https://doi.org/10.1000/rows.0295")
+            pdf.showPage()
+        pdf.save()
+        text = convert(buffer.getvalue(), "a.pdf").text
+
+        assert f"\n# {_WHOLE}\n" in text and "\nDOCUMENT ROWS\n" in text
+        assert text.count("https://doi.org/10.1000/rows.0295") <= 1
+
+    @pytest.mark.parametrize("line", ["Document Rows, 2026", "Document Rows and Columns (2026) 22:277", "In Document Rows (2026) 22:277", "Document Rows"])
+    def test_any_other_line_is_no_witness(self, line):
+        assert _headings(self._paper(line))[0] == "# DOCUMENT ROWS"
+
+    @pytest.mark.parametrize("line", ["{}. https://doi.org/10.5281/zenodo.123456", "{} | https://doi.org/10.5281/zenodo.123456",
+                                      "{} (2026) 1", "{} (2026) 1/12", "{} 2026, 1", "{} | 2026; 3 March", "{} - Volume 1", "{} (2026) 22:277"])
+    def test_a_page_that_cites_the_paper_by_its_title(self, line):
+        """The names of the authors are no title, so what is cited is."""
+        data = _paper([("Reading Ruled Tables", 17.0, "Helvetica-Bold"), ("Mary A. Smith and John van Doe", 12.0, "Helvetica")],
+                      after=[(line.format("Reading Ruled Tables"), 8.0, "Helvetica")])
+
+        assert _headings(data)[0] == "# Reading Ruled Tables"
+
+    @pytest.mark.parametrize("line", ["{}. https://doi.org/10.5281/zenodo.123456", "{} doi: 10.5281/zenodo.123456", "{} (2026) 1"])
+    def test_a_long_title_over_a_large_affiliation(self, line):
+        title = "Reading the rows of a table from its rules"
+        data = _paper([(title, 17.0, "Helvetica-Bold"), ("Mary A. Smith", 10.0, "Helvetica"), ("Institute of Documents", 12.0, "Helvetica")],
+                      after=[(line.format(title), 8.0, "Helvetica")])
+
+        assert _headings(data)[0] == f"# {title}"
+
+    @pytest.mark.parametrize(("line", "names"), [
+        ("Journal of the Rows and Columns of Documents 34 (2026) 100655", {"journaloftherowsandcolumnsofdocuments"}),
+        ("The Rows and Columns of Documents 34 (2026) 100655", set()), ("COVID-19 (2020) 5", set()), ("Employment 120 (45)", set()),
+        ("* * * 9 (2026) e1", set())])
+    def test_the_names_of_a_line(self, line, names):
+        assert _journals_cited([_Line(top=0, bottom=10, x0=0, x1=10, text=line, size=10)]) == names
+
+    @pytest.mark.parametrize("size", [20.0, 12.0])
+    def test_an_address_under_a_title_cites_nothing(self, size):
+        """The DOI on a line of its own after the title, or after the authors."""
+        data = _paper([("Document Rows", size, "Helvetica-Bold"), ("https://doi.org/10.1000/rows.0295", 8.0, "Helvetica"), _AUTHORS])
+
+        assert _headings(data)[0].endswith("# Document Rows")
+
+    def test_a_long_line_is_read_in_linear_time(self):
+        lines = [_Line(top=0, bottom=10, x0=0, x1=10, text="a 1 (1" * 40_000, size=10)] * 200
+
+        assert _journals_cited(lines) == frozenset()

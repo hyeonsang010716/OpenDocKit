@@ -12,7 +12,7 @@ import statistics
 import unicodedata
 
 from opendockit._compat import sum
-from opendockit.extractors._pdf_author_grid import _take_author_grids
+from opendockit.extractors._pdf_author_grid import _lists_the_authors, _take_author_grids
 from opendockit.extractors._pdf_continued_tables import _YEAR_OR_DATE, _is_value_piece
 from opendockit.extractors._pdf_drawings import _are_labels_of_a_figure, _is_drawing, _row_boxes, _stand_in
 from opendockit.extractors._pdf_model import (
@@ -217,7 +217,7 @@ def _aligned_table_runs(page: _Page) -> list[list[list[_Line]]]:
         runs = [run for run in runs if not any(run is other for other in prose)]
         page.prose_lines.update(id(original) for run in prose for row in run for line in row
                                 for original in _original_lines_of(line))
-    runs = [run for run in runs if not _is_formula(run)]
+    runs = [run for run in runs if not _is_formula(run) and not _lists_the_authors(run)]
     rows = _visual_rows(page.lines)
     runs = [_cut_at_closing_rule(run, page.rules) for run in runs]
 

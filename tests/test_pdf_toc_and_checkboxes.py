@@ -1,5 +1,7 @@
 """Page numbers at the end of the dot leaders of a PDF table of contents, and checkboxes drawn with lines."""
 
+from io import BytesIO
+
 import pytest
 
 from opendockit import ConvertOptions, convert
@@ -473,6 +475,124 @@ class TestPiecesOfLogos:
         monkeypatch.setattr(_pdf_marks, "_TILES_MAX", 1)
 
         assert "☑" in self._convert(tiles=2) and "☑" not in self._convert(tiles=1)
+
+
+class TestIconsAreNoBoxes:
+    """The sign of an ORCID after an author, the logo of a journal, the badge of CrossMark beside a title: small filled shapes
+    with a mark in them, told by where they link to, or by their words drawn as shapes."""
+
+    @staticmethod
+    def _convert(*, link=None, url="https://orcid.org/0000-0002-1825-0097", letters=0, outline=0, dot=False, label_inside=False):
+        """A green round shape with a mark in it before a name. `link` is the rectangle of a link (x0, y0, x1, y1), `letters` the
+        number of letters drawn as shapes in the frame around it."""
+        def draw(pdf, index):
+            pdf.drawString(60, 780, "본문은 이 줄에서 시작합니다.")
+            if letters:
+                side = 62 if label_inside else 27
+                pdf.rect(52, 686, side, side, stroke=1, fill=0)
+                for letter in range(letters):
+                    path = pdf.beginPath()
+                    path.moveTo(53 + 1.2 * letter, 688)
+                    path.lineTo(54 + 1.2 * letter, 688)
+                    path.lineTo(53.5 + 1.2 * letter, 690)
+                    path.close()
+                    pdf.drawPath(path, stroke=0, fill=1)
+            pdf.setFillColorRGB(0.45, 0.75, 0.27)
+            pdf.roundRect(60, 699, 12, 12, 5, stroke=outline, fill=1)
+            pdf.setFillColorRGB(0.95, 0.9, 0.5)
+            pdf.rect(62, 701, 6, 3, stroke=0, fill=1)
+            if dot:
+                pdf.circle(69, 704.5, 1.5, stroke=0, fill=1)
+            pdf.setFillColorRGB(0, 0, 0)
+            pdf.drawString(82 if letters else 76, 701, "김하나")
+            if link:
+                pdf.linkURL(url, link)
+
+        return convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+    @pytest.mark.parametrize(("url", "link"), [
+        ("https://orcid.org/0000-0002-1825-0097", (60, 699, 72, 711)), ("http://www.orcid.org/0000-0002-1825-0097", (60, 699, 120, 711)),
+        ("https://crossmark.crossref.org/dialog?doi=10.1000/rows", (48, 690, 75, 717)), ("https://example.org/journal/rows", (50, 690, 130, 726))])
+    @pytest.mark.parametrize("outline", [0, 1])
+    def test_a_shape_that_links_to_an_author_or_a_journal_is_an_icon(self, url, link, outline):
+        """Nor is a dot of it a bullet."""
+        text = self._convert(link=link, url=url, outline=outline, dot=True)
+
+        assert "김하나" in text
+        assert not any(mark in text for mark in "☑☐•◦▪▫")
+
+    @pytest.mark.parametrize("url", ["https://example.org/survey?choice=2", "https://example.org/orcid.org/", "https://notorcid.org/1", "https://orcid.org/register",
+                                     "https://example.org/journal/12/article"])
+    @pytest.mark.parametrize("link", [(60, 699, 72, 711), (50, 690, 130, 726)], ids=["the box alone", "a card"])
+    def test_a_box_that_links_anywhere_else_stays_one(self, url, link):
+        """The choice of a survey in a mail is a link, and so is a card with its ticks."""
+        assert "☑" in self._convert(link=link, url=url)
+
+    def test_an_item_that_links_to_a_journal_stays_one(self):
+        """The link is as high as the line: no logo."""
+        assert "☑" in self._convert(link=(60, 698, 140, 712), url="https://example.org/journal/rows")
+
+    @pytest.mark.parametrize(("url", "heading"), [("https://orcid.org/0000-0002-1825-0097", False),
+                                                  ("https://crossmark.crossref.org/dialog?doi=10.1000/rows", True)])
+    def test_the_line_after_the_sign_of_an_author_is_no_heading(self, url, heading):
+        """A piece of the line of the authors, as large as a heading; a title may stand beside a badge."""
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        pdf.setFont("Helvetica-Bold", 20)
+        pdf.drawString(60, 780, "Reading the rows of a table")
+        pdf.setFillColorRGB(0.45, 0.75, 0.27)
+        pdf.roundRect(60, 699, 12, 12, 5, stroke=0, fill=1)
+        pdf.setFillColorRGB(0.95, 0.9, 0.5)
+        pdf.rect(62, 701, 6, 3, stroke=0, fill=1)
+        pdf.linkURL(url, (60, 699, 72, 711))
+        pdf.setFillColorRGB(0, 0, 0)
+        pdf.setFont("Helvetica", 14)
+        pdf.drawString(76, 700, "Mary Smith and others")
+        pdf.setFont("Helvetica", 10)
+        for row in range(8):
+            pdf.drawString(60, 660 - 12 * row, "The rows of a table are read from the page and its rules say where each of them ends.")
+        pdf.save()
+
+        text = convert(buffer.getvalue(), "a.pdf").text
+
+        assert "☑" not in text
+        assert ("# Mary Smith and others" in text) is heading
+
+    @pytest.mark.parametrize(("gap", "heading"), [(4, False), (40, True)])
+    def test_a_title_in_the_next_column_stays_one(self, gap, heading):
+        """A name with its sign in the margin, and the title beside it: a line as high as a title is looked for no further off."""
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        pdf.setFillColorRGB(0.45, 0.75, 0.27)
+        pdf.roundRect(100, 779, 12, 12, 5, stroke=0, fill=1)
+        pdf.setFillColorRGB(0.95, 0.9, 0.5)
+        pdf.rect(102, 781, 6, 3, stroke=0, fill=1)
+        pdf.linkURL("https://orcid.org/0000-0002-1825-0097", (100, 779, 112, 791))
+        pdf.setFillColorRGB(0, 0, 0)
+        pdf.setFont("Helvetica-Bold", 20)
+        pdf.drawString(112 + gap, 778, "Reading the rows of a table")
+        pdf.setFont("Helvetica", 10)
+        for row in range(8):
+            pdf.drawString(112 + gap, 740 - 12 * row, "The rows of a table are read from the page, and its rules say where they end.")
+        pdf.save()
+
+        assert ("# Reading the rows of a table" in convert(buffer.getvalue(), "a.pdf").text) is heading
+
+    def test_a_link_beside_the_box_says_nothing(self):
+        assert "☑" in self._convert(link=(76, 698, 110, 712))
+
+    @pytest.mark.parametrize(("letters", "marked"), [(5, True), (18, False)])
+    def test_the_mark_on_a_badge_is_no_tick(self, letters, marked):
+        """A badge has its words drawn as shapes under the mark."""
+        assert ("☑" in self._convert(letters=letters)) is marked
+
+    def test_a_card_with_its_label_is_no_badge(self):
+        """Small ornaments in a row, and the words of the box as characters."""
+        assert "☑" in self._convert(letters=18, label_inside=True)
 
 
 class TestBulletsDrawnAsCircles:

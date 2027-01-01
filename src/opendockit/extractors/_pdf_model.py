@@ -276,6 +276,9 @@ class _Line:
     # A marked line that repeats on another page: not written with its page (`_pdf_margins._remove_repeated_margins`). It stays
     # among the lines, so that the columns, the tables and the headings of the page are read as they were with it.
     gone: bool = False
+    # The line begins within its own height of the sign of an ORCID that links to an author (`_pdf_marks._mark_after_a_sign`): it
+    # is taken to go on with the authors of a paper, and is no heading.
+    after_a_sign: bool = False
     # The line above goes on in this one, though they stand further apart than the lines of the document do: both are of a text
     # set wider (`_pdf_margins._mark_texts_set_wider`)
     goes_on: bool = False
@@ -633,6 +636,8 @@ class _Page:
     # before and after the text of the page.
     head_lines: list[str] = field(default_factory=list)
     foot_lines: list[str] = field(default_factory=list)
+    # The names of the journals the page cites with a volume or a DOI (`_pdf_paper_title._journals_cited`)
+    journals: frozenset[str] = frozenset()
     # Page of a document whose text layer does not hold the body (_untrusted_text_layer_pages). The whole page is handed over as
     # an image even though it has characters. So is a page that has lost its text (`lost_text`).
     text_untrusted: bool = False

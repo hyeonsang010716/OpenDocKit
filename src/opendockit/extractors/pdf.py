@@ -187,6 +187,7 @@ from opendockit.extractors._pdf_named_tables import (
 from opendockit.extractors._pdf_names_above import _join_names_above
 from opendockit.extractors._pdf_names_over_cells import _join_names_over_cells
 from opendockit.extractors._pdf_outline import _mark_outline_headings, _outline_titles
+from opendockit.extractors._pdf_paper_title import _journals_cited
 from opendockit.extractors._pdf_paragraphs import (
     _DATES_HEAD_SECTIONS,
     _WORDS,
@@ -839,6 +840,8 @@ def _find_structure(pages: list[_Page], outline: dict[int, list[tuple[int, str, 
                     extraction: Extraction) -> tuple[list[_Page], float]:
     """The structure looked for over the pages read: margins that repeat, tables, reading order, notes, headings the
     outline names. The pages whose text layer is not trusted, and the size of the body text."""
+    for page in pages:
+        page.journals = _journals_cited(page.lines)
     if options.remove_repeated_page_lines:
         filled = [(page, [*page.lines, *page.tables]) for page in pages if page.values_in_place]
         lowest = [max((block.bottom for block in (*page.lines, *page.tables)), default=0.0) for page in pages]
@@ -2046,8 +2049,8 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     lines = _place_xobject_lines(lines, line_owners)
     # The squares and dots in the grid of a named figure are parts of the drawing, as they were while the grid was a table
     # (Pinned by: test_pdf_named_figures.py::TestShapesOfAFigure)
-    _mark_checkboxes(page, lines, [*(bbox for bbox, _, _, _ in tables), *label_grids], in_cells)
-    _mark_circle_bullets(page, lines, label_grids)
+    icons = _mark_checkboxes(page, lines, [*(bbox for bbox, _, _, _ in tables), *label_grids], in_cells)
+    _mark_circle_bullets(page, lines, [*label_grids, *icons])
 
     if not lines and chars:
         # A page for which layout analysis could not build lines (rare) is read with simple extraction instead.

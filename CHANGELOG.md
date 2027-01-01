@@ -173,7 +173,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   names of its columns stand over them. The table began under them, and the names, the title and those rows were paragraphs.
 - PDF: a page that names a colour profile without its number of components keeps its headings, tables and links. It was read with
   simple extraction for the sake of a colour.
-- PDF: the name of the journal over a paper, a link set larger than the title, is no longer the heading over it, and a title of several lines under it is a heading.
+- PDF: the name of the journal over a paper, a link to it or a name the page cites with a volume or a DOI, set larger than the title, is no longer the heading over it, and a title of several lines under it is a heading.
+- PDF: signs that link to an ORCID or to CrossMark, and logos that link to their journal, are no longer read as ticked boxes after an author or inside a title.
+- PDF: authors written one after the other in two lines that happen to line up are text, no longer a table.
 - PDF: pieces of logos and icons are no longer read as ticked boxes or bullets before the text beside them ('☑ nutrients' in papers of MDPI).
 - PDF: the rows of a table ruled only between its columns, or under every few rows, are rows where figures stand side by side in
   it, line for line, each beside its own name, as in rate tables, statistics and statements. They were one row whose cells held

@@ -12,6 +12,7 @@ from opendockit.extractors._pdf_author_grid import (
     _Free,
     _leaves_lines_of_authors,
     _lines_alike,
+    _lists_the_authors,
     _names_of_the_run,
     _names_under,
     _rows_under,
@@ -196,6 +197,54 @@ class TestTheSignOfAuthors:
 
     def test_an_address_in_one_column_and_no_abstract(self):
         assert _TABLE in _paper((_MARY, (*_JOHN[:2], "City of Paper"), (*_JANE[:2], "City of Paper")), opener=None)
+
+
+class TestAuthorsListedAcross:
+    """Authors written one after the other, a comma after each, in lines that begin at the same places by chance."""
+
+    _FIRST = ((86, "Jane Landmark,", "1"), (177, "Martin Cruiser,", "2"), (270, "Paul C. M. Urwin,", "1"), (379, "Gerald Huls,", "2,3"))
+    _SECOND = ((86, "Esther van Rossum,", "1"), (190, "Irma Jordan,", "1"), (268, "and Hans J. P. M. Keller", "1"))
+
+    def _convert(self, *, comma: str = ",") -> str:
+        """Two lines of names over a paragraph, each name with its mark 8 points over its line, drawn from the last to the first."""
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(600, 842))
+        pdf.setFont("Times-Bold", 18)
+        pdf.drawString(50, 640, _TITLE)
+        placed = [(x, 580 - 14 * row, name.replace(",", comma), mark) for row, line in enumerate((self._FIRST, self._SECOND))
+                  for x, name, mark in line]
+        for x, y, name, mark in reversed(placed):
+            pdf.setFont("Times-Roman", 12)
+            pdf.drawString(x, y, name)
+            end = x + pdf.stringWidth(name, "Times-Roman", 12)
+            pdf.setFont("Times-Roman", 8)
+            pdf.drawString(end + 1, y + 8, mark)
+        pdf.setFont("Times-Roman", 9)
+        for row, line in enumerate(_BODY):
+            pdf.drawString(86, 540 - 11 * row, line)
+        pdf.save()
+        return convert(buffer.getvalue(), "a.pdf").text
+
+    def test_they_are_no_table(self):
+        text = self._convert()
+
+        assert "| --- |" not in text
+        assert all(name.rstrip(",") in text for _, name, _ in (*self._FIRST, *self._SECOND))
+
+    def test_names_without_commas_stay_a_table(self):
+        assert "| --- |" in self._convert(comma="")
+
+    def test_what_is_asked_of_the_pieces(self):
+        names = (("Mary Smith,", 100, 60, 12), ("John Doe,", 250, 60, 12)), (("Jane Roe", 100, 60, 12),)
+        marks = (("1", 140, 4, 8), ("2,3", 290, 9, 8))
+
+        assert _lists_the_authors(_run(marks, *names))
+        assert not _lists_the_authors(_run(marks, names[0]))  # two names are too few
+        assert not _lists_the_authors(_run(marks, *names, (("Total of the year 2024,", 100, 60, 12),)))
+        assert not _lists_the_authors(_run(marks))
+        assert not _lists_the_authors(_run((("1998", 180, 20, 12),), *names))  # the values of a table
 
 
 class TestTablesThatStay:
