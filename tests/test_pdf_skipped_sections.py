@@ -143,7 +143,7 @@ class TestTheTextReadsAsATitle:
         "2.2. " + "Representationlearning " * 6,                              # 143 characters
         "2.2. " + "\u6d4b\u91cf\u65b9\u6cd5" * 11,                            # 44 letters that count three
         "2.2. \u6d4b\u91cf\uff0c\u65b9\u6cd5", "2.2. \u6d4b\u91cf\u3002\u65b9\u6cd5",   # clauses
-        "2.2. \u6d4b\u91cf\u65b9\u6cd5\u3002", "2.2. Devices;", "2.2. Devices,",
+        "2.2. \u6d4b\u91cf\u65b9\u6cd5\u3002", "2.2. Devices;", "2.2. Devices,", "2.2. \u6d4b\u91cf\u3001",
         "2.2. 14.5", "2.2. mixing", "2.2. A\nB\nC\nDevices",
     ])
     def test_no_title(self, text):
