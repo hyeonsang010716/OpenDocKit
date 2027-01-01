@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Sequence
 from itertools import pairwise
 import math
+import re
 import statistics
 
 from pdfplumber.table import TableFinder, TableSettings
@@ -420,7 +421,7 @@ def _read_as_a_table(page: object, table: object, page_area: float) -> tuple[lis
     is_grid = len(table.rows) > _FRAME_MAX_ROWS and len(table.columns) >= 2
     if (x1 - x0) * (bottom - top) >= page_area * _PAGE_FRAME_RATIO and not is_grid:
         return None
-    if _border_through_running_text(page, table):
+    if _border_through_running_text(page, table) or _frames_columns_of_text(page, table):
         return None
     cells = _cell_rows(table)
     merged = _merge_split_header(cells)
@@ -599,6 +600,68 @@ def _border_through_running_text(page: object, table: object) -> bool:
                 on and on == len(within) and _is_a_title(within.values(), border) and not _is_ruled(page, border, top, bottom)):
             return True
     return False
+
+
+# A frame around a part of the page: so many cells at most, and two columns of text in one of them, each of so many lines so wide (pt)
+_FRAME_CELLS_MAX = 30
+_TEXT_COLUMN_WIDTH = 90.0
+_TEXT_COLUMN_LINES = 8
+_WORDS_APART = 0.6  # of the height of a line: letters further apart are in two columns
+_LETTERS_SHARE = 0.8  # of the signs of a line of text
+_BESIDE_SHARE = 0.9  # of the lines beside a column, that end before it begins
+_SENTENCE_END = re.compile(r"[^\W\d_]{2}[.!?][\u201d\u2019\"')]*[^\W\d_]{2}")  # within the letters of a line, without its spaces
+
+
+def _frames_columns_of_text(page: object, table: object) -> bool:
+    """Whether one cell holds most of the text of the found table, and that text is set in columns: a frame, no table.
+
+    Deliberate: a box of a report with two columns of text, a photograph and a title makes a few cells, and the largest was
+    read across both columns, every line of one followed by a line of the other. Two columns in one cell are a table too, ruled
+    around its body alone ('Oak board' beside 'Two metres long'), and there the lines do belong together: only lines of
+    sentences are columns of text (`_are_sentences`).
+    Pinned by: test_pdf_table_frames.py::TestColumnsOfTextInAFrame."""
+    cells = [cell for cell in table.cells if cell is not None]
+    if len(cells) > _FRAME_CELLS_MAX:
+        return False
+    x0, top, x1, bottom = table.bbox
+    chars = [char for char in _text_between(page, top, bottom) if x0 <= (char["x0"] + char["x1"]) / 2 <= x1]
+    for cell in cells:
+        if cell[2] - cell[0] >= 2 * _TEXT_COLUMN_WIDTH:
+            inside = [char for char in chars if cell[0] <= (char["x0"] + char["x1"]) / 2 <= cell[2]
+                      and cell[1] <= (char["top"] + char["bottom"]) / 2 <= cell[3]]
+            if len(inside) * 2 > len(chars) and _in_columns_of_text(inside):
+                return True
+    return False
+
+
+def _in_columns_of_text(chars: list[dict]) -> bool:
+    """Whether lines of sentences begin one under the other, and the lines beside them end before."""
+    lines = []
+    for char in sorted(chars, key=lambda char: (round(char["bottom"]), char["x0"])):
+        last = lines[-1][-1] if lines else None
+        if last is not None and abs(last["bottom"] - char["bottom"]) < 2 and (
+                char["x0"] - last["x1"] < _WORDS_APART * (char["bottom"] - char["top"])):
+            lines[-1].append(char)
+        else:
+            lines.append([char])
+    lines = [line for line in lines if line[-1]["x1"] - line[0]["x0"] >= _TEXT_COLUMN_WIDTH
+             and sum(char["text"].isalpha() for char in line) >= _LETTERS_SHARE * len(line)]
+    for start in sorted({line[0]["x0"] for line in lines}):
+        right = [line for line in lines if abs(line[0]["x0"] - start) < 2]
+        if len(right) < _TEXT_COLUMN_LINES or not _are_sentences(right):
+            continue
+        top, bottom = right[0][0]["bottom"], right[-1][0]["bottom"]
+        beside = [line for line in lines if line[0]["x0"] < start - _TEXT_COLUMN_WIDTH and top <= line[0]["bottom"] <= bottom]
+        left = [line for line in beside if line[-1]["x1"] < start]
+        if len(left) >= max(_TEXT_COLUMN_LINES, _BESIDE_SHARE * len(beside)) and _are_sentences(left):
+            return True
+    return False
+
+
+def _are_sentences(lines: list[list[dict]]) -> bool:
+    """Whether half of the lines begin with a small letter, and a sentence ends within one."""
+    texts = ["".join(char["text"] for char in line) for line in lines]
+    return sum(text[:1].islower() for text in texts) * 2 >= len(texts) and any(map(_SENTENCE_END.search, texts))
 
 
 def _text_between(page: object, top: float, bottom: float) -> list[dict]:
