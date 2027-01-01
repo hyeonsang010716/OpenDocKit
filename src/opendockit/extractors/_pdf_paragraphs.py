@@ -2544,7 +2544,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
         lettered += [(page, paragraph, key) for paragraph, key in titled if letters]
         counted += [(page, paragraph, kept.get(index), index in labels) for index, paragraph in enumerate(paragraphs)
                     if index in kept or _outline_level(paragraph)
-                    or (paragraph.lines[0].text[:1].isdigit() and _section_number(paragraph.lines[0].text))]
+                    or any(line.text[:1].isdigit() and _section_number(line.text) for line in paragraph.lines)]
         styles += [_style(kept.get(index), paragraph, number) for index, paragraph in enumerate(paragraphs)
                    if index in kept or _outline_level(paragraph)]
         numbered_titles += [(page, paragraphs[index].lines[0], key, number, _outline_level(paragraphs[index]))
@@ -2587,7 +2587,8 @@ def _mark_skipped_sections(counted: list[tuple[_Page, _Paragraph, _HeadingKey | 
 
     Deliberate: a journal sets the titles of its sections in the size of the text, and what tells them from it fails for
     one of them: the next title stands right under it, the text goes on in the same line gap, a formula in the title.
-    Of 1,534 papers 44 had '2.3. Devices' as text between the headings '2.2.' and '2.4.'. The numbers of the others say
+    Of 1,534 papers 44 had a title as text whose number the headings skip ('2.3. Devices' between '2.2.' and '2.4.'),
+    some of them titles right over their first subsection (`_opens_the_first_subsection`). The numbers of the others say
     that it is a title, whatever it is set in. Only where the headings of the document are numbered as sections are
     (`_numbers_are_sections`) (Pinned by: test_pdf_skipped_sections.py)."""
     numbered: list[_Numbered] = []
@@ -2599,10 +2600,14 @@ def _mark_skipped_sections(counted: list[tuple[_Page, _Paragraph, _HeadingKey | 
             level = outlined + page.outline_shift if outlined else page.numbered_levels.get(id(first), levels.get(key, 0) if key else 0)
             numbered.append(_Numbered(page, paragraph, number, level, outlined=outlined > 0))
             continue
-        # a title right over its text is the first line of their paragraph, where its author ended it
-        title = _Paragraph([first]) if _ends_short(paragraph, 0) else paragraph
-        numbered.append(_Numbered(page, title, number, 0, may_be_a_title=(
-            not label and id(first) not in page.section_heads and not first.code and not first.among_entries
+        # a title right over its text is the first line of their paragraph, where its author ended it: not where the
+        # title goes on in the next line, as one of two lines set in the middle does ('2.2. Devices Used for' / 'the …')
+        alone = _ends_short(paragraph, 0) and not (len(paragraph.lines) > 1 and (
+            _goes_on_small(paragraph.lines[1].text) or first.text.split()[-1].lower() in _MINOR_WORDS))
+        title = _Paragraph([first]) if alone else paragraph
+        inside = frozenset(_section_number(line.text) for line in paragraph.lines[1:] if line.text[:1].isdigit())
+        numbered.append(_Numbered(page, title, number, 0, inside=inside - {()}, may_be_a_title=(
+            bool(number) and not label and id(first) not in page.section_heads and not first.code and not first.among_entries
             and _reads_as_a_title(title, body_size, _ends_like_a_sentence))))
     found = _skipped_sections(numbered)
     # asked of the numbers with the gaps filled: '2.2' has no place under a '2' that is missing

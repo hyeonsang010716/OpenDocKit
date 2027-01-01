@@ -28,8 +28,8 @@ _EAST_ASIAN_CLAUSE = re.compile("[\u3002\uff0c]")
 
 
 class _Numbered(NamedTuple):
-    """A paragraph that begins with a decimal number, or a heading without one (`number` empty), in the order of the
-    document."""
+    """A paragraph with a line that begins with a decimal number, or a heading without one (`number` empty), in the order
+    of the document."""
 
     page: _Page
     paragraph: _Paragraph
@@ -37,6 +37,7 @@ class _Numbered(NamedTuple):
     level: int  # of a heading; 0 for text
     may_be_a_title: bool = False  # text that reads as a title
     outlined: bool = False  # a heading the outline of the document names
+    inside: frozenset[_Number] = frozenset()  # the numbers that lines of a text after its first begin with
 
     @property
     def line(self) -> _Line:
@@ -87,7 +88,7 @@ def _skipped_sections(numbered: list[_Numbered]) -> list[tuple[_Numbered, int]]:
         between = numbered[first + 1:second]
         if before.outlined and after.outlined:
             continue
-        times = Counter(entry.number for entry in between)
+        times = Counter(number for entry in between for number in (entry.number, *entry.inside) if number)
         chain: list[_Numbered] = []
         last = before.number
         for entry in between:

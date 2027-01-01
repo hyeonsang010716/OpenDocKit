@@ -76,6 +76,12 @@ class TestTheSectionTheHeadingsSkip:
 
         assert "# 2.2. Devices Used for the Measurement of the Samples of All of the Patients of the Second Group\n" in text
 
+    def test_a_title_whose_first_line_is_the_shorter_one_is_whole(self):
+        for first, second in (("Devices used in", "The Measurement of All of the Samples of the Group"),
+                              ("Devices and methods", "used for the measurement of all of the samples of the group")):
+            text = _sections(*_BEFORE, (f"2.2. {first}\n{second}", "gap"), ("2.3. Statistics", _BOLD), ("3. Results", _BOLD))
+            assert f"# 2.2. {first} {second}\n" in text
+
     def test_the_text_right_under_the_title_is_not_taken_into_it(self):
         """Two lines of one paragraph, the text cut before its end."""
         text = _sections(*_BEFORE, ("2.2. Devices\nEach of the two devices was made in the year before the study and was used by", "gap"),
@@ -163,8 +169,10 @@ class TestTheGap:
         for row in rows.split("\n"):
             mark, text = row.strip().split(" ", 1)
             level = mark.count("#") + mark.count("=")
-            numbered.append(_Numbered(page, _paragraph(text), _section_number(text), level,
-                                      may_be_a_title=not level, outlined="=" in mark))
+            text, *inner = text.split("|")
+            number = _section_number(text)
+            numbered.append(_Numbered(page, _paragraph(text), number, level, may_be_a_title=bool(number) and not level,
+                                      outlined="=" in mark, inside=frozenset(map(_section_number, inner))))
         return {entry.line.text: level for entry, level in _skipped_sections(numbered)}
 
     def test_the_level_is_that_of_the_depth(self):
@@ -176,6 +184,11 @@ class TestTheGap:
     def test_the_outline_would_name_it(self):
         assert self._found("= 2 Two\n== 2.1 A\n- 2.2 B\n== 2.3 C") == {}
         assert self._found("= 2 Two\n== 2.1 A\n- 2.2 B\n## 2.3 C") == {"2.2 B": 2}
+
+    def test_a_list_that_begins_inside_a_paragraph(self):
+        """'1.' is the last line of the text that leads to the list."""
+        assert self._found("# 1 One\n## 1.1 A\n- 2 Battery\n## 2.1 B\n# 3 Three") == {"2 Battery": 1}
+        assert self._found("# 1 One\n## 1.1 A\n- Do this:|1 Open\n- 2 Battery\n## 2.1 B\n# 3 Three") == {}
 
     def test_a_heading_without_a_number_before_it_or_after_it(self):
         assert self._found("# 2 Two\n## 2.1 A\n### Aims\n- 2.2 B\n## 2.3 C") == {"2.2 B": 2}
