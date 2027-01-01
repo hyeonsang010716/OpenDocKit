@@ -115,6 +115,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   (`s h o w i n g`).
 - PDF: text a reviewer struck out with the tool of a viewer (Acrobat, Preview, a browser) is written `~~text~~`; it read as if it still held.
 - PDF: digits and punctuation set in a font that states the depth of its deepest glyph (E-BZ and others of Chinese journals, Source Han, Noto, Cambria) stay in their line; they became lines of their own, and tables of numbers fell apart.
+- PDF: boxes and lines painted wholly transparent, as Google Slides draws under each text, are no longer read as the cells of tables. Rows came out
+  twice or cut in the middle of a word, and empty cells as filled ones.
 - PDF: a newspaper page of notices in many columns of short paragraphs is read column by column, not as one large table.
 - PDF: in a table of regressions, a name set between its coefficients and their errors has its own values, not those of the next name.
 - PDF: the part of such a table on the next page keeps the names of its own models.
