@@ -510,7 +510,7 @@ class TestIconsAreNoBoxes:
 
     @pytest.mark.parametrize(("url", "link"), [
         ("https://orcid.org/0000-0002-1825-0097", (60, 699, 72, 711)), ("http://www.orcid.org/0000-0002-1825-0097", (60, 699, 120, 711)),
-        ("https://crossmark.crossref.org/dialog?doi=10.1000/rows", (58, 690, 86, 718)), ("https://example.org/journal/rows", (50, 690, 130, 726))])
+        ("https://crossmark.crossref.org/dialog?doi=10.1000/rows", (48, 690, 75, 717)), ("https://example.org/journal/rows", (50, 690, 130, 726))])
     @pytest.mark.parametrize("outline", [0, 1])
     def test_a_shape_that_links_to_an_author_or_a_journal_is_an_icon(self, url, link, outline):
         """Nor is a dot of it a bullet."""
