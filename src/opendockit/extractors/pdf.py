@@ -137,6 +137,7 @@ from opendockit.extractors._pdf_glyph_repair import _Glyphs, _pdfium_glyphs, _re
 from opendockit.extractors._pdf_group_headers import _join_group_headers
 from opendockit.extractors._pdf_gutter_tables import _extract_gutter_tables
 from opendockit.extractors._pdf_header_bands import _join_headers_between_rules, _may_be_a_header
+from opendockit.extractors._pdf_heading_face import _face_of, _mark_lines_in_the_face_of_headings
 from opendockit.extractors._pdf_labels_beside_cells import _join_labels_beside_cells
 from opendockit.extractors._pdf_ledgers import _extract_ledgers
 from opendockit.extractors._pdf_links import _attach_links
@@ -981,6 +982,7 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
                  body_size: float) -> None:
     """Each page written as a section, with its pictures, and the warnings of the pages that are pictures."""
     line_gap = _typical_line_gap(pages)
+    _mark_lines_in_the_face_of_headings(pages, body_size)
     _mark_texts_set_wider(pages, line_gap, body_size)
     # set for this document's headings and pages only, and put back whatever happens (`_dates_head_sections`)
     dates = _DATES_HEAD_SECTIONS.set(_dates_head_sections(pages, body_size, line_gap))
@@ -2028,7 +2030,8 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
         lines.append(_Line(top=top, bottom=bottom, x0=line["x0"], x1=line["x1"], text=text,
                            size=size, parts=_gap_parts(inside, text, size),
                            fine_parts=_gap_parts(inside, text, size, _UNSPACED_GAP_RATIO),
-                           bold=_is_bold_line(inside), italic=_is_italic_line(inside), space_at_end=_space_at_end(inside),
+                           bold=_is_bold_line(inside), italic=_is_italic_line(inside), face=_face_of(inside),
+                           space_at_end=_space_at_end(inside),
                            marked=_is_marked_line(inside), letters=letters, math_letters=math_letters, digits=digits,
                            big_signs=big_signs,
                            first_word=None if leftwards else _first_word(inside, text),
