@@ -654,20 +654,53 @@ class TestTheNameOfTheJournalThePageCites:
 
     def test_the_line_may_be_repeated_on_every_page(self):
         """It is taken away as a footer, and read before."""
-        import pypdfium2
+        from reportlab.pdfgen import canvas
 
-        page = pypdfium2.PdfDocument(self._paper("Document Rows | https://doi.org/10.1000/rows.0295"))
-        pages = pypdfium2.PdfDocument.new()
-        for _ in range(4):
-            pages.import_pages(page)
         buffer = BytesIO()
-        pages.save(buffer)
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for number in range(4):
+            lines = [("DOCUMENT ROWS", 25.0), *((line, 17.0) for line in _THREE[0].split("\n")), ("Abstract", 10.0)] if number == 0 else []
+            top = 770.0
+            for text, size in [*lines, *((f"{number} {line}", 10.0) for line in _BODY * 3)]:
+                pdf.setFont("Helvetica", size)
+                pdf.drawString(72, top, text)
+                top -= size * (2.5 if size == 25.0 or text == "Abstract" else 1.2)
+            pdf.setFont("Helvetica", 8)
+            pdf.drawString(72, 30, "Document Rows | https://doi.org/10.1000/rows.0295")
+            pdf.showPage()
+        pdf.save()
+        text = convert(buffer.getvalue(), "a.pdf").text
 
-        assert _headings(buffer.getvalue())[0] == f"# {_WHOLE}"
+        assert f"\n# {_WHOLE}\n" in text and "\nDOCUMENT ROWS\n" in text
+        assert text.count("https://doi.org/10.1000/rows.0295") <= 1
 
     @pytest.mark.parametrize("line", ["Document Rows, 2026", "Document Rows and Columns (2026) 22:277", "In Document Rows (2026) 22:277", "Document Rows"])
     def test_any_other_line_is_no_witness(self, line):
         assert _headings(self._paper(line))[0] == "# DOCUMENT ROWS"
+
+    @pytest.mark.parametrize("line", ["{}. https://doi.org/10.5281/zenodo.123456", "{} | https://doi.org/10.5281/zenodo.123456",
+                                      "{} (2026) 1", "{} (2026) 1/12", "{} 2026, 1", "{} | 2026; 3 March", "{} - Volume 1", "{} (2026) 22:277"])
+    def test_a_page_that_cites_the_paper_by_its_title(self, line):
+        """The names of the authors are no title, so what is cited is."""
+        data = _paper([("Reading Ruled Tables", 17.0, "Helvetica-Bold"), ("Mary A. Smith and John van Doe", 12.0, "Helvetica")],
+                      after=[(line.format("Reading Ruled Tables"), 8.0, "Helvetica")])
+
+        assert _headings(data)[0] == "# Reading Ruled Tables"
+
+    @pytest.mark.parametrize("line", ["{}. https://doi.org/10.5281/zenodo.123456", "{} doi: 10.5281/zenodo.123456", "{} (2026) 1"])
+    def test_a_long_title_over_a_large_affiliation(self, line):
+        title = "Reading the rows of a table from its rules"
+        data = _paper([(title, 17.0, "Helvetica-Bold"), ("Mary A. Smith", 10.0, "Helvetica"), ("Institute of Documents", 12.0, "Helvetica")],
+                      after=[(line.format(title), 8.0, "Helvetica")])
+
+        assert _headings(data)[0] == f"# {title}"
+
+    @pytest.mark.parametrize(("line", "names"), [
+        ("Journal of the Rows and Columns of Documents 34 (2026) 100655", {"journaloftherowsandcolumnsofdocuments"}),
+        ("The Rows and Columns of Documents 34 (2026) 100655", set()), ("COVID-19 (2020) 5", set()), ("Employment 120 (45)", set()),
+        ("* * * 9 (2026) e1", set())])
+    def test_the_names_of_a_line(self, line, names):
+        assert _journals_cited([_Line(top=0, bottom=10, x0=0, x1=10, text=line, size=10)]) == names
 
     @pytest.mark.parametrize("size", [20.0, 12.0])
     def test_an_address_under_a_title_cites_nothing(self, size):

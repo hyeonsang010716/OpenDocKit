@@ -18,11 +18,14 @@ _JOURNAL_WORDS_MAX = 4
 _JOURNAL_CHARS_MAX = 40
 # The path of the address of a journal says that it is one
 _JOURNAL_PATH = re.compile(r"journal|revista|rivista|revue|zeitschrift", re.I)
-# A line that cites an article of a journal: its name, then a volume, a year with a volume or the DOI of the article
+# A line that cites an article of a journal: its name, then a volume with its year, issue or pages, or a DOI
 _CITES_A_JOURNAL = re.compile(
-    r"([^\W\d].{1,88}?)[\s,.|:;\u2022\u00b7-]{1,4}"
-    r"(?:(?:https?://)?(?:dx\.)?doi(?:\.org|:|\s)|vol(?:ume|\.)?\s*\d|\d{1,4}\s*\((?:\d{1,3}|(?:19|20)\d\d)\)"
-    r"|\((?:19|20)\d\d\)\s*\d|(?:19|20)\d\d\s*[,;]\s*\d)", re.I)
+    r"([^\W\d].{1,88}?)(?:\s*[,|:;\u2022\u00b7]\s*|\s+(?:[|\u2022\u00b7\u2013-]\s+)?)"
+    r"(?:(?:https?://)?(?:dx\.)?doi(?:\.org|:|\s)|vol(?:ume|\.)?\s*\d{1,4}\b.{0,20}?\d|\d{1,4}\s*\((?:19|20)\d\d\)\s*\w"
+    r"|\d{1,4}\s*\(\d{1,3}\)\s*[:,]\s*\w|\((?:19|20)\d\d\)\s*\d{1,4}\s*[:,(]|(?:19|20)\d\d\s*[,;]\s*\d{1,4}\s*[:,(])", re.I)
+# A longer name than `_JOURNAL_WORDS_MAX` words says what it is
+_JOURNAL_WORD = re.compile(r"journal|bulletin|review|annals|archives|transactions|proceedings|letters|magazine|acta\b|"
+                           r"revista|rivista|revue|zeitschrift", re.I)
 _CITED_LINE_MAX = 200
 
 
@@ -55,6 +58,11 @@ def _title_of_the_paper(paragraphs: list[_Paragraph], body_size: float, cited: f
     - Names: where the title is no text of the page (a picture, or a line that went as the header of every page),
       the authors are the largest paragraph over the abstract, with their affiliations a long one. Of 18 such
       paragraphs in 540 papers with their title taken away, 15 are told."""
+    return _title_without(paragraphs, body_size, _journals_over_the_title(paragraphs, body_size, cited))
+
+
+def _title_without(paragraphs: list[_Paragraph], body_size: float, cited: frozenset[str]) -> _Paragraph | None:
+    """The title (`_title_of_the_paper`) with the names of journals set aside (`_is_the_journal`)."""
     opener = _opening_of_the_text(paragraphs)
     if opener is None or not body_size > 0:
         return None
@@ -87,16 +95,27 @@ def _journals_cited(lines: Sequence[_Line]) -> frozenset[str]:
     'BMC Medicine (2024) 22:277'), folded (`_folded`): an article names its journal so at its head or foot. Asked of the lines
     before those repeated on every page are taken away."""
     found = (_CITES_A_JOURNAL.match(line.text[:_CITED_LINE_MAX].strip()) for line in lines)
-    return frozenset(_folded(match[1]) for match in found if match)
+    names = (match[1] for match in found if match)
+    return frozenset(_folded(name) for name in names if len(name.split()) <= _JOURNAL_WORDS_MAX or _JOURNAL_WORD.search(name)) - {""}
 
 
 def _folded(text: str) -> str:
     return "".join(char for char in text.casefold() if char.isalnum())
 
 
+def _journals_over_the_title(paragraphs: Sequence[_Paragraph], body_size: float, cited: frozenset[str]) -> frozenset[str]:
+    """The names of `cited` where the title of a paper can be told with the paragraphs of these names set aside, else none.
+
+    Deliberate (Pinned by: test_pdf_paper_title.py::TestTheNameOfTheJournalThePageCites): a page may cite the paper itself by
+    its title. Set aside, it leaves the names of the authors, which are no title, and then it is the title."""
+    if not cited or not any(_is_the_journal(paragraph, cited) for paragraph in paragraphs):
+        return frozenset()
+    return cited if _title_without(list(paragraphs), body_size, cited) else frozenset()
+
+
 def _is_the_journal(paragraph: _Paragraph, cited: frozenset[str]) -> bool:
     """Whether a paragraph is the name of the journal a paper is in: a link to it (`_names_a_journal`), or a name the page cites
-    with a volume or a DOI (`_journals_cited`). The line that cites has more than the name, so a title is not its own witness."""
+    with a volume or a DOI (`_journals_cited`)."""
     return _names_a_journal(paragraph) or bool(cited) and _folded("".join(line.text for line in paragraph.lines)) in cited
 
 
@@ -130,13 +149,13 @@ def _names_of_the_journal(paragraphs: Sequence[_Paragraph], body_size: float, ci
     """The places of the paragraphs that name the journal at the head of a paper (`_is_the_journal`): no headings. Asked
     over the line that opens the abstract only, and where a paragraph set larger than the text (`_HEADING_SIZE_RATIO`), which
     may be the title, stands between the two: the name stays a heading where it is the only one."""
+    cited = _journals_over_the_title(paragraphs, body_size, cited)
     named = [index for index, paragraph in enumerate(paragraphs) if _is_the_journal(paragraph, cited)]
     if not named or not body_size > 0:
         return frozenset()
-    larger = [paragraph.top for paragraph in _over_the_abstract(paragraphs) if not _is_the_journal(paragraph, cited)
-              and any(line.size >= body_size * _HEADING_SIZE_RATIO for line in paragraph.lines)]
-    return frozenset(index for index in named
-                     if any(max(line.bottom for line in paragraphs[index].lines) <= top + _OVER_SLACK for top in larger))
+    lowest = max((paragraph.top for paragraph in _over_the_abstract(paragraphs) if not _is_the_journal(paragraph, cited)
+                  and any(line.size >= body_size * _HEADING_SIZE_RATIO for line in paragraph.lines)), default=float("-inf"))
+    return frozenset(index for index in named if max(line.bottom for line in paragraphs[index].lines) <= lowest + _OVER_SLACK)
 
 
 def _over_the_abstract(paragraphs: Sequence[_Paragraph]) -> list[_Paragraph]:
