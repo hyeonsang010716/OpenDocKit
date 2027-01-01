@@ -52,7 +52,7 @@ class TestTheNameOfTheAbstract:
         {"name": "Our method"},                # not the name of a section
         {"name": "Abstract: water"},           # text goes on after it
         {"font": "Times-Roman"},               # not bold
-        {"size": 7},                           # far smaller than the text
+        {"size": 7, "under": 7},               # far smaller than the body
         {"size": 9, "under": 10},              # smaller than the text under it
         {"gap": 75},                           # not over the text
     ])
@@ -95,3 +95,99 @@ class TestTheNamesAtTheEnd:
         text = _paper(_first_page(), page)
 
         assert "Panel of the left" in text and "# Panel of the left" not in text and "\n## References\n" in text
+
+
+def _headings(text: str) -> list[str]:
+    return [line for line in text.split("\n") if line.startswith("#")]
+
+
+def _sections(*titles: str, first: str = "On the Flow of Water in Narrow Channels") -> _Lines:
+    """A title, 'Abstract' over its text and sections with these titles."""
+    return [(60, first, 17, _BOLD), (110, "Abstract", 10, _BOLD), *_body(128, 10, lines=_SMALL),
+            *(line for place, title in enumerate(titles)
+              for line in [(220 + 120 * place, title, 14, _BOLD), *_body(250 + 120 * place, 11)])]
+
+
+class TestTheLevel:
+    @pytest.mark.parametrize("titles", [("The river", "The road", "The mill"), ("Introduction", "The road", "The mill")])
+    def test_a_title_that_begins_with_a_number_is_no_section(self, titles):
+        assert _headings(_paper(_sections(*titles, first="25 Years of Stone Bridges"))) == [
+            "# 25 Years of Stone Bridges", "## Abstract", *(f"## {title}" for title in titles)]
+
+    def test_the_steps_of_a_manual_are_no_sections(self):
+        steps = [line for place in range(4)
+                 for line in [(60 + 90 * place, f"{place + 1}. Open the valve {place}", 12.5, _BOLD), *_body(80 + 90 * place, 11)]]
+
+        found = _headings(_paper(_sections("Starting", "Stopping"), steps))
+
+        assert found[:4] == ["# On the Flow of Water in Narrow Channels", "## Abstract", "## Starting", "## Stopping"]
+        assert found[4:] == [f"### {place + 1}. Open the valve {place}" for place in range(4)]
+
+    def test_a_document_without_headings_is_given_none(self):
+        assert not _headings(_paper([(60, "Summary", 9, _BOLD), *_body(78, 9, lines=_SMALL), *_body(200, 11), *_body(300, 11)]))
+
+
+class TestNamesThatAreNone:
+    """Each of them on the second page of a document with sections."""
+
+    @staticmethod
+    def _after(page: _Lines) -> list[str]:
+        return _headings(_paper(_sections("The river", "The road"), page))[4:]
+
+    def test_a_list_of_names(self):
+        names = ["Summary", "Funding", "References", "Declaration"]
+
+        assert not self._after([*((60 + 20 * place, name, 9, _BOLD) for place, name in enumerate(names)), *_body(200, 11),
+                                *_body(300, 11)])
+
+    def test_the_label_of_a_figure(self):
+        assert not self._after([(60, "References", 9, _BOLD), (84, "n = 31", 8, "Times-Roman"), *_body(200, 11), *_body(300, 11)])
+
+    def test_a_name_over_one_sentence_is_a_heading(self):
+        assert self._after([*_body(60, 11), (160, "Funding", 9, _BOLD), (172, "The authors had none.", 9, "Times-Roman"),
+                            *_body(300, 11)]) == ["## Funding"]
+
+    def test_a_name_met_twice(self):
+        """The references of each of several papers, or of each chapter."""
+        assert not self._after([(60, "References", 9, _BOLD), *_body(72, 9, lines=_SMALL), *_body(200, 11),
+                                (400, "References", 9, _BOLD), *_body(412, 9, lines=_SMALL)])
+
+    def test_a_name_over_the_next_subsection(self):
+        """The references of a chapter: on the level of the chapters they would take its last subsections."""
+        first = _sections("1. The river", "1.1. Its banks")
+        page = [(60, "References", 9, _BOLD), *_body(72, 9, lines=_SMALL), (200, "1.2. Its floods", 14, _BOLD), *_body(230, 11),
+                (350, "2. The road", 14, _BOLD), *_body(380, 11)]
+
+        found = _headings(_paper(first, page))
+
+        assert "### 1.2. Its floods" in found and "## References" not in found
+
+    def test_the_first_page_of_a_paper_behind_a_cover(self):
+        """Its title stands on both: a note on the authors beside the text is no section."""
+        cover = [(60, "On the Flow of Water in Narrow Channels", 17, _BOLD), *_body(150, 11), *_body(300, 11)]
+        note = [(640, "Author details", 8, _BOLD), *_body(652, 8, lines=_SMALL)]
+
+        assert "## Author details" not in _headings(_paper(cover, [*_sections("The river", "The road", "The mill"), *note]))
+
+    def test_the_names_of_the_columns_of_a_table(self):
+        from reportlab.lib.pagesizes import A4
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=A4)
+        for y, text, size, font in _sections("The river", "The road"):
+            pdf.setFont(font, size)
+            pdf.drawString(72, A4[1] - y, text)
+        pdf.showPage()
+        for x, name in ((72, "Summary"), (310, "Coverage")):
+            pdf.setFont(_BOLD, 9)
+            pdf.drawString(x, A4[1] - 190, name)
+            pdf.setFont("Times-Roman", 9)
+            for place in range(4):
+                pdf.drawString(x, A4[1] - 204 - 16.8 * place, f"{_SMALL[place % len(_SMALL)][x % 7:][:44].strip().capitalize()}.")
+        pdf.setFont("Times-Roman", 11)
+        for y, text, *_ in [*_body(60, 11), *_body(400, 11)]:
+            pdf.drawString(72, A4[1] - y, text)
+        pdf.save()
+
+        assert "Summary" not in "".join(_headings(convert(buffer.getvalue(), "a.pdf").text))

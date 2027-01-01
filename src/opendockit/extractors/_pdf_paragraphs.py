@@ -64,7 +64,7 @@ from opendockit.extractors._pdf_model import (
 )
 from opendockit.extractors._pdf_paper_title import _names_of_the_journal, _title_of_the_paper
 from opendockit.extractors._pdf_ruled_tables import _in_cell, _spanned_text
-from opendockit.extractors._pdf_section_names import _Named, _named_sections, _names_a_section
+from opendockit.extractors._pdf_section_names import _level_of_names, _Named, _named_sections, _Titled
 from opendockit.extractors._pdf_skipped_sections import _next_numbers, _Numbered, _reads_as_a_title, _skipped_sections
 from opendockit.extractors._pdf_strikes import restrike_lines, strike_table_text, strike_text
 from opendockit.markdown import escape_block_marks, render_table
@@ -2550,7 +2550,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
         if bold_allowed:
             plain = frozenset(index for index, paragraph in enumerate(paragraphs)
                               if found[index] is None and index not in labels and not _outline_level(paragraph))
-            named += _named_sections(page, paragraphs, plain, body_size, late=bool(styles))
+            named += _named_sections(page, paragraphs, plain, body_size)
         styles += [_style(kept.get(index), paragraph, number) for index, paragraph in enumerate(paragraphs)
                    if index in kept or _outline_level(paragraph)]
         numbered_titles += [(page, paragraphs[index].lines[0], key, number, _outline_level(paragraphs[index]))
@@ -2597,22 +2597,11 @@ def _level_on_its_page(page: _Page, paragraph: _Paragraph, key: _HeadingKey | No
 def _mark_named_sections(named: list[_Named], counted: list[tuple[_Page, _Paragraph, _HeadingKey | None, bool]],
                          levels: dict[_HeadingKey, int]) -> None:
     """Keep the names of sections set smaller than the body (`_pdf_section_names._named_sections`) on their pages as
-    headings (`_Page.section_heads`), on the level most sections of the document have: the headings with a number of one
-    part, and those that are such a name themselves ('Introduction', 'References'). Without one (a paper in Turkish), on
-    the first level that two headings after the first, the title, have; else on the one the next smaller size would have."""
-    if not named:
-        return
-    headings = [(paragraph.lines[0].text, level) for page, paragraph, key, _ in counted
-                if (level := _level_on_its_page(page, paragraph, key, levels))]
-    sections = Counter(level for text, level in headings if len(_section_number(text)) == 1 or _names_a_section(text))
-    others = Counter(level for _, level in headings[1:])
-    if sections:
-        level = min(sections, key=lambda depth: (-sections[depth], depth))
-    else:
-        level = min((depth for depth, times in others.items() if times > 1),
-                    default=min(len(set(levels.values())) + 1, _SIZE_LEVELS_MAX))
-    for page, paragraph in named:
-        page.section_heads.setdefault(id(paragraph.lines[0]), min(level, _DEEPEST_LEVEL))
+    headings (`_Page.section_heads`), where the other headings say so and on the level they say (`_level_of_names`)."""
+    titles = [_Titled(page, paragraph, len(_section_number(paragraph.lines[0].text)), level) for page, paragraph, key, _ in counted
+              if (level := _level_on_its_page(page, paragraph, key, levels))]
+    for name, level in _level_of_names(named, titles, min(len(set(levels.values())) + 1, _SIZE_LEVELS_MAX)):
+        name.page.section_heads.setdefault(id(name.paragraph.lines[0]), min(level, _DEEPEST_LEVEL))
 
 
 def _mark_skipped_sections(counted: list[tuple[_Page, _Paragraph, _HeadingKey | None, bool]], levels: dict[_HeadingKey, int],
