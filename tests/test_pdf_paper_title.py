@@ -8,7 +8,7 @@ import pytest
 from opendockit import convert
 from opendockit.extractors._pdf_bylines import _LARGER_BY
 from opendockit.extractors._pdf_model import _Line, _Paragraph
-from opendockit.extractors._pdf_paper_title import _title_of_the_paper
+from opendockit.extractors._pdf_paper_title import _names_of_the_journal, _title_of_the_paper
 from opendockit.extractors._pdf_paragraphs import _heading_shaped, _mark_the_title, _slightly_larger_text
 from tests.test_pdf_bylines import _BODY, _headings, _paper
 
@@ -558,3 +558,79 @@ class TestTheShapeOfAMarkedParagraph:
     ], ids=["an item", "a clause", "numbers"])
     def test_the_mark_forgives_the_length_alone(self, texts):
         assert not _heading_shaped(self._paragraph(*texts), 10.0)
+
+
+_HOME = "https://www.example.org/journal/rows"
+
+
+class TestTheNameOfTheJournal:
+    """The name of the journal at the head of a paper, a link to its page, is often set larger than the title: it was the
+    heading over all others, and a title of three lines was text."""
+
+    @pytest.mark.parametrize("size", [25.0, 17.0, 12.0])
+    @pytest.mark.parametrize("title", [_THREE, ("Reading the rows of a table", 17.0, "Helvetica")])
+    def test_the_title_is_the_first_heading_and_the_name_is_none(self, size, title):
+        data = _paper([("document rows", size, "Helvetica-Bold"), title, _AUTHORS], links={"document rows": _HOME})
+
+        assert _headings(data)[0] == "# " + " ".join(title[0].split())
+        assert f"\n[document rows]({_HOME})\n" in convert(data, "a.pdf").text
+
+    def test_a_name_that_is_no_link_is_left_as_it_was(self):
+        assert _headings(_paper([("document rows", 25.0, "Helvetica-Bold"), _THREE, _AUTHORS]))[0] == "# document rows"
+
+    @staticmethod
+    def _page(*links: tuple[str, str], name: tuple[str, ...] = ("Document", "Rows"), top: float = 40.0) -> list[_Paragraph]:
+        named = _lines(*((text, 25.0, top + 26 * place) for place, text in enumerate(name)))
+        for line, link in zip(named.lines, links, strict=True):
+            line.links = ((*link, 0),)
+        return [named, *TestTellingTheTitle._page()]
+
+    def test_a_name_of_two_lines(self):
+        page = self._page(("Document", _HOME), ("Rows", _HOME))
+
+        assert _told(page) == [False, True, False, False, False]
+        assert _names_of_the_journal(page, 10.0) == {0}
+
+    @pytest.mark.parametrize("address", ["https://example.org/journal/articles/11-455/v2", "https://orcid.org/0000-0001", "https://example.org/journal?id=7",
+                                         "https://rows.github.io/", "https://example.org/projects/rows",
+                                         "mailto:journal@example.org", "https://[example.org/journal"])
+    def test_an_address_of_an_article_or_a_person_names_no_journal(self, address):
+        """The title of a paper of F1000Research is a link to itself."""
+        assert not _names_of_the_journal(self._page(("Document", address), ("Rows", address)), 10.0)
+
+    @pytest.mark.parametrize("links", [(("Document", _HOME), ("Rows", _HOME + "/other")), (("Docu", _HOME), ("Rows", _HOME))],
+                             ids=["two addresses", "a part of the line"])
+    def test_the_whole_of_it_is_one_link(self, links):
+        assert not _names_of_the_journal(self._page(*links), 10.0)
+
+    @pytest.mark.parametrize(("name", "told"), [("Journal of Document Rows", True), ("The Journal of Document Rows", False)])
+    def test_a_line_of_it_has_four_words_at_most(self, name, told):
+        assert bool(_names_of_the_journal(self._page((name, _HOME), name=(name,)), 10.0)) is told
+
+    @pytest.mark.parametrize("under", ["A benchmark and a baseline for documents", "The Rows Team at Example Labs",
+                                       "Institute of Documents, University of Somewhere,\nDepartment of Tables and of their many Rows,\nSome Street 1, Town"])
+    def test_a_title_that_is_a_link_to_its_project_stays_the_title(self, under):
+        """Whatever is set larger than the text under it."""
+        data = _paper([("Reading Table Rows", 20.0, "Helvetica-Bold"), (under, 13.0, "Helvetica")],
+                      links={"Reading Table Rows": "https://rows.github.io/"})
+
+        assert _headings(data)[0] == "# [Reading Table Rows](https://rows.github.io/)"
+        assert "# Institute" not in convert(data, "a.pdf").text
+
+    def test_a_name_over_a_title_that_cannot_be_told(self):
+        """It reads as the names of people."""
+        data = _paper([("document rows", 25.0, "Helvetica-Bold"), ("Technology Use and Acceptance Using Personas", 17.0, "Helvetica"),
+                       ("Mary Smith, John Doe", 10.0, "Helvetica")], links={"document rows": _HOME})
+
+        assert _headings(data)[0] == "# Technology Use and Acceptance Using Personas"
+
+    def test_a_name_with_nothing_else_large_stays_a_heading(self):
+        data = _paper([("document rows", 25.0, "Helvetica-Bold"), ("Mary Smith, John Doe", 10.0, "Helvetica")], links={"document rows": _HOME})
+
+        assert _headings(data)[0] == f"# [document rows]({_HOME})"
+
+    def test_a_line_without_spaces_is_measured_by_its_characters(self):
+        assert not _names_of_the_journal(self._page(("\u8868" * 41, _HOME), name=("\u8868" * 41,)), 10.0)
+
+    def test_a_link_under_the_title_is_no_name(self):
+        assert not _names_of_the_journal(self._page(("Document", _HOME), name=("Document",), top=200.0), 10.0)

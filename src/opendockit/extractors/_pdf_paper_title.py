@@ -1,6 +1,9 @@
 """The title of a paper, which may be longer than a heading (`_title_of_the_paper`)."""
 
+from collections.abc import Sequence
 from math import isfinite
+import re
+from urllib.parse import urlsplit
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_bylines import _LARGER_BY, _OVER_SLACK, _listed_with_marks, _opening_of_the_text, _read_names
@@ -10,6 +13,11 @@ from opendockit.extractors._pdf_model import _HEADING_SIZE_RATIO, _Paragraph
 # The title of a paper is this many lines and this many characters long at most
 _TITLE_LINES_MAX = 6
 _TITLE_CHARS_MAX = 250
+# A line of the name of a journal is this many words long at most
+_JOURNAL_WORDS_MAX = 4
+_JOURNAL_CHARS_MAX = 40
+# The path of the address of a journal says that it is one
+_JOURNAL_PATH = re.compile(r"journal|revista|rivista|revue|zeitschrift", re.I)
 
 
 def _title_of_the_paper(paragraphs: list[_Paragraph], body_size: float) -> _Paragraph | None:
@@ -33,7 +41,8 @@ def _title_of_the_paper(paragraphs: list[_Paragraph], body_size: float) -> _Para
 
     - No abstract and no first section on the page: a long paragraph set large on a cover, a flyer or a slide is a sentence as often as a
       title (`_TITLE_SIZE_RATIO`).
-    - Another paragraph as large or larger over the abstract (the name of the journal, a second title): the authors
+    - Another paragraph as large or larger over the abstract (a second title, the name of a journal that is no link to
+      it: `_names_a_journal`): the authors
       and their affiliations are long paragraphs set larger than the text too, and only the largest is told from them.
     - Lines of two sizes: a title with its authors in one paragraph.
     - A paragraph over the other column: a quotation set large at the head of the column beside the abstract.
@@ -43,8 +52,7 @@ def _title_of_the_paper(paragraphs: list[_Paragraph], body_size: float) -> _Para
     opener = _opening_of_the_text(paragraphs)
     if opener is None or not body_size > 0:
         return None
-    limit = paragraphs[opener].top + _OVER_SLACK
-    above = [paragraph for paragraph in paragraphs if max(line.bottom for line in paragraph.lines) <= limit]
+    above = [paragraph for paragraph in _over_the_abstract(paragraphs) if not _names_a_journal(paragraph)]
     if not above:
         return None
     sizes = [max((line.size for line in paragraph.lines if isfinite(line.size)), default=0.0) for paragraph in above]
@@ -66,6 +74,54 @@ def _title_of_the_paper(paragraphs: list[_Paragraph], body_size: float) -> _Para
     if max(line.x1 for line in title.lines) <= min(line.x0 for line in abstract):
         return None
     return title
+
+
+def _names_a_journal(paragraph: _Paragraph) -> bool:
+    """Whether a paragraph is the name of a journal: each of its lines is a link as a whole, all to one web address whose path
+    says that it is a journal (`_JOURNAL_PATH`) and has no digit, and is `_JOURNAL_WORDS_MAX` words and `_JOURNAL_CHARS_MAX`
+    characters long at most.
+
+    Deliberate (Pinned by: test_pdf_paper_title.py::TestTheNameOfTheJournal): the title of a paper may be a link as a whole
+    too, to the page of its project, whose address says nothing of a journal, or to the article itself, whose address has
+    its number ('/articles/11-455/v2'). Taken for a name, the title was text and the affiliation under it the heading."""
+    addresses = set()
+    for line in paragraph.lines:
+        if len(line.links) != 1 or len(line.text.split()) > _JOURNAL_WORDS_MAX or len(line.text) > _JOURNAL_CHARS_MAX:
+            return False
+        text, address, _ = line.links[0]
+        if "".join(text.split()) != "".join(line.text.split()):
+            return False
+        addresses.add(address)
+    if len(addresses) != 1:
+        return False
+    try:
+        parts = urlsplit(addresses.pop())
+    except ValueError:
+        return False
+    return (parts.scheme in ("http", "https") and _JOURNAL_PATH.search(parts.path) is not None
+            and not any(char.isdigit() for char in parts.path + parts.query))
+
+
+def _names_of_the_journal(paragraphs: Sequence[_Paragraph], body_size: float) -> frozenset[int]:
+    """The places of the paragraphs that name the journal at the head of a paper (`_names_a_journal`): no headings. Asked
+    over the line that opens the abstract only, and where a paragraph set larger than the text (`_HEADING_SIZE_RATIO`), which
+    may be the title, stands between the two: the name stays a heading where it is the only one."""
+    named = [index for index, paragraph in enumerate(paragraphs) if _names_a_journal(paragraph)]
+    if not named or not body_size > 0:
+        return frozenset()
+    larger = [paragraph.top for paragraph in _over_the_abstract(paragraphs) if not _names_a_journal(paragraph)
+              and any(line.size >= body_size * _HEADING_SIZE_RATIO for line in paragraph.lines)]
+    return frozenset(index for index in named
+                     if any(max(line.bottom for line in paragraphs[index].lines) <= top + _OVER_SLACK for top in larger))
+
+
+def _over_the_abstract(paragraphs: Sequence[_Paragraph]) -> list[_Paragraph]:
+    """The paragraphs that stand over the opening of the text (`_pdf_bylines._opening_of_the_text`); none where the page has none."""
+    opener = _opening_of_the_text(paragraphs)
+    if opener is None:
+        return []
+    limit = paragraphs[opener].top + _OVER_SLACK
+    return [paragraph for paragraph in paragraphs if max(line.bottom for line in paragraph.lines) <= limit]
 
 
 def _names(paragraph: _Paragraph) -> bool:

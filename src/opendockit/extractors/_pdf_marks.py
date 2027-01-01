@@ -101,8 +101,11 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
     # + outline) are taken as one group. Without a mark, only if the group has a drawn outline and there is another curve box in
     # the same row — circle bullets placed one per line are not boxes.
     rows = _GroupRows(curve_boxes)
+    tiles = _tiles(page) if curve_boxes else []
     for group in curve_boxes:
         box = group[0]
+        if tiles and not any(member.get("stroke") for member in group) and any(_encloses(tile, _bbox(box)) for tile in tiles):
+            continue
         if written and _is_written(box, written):
             continue
         ticked = any(all(mark is not member for member in group) and _ticks(box, mark) for mark in marks.around(box))
@@ -112,6 +115,40 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
         _put_checkbox_mark(box, ticked, chars, spanning, before, after)
     if moved:
         lines[:] = [line for line in lines if id(line) not in moved]
+
+
+# The side of a tile a logo is drawn on
+_TILE_SIDE = (18.0, 72.0)
+# A page with more of them is a mosaic or a heat map, each square of it asked for every shape of the page
+_TILES_MAX = 50
+# The corners of a tile drawn as a path enclose this share of its box at least: the four of a circle half of it
+_TILE_FILLED = 0.4
+
+
+def _tiles(page: object) -> list[tuple[float, float, float, float]]:
+    """The coloured squares of the page with no character on them, larger than a box: the grounds of logos and icons.
+
+    Deliberate: a shape painted on one without an outline is a piece of the picture. The journals of MDPI print such a tile
+    before their name: a hexagon of its drawing with a bond inside it was a box with its tick ('\u2611 nutrients'), and a dot of
+    it a bullet. The dots of icons before the titles of sections made items of a list of them. A box drawn with an outline
+    stays one on any ground, and so does a box on the ground of its row or card, which holds its label (Pinned by:
+    test_pdf_toc_and_checkboxes.py::TestPiecesOfLogos)."""
+    found = [_bbox(shape) for shape in (*page.rects, *page.curves)
+             if shape.get("fill") and _TILE_SIDE[0] <= shape["width"] <= _TILE_SIDE[1] and abs(shape["width"] - shape["height"]) <= 1.5
+             and not _is_white_ground(shape) and _fills_its_box(shape)]
+    if not found or len(found) > _TILES_MAX:
+        return []
+    centres = [((char["x0"] + char["x1"]) / 2, (char["top"] + char["bottom"]) / 2) for char in page.chars if char["text"].strip()]
+    return [tile for tile in dict.fromkeys(found) if not any(tile[0] <= x <= tile[2] and tile[1] <= y <= tile[3] for x, y in centres)]
+
+
+def _fills_its_box(shape: dict) -> bool:
+    """Whether a shape is a tile and no ornament in the corner of a list, an L whose box holds the bullets on the paper."""
+    points = shape.get("pts") or ()
+    if shape.get("object_type") == "rect" or len(points) < 3:
+        return shape.get("object_type") == "rect"
+    area = abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(points, [*points[1:], points[0]], strict=True))) / 2
+    return area >= shape["width"] * shape["height"] * _TILE_FILLED
 
 
 def _stacked_boxes(page: object, tables: list[tuple[float, float, float, float]]) -> list[dict]:
@@ -139,7 +176,8 @@ def _mark_circle_bullets(page: object, lines: list[_Line], drawings: list[tuple[
     `_MARKER_GAP_RATIO` × the line height) and whose height contains the circle's vertical centre. The circle has a nearly square
     box, a diameter of at least `_SHADE_MIN_SIDE`, smaller than a check box (`_CHECKBOX_SIDE`) and at most 0.6 × the line height —
     a circle as large as the line height (a radio button) is not a bullet. A line already starting with a bullet or box character
-    is left alone, and so is a shape in one of the `drawings` (the grids of the named figures of the page, read as text).
+    is left alone, and so is a shape in one of the `drawings` (the grids of the named figures of the page, read as text) or on
+    the ground of a logo (`_tiles`).
 
     Chrome draws level 3 bullets as filled rectangles of the same size (not curves); by the same position rule ▪ is placed (▫ if
     outline only) (Pinned by:
@@ -148,11 +186,16 @@ def _mark_circle_bullets(page: object, lines: list[_Line], drawings: list[tuple[
     line for every small shape (Pinned by: test_audit_pdf_text.py::TestManyCurveBoxes).
     """
     spanning = _LinesSpanning(lines)
+    tiles: list[tuple[float, float, float, float]] | None = None
     for curve in [*page.curves, *page.rects]:
         width, height = curve["x1"] - curve["x0"], curve["bottom"] - curve["top"]
         if not (_SHADE_MIN_SIDE <= width < _CHECKBOX_SIDE[0] and abs(width - height) <= 0.5) or not (curve.get("fill") or curve.get("stroke")):
             continue
         if drawings and _inside_any(curve, drawings):
+            continue
+        if tiles is None:
+            tiles = _tiles(page)
+        if any(_encloses(tile, _bbox(curve)) for tile in tiles):
             continue
         middle = (curve["top"] + curve["bottom"]) / 2
         line = min((line for line in spanning.at(middle) if line.top <= middle <= line.bottom and width <= line.height * 0.6

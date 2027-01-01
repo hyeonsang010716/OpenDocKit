@@ -62,7 +62,7 @@ from opendockit.extractors._pdf_model import (
     _Table,
     _word_chars,
 )
-from opendockit.extractors._pdf_paper_title import _title_of_the_paper
+from opendockit.extractors._pdf_paper_title import _names_of_the_journal, _title_of_the_paper
 from opendockit.extractors._pdf_ruled_tables import _in_cell, _spanned_text
 from opendockit.extractors._pdf_strikes import restrike_lines, strike_table_text, strike_text
 from opendockit.markdown import escape_block_marks, render_table
@@ -2458,7 +2458,8 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
             else:
                 found.append(None)
             previous = paragraph
-        labels = _label_runs(page, paragraphs, found) | _labels_in_drawings(page, paragraphs) | _bylines(paragraphs, found)
+        labels = (_label_runs(page, paragraphs, found) | _labels_in_drawings(page, paragraphs) | _bylines(paragraphs, found)
+                  | _names_of_the_journal(paragraphs, body_size))
         page.labels = frozenset(id(line) for index in labels for line in paragraphs[index].lines)
         page.section_heads = {}
         numbered_lines += _numbered_lines(page, paragraphs, body_size, over_the_break,
