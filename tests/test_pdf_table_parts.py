@@ -4,11 +4,12 @@ from io import BytesIO
 from itertools import pairwise
 
 import pdfplumber
+from pdfplumber.table import Table
 import pytest
 
 from opendockit import convert
 from opendockit.extractors import _pdf_ruled_tables, pdf
-from opendockit.extractors._pdf_ruled_tables import _cross, _is_crossed_by_text, _lie_on_each_other, _parts_of, _written_cells
+from opendockit.extractors._pdf_ruled_tables import _cross, _found_once, _is_crossed_by_text, _lie_on_each_other, _parts_of, _written_cells
 from tests.test_pdf_clipped_text import _at, _page
 
 
@@ -134,11 +135,65 @@ class TestWhichTablesAreParts:
     def test_a_table_with_one_cell_of_its_own_is_none(self):
         assert not _parts_of(self._WHOLE, [_candidate((50, 20, 100, 40), (100, 20, 125, 40), (125, 20, 150, 40))])
 
+    def test_a_part_may_have_a_cell_of_its_own_in_four(self):
+        """Found a second time from other rules, two cells of the whole came out as one."""
+        grid = [(50 * column, 20 * row, 50 * column + 50, 20 * row + 20) for row in range(3) for column in range(4)]
+        merged = (0, 0, 100, 20)
+
+        for own, part in ((3, True), (2, False)):
+            found = _candidate(merged, *grid[4:4 + own])
+            assert bool(_parts_of(grid, [found])) is part
+
+    def test_a_part_may_be_finer_in_a_cell(self):
+        """Known and left: the text of its two cells is then in the one cell of the whole."""
+        grid = [(50 * column, 20 * row, 50 * column + 50, 20 * row + 20) for row in range(3) for column in range(4)]
+        found = _candidate(*grid[4:10], (100, 40, 125, 60), (125, 40, 150, 60))
+
+        assert _parts_of(grid, [found]) == {id(found[0])}
+
     def test_the_same_table_found_twice_is_none(self):
         assert not _parts_of(self._WHOLE, [_candidate(*self._WHOLE)])
 
     def test_cells_further_off_are_others(self):
         assert not _parts_of(self._WHOLE, [_candidate((52.5, 20, 100, 40), (100, 20, 150, 40))])
+
+
+class TestATableFoundTwice:
+    def test_one_of_two_is_left(self):
+        """Each was a box around the other, and both were left out."""
+        whole = [(50 * column, 20 * row, 50 * column + 50, 20 * row + 20) for row in range(3) for column in range(4)]
+        first, second = _candidate(*whole), _candidate(*((x0 + 1, top, x1 + 1, bottom) for x0, top, x1, bottom in whole))
+        other = _candidate(*((x0 + 300, top, x1 + 300, bottom) for x0, top, x1, bottom in whole))
+        finer = _candidate(*whole[:-1], (150, 40, 175, 60), (175, 40, 200, 60))
+
+        unlike = _candidate((0, 0, 100, 20), *whole[2:-1], (150, 40, 175, 60), (175, 40, 200, 60))  # as many cells, not the same
+
+        kept = _found_once([first, second, other, finer, unlike])
+
+        assert [candidate is one for candidate, one in zip(kept, (first, other, finer, unlike), strict=True)] == [True] * 4
+
+    @pytest.mark.parametrize("again", ["the same", "its last rows, two cells as one"])
+    def test_a_ruled_table_is_written_once_and_whole(self, monkeypatch, again):
+        drawn = [_box(0, x - 0.5, 560, x + 0.5, 720) for x in _SIDES] + [_box(0, 60, y, 480, y + 1) for y in (560, 600, 640, 680, 720)]
+        drawn += [_at(x + 5, 695 - 40 * row, f"Item {row} {column}".encode()) for row in range(4) for column, x in enumerate(_SIDES[:-1])]
+        drawn.append(_at(_SIDES[2] + 5, 643, b"and more"))  # a second line in a cell, which only the rules say
+        find = _pdf_ruled_tables._striped_tables
+
+        def twice(page, tables, *args):
+            (table,) = find(page, tables, *args)
+            cells = sorted(table.cells, key=lambda cell: (cell[1], cell[0]))
+            if again != "the same":
+                cells = [*cells[4:14], (*cells[14][:2], *cells[15][2:])]
+            return [table, Table(page, cells)]
+
+        monkeypatch.setattr(_pdf_ruled_tables, "_striped_tables", twice)
+
+        text = convert(_page(b"".join(drawn)), "a.pdf").text
+
+        for row in range(4):
+            more = "<br>and more" if row == 1 else ""
+            assert f"| Item {row} 0 | Item {row} 1 | Item {row} 2{more} | Item {row} 3 |" in text
+            assert text.count(f"Item {row} 2") == 1
 
 
 class TestCellsWithOneCorner:
