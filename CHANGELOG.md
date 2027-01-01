@@ -355,6 +355,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   value kept the comma at its end.
 - PDF: a page of two columns that was read in halves (left above, right above, left below, right below) is read column by column where a
   sentence or the numbers of sections, equations or references show it.
+- PDF: a sentence is no longer cut into two paragraphs where a formula in a line, or uneven spacing, sets the next line a little farther away.
 
 ## [0.4.5] - 2026-12-20
 
