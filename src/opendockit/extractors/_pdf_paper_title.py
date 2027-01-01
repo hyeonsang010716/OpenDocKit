@@ -137,8 +137,13 @@ def _names_a_journal(paragraph: _Paragraph) -> bool:
         addresses.add(address)
     if len(addresses) != 1:
         return False
+    return _leads_to_a_journal(addresses.pop())
+
+
+def _leads_to_a_journal(address: str) -> bool:
+    """Whether the path of a web address says that it is of a journal (`_JOURNAL_PATH`), and has no digit of an article."""
     try:
-        parts = urlsplit(addresses.pop())
+        parts = urlsplit(address)
     except ValueError:
         return False
     return (parts.scheme in ("http", "https") and _JOURNAL_PATH.search(parts.path) is not None

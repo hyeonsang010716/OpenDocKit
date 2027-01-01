@@ -477,16 +477,17 @@ class TestPiecesOfLogos:
 
 class TestIconsAreNoBoxes:
     """The sign of an ORCID after an author, the logo of a journal, the badge of CrossMark beside a title: small filled shapes
-    with a mark in them, which are links or have their words drawn as shapes."""
+    with a mark in them, told by where they link to, or by their words drawn as shapes."""
 
     @staticmethod
-    def _convert(*, link=None, url="https://orcid.org/0000-0002-1825-0097", letters=0, outline=0, dot=False):
+    def _convert(*, link=None, url="https://orcid.org/0000-0002-1825-0097", letters=0, outline=0, dot=False, label_inside=False):
         """A green round shape with a mark in it before a name. `link` is the rectangle of a link (x0, y0, x1, y1), `letters` the
         number of letters drawn as shapes in the frame around it."""
         def draw(pdf, index):
             pdf.drawString(60, 780, "본문은 이 줄에서 시작합니다.")
             if letters:
-                pdf.rect(52, 686, 27, 27, stroke=1, fill=0)
+                side = 62 if label_inside else 27
+                pdf.rect(52, 686, side, side, stroke=1, fill=0)
                 for letter in range(letters):
                     path = pdf.beginPath()
                     path.moveTo(53 + 1.2 * letter, 688)
@@ -507,28 +508,39 @@ class TestIconsAreNoBoxes:
 
         return convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
 
-    @pytest.mark.parametrize("link", [(60, 699, 72, 711), (58, 697, 74, 713), (50, 690, 130, 726)], ids=["the icon", "a little more", "a logo"])
+    @pytest.mark.parametrize(("url", "link"), [
+        ("https://orcid.org/0000-0002-1825-0097", (60, 699, 72, 711)), ("http://www.orcid.org/0000-0002-1825-0097", (60, 699, 120, 711)),
+        ("https://crossmark.crossref.org/dialog?doi=10.1000/rows", (58, 690, 86, 718)), ("https://example.org/journal/rows", (50, 690, 130, 726))])
     @pytest.mark.parametrize("outline", [0, 1])
-    def test_a_shape_that_is_a_link_is_an_icon(self, link, outline):
+    def test_a_shape_that_links_to_an_author_or_a_journal_is_an_icon(self, url, link, outline):
         """Nor is a dot of it a bullet."""
-        text = self._convert(link=link, outline=outline, dot=True)
+        text = self._convert(link=link, url=url, outline=outline, dot=True)
 
         assert "김하나" in text
         assert not any(mark in text for mark in "☑☐•◦▪▫")
 
-    @pytest.mark.parametrize("link", [None, (60, 698, 140, 712), (76, 698, 110, 712), (200, 400, 212, 412)],
-                             ids=["no link", "the whole line", "the words", "elsewhere"])
-    def test_a_box_that_is_no_link_stays_one(self, link):
-        """An item of a list whose words are a link is as high as its line."""
-        assert "☑" in self._convert(link=link)
+    @pytest.mark.parametrize("url", ["https://example.org/survey?choice=2", "https://example.org/orcid.org/", "https://notorcid.org/1",
+                                     "https://example.org/journal/12/article"])
+    @pytest.mark.parametrize("link", [(60, 699, 72, 711), (50, 690, 130, 726)], ids=["the box alone", "a card"])
+    def test_a_box_that_links_anywhere_else_stays_one(self, url, link):
+        """The choice of a survey in a mail is a link, and so is a card with its ticks."""
+        assert "☑" in self._convert(link=link, url=url)
 
-    def test_a_link_to_no_page_says_nothing(self):
-        assert "☑" in self._convert(link=(60, 699, 72, 711), url="javascript:void(0)")
+    def test_an_item_that_links_to_a_journal_stays_one(self):
+        """The link is as high as the line: no logo."""
+        assert "☑" in self._convert(link=(60, 698, 140, 712), url="https://example.org/journal/rows")
+
+    def test_a_link_beside_the_box_says_nothing(self):
+        assert "☑" in self._convert(link=(76, 698, 110, 712))
 
     @pytest.mark.parametrize(("letters", "marked"), [(5, True), (18, False)])
     def test_the_mark_on_a_badge_is_no_tick(self, letters, marked):
         """A badge has its words drawn as shapes under the mark."""
         assert ("☑" in self._convert(letters=letters)) is marked
+
+    def test_a_card_with_its_label_is_no_badge(self):
+        """Small ornaments in a row, and the words of the box as characters."""
+        assert "☑" in self._convert(letters=18, label_inside=True)
 
 
 class TestBulletsDrawnAsCircles:

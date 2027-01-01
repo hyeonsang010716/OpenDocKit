@@ -4,6 +4,7 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
 import math
+import re
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_box_stacks import may_be_stack, stacks
@@ -22,6 +23,7 @@ from opendockit.extractors._pdf_model import (
     _Line,
     _PointGrid,
 )
+from opendockit.extractors._pdf_paper_title import _leads_to_a_journal
 from opendockit.extractors._pdf_typed_ticks import _WRITTEN_BOXES
 
 
@@ -44,7 +46,7 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
     Known accepted gap: boxes inside ruled table cells and boxes wedged between words and grouped into one line are not
     considered. A square bullet drawn only as an outline becomes ☐.
 
-    Gives the places of the icons that were no boxes (`_under_a_link`, `_badges`), whose dots are no bullets either.
+    Gives the places of the icons that were no boxes (`_under_a_sign`, `_badges`), whose dots are no bullets either.
     """
     rects = page.rects
     boxes = [rect for rect in rects
@@ -106,14 +108,14 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
     # the same row — circle bullets placed one per line are not boxes.
     rows = _GroupRows(curve_boxes)
     tiles = _tiles(page) if curve_boxes else []
-    links = [place for place, _ in _link_boxes(page)] if curve_boxes else []
+    links = _sign_links(page) if curve_boxes else []
     badges: list[tuple[float, float, float, float]] | None = None
     for group in curve_boxes:
         box = group[0]
         outlined = any(member.get("stroke") for member in group)
         if tiles and not outlined and any(_encloses(tile, _bbox(box)) for tile in tiles):
             continue
-        if links and _under_a_link(box, links):
+        if links and _under_a_sign(box, links):
             icons.append(_bbox(box))
             continue
         if written and _is_written(box, written):
@@ -133,22 +135,26 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
     return icons
 
 
-# A link over an icon alone is this many times as large as it at most, and one over a logo this many times as high as a piece of it
-_ICON_LINK_MAX = 1.5
+# The sites the signs of an author and of an article link to
+_SIGN_ADDRESS = re.compile(r"https?://(?:[\w-]+\.)*(?:orcid\.org|crossmark\.crossref\.org|crossmark\.org)(?:[/?#]|$)", re.I)
+# A link over a logo is this many times as high as a piece of it at least
 _LOGO_LINK_MIN = 2.0
 
 
-def _under_a_link(box: dict, links: list[tuple[float, float, float, float]]) -> bool:
-    """Whether a box is an icon that is a link to a page of the web, or a piece of a logo that is one.
+def _sign_links(page: object) -> list[tuple[tuple[float, float, float, float], float]]:
+    """The links of the page under which a box is no box, each with how many times as high as the box it has to be: those to an
+    ORCID or to CrossMark, and those to a journal (`_pdf_paper_title._leads_to_a_journal`), which lie over its logo.
 
-    Deliberate: no box to tick is a link. The sign of an ORCID after an author links to the page of the author, and it was a
-    ticked box; the logo of a journal links to the journal. A link over a whole line, the box of an item with its words, is
-    neither: it is as high as the line and wider than the box (Pinned by: test_pdf_toc_and_checkboxes.py::TestIconsAreNoBoxes)."""
+    Deliberate: where the link leads is asked, not where it lies. The words of a list, or a whole card with its ticks, may be
+    links, and each choice of a survey sent as a mail is one (Pinned by:
+    test_pdf_toc_and_checkboxes.py::TestIconsAreNoBoxes::test_a_box_that_links_anywhere_else_stays_one)."""
+    return [(place, 0.0 if _SIGN_ADDRESS.match(address) else _LOGO_LINK_MIN) for place, address in _link_boxes(page)
+            if _SIGN_ADDRESS.match(address) or _leads_to_a_journal(address)]
+
+
+def _under_a_sign(box: dict, links: list[tuple[tuple[float, float, float, float], float]]) -> bool:
     x, y = (box["x0"] + box["x1"]) / 2, (box["top"] + box["bottom"]) / 2
-    side = max(box["width"], box["height"])
-    return any(x0 <= x <= x1 and top <= y <= bottom
-               and (max(x1 - x0, bottom - top) <= side * _ICON_LINK_MAX or bottom - top >= side * _LOGO_LINK_MIN)
-               for x0, top, x1, bottom in links)
+    return any(x0 <= x <= x1 and top <= y <= bottom and bottom - top >= box["height"] * times for (x0, top, x1, bottom), times in links)
 
 
 # The frame of a badge holds this many letters drawn as shapes at least
@@ -157,14 +163,16 @@ _BADGE_LETTERS = 12
 
 def _badges(page: object, tables: list[tuple[float, float, float, float]]) -> list[tuple[float, float, float, float]]:
     """The square frames of the page, as large as a tile (`_TILE_SIDE`) and painted or not, with letters in them that are drawn as
-    shapes: `_BADGE_LETTERS` filled shapes smaller than a box at least. The badge 'Check for updates' of CrossMark beside the
-    title of an article is one, and its mark was a ticked box in the middle of the title. No form writes its labels so."""
+    shapes, `_BADGE_LETTERS` small filled shapes at least, and no character: the badge 'Check for updates' of CrossMark beside
+    the title of an article, whose mark was a ticked box in the middle of the title. A card with a row of small ornaments holds
+    the label of its box too."""
     frames = [_bbox(shape) for shape in (*page.curves, *page.rects)
               if _TILE_SIDE[0] <= shape["width"] <= _TILE_SIDE[1] and abs(shape["width"] - shape["height"]) <= 1.5
               and not _inside_any(shape, tables)]
     frames = list(dict.fromkeys(frames))
     if not frames or len(frames) > _TILES_MAX:
         return []
+    frames = _without_characters(frames, page)
     small = [_bbox(shape) for shape in page.curves
              if shape.get("fill") and shape["width"] < _CHECKBOX_SIDE[0] and shape["height"] < _CHECKBOX_SIDE[0]]
     return [frame for frame in frames if sum(_encloses(frame, letter) for letter in small) >= _BADGE_LETTERS]
@@ -191,8 +199,13 @@ def _tiles(page: object) -> list[tuple[float, float, float, float]]:
              and not _is_white_ground(shape) and _fills_its_box(shape)]
     if not found or len(found) > _TILES_MAX:
         return []
+    return _without_characters(list(dict.fromkeys(found)), page)
+
+
+def _without_characters(places: list[tuple[float, float, float, float]], page: object) -> list[tuple[float, float, float, float]]:
+    """Those of the places no character stands in."""
     centres = [((char["x0"] + char["x1"]) / 2, (char["top"] + char["bottom"]) / 2) for char in page.chars if char["text"].strip()]
-    return [tile for tile in dict.fromkeys(found) if not any(tile[0] <= x <= tile[2] and tile[1] <= y <= tile[3] for x, y in centres)]
+    return [place for place in places if not any(place[0] <= x <= place[2] and place[1] <= y <= place[3] for x, y in centres)]
 
 
 def _fills_its_box(shape: dict) -> bool:
