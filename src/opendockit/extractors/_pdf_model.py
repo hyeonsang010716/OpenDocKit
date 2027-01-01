@@ -606,6 +606,9 @@ class _Page:
     # The lines (by `id`) that are the numbered title of a section at the size of the text, each with its level
     # (`_pdf_paragraphs._numbered_lines`, found once for the document by `_heading_levels`: the numbers go on over pages).
     section_heads: dict[int, int] = field(default_factory=dict)
+    # The ids of the first lines of titles in `section_heads` that are the whole of a paragraph of several lines
+    # (`_pdf_skipped_sections`)
+    whole_titles: set[int] = field(default_factory=set)
     # The letters that number slanted titles anywhere in a document whose sections have Roman numbers ('A.' and 'B.' under
     # 'II. MODEL', the style of the IEEE; `_letters_under_roman_numbers`). Empty in any other document
     section_letters: frozenset[str] = frozenset()

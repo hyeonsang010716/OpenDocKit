@@ -64,6 +64,7 @@ from opendockit.extractors._pdf_model import (
 )
 from opendockit.extractors._pdf_paper_title import _names_of_the_journal, _title_of_the_paper
 from opendockit.extractors._pdf_ruled_tables import _in_cell, _spanned_text
+from opendockit.extractors._pdf_skipped_sections import _Numbered, _reads_as_a_title, _skipped_sections
 from opendockit.extractors._pdf_strikes import restrike_lines, strike_table_text, strike_text
 from opendockit.markdown import escape_block_marks, render_table
 
@@ -153,7 +154,8 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
                                               and not any(id(line) in side_by_side for line in paragraph.lines))
         if key is None and by_mark and id(paragraph.lines[0]) not in page.labels:
             level = _SECTION_MARK_LEVEL  # a head by its mark: the level the Hangul readers give it, whatever the page's sizes
-        elif key is None and id(paragraph.lines[0]) not in page.labels and len(paragraph.lines) == 1:
+        elif key is None and id(paragraph.lines[0]) not in page.labels and (len(paragraph.lines) == 1
+                                                                            or id(paragraph.lines[0]) in page.whole_titles):
             level = page.section_heads.get(id(paragraph.lines[0]), level)  # a numbered title at the size of the text
         if all(line.outline_level for line in paragraph.lines):
             # the author's own heading (`_pdf_outline`), under the title of the document (`_levels_beside_the_outline`)
@@ -2467,6 +2469,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
     late: set[_HeadingKey] = set()
     slanted: list[tuple[_Page, _Paragraph]] = []
     lettered: list[tuple[_Page, _Paragraph, _HeadingKey | None]] = []
+    counted: list[tuple[_Page, _Paragraph, _HeadingKey | None, bool]] = []  # the paragraphs that begin with a decimal number
     over_the_break = False
     letters = _letters_under_roman_numbers(pages, body_size)
     # from the page of the first section on: a slanted 'A. Johnson' on the cover is the author
@@ -2501,6 +2504,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
                   | {index for index, paragraph in enumerate(paragraphs) if paragraph.lines[0].after_a_sign})
         page.labels = frozenset(id(line) for index in labels for line in paragraphs[index].lines)
         page.section_heads = {}
+        page.whole_titles = set()
         numbered_lines += _numbered_lines(page, paragraphs, body_size, over_the_break,
                                           frozenset(index for index, key in enumerate(found) if key is None and index not in labels))
         over_the_break = _number_at_the_foot(page, paragraphs)
@@ -2518,6 +2522,8 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
         slanted += [(page, paragraph) for paragraph, key in titled
                     if (key[1] if key else _heading_size(paragraph) <= body_size * _HEADING_SIZE_RATIO) and _slanted(paragraph)]
         lettered += [(page, paragraph, key) for paragraph, key in titled if letters]
+        counted += [(page, paragraph, kept.get(index), index in labels) for index, paragraph in enumerate(paragraphs)
+                    if paragraph.lines[0].text[:1].isdigit() and _section_number(paragraph.lines[0].text)]
         styles += [_style(kept.get(index), paragraph, number) for index, paragraph in enumerate(paragraphs)
                    if index in kept or _outline_level(paragraph)]
         numbered_titles += [(page, paragraphs[index].lines[0], key, number, _outline_level(paragraphs[index]))
@@ -2548,7 +2554,45 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
         _levels_under_roman_numbers(lettered, levels, shift)
     for key in late:
         levels.setdefault(key, 1)
+    _mark_skipped_sections(counted, levels, body_size)
     return levels
+
+
+def _mark_skipped_sections(counted: list[tuple[_Page, _Paragraph, _HeadingKey | None, bool]], levels: dict[_HeadingKey, int],
+                           body_size: float) -> None:
+    """Keep on their pages, as the numbered titles of a Korean document are kept (`_Page.section_heads`), the titles of
+    the sections the numbered headings of the document skip (`_pdf_skipped_sections._skipped_sections`). `counted`: the
+    paragraphs that begin with a decimal number, in order, each with its key as a heading and whether it is a label.
+
+    Deliberate: a journal sets the titles of its sections in the size of the text, and what tells them from it fails for
+    one of them: the next title stands right under it, the text goes on in the same line gap, a formula in the title.
+    Of 1,534 papers 44 had '2.3. Devices' as text between the headings '2.2.' and '2.4.'. The numbers of the others say
+    that it is a title, whatever it is set in. Only where the headings of the document are numbered as sections are
+    (`_numbers_are_sections`) (Pinned by: test_pdf_skipped_sections.py)."""
+    numbered: list[_Numbered] = []
+    for page, paragraph, key, label in counted:
+        first = paragraph.lines[0]
+        number = _section_number(first.text)
+        outlined = _outline_level(paragraph)
+        if key or outlined:
+            level = outlined + page.outline_shift if outlined else page.numbered_levels.get(id(first), levels.get(key, 0) if key else 0)
+            numbered.append(_Numbered(page, paragraph, number, level))
+            continue
+        if label or id(first) in page.section_heads or first.code or first.among_entries:
+            continue
+        # the title and its text in one paragraph: the first line, where its author ended it
+        title = paragraph if _reads_as_a_title(paragraph, body_size, _ends_like_a_sentence) else _Paragraph([first])
+        if title is paragraph or (_ends_short(paragraph, 0) and _reads_as_a_title(title, body_size, _ends_like_a_sentence)):
+            numbered.append(_Numbered(page, title, number, 0))
+    found = _skipped_sections(numbered)
+    # asked of the numbers with the gaps filled: '2.2' has no place under a '2' that is missing
+    titles = {id(entry.line) for entry, _ in found}
+    if not found or not _numbers_are_sections([entry.number for entry in numbered if entry.level or id(entry.line) in titles]):
+        return
+    for entry, level in found:
+        entry.page.section_heads[id(entry.line)] = min(level, _DEEPEST_LEVEL)
+        if len(entry.paragraph.lines) > 1:
+            entry.page.whole_titles.add(id(entry.line))
 
 
 # The levels the sizes of a document are told apart for (`_heading_levels`: `###` from the third size on)
