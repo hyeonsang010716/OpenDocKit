@@ -8,15 +8,15 @@ from opendockit import ConvertOptions, convert
 from opendockit.extractors import _pdf_formulas
 from opendockit.extractors._pdf_formula_fonts import _as_meant, _formula_font, _in_latex, _sign_by_number
 from opendockit.extractors._pdf_formula_text import _FORMULAS, _goes_on_small, _is_formula_alone, _last_letter, _note_formula
-from opendockit.extractors._pdf_formulas import _has_a_formula_at_it
+from opendockit.extractors._pdf_formulas import _has_a_formula_at_it, _read_as
 from opendockit.extractors._pdf_outline import _squeezed
 from tests.test_pdf import _raw_pdf
 
 
 _FONTS = {"text": b"CMR10", "bold": b"CMBX10", "slanted": b"CMTI10", "italic": b"CMMI10", "signs": b"CMSY10", "large": b"CMEX10", "board": b"MSBM10",
-          "abx": b"TeX-matha10", "times": b"Times-Roman"}
+          "abx": b"TeX-matha10", "esint": b"esint10", "times": b"Times-Roman"}
 _NAMES = {"arrowleft": 18, "alpha": 1, "beta": 2, "element": 3, "minus": 4, "lessequal": 5, "infinity": 6, "arrowright": 7, "radical": 8, "acute": 9, "asteriskmath": 11,
-          "tilde": 12, "similar": 14, "Gamma": 15, "periodcentered": 16, "dagger": 17, "degree": 20}
+          "tilde": 12, "similar": 14, "Gamma": 15, "periodcentered": 16, "dagger": 17, "degree": 20, "circumflex": 21, "grave": 22}
 _WIDTH = 500  # of every character, in thousandths of its size
 
 
@@ -257,6 +257,26 @@ class TestFractionsAndLargeSigns:
         page.put("n", "italic").put(".").rule(left, page.x, 9.1)
 
         assert page.text() == r"by $\sqrt{n}$."
+
+
+class TestTheIntegralsOfEsint:
+    """The font names its integral signs by the accents of a text: each stood on a line of its own, and the formula fell apart at it."""
+
+    def test_in_a_formula_of_its_own(self):
+        page = _Sheet().put("s", "italic").put("=", gap=2.8).put("circumflex", "esint", 10, 13.6, 2.8).lowered("R", "board").put("x", "italic", gap=1.7)
+
+        assert page.text() == r"$s = \int_{\mathbb{R}} x$"
+
+    def test_in_a_line(self):
+        page = _Sheet().put("where ").put("acute", "esint", 10, 8.1).lowered("R", "board").put("x", "italic", gap=1.7).put(" is small")
+
+        assert page.text() == r"where $\int_{\mathbb{R}} x$ is small"
+
+    def test_a_sign_nobody_has_seen_is_not_guessed(self):
+        assert _read_as("\u00b4", "ABCDEF+esint10")[0] == _read_as("\u02c6", "esint10")[0] == r"\int" and _read_as("`", "esint10")[0] == ""
+
+    def test_an_accent_of_another_font_stays_one(self):
+        assert _read_as("\u02c6", "CMR10")[0] != r"\int"
 
 
 class TestNoWrongFormulas:
