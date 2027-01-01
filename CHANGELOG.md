@@ -103,6 +103,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   taken for a tenth of a point, and every line was a paragraph. Their ligatures, opening quotes and dashes are read too: 'first' was 'rst'.
 - PDF: a table that Hangul clipped only in its shaded cells is read whole. Its header was the table, and the rows below it, or the
   figures beside their names, were other tables or loose lines.
+- PDF: in a table that sets the current quarter or year on a shaded ground, the figures on it keep the names of their rows. They came out
+  as a table of their own, without names.
 - PDF: a ruled form with a shaded header is read as one table when a column runs through only some of its rows. Its cells came
   out in several tables and loose lines.
 - PDF: a letter, notice or article set with wider lines than the rest of its document is read in paragraphs. Each of its lines was one, its

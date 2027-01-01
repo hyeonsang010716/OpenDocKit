@@ -23,6 +23,7 @@ from opendockit.extractors._pdf_model import (
     _region_on_page,
     _text_by_middle,
 )
+from opendockit.extractors._pdf_shaded_columns import _goes_on_beside
 
 
 _FILL_MARK = "■"  # ruled table cell marked only by its fill colour (`_mark_filled_cells`). Same character as DOCX's filled box
@@ -194,6 +195,7 @@ def _with_shaded_rows(page: object, tables: list[object]) -> list[object]:
                 position = result.remove([same])
                 regrown.remove(same)
         if (not _leaves_aligned_rows(page, new, result, shaded, box_of) and not _holds_columns(page, new)
+                and not _goes_on_beside(new, _chars_by_top(page), (box_of(other) for other in result.ordered()), lambda: _thin_rules(page))
                 or _has_drawn_columns(page, new)):
             result.add(new, position)
             if grown is not None:
