@@ -38,6 +38,7 @@ from opendockit.extractors._inline import resolve_inline
 from opendockit.extractors._pdf_bylines import _bylines
 from opendockit.extractors._pdf_code import _code_text
 from opendockit.extractors._pdf_drawings import _stand_in
+from opendockit.extractors._pdf_figure_labels import _write_labels_together
 from opendockit.extractors._pdf_formula_text import _goes_on_small, _is_formula_alone, _last_letter, _with_formulas_as
 from opendockit.extractors._pdf_links import _mark_links, link_table_text, relink_lines
 from opendockit.extractors._pdf_model import (
@@ -129,6 +130,7 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
     first_top = min([paragraph.top for paragraph in paragraphs] + [table.top for table in page.tables], default=0.0)
     bars = _attachment_bars(paragraphs, first_top, body_size)
     listings: set[str] = set()
+    written_at: dict[int, int] = {}  # the paragraphs that are text, each with the index of its item
     for index, paragraph in enumerate(paragraphs):
         if paragraph.lines[0].code:
             previous = paragraph
@@ -182,10 +184,14 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
             text = ("" if not written.lines
                     else f"{'#' * level} {_linked(_paragraph_text(written, ' '), written)}" if level
                     else _linked(_paragraph_text(written), written, escape=True))
+            if not level:
+                written_at[index] = len(items)
         items.append((paragraph.top, text, False))
         spans.append((min(line.x0 for line in paragraph.lines), max(line.x1 for line in paragraph.lines)))
         sizes.append((paragraph.lines[-1].bottom, len(paragraph.lines)))
         boxes.append((paragraph.top, paragraph.lines[-1].bottom, *spans[-1]))
+
+    _write_labels_together(items, written_at, paragraphs, page.named_figures)
 
     # The flow order is kept, and a table or picture is inserted before the first paragraph that starts below it. When that
     # paragraph is a label placed to the left of the table or picture, it is inserted after it. A picture inside a ruled-table
