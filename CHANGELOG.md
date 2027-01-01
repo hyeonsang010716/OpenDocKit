@@ -93,6 +93,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - PDF: a letter, notice or article set with wider lines than the rest of its document is read in paragraphs. Each of its lines was one, its
   sentences cut in the middle.
+- PDF: a word set with character spacing among other words is read whole (`showing`, `COMUNE DI EMPOLI`); it came out letter by letter
+  (`s h o w i n g`).
 - PDF: text a reviewer struck out with the tool of a viewer (Acrobat, Preview, a browser) is written `~~text~~`; it read as if it still held.
 - PDF: digits and punctuation set in a font that states the depth of its deepest glyph (E-BZ and others of Chinese journals, Source Han, Noto, Cambria) stay in their line; they became lines of their own, and tables of numbers fell apart.
 - PDF: a newspaper page of notices in many columns of short paragraphs is read column by column, not as one large table.

@@ -18,7 +18,6 @@ from pdfminer.psparser import PSLiteral
 
 from opendockit.extractors._inline import LINK_OPEN, before_mark, link_close, link_target, resolve_inline
 from opendockit.extractors._pdf_chars import _text_from_chars
-from opendockit.extractors._pdf_formula_text import _formula_spans
 from opendockit.extractors._pdf_formulas import _as_written, _letters_read
 from opendockit.extractors._pdf_model import _Line
 from opendockit.extractors._pdf_wide_spacing import _WIDE
@@ -365,9 +364,9 @@ def _places_in_table(text: str, box: tuple[float, float, float, float],
 def _place_in(line: _Line, text: str, x0: float) -> tuple[int, str]:
     """Where `text` stands in the line's text, and as what: of its occurrences the one nearest to the share of the line's
     width left of the link (`x0`). -1 when the line does not hold it. A space of `text` that was taken out of the line as
-    character spacing is not asked for (`_spans_without_spaces`; Pinned by: test_pdf_wide_spacing.py::TestLinksOfALine)."""
-    found = [match.span() for match in re.finditer(re.escape(text), line.text)] or _spans_without_spaces(
-        line.text, text, always=bool(_formula_spans(text)))
+    character spacing is not asked for (`_spans_without_spaces`; Pinned by: test_pdf_wide_spacing.py::TestLinksOfALine,
+    test_pdf_character_spacing.py::TestAWordSetApart::test_a_link_over_the_word_stays)."""
+    found = [match.span() for match in re.finditer(re.escape(text), line.text)] or _spans_without_spaces(line.text, text, always=True)
     if not found:
         return -1, text
     width = line.x1 - line.x0
