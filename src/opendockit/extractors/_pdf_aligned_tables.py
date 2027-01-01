@@ -686,6 +686,8 @@ def _mixes_two_columns(run: list[list[_Line]], left_end: float, right_start: flo
 _PROSE_SHARE = 0.5
 _PROSE_FILL = 0.75
 _PROSE_WORDS = 3
+_PROSE_LETTERS = 9  # of a script written without spaces: as long as three words
+_UNSPACED = re.compile(r"[\u3041-\u30ff\u3400-\u9fff]")
 _PROSE_COLUMN_EDGE = 4.0  # pieces whose left edges are this close start the same column
 # Columns of prose are set as one layout: their left edges lie at the same pitch (within `_PROSE_COLUMN_EDGE`) and their
 # widest lines differ by at most this share of the widest.
@@ -819,7 +821,8 @@ def _reads_as_prose_columns(run: list[list[_Line]], order: dict[int, int], lines
     side, which the body flow reads column by column once the table is dropped: no piece is a value (`_is_value_piece`); in
     every column (pieces whose left edges lie within `_PROSE_COLUMN_EDGE` of each other, two pieces or more, but for a group
     lying inside another, `_prose_column_groups`) most pieces hold
-    three words or more and fill most of the width of the column's widest piece; the columns stand at the same pitch, or at
+    three words or more (or `_PROSE_LETTERS` of a script written without spaces) and fill most of the width of the
+    column's widest piece; the columns stand at the same pitch, or at
     whole multiples of it where one between them holds a picture, and are
     as wide as each other (`_PROSE_WIDTH_SPREAD`); and in the reading order of the page (`order`, the position of each line in
     `page.lines`) at least half of the pieces are followed by the next piece of their own column, as pdfminer reads the lines
@@ -937,7 +940,7 @@ def _columns_read_as_prose(run: list[list[_Line]], columns: list[list[_Line]], o
         return False
     for column in columns:
         widest = max(line.x1 - line.x0 for line in column)
-        wordy = sum(len(line.text.split()) >= _PROSE_WORDS for line in column)
+        wordy = sum(len(line.text.split()) >= _PROSE_WORDS or len(_UNSPACED.findall(line.text)) >= _PROSE_LETTERS for line in column)
         filled = sum(line.x1 - line.x0 >= _PROSE_FILL * widest for line in column)
         if min(wordy, filled) < _PROSE_SHARE * len(column):
             return False

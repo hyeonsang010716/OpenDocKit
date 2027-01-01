@@ -1797,6 +1797,27 @@ class TestProseInThreeColumns:
         if columns == 3:  # pdfminer puts the first of four columns last; the order of three or more columns is its own
             assert flowed.index(_PROSE[0]) < flowed.index(_PROSE[1]) < flowed.index(_PROSE[2])
 
+    @pytest.mark.parametrize(("letters", "is_prose"), [(13, True), (6, False)])
+    def test_columns_of_a_script_without_spaces(self, letters, is_prose):
+        """A line of Japanese is one word however long it is. Names of a few letters side by side are still the cells of a table."""
+        def line_of(column: int, line: int) -> str:  # of Hiragana, no two alike
+            return "".join(chr(0x3042 + (13 * column + line + number * (line + 2)) % 80) for number in range(letters))
+
+        def draw(pdf, index):
+            from reportlab.pdfbase import pdfmetrics
+            from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+            pdfmetrics.registerFont(UnicodeCIDFont("HeiseiMin-W3"))
+            pdf.setFont("HeiseiMin-W3", 10)
+            for column in range(3):
+                for line in range(12):
+                    pdf.drawString(72 + 156 * column, 700 - 12 * line, line_of(column, line))
+
+        text = convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+        assert ("| --- |" not in text) is is_prose
+        assert (f"{line_of(0, 0)}\n{line_of(0, 1)}" in text) is is_prose
+
     def test_columns_of_prose_with_indented_first_lines_are_read_column_by_column(self):
         """The first lines of paragraphs start 12 pt in: two of them in a column lined up as a column of their own, between two
         columns of prose, and the columns no longer stood at one pitch. A piece that starts and ends inside a column belongs to
