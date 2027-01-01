@@ -31,6 +31,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- PDF: the labels of a figure (the ticks of a chart, the names in a diagram) are written together as one block, the numbers of an axis in
+  one line. Each was a paragraph of its own between the lines of the text.
 - PDF: text that cannot be seen on its page (white on white, transparent, drawn without ink where there is no scan) is left out, as in the
   other formats, and a warning (`hidden_content`) names the pages. Hidden advertising, the errors a spreadsheet writes in white and
   orders to a model that reads the text came out as text of the document.
