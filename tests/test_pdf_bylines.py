@@ -16,9 +16,10 @@ _BODY = ("We study how the rows of a table are read from a page, and show that t
          "A second experiment repeats the count on pages that were written by other programs.")
 
 
-def _paper(head: list[tuple[str, float, str]], *, opener: str | None = "Abstract", after: list[tuple[str, float, str]] = ()) -> bytes:
+def _paper(head: list[tuple[str, float, str]], *, opener: str | None = "Abstract", after: list[tuple[str, float, str]] = (),
+           first: str = "1 Introduction") -> bytes:
     """The first page of a paper: the lines of `head`, each (text, size, font) and centred (one with a line feed is a
-    paragraph of several lines), then the opener of the abstract in bold, a paragraph, a numbered section with a
+    paragraph of several lines), then the opener of the abstract in bold, a paragraph, a numbered section (`first`) with a
     paragraph, and the lines of `after`."""
     from reportlab.pdfgen import canvas
 
@@ -36,7 +37,7 @@ def _paper(head: list[tuple[str, float, str]], *, opener: str | None = "Abstract
         pdf.setFont("Helvetica-Bold", 10)
         pdf.drawCentredString(297, top, opener)
         top -= 20
-    for heading in (None, "1 Introduction", "2 Method"):
+    for heading in (None, first, "2 Method"):
         if heading:
             pdf.setFont("Helvetica-Bold", 12)
             pdf.drawString(72, top, heading)
@@ -210,7 +211,21 @@ class TestNamesOverAnAbstract:
         assert "## Mary Smith" in _headings(data)
 
     def test_a_page_without_an_abstract_is_left_alone(self):
-        data = _paper([_TITLE, ("Mary Smith*", 12.0, "Helvetica")], opener=None)
+        data = _paper([_TITLE, ("Mary Smith*", 12.0, "Helvetica")], opener=None, first="1 Purpose")
+
+        assert "## Mary Smith*" in _headings(data)
+
+    @pytest.mark.parametrize("first", ["1 Introduction", "1. INTRODUCTION", "I. Introduction and motivation"])
+    def test_the_first_section_stands_for_an_abstract_without_a_name(self, first):
+        """Some journals and workshops print the abstract without the word."""
+        data = _paper([_TITLE, ("Mary Smith*", 12.0, "Helvetica")], opener=None, first=first)
+
+        assert not any("Mary" in heading for heading in _headings(data))
+
+    @pytest.mark.parametrize("first", ["Introduction", "2 Introduction", "11 Introduction", "1 Introductions", "1 Introduction . . . . . 3"])
+    def test_what_is_no_first_section(self, first):
+        """A chapter of a manual, a later section, an entry of a list of contents."""
+        data = _paper([_TITLE, ("Mary Smith*", 12.0, "Helvetica")], opener=None, first=first)
 
         assert "## Mary Smith*" in _headings(data)
 
@@ -225,7 +240,7 @@ class TestNamesOverAnAbstract:
     @pytest.mark.parametrize("opener", ["Abstract algebra and its uses", "Abstract-based methods of reading", "abstract.py reads the page",
                                         "Abstract . . . . . . . . 3", "Abstract ..... 3", "The abstract", "1 Abstract"])
     def test_a_line_that_begins_with_the_word_opens_no_abstract(self, opener):
-        data = _paper([_TITLE, ("Mary Smith*", 12.0, "Helvetica")], opener=opener)
+        data = _paper([_TITLE, ("Mary Smith*", 12.0, "Helvetica")], opener=opener, first="1 Purpose")
 
         assert any("Mary Smith" in heading for heading in _headings(data))
 

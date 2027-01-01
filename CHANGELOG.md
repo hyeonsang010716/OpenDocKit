@@ -146,6 +146,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: a page set in three or more columns (newspapers, gazettes, newsletters) is read column by column, between the headings,
   pictures and tables that cross them, and from the right on an Arabic or a Hebrew page. Its columns were read in and out of each
   other, or their lines came out as the rows of a table.
+- PDF: the title of a paper of three lines or more is a heading, and the names of its authors are text, also where its abstract has no heading.
 - PDF: the transactions of a bank or card statement without lines are one table, each with its date, its whole description and its
   amounts under their names. The descriptions came first and the amounts after them, with nothing to tell which belong together.
 - PDF: a currency sign printed apart from its amount, as statements do in their first row and totals, is in the cell of that

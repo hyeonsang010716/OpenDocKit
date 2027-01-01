@@ -3,7 +3,7 @@
 from math import isfinite
 
 from opendockit._compat import sum
-from opendockit.extractors._pdf_bylines import _ABSTRACT_OPENER, _LARGER_BY, _OVER_SLACK, _listed_with_marks, _read_names
+from opendockit.extractors._pdf_bylines import _LARGER_BY, _OVER_SLACK, _listed_with_marks, _opening_of_the_text, _read_names
 from opendockit.extractors._pdf_model import _HEADING_SIZE_RATIO, _Paragraph
 
 
@@ -17,8 +17,8 @@ def _title_of_the_paper(paragraphs: list[_Paragraph], body_size: float) -> _Para
     longer than a heading may be it is one all the same (`_pdf_paragraphs._mark_the_title`). All of this is asked of
     the title:
 
-    - it stands over the line that opens the abstract (`_pdf_bylines._ABSTRACT_OPENER`, the first of the page), by
-      their heights on the page;
+    - it stands over the line that opens the abstract (`_pdf_bylines._ABSTRACT_OPENER`, the first of the page), or where
+      the page has none over the title of the first section (`_pdf_bylines._FIRST_SECTION`), by their heights on the page;
     - it is set larger than every other paragraph over that line, by `_LARGER_BY` at least, and larger than the text
       of the document (`_HEADING_SIZE_RATIO`);
     - its lines are of one size, `_TITLE_LINES_MAX` of them at most and `_TITLE_CHARS_MAX` characters together, and
@@ -31,7 +31,7 @@ def _title_of_the_paper(paragraphs: list[_Paragraph], body_size: float) -> _Para
     Deliberate, each a case that is left as it was (Pinned by: test_pdf_paper_title.py::TestParagraphsThatStayText,
     test_pdf_paper_title.py::TestTellingTheTitle):
 
-    - No abstract on the page: a long paragraph set large on a cover, a flyer or a slide is a sentence as often as a
+    - No abstract and no first section on the page: a long paragraph set large on a cover, a flyer or a slide is a sentence as often as a
       title (`_TITLE_SIZE_RATIO`).
     - Another paragraph as large or larger over the abstract (the name of the journal, a second title): the authors
       and their affiliations are long paragraphs set larger than the text too, and only the largest is told from them.
@@ -40,8 +40,7 @@ def _title_of_the_paper(paragraphs: list[_Paragraph], body_size: float) -> _Para
     - Names: where the title is no text of the page (a picture, or a line that went as the header of every page),
       the authors are the largest paragraph over the abstract, with their affiliations a long one. Of 18 such
       paragraphs in 540 papers with their title taken away, 15 are told."""
-    opener = next((index for index, paragraph in enumerate(paragraphs)
-                   if _ABSTRACT_OPENER.match(paragraph.lines[0].text.strip())), None)
+    opener = _opening_of_the_text(paragraphs)
     if opener is None or not body_size > 0:
         return None
     limit = paragraphs[opener].top + _OVER_SLACK
