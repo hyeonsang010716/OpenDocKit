@@ -4,7 +4,8 @@ strip, row for row, are a column of their own beside the names or the figures be
 
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable
-from itertools import pairwise
+from itertools import dropwhile, pairwise
+from operator import itemgetter
 import re
 import unicodedata
 
@@ -13,6 +14,7 @@ from pdfplumber.table import Table
 from opendockit._compat import sum
 from opendockit.extractors._pdf_broken_rules import _is_value
 from opendockit.extractors._pdf_model import _text_by_middle
+from opendockit.extractors._pdf_value_rows import _lines, _with_rows_of_values
 
 
 _ROWS_MIN = 4  # cells of the column with text on both sides of the strip
@@ -24,8 +26,37 @@ _ALIGNED = 2.0  # pt: a text that begins or ends this near to one of the column 
 _SIGNS = frozenset("-\u2212\u2013\u2014+\u00b1<>\u2264\u2265~\u2248()[]*/:%\u2030\u00b0")  # that say something of the figure beside them
 _CLOSING = frozenset(")]*%\u2030\u00b0")  # of them, that end a text
 _DAY, _HOUR = re.compile(r"\d{1,4}[./-]\d{1,2}(?:[./-]\d{1,4})?\.?"), re.compile(r"\d{1,2}:\d\d")
+_DIGIT = re.compile(r"\d")
 _CODE = 3  # letters: 'kr', 'EUR', 'mg'
 _COUNT = 4  # digits: '12.', '1.1'
+
+
+class _Texts:
+    """The text of the cells of a page: the letters between two heights are put in order once for all the cells that stand there."""
+
+    __slots__ = ("_bands", "_middles", "_ordered")
+
+    def __init__(self, page: object) -> None:
+        self._middles, self._ordered = _text_by_middle(page)
+        self._bands: dict[tuple[float, float], tuple[list[float], list[dict]]] = {}
+
+    def of(self, cell: tuple) -> list[dict]:
+        """The letters of a cell from left to right."""
+        band = self._bands.get((cell[1], cell[3]))
+        if band is None:
+            letters = [((char["x0"] + char["x1"]) / 2, char) for char in self._ordered[
+                bisect_left(self._middles, cell[1]):bisect_right(self._middles, cell[3])] if char["text"].strip()]
+            letters.sort(key=itemgetter(0))
+            band = self._bands[cell[1], cell[3]] = [centre for centre, _ in letters], [char for _, char in letters]
+        return band[1][bisect_left(band[0], cell[0]):bisect_right(band[0], cell[2])]
+
+    def lines(self, cell: tuple) -> list[list[dict]]:
+        inside = self.of(cell)
+        return [inside] if inside and _is_one_line(inside) else _lines(sorted(inside, key=_height_of))
+
+
+def _height_of(char: dict) -> float:
+    return (char["top"] + char["bottom"]) / 2
 
 
 def _with_columns_of_values(page: object, table: object) -> object:
@@ -39,67 +70,125 @@ def _with_columns_of_values(page: object, table: object) -> object:
     one that does not stand in line with them ('Women' over 'n' and '%'). Written over one column, it would be missing over the
     other. A line that other rows have in the strip is the edge between the two.
 
-    Only cells of one line are looked at: the days of a calendar, a list with marks and a form have blank strips too. So has a
-    number before the name it counts ('1  Berlin'), a sign or a currency before its amount and a unit behind it: they stay with
-    what they belong to. A box of one column is not looked at either: it is the frame of a list that the searches for a table
-    without a grid read whole, with the names over it.
+    Cells of several lines are looked at line by line, once the others are parted (`_with_stacked_columns`). A number before the
+    name it counts ('1  Berlin'), a sign or a currency before its amount and a unit behind it stay with what they belong to. A
+    box of one column is not looked at either: it is the frame of a list that the searches for a table without a grid read whole,
+    with the names over it.
     Pinned by: test_pdf_value_columns.py."""
-    if not getattr(table, "rows", None) or not _ROWS_MIN <= len(table.cells) <= _MAX_CELLS:
+    if not getattr(table, "rows", None) or not 2 <= len(table.cells) <= _MAX_CELLS:
         return table
-    columns: dict[tuple[int, int], list[tuple]] = {}
-    for cell in table.cells:
-        columns.setdefault((round(cell[0]), round(cell[2])), []).append(cell)
-    if len(columns) < 2:
+    texts = _Texts(page)
+    return _with_stacked_columns(page, _with_edges(table, _parted_columns(texts, table)), texts)
+
+
+def _with_stacked_columns(page: object, table: object, texts: _Texts) -> object:
+    """The table with the columns that stand in cells of several lines, one row of figures on each, or `table` itself.
+
+    Where neither the rows nor the columns of a statistic are ruled apart, one cell holds a block of figures: '13.33 16.57 19.37'
+    over '35.37 37.63 39.27'. The lines are asked as the cells are, and the columns are kept only where the figures then say the rows too
+    (`_with_rows_of_values`), row by row of the table, or where the cells are single lines but for the names over them. The lines
+    of a form and of a list have strips as well, and one long cell for each of two columns says less than the block did: which
+    figure a line lacks ('75' of '500 500', '75', '20 18') is no longer seen.
+
+    Pinned by: test_pdf_stacked_columns.py."""
+    stacked = _parted_columns(texts, table, stacked=True)
+    if not stacked:
         return table
-    edges = sorted({edge for cell in table.cells for edge in (cell[0], cell[2])})
-    parted: dict[tuple, list[float]] = {}
-    for cells in columns.values():
-        if len(cells) >= _ROWS_MIN:
-            parted.update(_parted(page, cells, edges))
+    apart = _with_edges(table, stacked)
+    rows = _with_rows_of_values(page, apart, stacked=True)
+    if rows is apart and not _are_mostly_single(texts, stacked):
+        return table
+    whole = {(cell[1], cell[3]) for cell in rows.cells}
+    kept = {cell: edges for cell, edges in stacked.items() if (cell[1], cell[3]) not in whole or not _holds_rows(texts, cell)}
+    return rows if len(kept) == len(stacked) else _with_rows_of_values(page, _with_edges(table, kept), stacked=True)
+
+
+def _holds_rows(texts: _Texts, cell: tuple) -> bool:
+    """Whether two lines or more of a cell hold a figure."""
+    return sum(any(char["text"].isdigit() for char in line) for line in texts.lines(cell)) > 1
+
+
+def _with_edges(table: object, parted: dict[tuple, list[float]]) -> object:
     if not parted:
         return table
     return Table(table.page, [(left, cell[1], right, cell[3]) for cell in table.cells
                               for left, right in pairwise(parted.get(cell, (cell[0], cell[2])))])
 
 
-def _parted(page: object, cells: list[tuple], edges: list[float]) -> dict[tuple, list[float]]:
+def _are_mostly_single(texts: _Texts, cells: Iterable[tuple]) -> bool:
+    """Whether four of five of the cells with text hold one line: the others are the names over them, on several lines."""
+    filled = [inside for cell in cells if (inside := texts.of(cell))]
+    return sum(map(_is_one_line, filled)) >= _BOTH * len(filled)
+
+
+def _parted_columns(texts: _Texts, table: object, stacked: bool = False) -> dict[tuple, list[float]]:
+    columns: dict[tuple[int, int], list[tuple]] = {}
+    for cell in table.cells:
+        columns.setdefault((round(cell[0]), round(cell[2])), []).append(cell)
+    if len(columns) < 2:
+        return {}
+    edges = sorted({edge for cell in table.cells for edge in (cell[0], cell[2])})
+    parted: dict[tuple, list[float]] = {}
+    for cells in columns.values():
+        if stacked or len(cells) >= _ROWS_MIN:
+            parted.update(_parted(texts, cells, edges, stacked))
+    return parted
+
+
+def _parted(texts: _Texts, cells: list[tuple], edges: list[float], stacked: bool = False) -> dict[tuple, list[float]]:
     """The edges (left to right) of the parts of each cell of one column, for the cells that have more than one. An edge that is
-    not among `edges`, those of the table, is added to them, for the other columns."""
-    middles, ordered = _text_by_middle(page)
-    texts: dict[tuple, list[dict]] = {}
-    for cell in cells:
-        inside = [char for char in ordered[bisect_left(middles, cell[1]):bisect_right(middles, cell[3])]
-                  if char["text"].strip() and cell[0] <= (char["x0"] + char["x1"]) / 2 <= cell[2]]
-        if inside:
-            if any(unicodedata.bidirectional(char["text"][0]) in ("R", "AL") for char in inside):
-                return {}
-            texts[cell] = sorted(inside, key=lambda char: char["x0"])
+    not among `edges`, those of the table, is added to them, for the other columns.
+
+    Each cell is asked as a whole, or line by line (`stacked`)."""
+    filled = {cell: inside for cell in sorted(cells, key=itemgetter(1)) if (inside := texts.of(cell))}
+    if any(unicodedata.bidirectional(char["text"][0]) in ("R", "AL") for inside in filled.values() for char in inside):
+        return {}
+    if not stacked:
+        return _parted_by(cells, {(cell, 0): inside for cell, inside in filled.items()}, edges)
+    if all(map(_is_one_line, filled.values())):
+        return {}
+    return _parted_by(cells, {(cell, number): line for cell in filled for number, line in enumerate(texts.lines(cell))}, edges, stacked=True)
+
+
+def _parted_by(cells: list[tuple], texts: dict[tuple[tuple, int], list[dict]], edges: list[float],
+               stacked: bool = False) -> dict[tuple, list[float]]:
+    """`_parted`, by the texts of the cells: each one's whole text, or its lines by their number (`stacked`)."""
     if len(texts) < _ROWS_MIN:
         return {}
     heights = sorted(char["bottom"] - char["top"] for inside in texts.values() for char in inside)
     strips = _strips(list(texts.values()), heights[len(heights) // 2])
     parted: dict[tuple, list[float]] = {}
+    over: set[tuple] = set()  # the cells with columns of figures under a line that runs over a strip: parted at the others, half would be left
     start = float("-inf")
     for number, (left, right) in enumerate(strips):
         middle = min((edge for edge in edges if left - 1 <= edge <= right + 1), key=lambda edge: abs(edge - (left + right) / 2),
                      default=(left + right) / 2)
         end = strips[number + 1][0] if number + 1 < len(strips) else float("inf")
-        parts = {cell: _sides(inside, middle) for cell, inside in texts.items()}
-        both = {cell: sides for cell, sides in parts.items() if sides is not None and all(sides)}
-        if len(both) < max(_ROWS_MIN, _BOTH * len(texts)) or not all(map(_is_one_line, (texts[cell] for cell in both))):
+        parts = {at: _sides(inside, middle) for at, inside in texts.items()}
+        both = {at: sides for at, sides in parts.items() if sides is not None and all(sides)}
+        if len(both) < max(_ROWS_MIN, _BOTH * len(texts)) or not stacked and not all(_is_one_line(texts[at]) for at in both):
             continue
-        if not _are_columns([("".join(char["text"] for char in before if char["x0"] >= start),
-                              "".join(char["text"] for char in after if char["x0"] <= end)) for before, after in both.values()]):
+        sides = [("".join(char["text"] for char in before if char["x0"] >= start),
+                  "".join(char["text"] for char in after if char["x0"] <= end)) for before, after in both.values()]
+        if stacked:  # the lines of the names over the figures are none of their rows
+            sides = list(dropwhile(lambda side: not _DIGIT.search(side[1]), sides))
+        if len(sides) < _ROWS_MIN or not _are_columns(sides):
             continue
         start = middle
         if middle not in edges:
             edges.append(middle)
-        first = min(cell[1] for cell in both)
+        first = min(cell[1] for cell, _ in both)
+        lines_of: dict[tuple, list] = {}
+        for (cell, _), line in parts.items():
+            lines_of.setdefault(cell, []).append(line)
         for cell in cells:
-            sides = parts.get(cell, ())
-            if cell not in parts or sides is not None and (all(sides) or cell[1] >= first and _is_in_line(sides, both.values())):
+            lines = lines_of.get(cell, ())
+            if None in lines and any(line and all(line) for line in lines):
+                over.add(cell)
+            if None not in lines and (not lines or any(map(all, lines)) or cell[1] >= first and all(
+                    _is_in_line(line, both.values()) for line in lines)):
                 parted.setdefault(cell, [cell[0], cell[2]]).append(middle)
-    return {cell: sorted(found) for cell, found in parted.items()}
+    return {cell: sorted(found) for cell, found in parted.items() if cell not in over}
 
 
 def _is_in_line(sides: tuple[list[dict], list[dict]], both: Iterable[tuple[list[dict], list[dict]]]) -> bool:

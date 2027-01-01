@@ -267,4 +267,4 @@ class TestWhatIsLeftAlone:
                  for row in range(6) for x, text in ((210, name), (300, f"{row}21")) for place, letter in enumerate(text)]
         monkeypatch.setattr(_pdf_value_columns, "_text_by_middle", lambda page: ([(c["top"] + c["bottom"]) / 2 for c in chars], chars))
 
-        assert len(_pdf_value_columns._parted(None, [(200, 20 * row, 500, 20 * row + 20) for row in range(6)], [200, 500])) == parts
+        assert len(_pdf_value_columns._parted(_pdf_value_columns._Texts(None), [(200, 20 * row, 500, 20 * row + 20) for row in range(6)], [200, 500])) == parts
