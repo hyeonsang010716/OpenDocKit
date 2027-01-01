@@ -15,7 +15,7 @@ _FONTS = tuple((kind, re.compile(names)) for kind, names in (
     (_SIGNS, r"(?:CMB?SY|M?LMMATHSYMBOLS|(?:NEW|R|NEWR)?TXB?SYS?|(?:NEW|R)?PXB?SYS?|MTSY|"
              r"MATHDESIGN-.*-SYMBOL|FOURIER-MATH-SYMBOLS|NXLSYS?)(?:$|[-\d])"),
     (_LARGE, r"(?:CMEX|LMMATHEXTENSION|(?:NEW)?TXB?EXS?|(?:NEW)?PXB?EXS?|MTEX|"
-             r"MATHDESIGN-.*-EXTENSION|FOURIER-MATH-EXTENSION|EUEX|YHEX|YHCMEX|TEX-MATHX)(?:$|[-\d])"),
+             r"MATHDESIGN-.*-EXTENSION|FOURIER-MATH-EXTENSION|EUEX|YHEX|YHCMEX|TEX-MATHX|ESINT)(?:$|[-\d])"),
     (_BOARD, r"(?:MSBM|PAZOMATHBLACKBOARD\w*|BBOLD|BBM|BBMSS|BBMBX|DSROM|DSSS|TXMIAX)(?:$|[-\d])"),
     (_FRAKTUR, r"EUF[MB](?:$|[-\d])"),
     (_SCRIPT, r"(?:RSFS|RSFSO|EUS[MB])(?:$|[-\d])"),
@@ -185,12 +185,20 @@ _MATHABX_SIGNS = {
 }
 
 
+# The integral signs of esint, which names them by the accents of a text: in a line and in a formula of its own. Read on the pages of
+# three papers; its double, triple and closed integrals were on none of them, and are left unknown (Pinned by:
+# test_pdf_formulas.py::TestTheIntegralsOfEsint)
+_ESINT_SIGNS = {"\u00b4": "\u222b", "\u02c6": "\u222b"}
+
+
 def _as_meant(text: str, name: str) -> str | None:
-    """The sign a character of mathabx is; the character itself for any other font, None for a sign of mathabx nobody knows."""
+    """The sign a character of mathabx or esint is; the character itself for any other font, None for a sign of theirs nobody knows."""
     plain = str(name).rpartition("+")[2].upper()
     font = _MATHABX.match(plain)
     if font:
         return _MATHABX_SIGNS[font[1]].get(text)
+    if re.match(r"ESINT(?:$|[-\d])", plain):
+        return _ESINT_SIGNS.get(text)
     signs = _OF_ASCII_NAMES.match(plain) if text.isascii() and not text.startswith("(cid:") else None
     if signs:
         return None if signs[1] else _MORE_BY_LETTER.get(text)

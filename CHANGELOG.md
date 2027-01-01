@@ -362,6 +362,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: a page of two columns that was read in halves (left above, right above, left below, right below) is read column by column where a
   sentence or the numbers of sections, equations or references show it.
 - PDF: a sentence is no longer cut into two paragraphs where a formula in a line, or uneven spacing, sets the next line a little farther away.
+- PDF: the integral signs of the LaTeX package esint are read as integrals. They were read as accents, and the formula fell into pieces.
 
 ## [0.4.5] - 2026-12-20
 
