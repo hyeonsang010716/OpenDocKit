@@ -2459,7 +2459,8 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
                 found.append(None)
             previous = paragraph
         labels = (_label_runs(page, paragraphs, found) | _labels_in_drawings(page, paragraphs) | _bylines(paragraphs, found)
-                  | _names_of_the_journal(paragraphs, body_size, page.journals))
+                  | _names_of_the_journal(paragraphs, body_size, page.journals)
+                  | {index for index, paragraph in enumerate(paragraphs) if paragraph.lines[0].after_a_sign})
         page.labels = frozenset(id(line) for index in labels for line in paragraphs[index].lines)
         page.section_heads = {}
         numbered_lines += _numbered_lines(page, paragraphs, body_size, over_the_break,

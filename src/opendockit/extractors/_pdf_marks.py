@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import math
 import re
+from typing import NamedTuple
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_box_stacks import may_be_stack, stacks
@@ -46,7 +47,7 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
     Known accepted gap: boxes inside ruled table cells and boxes wedged between words and grouped into one line are not
     considered. A square bullet drawn only as an outline becomes ☐.
 
-    Gives the places of the icons that were no boxes (`_under_a_sign`, `_badges`), whose dots are no bullets either.
+    Gives the places of the icons that were no boxes (`_sign_over`, `_badges`), whose dots are no bullets either.
     """
     rects = page.rects
     boxes = [rect for rect in rects
@@ -115,8 +116,11 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
         outlined = any(member.get("stroke") for member in group)
         if tiles and not outlined and any(_encloses(tile, _bbox(box)) for tile in tiles):
             continue
-        if links and _under_a_sign(box, links):
-            icons.append(_bbox(box))
+        sign = _sign_over(box, links) if links else None
+        if sign is not None:
+            icons.append(_bbox(box) if sign.author else sign.place)
+            if sign.author:
+                _mark_after_a_sign(box, spanning)
             continue
         if written and _is_written(box, written):
             continue
@@ -136,25 +140,57 @@ def _mark_checkboxes(page: object, lines: list[_Line], tables: list[tuple[float,
 
 
 # The sites the signs of an author and of an article link to
-_SIGN_ADDRESS = re.compile(r"https?://(?:[\w-]+\.)*(?:orcid\.org|crossmark\.crossref\.org|crossmark\.org)(?:[/?#]|$)", re.I)
+_AUTHOR_ADDRESS = re.compile(r"https?://(?:[\w-]+\.)*orcid\.org(?:[/?#]|$)", re.I)
+_ARTICLE_ADDRESS = re.compile(r"https?://(?:[\w-]+\.)*crossmark(?:\.crossref)?\.org(?:[/?#]|$)", re.I)
 # A link over a logo is this many times as high as a piece of it at least
 _LOGO_LINK_MIN = 2.0
 
 
-def _sign_links(page: object) -> list[tuple[tuple[float, float, float, float], float]]:
-    """The links of the page under which a box is no box, each with how many times as high as the box it has to be: those to an
-    ORCID or to CrossMark, and those to a journal (`_pdf_paper_title._leads_to_a_journal`), which lie over its logo.
+class _Sign(NamedTuple):
+    """A link under which a box is no box: its place, how many times as high as the box it has to be, and whether it leads to an
+    author."""
+
+    place: tuple[float, float, float, float]
+    times: float
+    author: bool
+
+
+def _sign_links(page: object) -> list[_Sign]:
+    """The links of the page under which a box is no box: those to an ORCID or to CrossMark, and those to a journal
+    (`_pdf_paper_title._leads_to_a_journal`), which lie over its logo.
 
     Deliberate: where the link leads is asked, not where it lies. The words of a list, or a whole card with its ticks, may be
     links, and each choice of a survey sent as a mail is one (Pinned by:
     test_pdf_toc_and_checkboxes.py::TestIconsAreNoBoxes::test_a_box_that_links_anywhere_else_stays_one)."""
-    return [(place, 0.0 if _SIGN_ADDRESS.match(address) else _LOGO_LINK_MIN) for place, address in _link_boxes(page)
-            if _SIGN_ADDRESS.match(address) or _leads_to_a_journal(address)]
+    found = []
+    for place, address in _link_boxes(page):
+        author = _AUTHOR_ADDRESS.match(address) is not None
+        if author or _ARTICLE_ADDRESS.match(address):
+            found.append(_Sign(place, 0.0, author))
+        elif _leads_to_a_journal(address):
+            found.append(_Sign(place, _LOGO_LINK_MIN, False))
+    return found
 
 
-def _under_a_sign(box: dict, links: list[tuple[tuple[float, float, float, float], float]]) -> bool:
+def _sign_over(box: dict, links: list[_Sign]) -> _Sign | None:
     x, y = (box["x0"] + box["x1"]) / 2, (box["top"] + box["bottom"]) / 2
-    return any(x0 <= x <= x1 and top <= y <= bottom and bottom - top >= box["height"] * times for (x0, top, x1, bottom), times in links)
+    return next((sign for sign in links if sign.place[0] <= x <= sign.place[2] and sign.place[1] <= y <= sign.place[3]
+                 and sign.place[3] - sign.place[1] >= box["height"] * sign.times), None)
+
+
+def _mark_after_a_sign(box: dict, spanning: "_LinesSpanning") -> None:
+    """Notes on the line that begins right of the sign of an author (`box`) that it goes on with the authors
+    (`_Line.after_a_sign`).
+
+    The sign cuts the line of the authors in pieces (', Mary Smith^2'), which are as large as headings. While the sign was read
+    as a box or its dot as a bullet they were items of a list; without the mark they were headings of the paper, and its
+    sections went a level down under them (Pinned by:
+    test_pdf_toc_and_checkboxes.py::TestIconsAreNoBoxes::test_the_line_after_the_sign_of_an_author_is_no_heading)."""
+    middle = (box["top"] + box["bottom"]) / 2
+    line = min((line for line in spanning.at(middle) if line.top <= middle <= line.bottom
+                and box["x1"] - 0.5 <= line.x0 <= box["x1"] + line.height * _MARKER_GAP_RATIO), key=lambda line: line.x0, default=None)
+    if line is not None:
+        line.after_a_sign = True
 
 
 # The frame of a badge holds this many letters drawn as shapes at least

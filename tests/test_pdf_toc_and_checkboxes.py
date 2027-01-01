@@ -1,5 +1,7 @@
 """Page numbers at the end of the dot leaders of a PDF table of contents, and checkboxes drawn with lines."""
 
+from io import BytesIO
+
 import pytest
 
 from opendockit import ConvertOptions, convert
@@ -529,6 +531,34 @@ class TestIconsAreNoBoxes:
     def test_an_item_that_links_to_a_journal_stays_one(self):
         """The link is as high as the line: no logo."""
         assert "☑" in self._convert(link=(60, 698, 140, 712), url="https://example.org/journal/rows")
+
+    @pytest.mark.parametrize(("url", "heading"), [("https://orcid.org/0000-0002-1825-0097", False),
+                                                  ("https://crossmark.crossref.org/dialog?doi=10.1000/rows", True)])
+    def test_the_line_after_the_sign_of_an_author_is_no_heading(self, url, heading):
+        """A piece of the line of the authors, as large as a heading; a title may stand beside a badge."""
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        pdf.setFont("Helvetica-Bold", 20)
+        pdf.drawString(60, 780, "Reading the rows of a table")
+        pdf.setFillColorRGB(0.45, 0.75, 0.27)
+        pdf.roundRect(60, 699, 12, 12, 5, stroke=0, fill=1)
+        pdf.setFillColorRGB(0.95, 0.9, 0.5)
+        pdf.rect(62, 701, 6, 3, stroke=0, fill=1)
+        pdf.linkURL(url, (60, 699, 72, 711))
+        pdf.setFillColorRGB(0, 0, 0)
+        pdf.setFont("Helvetica", 14)
+        pdf.drawString(76, 700, "Mary Smith and others")
+        pdf.setFont("Helvetica", 10)
+        for row in range(8):
+            pdf.drawString(60, 660 - 12 * row, "The rows of a table are read from the page and its rules say where each of them ends.")
+        pdf.save()
+
+        text = convert(buffer.getvalue(), "a.pdf").text
+
+        assert "☑" not in text
+        assert ("# Mary Smith and others" in text) is heading
 
     def test_a_link_beside_the_box_says_nothing(self):
         assert "☑" in self._convert(link=(76, 698, 110, 712))
