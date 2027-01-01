@@ -116,3 +116,75 @@ class TestUnevenlyJustifiedRows:
         # a gutter of 1.4 em, narrower than a word gap pdfminer keeps after a wide capital ('MAXIMUM'): the line across
         # both columns above spans the row, but the rows of the columns below leave the gutter empty
         assert "due in and" not in _page(_columns_under_a_line)
+
+
+_REFERENCE = ["Goyal, Mike Lewis, and Douwe Kiela. 2020. The gen-", "intensive nlp tasks. In Proceedings of the 34th In-",
+              "ternational Conference on Neural Systems, NeurIPS"]
+
+
+def _reference(pdf, left: float, right: float, top: float = 300, ends: float = 1.94, rows: list[str] = _REFERENCE) -> None:
+    """A reference as BibTeX sets it: the gap after a full stop is `ends` times the other gaps of its line."""
+    for row, line in enumerate(rows):
+        words = line.split()
+        _spread(pdf, top - 12 * row, words, [ends if word.endswith(".") else 1.0 for word in words], left, right)
+
+
+class TestTheGapAfterASentence:
+    def test_a_line_split_after_a_full_stop_is_one_line(self):
+        assert "intensive nlp tasks. In Proceedings of the 34th In" in _page(lambda pdf: _reference(pdf, 60, 296))
+
+    def test_a_line_beside_another_column_is_one_line(self):
+        def draw(pdf):
+            _reference(pdf, 10, 232)
+            _reference(pdf, 246, 468, ends=1.0, rows=[
+                "the words of the other column are set as wide", "and they are no part of the reference on the left",
+                "of them however near the two columns may be"])
+
+        text = _page(draw)
+
+        assert "intensive nlp tasks. In Proceedings of the 34th In" in text
+        assert "34th In- and they" not in text and "34th Inand" not in text and "and they are no part of the reference" in text
+
+    def test_a_gap_far_wider_than_the_others_stays_a_gap(self):
+        assert "tasks. In Proceedings" not in _page(lambda pdf: _reference(pdf, 60, 296, ends=4.5))
+
+    def test_a_gap_as_wide_after_a_word_stays_a_gap(self):
+        rows = [line.replace("tasks.", "tasks") for line in _REFERENCE]
+
+        def draw(pdf):
+            for row, line in enumerate(rows):
+                words = line.split()
+                _spread(pdf, 300 - 12 * row, words, [1.94 if word == "tasks" else 1.0 for word in words], 60, 296)
+
+        assert "tasks In Proceedings" not in _page(draw)
+
+    def test_columns_out_of_step_stay_apart(self):
+        # a line across both columns, and a paragraph skip after the first line of the left one: no row below it has text
+        # on both sides of the gutter, but the lines of the right column start where its first line does
+        def draw(pdf):
+            _spread(pdf, 312, "a line that is set across both of the columns of the page and ends where they end".split(),
+                    [1.0] * 20, 20, 333)
+            left = ["Firms are told of it in May.", "and the next paragraph of it", "begins a little lower there"]
+            right = ["and the date of payment is set by", "the panel that has read all of it", "before the end of the month"]
+            for row in range(3):
+                _spread(pdf, 300 - 12 * row - (6 if row else 0), left[row].split(), [1.0] * 9, 20, 170)
+                _spread(pdf, 300 - 12 * row, right[row].split(), [1.0] * 9, 183, 333)
+
+        text = _page(draw)
+
+        assert "in May. and the date" not in text and "in May." in text
+
+    def test_a_gap_of_more_than_a_size_and_a_half_stays_a_gap(self):
+        # within 2.5 of the word gaps, as they are wide themselves, but as wide as the space between two columns
+        text = _page(lambda pdf: _reference(pdf, 60, 316, ends=2.45))
+
+        assert "tasks. In Proceedings" not in text and "nlp tasks." in text
+
+    def test_a_part_that_ends_short_of_the_line_beside_it_stays_as_it_is(self):
+        def draw(pdf):
+            _reference(pdf, 10, 241, rows=_REFERENCE[:1])
+            _reference(pdf, 10, 236, top=288, rows=_REFERENCE[1:2])
+            _reference(pdf, 10, 241, top=276, rows=_REFERENCE[2:])
+            _reference(pdf, 252, 460, ends=1.0, rows=["the words of the other column are wide"] * 3)
+
+        assert "tasks. In Proceedings" not in _page(draw)
