@@ -19,6 +19,9 @@ from opendockit.extractors._pdf_model import _Paragraph
 # 'Abstract-This paper'.
 _ABSTRACT_OPENER = re.compile(
     r"\W{0,2}(?i:abstract|a b s t r a c t)\s*(?:$|[:\u2014\u2013]|\.(?!\s*\.)(?![a-z])|-(?![a-z]))")
+# The title of the first section of a paper, with its number ('1 Introduction', '1. Introduction and motivation',
+# 'I. INTRODUCTION'), not an entry of a list of contents
+_FIRST_SECTION = re.compile(r"(?:1|I)\.?\s+(?i:introduction)\b(?!.*\.\s*\.)")
 
 # What ties a name to its affiliation or to a note: raised text as the lines hold it ('^1', '^{2,3}'), the raised digits
 # of Unicode (U+00B9, U+00B2, U+00B3, U+2070, U+2074 to U+2079) and the marks of notes (the asterisks U+002A, U+2217 and U+204E,
@@ -216,11 +219,19 @@ def _listed_with_marks(text: str) -> bool:
     return all(len(piece.split()) <= _LISTED_WORDS_MAX for piece in _NAME_BREAK.split(_NAME_MARK.sub(",", text)))
 
 
+def _opening_of_the_text(paragraphs: list[_Paragraph]) -> int | None:
+    """The index of the paragraph the title and the authors of a paper stand over: the line that opens the abstract, or
+    where the page has none the title of the first section (`_FIRST_SECTION`), which the papers of some journals and
+    workshops begin with, their abstract without a name. None for a page that is not the first of a paper."""
+    return next((index for pattern in (_ABSTRACT_OPENER, _FIRST_SECTION) for index, paragraph in enumerate(paragraphs)
+                 if pattern.match(paragraph.lines[0].text.strip())), None)
+
+
 def _bylines(paragraphs: list[_Paragraph], keys: Sequence[object | None]) -> frozenset[int]:
     """The indexes of the would-be headings of a page (`keys`, one for each paragraph, None for body text) that are the
     names of the authors of a paper. All of this is asked of one:
 
-    - it stands over the line that opens the abstract (`_ABSTRACT_OPENER`) and under a larger paragraph (the title,
+    - it stands over the line that opens the abstract, or the first section (`_opening_of_the_text`), and under a larger paragraph (the title,
       heading or text; by `_LARGER_BY` at least), by their heights on the page;
     - it reads as names (`_read_names`);
     - it has a sign of names (`_signed`): an address under it written with one of its names, a place on the row of
@@ -260,8 +271,7 @@ def _bylines(paragraphs: list[_Paragraph], keys: Sequence[object | None]) -> fro
     sharing it, lost the title of three articles of 410: a title of two capitalised words over its author and her
     address, under the larger letters of the journal's mark. Pinned by: test_pdf_bylines.py::TestNamesOverAnAbstract,
     TestTitlesThatReadAsNames."""
-    opener = next((index for index, paragraph in enumerate(paragraphs)
-                   if _ABSTRACT_OPENER.match(paragraph.lines[0].text.strip())), None)
+    opener = _opening_of_the_text(paragraphs)
     if opener is None:
         return frozenset()
     limit = paragraphs[opener].top + _OVER_SLACK
