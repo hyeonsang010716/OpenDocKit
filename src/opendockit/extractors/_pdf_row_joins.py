@@ -31,6 +31,15 @@ _LIST_NUMBER = re.compile(r"^(?:\(?(?:\d{1,3}|[가나다라마바사아자차카
                           r"|\((?:\d{1,3}|[가나다라마바사아자차카타파하])\)|[①-⑳Ⅰ-Ⅻ])$")
 
 
+# The number of a step of an algorithm, '7:', set as far before the step as it is indented (`_marker_rows`)
+_STEP_NUMBER = re.compile(r"^\d{1,3}:$")
+_STEP_INDENT_RATIO = 12.0   # in heights of the number
+_STEP = re.compile(r"^\d{1,3}:(?:\s|$)")
+_STEPS_MIN = 3
+_STEP_EDGE = 1.0    # in sizes: '9:' and '10:' end at one edge
+_STEP_APART = 8.0   # in sizes: a step of several lines stands between two numbers
+
+
 # The number of a section set a gap before its title on the same line, with no mark after it: '12', '4.3.1', 'B.4',
 # 'IV' (`_marker_rows`, `_heads_a_title`). A number with its mark ('3.') is a list number above. A roman numeral is one
 # from I to XXXIX as it is written: any run of the letters took 'CIVIL', 'XL' and 'C' (a grade) for numbers.
@@ -202,6 +211,8 @@ def _join_row_fragments(page: _Page) -> None:
     page.lines = [replaced.get(id(line), line) for line in page.lines if replaced.get(id(line), line) is not None]
     for column in [*columns, *entries]:
         _mark_the_entries(column, page.lines)
+    if any(_STEP_NUMBER.match(marker.text) for marker, _ in marked):
+        _put_steps_in_order(page)
 
 
 def _mark_the_entries(column: list[list[_Line]], lines: list[_Line]) -> None:
@@ -989,6 +1000,40 @@ def _running_text(column: list[list[_Line]], among: list[list[_Line]]) -> bool:
             and min(widths) >= max(widths) * _PROSE_WIDTH_SHARE)
 
 
+def _put_steps_in_order(page: _Page) -> None:
+    """Put the steps of an algorithm in the order they are counted in, with the lines among them, from the top down.
+
+    pdfminer groups the steps by their indent: '5: end if' came before '4: …', and the second line of a step behind the
+    last one. `_STEPS_MIN` numbers or more that count up at one edge say where the algorithm is; the lines that start
+    left of where most of its steps end are its own. Deliberate: not of where the longest ends. A step that was joined to
+    the line of the next column beside it reached over that column, and its text was read into the algorithm
+    (Pinned by: test_pdf_algorithm_steps.py)."""
+    steps = sorted((line for line in page.lines if _STEP.match(line.text)), key=lambda line: line.top)
+    runs: list[list[_Line]] = []
+    for line in steps:
+        number = int(line.text.partition(":")[0])
+        run = next((run for run in runs if int(run[-1].text.partition(":")[0]) + 1 == number
+                    and abs(run[-1].x0 - line.x0) <= line.size * _STEP_EDGE
+                    and line.top - run[-1].bottom <= line.size * _STEP_APART), None)
+        if run is None:
+            runs.append([line])
+        else:
+            run.append(line)
+    for run in runs:
+        if len(run) < _STEPS_MIN:
+            continue
+        left, top, bottom = min(line.x0 for line in run), run[0].top, run[-1].bottom
+        right = sorted(line.x1 for line in run)[len(run) * 3 // 4]
+        held = [line for line in page.lines if left - 1 <= line.x0 <= right and top - 1 <= line.top and line.bottom <= bottom + 1]
+        ordered = [line for row in _visual_rows(held) for line in row]
+        if ordered == held or len(ordered) != len(held):
+            continue
+        members = {id(line) for line in held}
+        place = next(index for index, line in enumerate(page.lines) if id(line) in members)
+        rest = [line for line in page.lines if id(line) not in members]
+        page.lines = [*rest[:place], *ordered, *rest[place:]]
+
+
 def _marker_rows(lines: list[_Line], used: set[int]) -> list[list[_Line]]:
     """The [marker, first line] pairs of a list number or bullet set apart from its item text and the first line of
     that item (excluding lines in `used`).
@@ -1004,13 +1049,18 @@ def _marker_rows(lines: list[_Line], used: set[int]) -> list[list[_Line]]:
     to the right of its item, and the line that ends close to its left is the item (Pinned by:
     test_pdf_right_to_left.py::TestListNumbers).
 
+    The number of a step of an algorithm ('7:', `_STEP_NUMBER`) stands as far before its step as the step is indented
+    (`_STEP_INDENT_RATIO`). It is taken only where the number before or after it stands right above or below (Pinned by:
+    test_pdf_algorithm_steps.py).
+
     A number shaped like an equation number ('(1)') that ends where the lines of a column of text end is the number of an
     equation of that column, not of the line of the next column beside it (Pinned by:
     test_pdf_reading_order.py::TestEquationNumbersBesideAColumn). The number of a list item seldom stands there: it starts
     its column, and the lines of the column before it end to its left.
     """
     def is_marker(line: _Line) -> bool:
-        return bool(_LIST_NUMBER.match(line.text) or _LONE_BULLET.match(line.text) or _BARE_NUMBER.match(line.text))
+        return bool(_LIST_NUMBER.match(line.text) or _LONE_BULLET.match(line.text) or _BARE_NUMBER.match(line.text)
+                    or _STEP_NUMBER.match(line.text))
 
     # A bold line that is the number of a section may head a title (`_heads_a_title`). It is looked at before the other
     # markers and stays a line like any other when it heads none: as a marker whatever stood beside it, 'IV' and 'XL'
@@ -1029,10 +1079,11 @@ def _marker_rows(lines: list[_Line], used: set[int]) -> list[list[_Line]]:
         if id(marker) in taken:
             continue
         middle = (marker.top + marker.bottom) / 2
+        step = _STEP_NUMBER.match(marker.text) is not None
         # Excludes lines more than 10 times the marker height
         near = texts[bisect_left(tops, middle - marker.height * 6):bisect_right(tops, middle + marker.height)]
         item = min((line for line in near if id(line) not in taken
-                    and marker.x1 - 1 <= line.x0 <= marker.x1 + marker.height * _MARKER_GAP_RATIO
+                    and marker.x1 - 1 <= line.x0 <= marker.x1 + marker.height * (_STEP_INDENT_RATIO if step else _MARKER_GAP_RATIO)
                     and abs((line.top + line.bottom) / 2 - middle) <= min(line.height, marker.height) / 2),
                    key=lambda line: line.x0, default=None)
         if item is not None and _EQUATION_NUMBER.match(marker.text) and (
@@ -1046,7 +1097,7 @@ def _marker_rows(lines: list[_Line], used: set[int]) -> list[list[_Line]]:
                         and abs((line.top + line.bottom) / 2 - middle) <= min(line.height, marker.height) / 2),
                        key=lambda line: line.x1, default=None)
         if item is None or (not _heads_a_title(marker, item) and (
-                id(marker) in heading or _BARE_NUMBER.match(marker.text) and not _numbered_in_turn(marker, lines))):
+                id(marker) in heading or (step or _BARE_NUMBER.match(marker.text)) and not _numbered_in_turn(marker, lines))):
             continue
         taken.add(id(marker))
         found.append([marker, item])
@@ -1090,8 +1141,9 @@ def _heads_a_title(marker: _Line, item: _Line) -> bool:
 def _numbered_in_turn(marker: _Line, lines: list[_Line]) -> bool:
     """Whether a line right above or below the bare number `marker` at the same left edge (within 3 line heights) is,
     or starts with, the previous or next number."""
-    number = int(marker.text)
-    neighbors = {str(number - 1), str(number + 1)}
+    number = int(marker.text.rstrip(":"))
+    mark = marker.text[len(marker.text.rstrip(":")):]
+    neighbors = {f"{number - 1}{mark}", f"{number + 1}{mark}"}
     return any(line is not marker and abs(line.x0 - marker.x0) <= _TABLE_ROW_TOLERANCE
                and abs(line.top - marker.top) <= marker.height * 3 and line.text.partition(" ")[0] in neighbors
                for line in lines)
