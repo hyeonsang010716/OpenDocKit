@@ -16,10 +16,11 @@ _BODY = ("We study how the rows of a table are read from a page, and show that t
          "A second experiment repeats the count on pages that were written by other programs.")
 
 
-def _paper(head: list[tuple[str, float, str]], *, opener: str | None = "Abstract", after: list[tuple[str, float, str]] = ()) -> bytes:
+def _paper(head: list[tuple[str, float, str]], *, opener: str | None = "Abstract", after: list[tuple[str, float, str]] = (),
+           links: dict[str, str] | None = None) -> bytes:
     """The first page of a paper: the lines of `head`, each (text, size, font) and centred (one with a line feed is a
     paragraph of several lines), then the opener of the abstract in bold, a paragraph, a numbered section with a
-    paragraph, and the lines of `after`."""
+    paragraph, and the lines of `after`. The lines of the head in `links` are links to their addresses."""
     from reportlab.pdfgen import canvas
 
     buffer = BytesIO()
@@ -29,6 +30,9 @@ def _paper(head: list[tuple[str, float, str]], *, opener: str | None = "Abstract
         pdf.setFont(font, size)
         for line in text.split("\n"):
             pdf.drawCentredString(297, top, line)
+            if links and line in links:
+                half = pdf.stringWidth(line, font, size) / 2 + 2
+                pdf.linkURL(links[line], (297 - half, top - size * 0.3, 297 + half, top + size))
             top -= size * 1.2
         top -= size * 0.7
     top -= 10

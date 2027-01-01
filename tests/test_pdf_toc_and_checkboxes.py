@@ -405,6 +405,76 @@ def test_section_numbers_set_apart_from_the_titles_of_a_table_of_contents_stay_o
         assert line == f"{number} {title} … {page}", line
 
 
+class TestPiecesOfLogos:
+    """A logo or an icon is a coloured tile with a drawing in white or another colour: its pieces are no boxes and no bullets."""
+
+    @staticmethod
+    def _convert(*, tile=(0.2, 0.4, 0.3), side=34, height=34, left=60, piece="hexagon", outline=0, inside="", tiles=1):
+        def draw(pdf, index):
+            pdf.drawString(60, 780, "본문은 이 줄에서 시작합니다.")
+            for number in range(tiles):
+                pdf.setFillColorRGB(*tile)
+                pdf.rect(left - 40 * number, 700, side, height, stroke=0, fill=1)
+            pdf.setFillColorRGB(0.9, 0.9, 0.9)
+            pdf.setStrokeColorRGB(0.9, 0.9, 0.9)
+            if piece == "hexagon":
+                path = pdf.beginPath()
+                path.moveTo(80, 712)
+                for x, y in ((85, 710), (90, 712), (90, 718), (85, 720), (80, 718), (80, 712)):
+                    path.lineTo(x, y)
+                pdf.drawPath(path, stroke=outline, fill=1)
+                pdf.setFillColorRGB(0.2, 0.4, 0.3)
+                pdf.rect(82, 713.5, 6, 2, stroke=0, fill=1)
+            else:
+                pdf.circle(88, 715, 1.7, stroke=0, fill=1)
+            pdf.setFillColorRGB(0, 0, 0)
+            pdf.drawString(63, 702, inside)
+            pdf.drawString(98, 711, "영양 연구")
+
+        return convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text
+
+    @pytest.mark.parametrize("piece", ["hexagon", "dot"])
+    def test_a_piece_of_a_logo_before_a_name_is_no_mark(self, piece):
+        text = self._convert(piece=piece)
+
+        assert "영양 연구" in text
+        assert not any(mark in text for mark in "☑☐•◦")
+
+    @pytest.mark.parametrize("other", [{"tile": (1, 1, 1)}, {"side": 120}, {"side": 74, "height": 74, "left": 20}, {"outline": 1}, {"inside": "가"}],
+                             ids=["white ground", "the ground of a row", "a card", "drawn outline", "a tile with text"])
+    def test_a_box_on_any_other_ground_stays_one(self, other):
+        assert "☑ 영양 연구" in self._convert(**other)
+
+    def test_a_dot_on_a_white_ground_stays_a_bullet(self):
+        assert "• 영양 연구" in self._convert(piece="dot", tile=(1, 1, 1))
+
+    @pytest.mark.parametrize(("points", "kept"), [(((0, 0), (40, 0), (40, 3), (3, 3), (3, 40), (0, 40)), True),
+                                                  (((0, 5), (5, 0), (40, 0), (40, 40), (0, 40)), False)], ids=["an ornament", "a tile"])
+    def test_bullets_inside_an_ornament_stay(self, points, kept):
+        """An L in the corner of a list has a square box, and the bullets in it stand on the paper."""
+        def draw(pdf, index):
+            pdf.setFillColorRGB(0.2, 0.4, 0.3)
+            path = pdf.beginPath()
+            path.moveTo(60 + points[0][0], 700 + points[0][1])
+            for x, y in points[1:]:
+                path.lineTo(60 + x, 700 + y)
+            path.close()
+            pdf.drawPath(path, stroke=0, fill=1)
+            pdf.setFillColorRGB(0, 0, 0)
+            pdf.circle(90, 715, 1.7, stroke=0, fill=1)
+            pdf.drawString(102, 711, "영양 연구")
+
+        assert ("• 영양 연구" in convert(_korean_pdf(draw), "a.pdf").text) is kept
+
+    def test_a_page_of_many_tiles_is_not_searched(self, monkeypatch):
+        """Each of them would be asked for every shape of the page."""
+        from opendockit.extractors import _pdf_marks
+
+        monkeypatch.setattr(_pdf_marks, "_TILES_MAX", 1)
+
+        assert "☑" in self._convert(tiles=2) and "☑" not in self._convert(tiles=1)
+
+
 class TestBulletsDrawnAsCircles:
     """Chrome draws `<ul>` bullets not as characters but as 3pt curves (a filled circle at level 1, an outlined circle at level 2), so the bullets
     disappeared and the list hierarchy was flattened."""
