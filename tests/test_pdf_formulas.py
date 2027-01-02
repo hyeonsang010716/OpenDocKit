@@ -6,7 +6,7 @@ import pytest
 
 from opendockit import ConvertOptions, convert
 from opendockit.extractors import _pdf_formulas
-from opendockit.extractors._pdf_formula_fonts import _as_meant, _formula_font, _in_latex, _sign_by_number
+from opendockit.extractors._pdf_formula_fonts import _NAMES_OF_SIGNS, _as_meant, _formula_font, _in_latex, _sign_by_number
 from opendockit.extractors._pdf_formula_text import _FORMULAS, _goes_on_small, _is_formula_alone, _last_letter, _note_formula
 from opendockit.extractors._pdf_formulas import _has_a_formula_at_it, _read_as
 from opendockit.extractors._pdf_outline import _squeezed
@@ -14,11 +14,14 @@ from tests.test_pdf import _raw_pdf
 
 
 _FONTS = {"text": b"CMR10", "bold": b"CMBX10", "slanted": b"CMTI10", "italic": b"CMMI10", "signs": b"CMSY10", "large": b"CMEX10", "board": b"MSBM10",
-          "abx": b"TeX-matha10", "esint": b"esint10", "times": b"Times-Roman"}
+          "abx": b"TeX-matha10", "esint": b"esint10", "times": b"Times-Roman", "further": b"txsyc", "kp": b"Kp--M-Italic",
+          "design": b"MathDesign-CH-Regular-MathDesignSymbolA-10"}
 _NAMES = {"arrowleft": 18, "alpha": 1, "beta": 2, "element": 3, "minus": 4, "lessequal": 5, "infinity": 6, "arrowright": 7, "radical": 8, "acute": 9, "asteriskmath": 11,
           "tilde": 12, "similar": 14, "Gamma": 15, "periodcentered": 16, "dagger": 17, "degree": 20, "circumflex": 21, "grave": 22, "uni2211FE01": 23, "uni221AFE01": 24,
           "bracelefttp": 25, "braceleftmid": 130, "braceleftbt": 27, "braceex": 28, "uni23A7": 29, "uni23A8": 30, "uni23A9": 31, "bracerighttp": 127,
-          "bracerightmid": 128, "bracerightbt": 129, "uni007BFE02": 131, "parenlefttp": 132, "parenleftbt": 133, "parenrighttp": 134, "parenrightbt": 135}
+          "bracerightmid": 128, "bracerightbt": 129, "uni007BFE02": 131, "parenlefttp": 132, "parenleftbt": 133, "parenrighttp": 134, "parenrightbt": 135,
+          "nequal": 136, "nelement": 137, "Zbbb": 138, "negationslash": 139, "mapsto": 140, "Ccal": 141, "vec": 142, "square": 143, "equivalence": 144,
+          "hbar": 145}
 _WIDTH = 500  # of every character, in thousandths of its size
 
 
@@ -67,7 +70,7 @@ class _Sheet:
         for at, name in enumerate(_FONTS.values()):
             objects[5 + at] = (b"<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+%s %s /FirstChar 0 /LastChar 255 /Widths [%s] /FontDescriptor << "
                                b"/Type /FontDescriptor /FontName /ABCDEF+%s /Flags 4 /Ascent 750 /Descent %d /FontBBox [0 -960 1000 750] >> >>"
-                               % (name, encoding, b"500 " * 256, name, {b"CMSY10": -960, b"CMEX10": -2960}.get(name, -250)))
+                               % (name, encoding, b" ".join(b"0" if code == _NAMES["negationslash"] else b"500" for code in range(256)), name, {b"CMSY10": -960, b"CMEX10": -2960}.get(name, -250)))
         if figure:
             drawn, resources = b"\n".join(figure.out), objects[3].partition(b"/Resources ")[2].removesuffix(b" >>")
             objects[5 + len(_FONTS)] = (b"<< /Type /XObject /Subtype /Form /BBox [0 0 595 842] /Resources %s /Length %d >>\nstream\n%s\nendstream"
@@ -842,6 +845,196 @@ class TestLargeSignsWithTheirSize:
         page = _Sheet().put("The sign ").put("uni221AFE01", "large", 10, 9.6).line(40).put("x", "italic").lowered("i").put(" is a name")
 
         assert "\u221a" in page.text() and "\ufe01" not in page.text()
+
+
+class TestSignsByTheirNames:
+    """Names the fonts of TeX give their signs and the list of Adobe lacks: the sign was left out, and nothing said so."""
+
+    def test_a_sentence_keeps_its_inequality(self):
+        assert _Sheet().put("if p ").put("nequal", "further").put(" q holds").text() == "if p \u2260 q holds"
+
+    def test_in_a_formula(self):
+        page = _Sheet().put("x", "italic").lowered("1").put("nelement", "further", gap=2.8).put("Zbbb", "design", gap=2.8)
+
+        assert page.text() == r"$x_1 \notin \mathbb{Z}$"
+
+    def test_a_script_capital_is_one_of_its_font(self):
+        page = _Sheet().put("x", "italic").lowered("1").put("element", "signs", gap=2.8).put("Ccal", "signs", gap=2.8)
+
+        assert page.text() == r"$x_1 \in \mathcal{C}$"
+
+    def test_an_arrow_over_a_letter(self):
+        assert _Sheet().put("the ").put("vec", "further").put("x", "italic", gap=-4.8).lowered("1").put(" of").text() == r"the $\vec{x}_1$ of"
+
+    def test_the_square_at_the_end_of_a_proof_is_left_out(self):
+        assert "\u25a1" not in _Sheet().put("This proves it.").put("square", "further", gap=200).text()
+
+    def test_names_the_list_of_adobe_has_keep_their_characters(self):
+        from pdfminer.encodingdb import name2unicode
+
+        assert name2unicode("nequal") == "\u2260" and name2unicode("notequal") == "\u2260" and name2unicode("A") == "A"
+        assert all(len(sign) == 1 for sign in _NAMES_OF_SIGNS.values())
+
+    def test_formulas_in_kpfonts(self):
+        page = _Sheet().put("x", "kp").lowered("i", "kp").put("=", gap=2.8).put("2", gap=2.8)
+
+        assert page.text() == "$x_i = 2$"
+
+
+class TestSignsDrawnAsTwo:
+    """TeX negates a sign with a stroke drawn before it on the same spot, and begins a "maps to" with its foot."""
+
+    def test_an_inequality_in_a_sentence(self):
+        assert _Sheet().put("if p ").put("negationslash", "signs").put("=", gap=-5).put(" q holds").text() == "if p \u2260 q holds"
+
+    def test_a_stroke_without_a_name(self):
+        """Read as `j = k`, the condition said the opposite."""
+        assert _sign_by_number("CMSY10", 54) == "\u0338"
+        assert _sign_by_number("CMSY10", 55) == "\u21a6"
+
+    @pytest.mark.parametrize("stroke", ["negationslash", "6"])
+    def test_in_a_formula(self, stroke):
+        page = _Sheet().put("x", "italic").lowered("1").put(stroke, "signs", gap=2.8).put("=", gap=-5).put("0", gap=2.8)
+
+        assert page.text() == r"$x_1 \ne 0$"
+
+    def test_a_figure_six_before_an_equals_sign_is_one(self):
+        assert _Sheet().put("so 6").put("=", gap=-5).put(" 6").text().startswith("so 6=")
+
+    def test_a_stroke_beside_the_sign_is_not_its_own(self):
+        text = _Sheet().put("if 2 ").put("negationslash", "signs").put("= 3 holds", gap=3).text()
+
+        assert "\u2260" not in text and r"\ne" not in text
+
+    def test_a_stroke_of_another_line(self):
+        text = _Sheet().put("if 2 ").put("negationslash", "signs", up=4).put("= 3 holds", gap=-5).text()
+
+        assert "\u2260" not in text and r"\ne" not in text
+
+    def test_in_an_index_it_is_no_mark_of_the_letter_before(self):
+        page = _Sheet().put("x", "italic").lowered("j", "italic").lowered("negationslash", "signs", back=0.5).lowered("=", back=3.5)
+
+        assert page.lowered("i", "italic").text() == r"$x_{j\ne i}$"
+
+    def test_a_relation_struck_out_joins_what_stands_beside_it(self):
+        page = _Sheet().put("x", "italic").lowered("1").put("negationslash", "signs", gap=2.8).put("equivalence", "signs", gap=-5).put("0", gap=2.8)
+
+        assert page.text() == r"$x_1 \not\equiv 0$"
+
+    def test_maps_to(self):
+        page = _Sheet().put("x", "italic").put("mapsto", "signs", gap=2.8).put("arrowright", "signs", gap=-5).put("x", "italic", gap=2.8).raised("2")
+
+        assert page.text() == r"$x \mapsto x^2$"
+
+    def test_a_long_maps_to(self):
+        page = _Sheet().put("x", "italic").put("mapsto", "signs", gap=2.8).put("minus", "signs", gap=-5).put("arrowright", "signs", gap=-1)
+
+        assert page.put("x", "italic", gap=2.8).raised("2").text() == r"$x \longmapsto x^2$"
+
+    def test_maps_to_in_a_sentence(self):
+        page = _Sheet().put("a ").put("mapsto", "signs").put("arrowright", "signs", gap=-5).put(" b and so on")
+
+        assert page.text() == "a \u21a6 b and so on"
+
+    def test_the_stroke_mathdesign_draws_under_its_letter(self):
+        page = _Sheet().put("x", "italic").lowered("1").put("=", gap=2.8).put("hbar", "design", gap=2.8).put("h", "italic", gap=-4.9)
+
+        assert page.text() == r"$x_1 = \hbar$"
+
+
+class TestLimitsOfTwoLines:
+    def _sum(self, *lines) -> str:
+        page = _Sheet().put("X", "large", up=7)
+        for text, x, up in lines:
+            page.x = 72 + x
+            page.put(text, "italic", 7, up)
+        page.x = 88
+        return page.put("x", "italic").lowered("j", "italic").text()
+
+    def test_from_the_top(self):
+        assert self._sum(("j=1", -2, -11), ("j<kn", -4, -18)) == r"$\sum_{\substack{j=1 \\ j<kn}} x_j$"
+
+    def test_an_integral_has_one(self):
+        page = _Sheet().put("R", "large", up=7)
+        for text, x, up in (("a", 1, -11), ("b", -1, -15)):
+            page.x = 72 + x
+            page.put(text, "italic", 7, up)
+        page.x = 88
+
+        assert "substack" not in page.put("x", "italic").lowered("j", "italic").text()
+
+    def test_one_line_is_one(self):
+        assert self._sum(("j=1", -2, -11)) == r"$\sum_{j=1} x_j$"
+
+
+class TestTheSpaceBeforeAFormula:
+    _LONG = "=2+3+4+5+6+7+8+9+10+11+12+13+14+15+16"  # a formula as wide as that hides the gap before it from pdfminer
+
+    def _columns(self) -> str:
+        """Two columns 26 pt apart; the third line of the right one begins with a formula, level with the third of the left one."""
+        page = _Sheet()
+        for side, left in (("left", 72), ("right", 298)):
+            for number in range(12):
+                page.x, page.y = left, 700 - 12 * number
+                if side == "right" and number == 2:
+                    page.put("x", "italic").lowered("1").put("=", gap=2.8).put("2", gap=2.8).put(" and so on with the words", gap=0)
+                else:
+                    page.put(f"{side} {number:02} of a text with forty-two letters"[:42])
+        return page.text()
+
+    def test_none_from_the_other_column(self, monkeypatch):
+        written = []
+        as_one = _pdf_formulas._as_one
+        monkeypatch.setattr(_pdf_formulas, "_as_one", lambda *args: written.append(as_one(*args)) or written[-1])
+        text = self._columns()
+
+        assert written and all(min(char["x0"] for char in one) >= 298 for one in written)
+        assert "$x_1 = 2$ and so on" in text
+        assert text.index("left 11") < text.index("right 00") < text.index("$x_1 = 2$") < text.index("right 03")
+
+    def test_after_a_smaller_number(self):
+        page = _Sheet().put("5:", size=6).put("x", "italic", gap=5).lowered("1").put(self._LONG)
+
+        assert page.text() == f"5: $x_1{self._LONG}$"
+
+    def test_none_after_a_letter_of_another_line_far_away(self, monkeypatch):
+        """The last letter of the left column stood a little higher than the formula that begins the right one."""
+        written = []
+        as_one = _pdf_formulas._as_one
+        monkeypatch.setattr(_pdf_formulas, "_as_one", lambda *args: written.append(as_one(*args)) or written[-1])
+        _Sheet().put("the end", up=5).put("x", "italic", gap=20).lowered("1").put(self._LONG).text()
+
+        assert [len(one) for one in written] == [1]
+
+    def test_past_a_wide_gap_in_its_own_line(self):
+        page = _Sheet().put("so that").put("x", "italic", gap=18).lowered("1").put(self._LONG)
+
+        assert page.text() == f"so that $x_1{self._LONG}$"
+
+    @pytest.mark.parametrize(("x", "up"), [(150, 12), (400, 0)])
+    def test_in_a_table_drawn_in_another_order(self, monkeypatch, x, up):
+        """Drawn before the formula: a cell over it that ends a little further right, or the last cell of its own row."""
+        written = []
+        as_one = _pdf_formulas._as_one
+        monkeypatch.setattr(_pdf_formulas, "_as_one", lambda *args: written.append(as_one(*args)) or written[-1])
+        page = _Sheet().put("so that")
+        page.x = x
+        page.put("cell", up=up).x = 72 + 7 * 5 + 18
+        page.put("x", "italic").lowered("1").put(self._LONG).text()
+
+        assert [len(one) for one in written] == [2]
+
+
+class TestTheSmallerSignsOfNewtx:
+    @pytest.mark.parametrize(("number", "sign"), [(205, r"\sum"), (213, r"\sum"), (206, r"\prod"), (208, r"\bigcup"), (222, r"\coprod")])
+    def test_by_number_and_by_character(self, number, sign):
+        assert _read_as(f"(cid:{number})", "ABCDEF+txexs")[0] == _read_as(chr(number), "ABCDEF+txbexs")[0] == sign
+
+    def test_other_fonts_have_none_there(self):
+        assert _read_as("(cid:205)", "ABCDEF+CMEX10")[0] == ""
+
+    def test_the_signs_of_tex_stay(self):
+        assert _read_as("(cid:80)", "ABCDEF+txexs")[0] == r"\sum"
 
 
 class TestBracketsOfNewtx:

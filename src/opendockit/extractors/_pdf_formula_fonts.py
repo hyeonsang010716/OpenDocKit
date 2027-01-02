@@ -11,15 +11,16 @@ _ITALIC, _SIGNS, _LARGE, _BOARD, _FRAKTUR, _SCRIPT, _MORE = "italic", "signs", "
 _FONTS = tuple((kind, re.compile(names)) for kind, names in (
     (_ITALIC, r"(?:CMMIB?|CMBXMI|LMMATHITALIC|MLMMATHITALIC|PAZOMATH-(?:BOLD)?ITALIC|"
               r"(?:NEW|R|NEWR)?TXB?MI|(?:NEW|R)?PXB?MI|ZXB?MI|NTXMI|MTMI|EURM|EURB|"
-              r"MATHDESIGN-.*-MATHITALIC|FOURIER-MATH-LETTERS|KPMATH|LIBERTINEMATHMI|NXLMI|STIXGENERAL-ITALIC)(?:$|[-\d])"),
+              r"MATHDESIGN-.*-MATHITALIC|FOURIER-MATH-LETTERS|KPMATH|KP--M-(?:MEDIUM)?ITALIC|LIBERTINEMATHMI|NXLMI|STIXGENERAL-ITALIC)(?:$|[-\d])"),
     (_SIGNS, r"(?:CMB?SY|M?LMMATHSYMBOLS|(?:NEW|R|NEWR)?TXB?SYS?|(?:NEW|R)?PXB?SYS?|MTSY|"
-             r"MATHDESIGN-.*-SYMBOL|FOURIER-MATH-SYMBOLS|NXLSYS?)(?:$|[-\d])"),
+             r"MATHDESIGN-.*-SYMBOL|FOURIER-MATH-SYMBOLS|NXLSYS?|KP--M-SY)(?:$|[-\d])"),
     (_LARGE, r"(?:CMEX|LMMATHEXTENSION|(?:NEW)?TXB?EXS?|(?:NEW)?PXB?EXS?|MTEX|"
-             r"MATHDESIGN-.*-EXTENSION|FOURIER-MATH-EXTENSION|EUEX|YHEX|YHCMEX|TEX-MATHX|ESINT)(?:$|[-\d])"),
+             r"MATHDESIGN-.*-EXTENSION|FOURIER-MATH-EXTENSION|KP--M-EX|EUEX|YHEX|YHCMEX|TEX-MATHX|ESINT)(?:$|[-\d])"),
     (_BOARD, r"(?:MSBM|PAZOMATHBLACKBOARD\w*|BBOLD|BBM|BBMSS|BBMBX|DSROM|DSSS|TXMIAX)(?:$|[-\d])"),
     (_FRAKTUR, r"EUF[MB](?:$|[-\d])"),
     (_SCRIPT, r"(?:RSFS|RSFSO|EUS[MB])(?:$|[-\d])"),
-    (_MORE, r"(?:MSAM|STANDARDSYML|STMARY|WASY|TEX-MATH[AB]|MNSYMBOL|TXSY[ABC]|PXSY[ABC])(?:$|[-\d])"),
+    (_MORE, r"(?:MSAM|STANDARDSYML|STMARY|WASY|TEX-MATH[AB]|MNSYMBOL|MATHDESIGN-.*-MATHDESIGNSYMBOL[AB]|TXSY[ABC]|PXSY[ABC]|"
+            r"KP--M-SY[ABC])(?:$|[-\d])"),
 ))
 _GREEK_CAPITALS = frozenset("\u0393\u0394\u2206\u0398\u039b\u039e\u03a0\u03a3\u03a5\u03a6\u03a8\u03a9\u2126")
 _WHOLE_MATH = re.compile(r"(?:LATINMODERNMATH|STIXTWOMATH|STIXMATH|XITSMATH|TEXGYRE\w+MATH|ASANA-?MATH|LIBERTINUS(?:T1)?MATH|FIRAMATH|NEWCMMATH|"
@@ -68,7 +69,8 @@ _ROOTS = (112, 113, 114, 115, 116)
 _BRACE_HEIGHTS = {26: 2.4, 40: 3.0}  # the left braces that two lines fit beside, in sizes
 _LARGE_SIGNS = {number: sign for signs in (_BRACKETS, _OPERATORS, _WIDE_ACCENTS) for sign, numbers in signs.items() for number in numbers}
 _LARGE_SIGNS |= dict.fromkeys(_ROOTS, r"\sqrt")
-_AS_CHARACTERS = {"\u2211": r"\sum", "\u220f": r"\prod", "\u222b": r"\int", "\u222e": r"\oint", "\u22c3": r"\bigcup", "\u22c2": r"\bigcap",
+_AS_CHARACTERS = {"\u2211": r"\sum", "\u220f": r"\prod", "\u222b": r"\int", "\u222e": r"\oint", "\u222c": r"\iint", "\u222d": r"\iiint",
+                  "\u22c3": r"\bigcup", "\u22c2": r"\bigcap",
                   "\u2a01": r"\bigoplus", "\u2a02": r"\bigotimes", "\u2210": r"\coprod", "\u22c0": r"\bigwedge", "\u22c1": r"\bigvee",
                   "\u221a": r"\sqrt"}
 # TeX of today says with a mark nobody sees (U+FE00 to U+FE0F) which size of a large sign it is. Before one the character is meant as itself,
@@ -78,11 +80,22 @@ _OF_ANY_SIZE = _AS_CHARACTERS | {"\u02c6": r"\widehat", "\u02dc": r"\widetilde"}
     "{": r"\{", "}": r"\}", "\u2016": r"\|", "\u2225": r"\|", "\u27e8": r"\langle", "\u27e9": r"\rangle", "\u230a": r"\lfloor", "\u230b": r"\rfloor",
     "\u2308": r"\lceil", "\u2309": r"\rceil"}
 _CODE = re.compile(r"\(cid:(\d+)\)")
+# The large signs newtx has past those of TeX, each a little smaller than the one of TeX it is: the number of that one. A file says the
+# number, or the character of Latin-1 that stands there (Pinned by: test_pdf_formulas.py::TestTheSmallerSignsOfNewtx)
+_OF_NEWTX = re.compile(r"TXB?EXS(?:$|[-\d])")
+_SMALLER_SIGNS = {199: 74, 200: 75, 201: 76, 202: 77, 203: 78, 204: 79, 205: 80, 206: 81, 208: 83, 209: 84, 210: 85, 211: 86, 212: 87, 213: 88,
+                  214: 89, 216: 91, 217: 92, 218: 93, 219: 94, 220: 95, 221: 96, 222: 97}
 
 _SIGN_NAMES = {
     "\u221a": r"\sqrt", "\u0338": r"\not", "\u2236": ":",
     "\u2212": "-", "\u2217": "*", "\u22c5": r"\cdot", "\u00b7": r"\cdot", "\u00d7": r"\times", "\u00f7": r"\div", "\u00b1": r"\pm",
-    "\u2213": r"\mp", "\u2264": r"\le", "\u2265": r"\ge", "\u2a7d": r"\le", "\u2a7e": r"\ge", "\u2260": r"\ne", "\u2261": r"\equiv",
+    "\u2213": r"\mp", "\u2264": r"\le", "\u2265": r"\ge", "\u2a7d": r"\le", "\u2a7e": r"\ge", "\u2260": r"\ne", "\u2262": r"\not\equiv",
+    "\u2241": r"\nsim", "\u2244": r"\not\simeq", "\u2247": r"\ncong", "\u2249": r"\not\approx", "\u2284": r"\not\subset",
+    "\u2285": r"\not\supset", "\u2289": r"\nsupseteq", "\u220c": r"\not\ni", "\u2204": r"\nexists", "\u226e": r"\nless", "\u226f": r"\ngtr",
+    "\u2270": r"\nleq", "\u2271": r"\ngeq", "\u2226": r"\nparallel", "\u2224": r"\nmid", "\u22ac": r"\nvdash", "\u22ad": r"\nvDash",
+    "\u2254": ":=", "\u2255": "=:", "\u21dd": r"\leadsto", "\u225c": r"\triangleq", "\u25a0": r"\blacksquare", "\u22a9": r"\Vdash",
+    "\u2240": r"\wr", "\u2291": r"\sqsubseteq", "\u2292": r"\sqsupseteq", "\u27e6": r"\llbracket", "\u27e7": r"\rrbracket", "\u0127": r"\hbar",
+    "\u2261": r"\equiv",
     "\u2248": r"\approx", "\u2243": r"\simeq", "\u2245": r"\cong", "\u223c": r"\sim", "\u221d": r"\propto", "\u226a": r"\ll",
     "\u226b": r"\gg", "\u227a": r"\prec", "\u227b": r"\succ", "\u2aaf": r"\preceq", "\u2ab0": r"\succeq", "\u2208": r"\in",
     "\u2209": r"\notin", "\u220b": r"\ni", "\u2282": r"\subset", "\u2283": r"\supset", "\u2286": r"\subseteq", "\u2287": r"\supseteq",
@@ -129,12 +142,28 @@ _BY_NUMBER = {
                            "\u224d\u2261\u2286\u2287\u2264"
                            "\u2265\u2aaf\u2ab0\u223c\u2248\u2282\u2283\u226a\u226b\u227a\u227b\u2190\u2192\u2191\u2193\u2194\u2197\u2198\u2243\u21d0\u21d2"
                            "\u21d1\u21d3\u21d4\u2196\u2199\u221d\u2032\u221e\u2208\u220b\u25b3\u25bd"))
-            | {56: "\u2200", 57: "\u2203", 58: "\u00ac", 59: "\u2205", 60: "\u211c", 61: "\u2111", 62: "\u22a4", 63: "\u22a5", 64: "\u2135",
+            | {54: "\u0338", 55: "\u21a6", 56: "\u2200", 57: "\u2203", 58: "\u00ac", 59: "\u2205",
+               60: "\u211c", 61: "\u2111", 62: "\u22a4", 63: "\u22a5", 64: "\u2135",
                91: "\u222a", 92: "\u2229", 93: "\u228e", 94: "\u2227", 95: "\u2228", 96: "\u22a2", 97: "\u22a3", 98: "\u230a", 99: "\u230b",
                100: "\u2308", 101: "\u2309", 102: "{", 103: "}", 104: "\u27e8", 105: "\u27e9", 106: "|", 107: "\u2225", 110: "\\",
                112: "\u221a", 114: "\u2207", 115: "\u222b", 116: "\u2294", 117: "\u2293", 120: "\u00a7", 121: "\u2020", 122: "\u2021",
                123: "\u00b6"}}
 _BY_NUMBER_IN = re.compile(r"(?:[A-Z]{6}\+)?(CM(?:MI|SY))\d*$")
+
+
+# TeX draws these as two characters on one spot: the stroke that negates a sign and then the sign, the foot of a "maps to" and then its
+# arrow. What the font of signs calls the first one (a file may say its number, 6 or 7, or call the stroke a division), and what both are
+_STROKES = frozenset(("\u0338", "\u2215", "6"))
+_FEET = frozenset(("\u21a6", "7"))
+_STRUCK = {sign: struck for sign in "=\u2208\u220b\u2261\u223c\u2243\u2245\u2248\u2282\u2283\u2286\u2287\u2203<>\u2264\u2265\u2225\u2223\u22a2\u22a8"
+           if len(struck := unicodedata.normalize("NFC", sign + "\u0338")) == 1}
+
+
+def _both_as_one(first: str, name: str, second: str) -> str | None:
+    """The one sign that two characters on one spot are, the first in the font of that name; None for any two others."""
+    if second == "\u2192":
+        return "\u21a6" if first in _FEET and _formula_font(name) == _SIGNS else None
+    return _STRUCK[second] if first in _STROKES and _formula_font(name) == _SIGNS else None
 
 
 # The names those fonts give to signs that the list of glyph names of Adobe does not hold
@@ -148,6 +177,21 @@ _BY_TEX_NAME = {
     "turnstileleft": "\u22a2", "turnstileright": "\u22a3", "floorleft": "\u230a", "floorright": "\u230b", "ceilingleft": "\u2308",
     "ceilingright": "\u2309", "angbracketleft": "\u27e8", "angbracketright": "\u27e9", "bardbl": "\u2225", "unionsq": "\u2294",
     "intersectionsq": "\u2293"}
+# What the fonts of further signs (AMS, txfonts, newtx, Kpfonts, MathDesign, St Mary's Road) call theirs. A name of these two lists is read in any
+# font, for it means one thing and the list of Adobe lacks it: a sentence lost its sign of inequality with nothing said
+# (Pinned by: test_pdf_formulas.py::TestSignsByTheirNames). The square that ends a proof is left out: it stands at the margin, and was read
+# before the line beside it
+_NAMES_OF_SIGNS = _BY_TEX_NAME | {
+    "nequal": "\u2260", "simequal": "\u2245", "nelement": "\u2209", "nowner": "\u220c", "colonequal": "\u2254", "equalcolon": "\u2255",
+    "leadsto": "\u21dd", "napproxequal": "\u2249", "nequivalence": "\u2262", "nsimilar": "\u2241", "nsimilarequal": "\u2244",
+    "npropersubset": "\u2284", "npropersuperset": "\u2285", "nexists": "\u2204", "defines": "\u225c",
+    "lessorequalslant": "\u2a7d", "greaterorequalslant": "\u2a7e", "lessorsimilar": "\u2272",
+    "greaterorsimilar": "\u2273", "planckover2pi1": "\u210f", "llbracket": "\u27e6", "rrbracket": "\u27e7", "dblbracketleft": "\u27e6",
+    "dblbracketright": "\u27e7", "wreathproduct": "\u2240", "subsetsqequal": "\u2291", "supersetsqequal": "\u2292", "radicallow": "\u221a",
+    "dotacc": "\u02d9", "ddotacc": "\u00a8", "vec": "\u20d7",
+    **{letter + "cal": letter for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+    **{letter + "bbb": {"C": "\u2102", "H": "\u210d", "N": "\u2115", "P": "\u2119", "Q": "\u211a", "R": "\u211d", "Z": "\u2124"}.get(
+        letter, chr(0x1d538 + ord(letter) - ord("A"))) for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}}
 
 
 def _is_numbered_by_tex(name: str) -> bool:
@@ -213,6 +257,10 @@ def _as_meant(text: str, name: str) -> str | None:
         return _MATHABX_SIGNS[font[1]].get(text)
     if re.match(r"ESINT(?:$|[-\d])", plain):
         return _ESINT_SIGNS.get(text)
+    if _OF_NEWTX.match(plain):
+        code = _CODE.fullmatch(text)
+        number = _SMALLER_SIGNS.get(int(code[1]) if code else ord(text) if len(text) == 1 else -1)
+        return f"(cid:{number})" if number else text
     signs = _OF_ASCII_NAMES.match(plain) if text.isascii() and not text.startswith("(cid:") else None
     if signs:
         return None if signs[1] else _MORE_BY_LETTER.get(text)

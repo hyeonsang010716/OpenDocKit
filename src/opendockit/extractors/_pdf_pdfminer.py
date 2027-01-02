@@ -30,6 +30,7 @@ from pdfminer import pdffont, pdftypes
 from pdfminer.ascii85 import asciihexdecode
 from pdfminer.cmapdb import CMap, CMapDB, CMapParser, FileUnicodeMap
 from pdfminer.encodingdb import EncodingDB, name2unicode
+from pdfminer.glyphlist import glyphname2unicode
 from pdfminer.layout import (
     LTChar,
     LTFigure,
@@ -64,7 +65,16 @@ from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors import _pdf_rewrites  # installs the faster equals of three library functions
 from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT, _is_mark
 from opendockit.extractors._pdf_drawn_glyphs import draw_glyph, drawn_glyph
-from opendockit.extractors._pdf_formula_fonts import _LARGE, _SIGNS, _formula_font, _is_numbered_by_tex, _sign_by_number
+from opendockit.extractors._pdf_formula_fonts import (
+    _LARGE,
+    _NAMES_OF_SIGNS,
+    _SIGNS,
+    _STRUCK,
+    _both_as_one,
+    _formula_font,
+    _is_numbered_by_tex,
+    _sign_by_number,
+)
 from opendockit.extractors._pdf_model import _ARTIFACT, _SYMBOL_BULLETS, _is_white
 from opendockit.extractors._symbols import symbol_glyph
 
@@ -960,6 +970,8 @@ def _render_char_few_copies(self: PDFPageAggregatorWithMarkedContent, *args: obj
             cid = kwargs.get("cid", args[5] if len(args) > 5 else None)
             if char._text.startswith("(cid:") or char._text == "\\" and cid == _CAP and cid not in named:
                 char._text = _sign_by_number(str(char.fontname), cid, named.get(cid)) or char._text
+        if (char._text in _STRUCK or char._text == "\u2192") and len(objs) > 1:
+            _take_what_is_under_it(objs, char)
         if rise := kwargs.get("rise", args[4] if len(args) > 4 else 0.0):
             page = self._stack[0] if self._stack else self.cur_item
             page.__dict__.setdefault(_RISES, {})[char.matrix, char.y0] = rise * char.matrix[3]
@@ -1148,7 +1160,8 @@ def _set_on_its_letter(objs: list) -> None:
     tone mark and the rest of the sentence elsewhere). Joined to its letter the mark needs no place of its own.
     Deliberate: not a mark of Hebrew or Arabic, which a program that draws a line in the order of the page draws before
     its letter; those are set on their letter by their place (`_pdf_bidi._visual_units`)
-    (Pinned by: test_pdf_actual_text.py::TestMarksSetOnALetter)."""
+    (Pinned by: test_pdf_actual_text.py::TestMarksSetOnALetter). Nor the stroke that negates a sign, which TeX draws before it
+    (`_take_what_is_under_it`)."""
     if len(objs) < 2:
         return
     mark, letter = objs[-1], objs[-2]
@@ -1159,7 +1172,7 @@ def _set_on_its_letter(objs: list) -> None:
     if text in _ACCENT_MARKS:
         _over_its_letter(objs)
         return
-    if not isinstance(letter, LTChar) or not _is_mark(text) or _RIGHT_TO_LEFT.search(text) or not letter.get_text().strip():
+    if not isinstance(letter, LTChar) or not _is_mark(text) or text == "\u0338" or _RIGHT_TO_LEFT.search(text) or not letter.get_text().strip():
         return
     size = max(mark.size, 1.0)
     reach = size * _MARK_REACH_RATIO
@@ -1251,6 +1264,18 @@ def _symbol_font(fontname: object) -> str | None:
     return _SYMBOL_FONT_NAMES.get(re.split(r"[,-]", name, maxsplit=1)[0].replace(" ", "").lower())
 
 
+def _take_what_is_under_it(objs: list, char: LTChar) -> None:
+    """Makes one character of a sign and the one TeX drew right before it on the same spot: the stroke that negates it, or the foot of a
+    "maps to". Read as two, a stroke nobody could name left `j = k` where the page says `j \u2260 k`, and a named one stood before its
+    sign and cut the formula in two (Pinned by: test_pdf_formulas.py::TestSignsDrawnAsTwo)."""
+    under = objs[-2]
+    if isinstance(under, LTChar) and abs(under.x0 - char.x0) < 0.15 * char.size and abs(under.matrix[5] - char.matrix[5]) < 0.1 * char.size:
+        sign = _both_as_one(under._text, str(under.fontname), char._text)
+        if sign is not None:
+            char._text, char.fontname = sign, under.fontname  # in the font of the first: that of the second may be one of text
+            del objs[-2]
+
+
 def _symbol_font_glyph(char: LTChar, font: object) -> None:
     """When a symbol font character comes out in the private use area (U+F020–F0FF), or a Wingdings one as a letter of
     Windows-1252, replaces it using that font's table (`_symbols.symbol_glyph`).
@@ -1318,6 +1343,11 @@ def _win_ansi_bullet(char: LTChar, font: object, cid: object) -> None:
     if isinstance(flags, int) and flags & _SYMBOLIC_FONT_FLAG:
         return
     char._text = "•"
+
+
+# The names TeX's fonts give their signs, in the list pdfminer looks every name up in: a name it holds already keeps its character
+for _name, _sign in _NAMES_OF_SIGNS.items():
+    glyphname2unicode.setdefault(_name, _sign)
 
 
 _NAMED_CODES = "opendockit_named_codes"  # attribute of a font of Computer Modern's formulas: `_named_codes` of it
