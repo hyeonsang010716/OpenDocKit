@@ -12,6 +12,7 @@ import re
 from pdfminer.layout import LTChar, LTContainer, LTFigure, LTPage, LTTextLineHorizontal
 from pdfplumber.page import DerivedPage, Page
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_formula_fonts import (
     _FUNCTIONS,
     _ITALIC,
@@ -22,6 +23,7 @@ from opendockit.extractors._pdf_formula_fonts import (
     _WITH_ITS_SIZE,
     _as_meant,
     _formula_font,
+    _height_of_a_brace,
     _in_latex,
     _is_a_capital_of_tex,
     _piece_of,
@@ -73,8 +75,13 @@ _OF_TWO = {("-", r"\to"): (r"\longrightarrow", -0.05), ("=", r"\Rightarrow"): (r
            (r"\leftarrow", r"\to"): (r"\longleftrightarrow", -0.05), (r"\Leftarrow", r"\Rightarrow"): (r"\Longleftrightarrow", -0.05),
            (r"\mapsto", r"\to"): (r"\mapsto", 0.05), (r"\not", "="): (r"\ne", 0.05), (r"\not", r"\in"): (r"\notin", 0.05),
            (r"\in", "/"): (r"\notin", -0.05), ("/", r"\in"): (r"\notin", -0.05)}
+_OPEN_AT_ONCE = 7  # high brackets one inside the other that are remembered
 _UNKNOWN = "\0"  # stands in a formula for a character nobody can name, and for letters that belong to two lines
 _ONE_ALPHABET = re.compile(r"(\\math[a-z]+)\{([A-Za-z]+)\}(?:\1\{([A-Za-z]+)\})")
+_WORD = r"\\text\{[^{}]*\}(?![_^])"
+_WORDS = re.compile(rf"{_WORD}(?: (?:a )?{_WORD})+")
+_AFTER_WORDS = re.compile(r"(\\text\{[^{}]*)\} (?!&|\\\\|\\end)")
+_BEFORE_WORDS = re.compile(r"(\\[A-Za-z]+|[^ }&\\]|(?<! )(?<!cases)\}) \\text\{")
 _ENDS_IN_A_NAME = re.compile(r"\\[A-Za-z]+$")
 # A sign nobody knows, and those that say nothing without what is under them
 _NOTHING_ALONE = frozenset(("", _UNKNOWN, r"\sqrt", r"\widehat", r"\widetilde"))
@@ -112,9 +119,11 @@ def _glyphs(chars: list[dict], rises: dict[tuple, float]) -> list[_Glyph]:
     found = []
     for char in chars:
         a, b, c, d, _, y = char["matrix"]
-        if b or c or a <= 0 or d <= 0 or char["text"].isspace():
+        if b or c or a <= 0 or d <= 0:
             continue
         text, font, style = _read_as(char["text"], str(char["fontname"]))
+        if char["text"].isspace() and not text:  # the code of a high `(` is that of the space, and files call it one
+            continue
         y += rises.get((char["matrix"], char["y0"]), 0.0) if rises else 0.0
         found.append(_Glyph(text, char, font, char["size"], y, char["x0"], char["x1"], [char], style=style, drawn_at=y))
     return _under_their_accents(_in_one_piece(found))
@@ -124,7 +133,7 @@ def _in_one_piece(glyphs: list[_Glyph]) -> list[_Glyph]:
     """The letters with each high bracket or bar as one: TeX puts it together of pieces drawn one over the other. It is read when what
     follows it stands at its middle; beside the first line of a matrix it stays a sign nobody knows."""
     found: list[_Glyph] = []
-    opened: _Glyph | None = None  # the bracket before, whose other half this may be
+    opened: list[_Glyph] = []  # the brackets before, whose other half the next may be, the innermost last
     index = 0
     while index < len(glyphs):
         first = glyphs[index]
@@ -141,10 +150,12 @@ def _in_one_piece(glyphs: list[_Glyph]) -> list[_Glyph]:
             bases = [piece.base for piece in glyphs[index:end]]
             foot = min(base - height * first.size for base, (_, height) in zip(bases, pieces, strict=True))  # a piece hangs from its base
             base = (max(bases) + foot) / 2 - _AXIS * first.size
-            beside_lines = opened is not None and not opened.text and abs(opened.base - base - first.size) < 0.1 * first.size
-            first.text = "" if beside_lines or not _stands_at(glyphs[end:end + 12], base, first.size) else next(
-                filter(None, (sign for sign, _ in pieces)), "")
-            opened = None if beside_lines else first
+            sign = next(filter(None, (sign for sign, _ in pieces)), "")
+            at = next((at for at in range(len(opened) - 1, -1, -1) if abs(opened[at].base - base - first.size) < 0.1 * first.size), None)
+            before = None if at is None else opened[at].text  # the one before beside the same lines; '' when it was not read
+            closes = before is not None and sign not in _OPENS and before == _CLOSES.get(sign, sign)
+            first.text = sign if closes or before != "" and _stands_at(glyphs[end:end + 12], base, first.size) else ""
+            opened = opened[:at] if closes or before == "" else [*opened[-_OPEN_AT_ONCE:], first]
             first.base, first.tall = base + first.size, (max(bases) - foot) / 2 / first.size
             first.chars = [char for piece in glyphs[index:end] for char in piece.chars]
         index = end
@@ -313,9 +324,10 @@ def _goes_on(row: _Row, glyph: _Glyph) -> bool:
 
 def _take_its_upper_limit(row: _Row, last: _Glyph, sign: _Glyph) -> None:
     """Move the letters over a large sign to it: drawn before it, they were taken for raised letters of the bracket before both."""
-    over = [script for script in last.scripts if script.base > sign.base and script.x1 > sign.x0 - 0.1 * sign.size]
+    opens = last.text in _OPENS  # nothing is raised at such a bracket: a wide limit begins right after it
+    over = [script for script in last.scripts if script.base > sign.base and (opens or script.x1 > sign.x0 - 0.1 * sign.size)]
     # The index of a letter of the line above, which ends over the sign, stands higher: `S_{d,order}` over `\sum_C w_C`
-    if over and min(script.base for script in over) - sign.base < _OVER_A_SIGN * sign.size:
+    if over and (opens or min(script.base for script in over) - sign.base < _OVER_A_SIGN * sign.size):
         last.scripts = [script for script in last.scripts if script not in over]
         sign.scripts = over
         row.x1 = max(last.x1, *(script.x1 for script in last.scripts), sign.x0)
@@ -496,8 +508,22 @@ def _formulas_of(row: _Row) -> list[list[_Glyph]]:
             runs.append([])
         index += len(taken)
     beside_a_dollar = {beside for place, glyph in enumerate(glyphs) if glyph.char["text"] == "$" for beside in glyphs[max(0, place - 1):place + 2]}
-    return [run for run in map(_trimmed, runs)
+    return [run for run in map(_trimmed, (part for run in runs for part in _cut_at_high_brackets(run)))
             if run and run[0] not in beside_a_dollar and run[-1] not in beside_a_dollar and _shows_more_than_text(run)]
+
+
+def _cut_at_high_brackets(run: list[_Glyph]) -> list[list[_Glyph]]:
+    """The run, or what stands between its brackets of pieces when it holds a letter nobody can name: the whole would be no formula
+    (Pinned by: test_pdf_formulas.py::TestHighBrackets)."""
+    if not any(glyph.tall for glyph in run) or _UNKNOWN not in _text_of(run):
+        return [run]
+    parts: list[list[_Glyph]] = [[]]
+    for glyph in run:
+        if glyph.tall:
+            parts.append([])
+        else:
+            parts[-1].append(glyph)
+    return parts
 
 
 def _mark_powers_of_ten(glyphs: list[_Glyph]) -> None:
@@ -681,6 +707,8 @@ def _signs_beside_text(rows: list[_Row]) -> dict[int, list[dict]]:
     """The signs of the rows, by the character they are drawn with, each as high as the text beside it, when that moves one."""
     signs = {id(glyph.char): (glyph.char, _as_high_as_its_row(row, glyph)) for row in rows if row.size for glyph in row.glyphs
              if glyph.font not in (None, _ITALIC, _LARGE, _BUILT)}
+    signs |= {id(glyph.char): (glyph.char, {**_as_high_as_its_row(row, glyph), "text": glyph.text.removeprefix("\\")})
+              for row in rows if row.size for glyph in row.glyphs if glyph.tall and (glyph.text in _OPENS or glyph.text in _CLOSES)}
     moved = any(abs(char[side] - placed[side]) > 0.05 * char["size"] for char, placed in signs.values() for side in ("y0", "y1"))
     return {key: [placed] for key, (_, placed) in signs.items()} if moved else {}
 
@@ -758,6 +786,119 @@ def _with_fractions(glyphs: list[_Glyph], rules: list[tuple[float, float, float]
     return glyphs
 
 
+def _with_cases(glyphs: list[_Glyph]) -> list[_Glyph]:
+    """The letters with each high left brace and the lines after it as one letter, `\\begin{cases}`, the lowest brace first
+    (Pinned by: test_pdf_formulas.py::TestCases)."""
+    braces = [(height, glyph) for glyph in glyphs if glyph.font == _LARGE and (height := _height_as_a_brace(glyph))]
+    for height, brace in sorted(braces, key=lambda found: found[0]):
+        place = glyphs.index(brace)
+        run = _letters_of_cases(glyphs[place + 1:], brace, height)
+        if not run or not (text := _cases_of(run, brace)):
+            continue
+        size = _size_of(run)
+        middle = brace.base - (0.75 if brace.tall else height / 2) * brace.size
+        base, before = middle - _AXIS * size, glyphs[place - 1] if place else None
+        if before is not None and abs(before.base - base) < 0.3 * size and before.size > _SMALLER * size:
+            base, size = before.base, before.size
+        like = next(glyph for glyph in run if glyph.font != _LARGE)  # the box of the brace reaches down to the next line of the page
+        made = _stand_in(text, [like, brace, *(glyph for glyph in run if glyph is not like)], brace.x0, max(glyph.x1 for glyph in run), base, size)
+        glyphs = [*glyphs[:place], made, *glyphs[place + 1 + len(run):]]
+    return glyphs
+
+
+def _sign_of(glyph: _Glyph) -> str:
+    """The large sign, also where it is drawn in pieces beside several lines, which leave it a sign nobody knows."""
+    return glyph.text or (_piece_of(glyph.char["text"]) or ("",))[0]
+
+
+def _height_as_a_brace(glyph: _Glyph) -> float:
+    """How high the glyph is when it is a left brace that several lines fit beside, in sizes, otherwise 0."""
+    if glyph.tall:
+        return 2 * glyph.tall if _sign_of(glyph) == r"\{" else 0.0
+    return _height_of_a_brace(glyph.char["text"])
+
+
+def _letters_of_cases(following: list[_Glyph], brace: _Glyph, height: float) -> list[_Glyph]:
+    """The letters drawn right after the brace that stand beside it, line under line; none when they are no whole lines. TeX draws one
+    line after the other: what comes back up is no part of them, and stands after all of them."""
+    top = brace.base + (brace.tall - 0.75 if brace.tall else 0) * brace.size
+    foot = top - height * brace.size
+    size, base, end = 0.0, top, brace.x1
+    for place, glyph in enumerate(following):
+        if glyph.x0 < brace.x1 - 0.2 * brace.size or not foot - 0.2 * glyph.size < glyph.base < top + 0.5 * glyph.size:
+            return following[:place]
+        if glyph.font != _LARGE and glyph.size > _SMALLER * size:
+            if size and glyph.base > base + 0.5 * glyph.size:
+                return following[:place] if glyph.x0 > end - 0.5 * size else []
+            size, base = max(size, glyph.size), glyph.base
+        end = max(end, glyph.x1)
+    return following
+
+
+def _cases_of(run: list[_Glyph], brace: _Glyph) -> str:
+    """The lines after a brace in LaTeX, each with its value and its condition; nothing when they are none."""
+    kept = [glyph.scripts for glyph in run]
+    for glyph in run:
+        glyph.scripts = []
+    lines = [] if _closes_it(run) else _lines_of(run)
+    text = ""
+    if len(lines) > 1 and min(line[0].x0 for line in lines) - brace.x1 < brace.size:
+        split = _start_of_the_conditions(lines) - 1.5
+        columns = [([glyph for glyph in line if glyph.x0 < split], [glyph for glyph in line if glyph.x0 >= split]) for line in lines]
+        written = [" & ".join(_with_its_words(_text_of(part)) for part in parts if part) for parts in columns]
+        text = r"\begin{cases} " + r" \\ ".join(written) + r" \end{cases}"
+    for glyph, scripts in zip(run, kept, strict=True):
+        glyph.scripts = scripts
+    return "" if _UNKNOWN in text else text
+
+
+def _lines_of(run: list[_Glyph]) -> list[list[_Glyph]]:
+    """The letters of each line, from the top; nothing when one is small or stands close under another: the limits of a sign or the
+    parts of a fraction that were not read."""
+    lines: list[list[_Glyph]] = []
+    size, base = max((glyph.size for glyph in run if glyph.font != _LARGE), default=0.0), 0.0
+    for row in sorted(_rows(run), key=lambda row: (-round(row.base), row.glyphs[0].x0)):
+        if row.size <= _SMALLER * size:
+            return []
+        if lines and abs(base - row.base) < 0.3 * size:
+            lines[-1] += row.glyphs
+        elif lines and base - row.base < size:
+            return []
+        else:
+            lines.append([*row.glyphs])
+            base = row.base
+    return [sorted(line, key=lambda glyph: glyph.x0) for line in lines]
+
+
+def _closes_it(run: list[_Glyph]) -> bool:
+    """Whether a high right brace among the letters has its other half before them: they are a set, not cases."""
+    opened = 0
+    for glyph in run:
+        opened += glyph.font == _LARGE and (glyph.text == r"\{") - (glyph.text == r"\}")
+        if opened < 0:
+            return True
+    return False
+
+
+def _with_its_words(text: str) -> str:
+    """The formula with the words next to each other as one text, and with the spaces around it, which LaTeX leaves out of a formula."""
+    text = _WORDS.sub(lambda found: r"\text{" + found[0].replace(r"\text{", "").replace("}", "") + "}", text)
+    text = _AFTER_WORDS.sub(r"\1 } ", text)
+    return _BEFORE_WORDS.sub(lambda found: found[0] if found[1] in _JOINS and found[1] != "|" else rf"{found[1]} \text{{ ", text)
+
+
+def _start_of_the_conditions(lines: list[list[_Glyph]]) -> float:
+    """Where the conditions begin: after a gap, at one place in most lines and past the end of the others. A place that only one line has
+    is none when another line has a gap elsewhere."""
+    starts = [[glyph.x0 for before, glyph in zip(line, line[1:], strict=False) if glyph.x0 - before.end > 0.8 * glyph.size] for line in lines]
+    best, place = 1 if sum(map(bool, starts)) > 1 else 0, _FAR
+    for x in sorted(x for found in starts for x in found):
+        begun = [any(abs(x - other) < 1.5 for other in found) for found in starts]
+        if sum(begun) > best and all(there or line[-1].end < x for there, line in zip(begun, lines, strict=True)):
+            best, place = sum(begun), x
+    return place
+
+
 def _letters_near(glyphs: list[_Glyph], x0: float, x1: float, y: float, body: float) -> list[_Glyph]:
     """The letters over and under a rule, each no more than three of its sizes away, and the smaller ones that touch these."""
     near: list[_Glyph] = []
@@ -800,7 +941,7 @@ def _nearest_row(glyphs: list[_Glyph], y: float, over: bool) -> list[_Glyph]:
         _SCRIPT_SHIFT if nearest.size > _SMALLER * glyph.size else _SHIFT_AT_A_RULE) * glyph.size]
     size = max((glyph.size for glyph in line), default=nearest.size)
     base = next((glyph.base for glyph in line if glyph.size == size), nearest.base)
-    if (base - y if over else y - base) > 1.6 * size:
+    if (base - y if over else y - base) > (2 if any(glyph.font == _BUILT for glyph in line) else 1.6) * size:
         return []
     # The limit of a large sign may be nearer to the rule than its line is
     if line := [glyph for glyph in full if glyph.size > size / _SMALLER and abs(glyph.base - base) < 0.8 * size]:
@@ -865,7 +1006,7 @@ def _goes_on_past(glyphs: list[_Glyph], part: list[_Glyph], x0: float, x1: float
     """Whether the line of the letters goes on past the rule, as a line of text does over a word with a rule of its own: right before
     or after it stand letters on the same base that have no rule of the same height to themselves."""
     size, base = _size_of(part), _base_of(part)
-    return any(abs(glyph.base - base) < 0.1 * size and glyph.font != _BUILT and glyph not in part
+    return any(abs(glyph.base - base) < 0.1 * size and glyph.font not in (_BUILT, _LARGE) and glyph not in part
                and (0 <= x0 - glyph.x1 + 0.1 * size < 0.7 * size or 0 <= glyph.x0 - x1 + 0.1 * size < 0.7 * size)
                and not any(left - 1.5 <= (glyph.x0 + glyph.x1) / 2 <= right + 1.5 for left, right, _ in rules)
                and not _is_beside_a_larger(glyph, glyphs) for glyph in glyphs)
@@ -897,11 +1038,13 @@ def _stands_on(over: list[_Glyph], x0: float, x1: float, y: float) -> bool:
 
 
 def _size_beside(glyphs: list[_Glyph], parts: set[_Glyph], x0: float, x1: float, y: float) -> float:
-    """The size of the letters of the line a fraction stands in: its rule is at the middle of their signs."""
-    beside = [(max(glyph.x0 - x1, x0 - glyph.x1), glyph.size) for glyph in glyphs
-              if glyph not in parts and glyph.font != _LARGE and -1 < max(glyph.x0 - x1, x0 - glyph.x1) < 3 * glyph.size
-              and abs(glyph.base + _AXIS * glyph.size - y) < 0.1 * glyph.size]
-    return min(beside)[1] if beside else 0.0
+    """The size of the letters of the line a fraction stands in: its rule is at the middle of their signs, and of a bracket of pieces,
+    beside which smaller letters are those of another line."""
+    beside = [(max(glyph.x0 - x1, x0 - glyph.x1), glyph.size, glyph.tall) for glyph in glyphs
+              if glyph not in parts and (glyph.font != _LARGE or glyph.tall) and -1 < max(glyph.x0 - x1, x0 - glyph.x1) < 3 * glyph.size
+              and abs(glyph.base + (_AXIS - bool(glyph.tall)) * glyph.size - y) < 0.1 * glyph.size]
+    bracket = max((size for _, size, tall in beside if tall), default=0.0)
+    return min(((away, size) for away, size, tall in beside if not tall and size > _SMALLER * bracket), default=(0.0, bracket))[1]
 
 
 def _size_it_is_raised_at(glyphs: list[_Glyph], x0: float, x1: float, y: float) -> float:
@@ -931,6 +1074,7 @@ def _with_its_formulas(page: Page) -> Page:
     figures, in_figures = _figures_beside_text(page)
     chars = [char for char in _as_drawn(page, page.chars) if char["matrix"] not in in_figures]
     glyphs = _with_fractions(_glyphs(chars, getattr(getattr(page, "root_page", page).layout, _RISES, {})), _thin_rules_of(page))
+    glyphs = _with_cases(glyphs)
     rows = _rows(glyphs)
     formulas = [(row, run) for row in rows for run in _formulas_of(row)]
     signs = _signs_beside_text(rows)

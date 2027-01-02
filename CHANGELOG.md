@@ -374,6 +374,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   sums of long limits in it, and one of names (`\frac{2 \cdot \text{Precision} \cdot \text{Recall}}{\text{Precision} + \text{Recall}}`).
 - PDF: the index or exponent at the end of an upper part is no longer written as the upper limit of a sum under it (`\sum_C^{d,order} w_C`), nor what is
   summed in a small fraction as the limit of its sum.
+- PDF: a definition by cases is one formula, `f(x) = \begin{cases} 1 & \text{if } x > 0 \\ 0 & \text{otherwise} \end{cases}`, and a system of equations
+  after a brace too. Values and conditions were lines of their own, and nothing said which belong together.
+- PDF: formulas with high brackets, which TeX puts together of pieces, no longer fall apart at them, and the root of a fraction is read as one.
 
 ## [0.4.5] - 2026-12-20
 

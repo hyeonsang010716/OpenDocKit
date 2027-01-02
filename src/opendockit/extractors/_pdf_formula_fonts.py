@@ -54,6 +54,10 @@ _BRACKETS = {"(": (0, 16, 18, 32), ")": (1, 17, 19, 33), "[": (2, 20, 34, 104), 
 _PIECES = {"(": (48, 64, 66), ")": (49, 65, 67), "[": (50, 52, 54), "]": (51, 53, 55), r"\{": (56, 58, 60), r"\}": (57, 59, 61),
            "|": (12,), r"\|": (13,)}
 _PIECE_OF = {number: sign for sign, numbers in _PIECES.items() for number in numbers} | {62: ""}
+# What a file says such a piece is: the characters Unicode has for them, and those Adobe gave them before (upper end, what lies between, lower end)
+_PIECES_BY_NAME = {chr(first + place): number for first, numbers in (
+    (0x239b, (48, 66, 64, 49, 67, 65, 50, 54, 52, 51, 55, 53, 56, 60, 58, 62, 57, 61, 59)),
+    (0xf8eb, (48, 66, 64, 50, 54, 52, 56, 60, 58, 62)), (0xf8f6, (49, 67, 65, 51, 55, 53, 57, 61, 59))) for place, number in enumerate(numbers)}
 # How high a piece is, in sizes; the others 0.6
 _PIECE_HEIGHTS = {**dict.fromkeys((*range(48, 54), 64, 65), 1.8), **dict.fromkeys(range(56, 60), 0.9), 60: 1.8, 61: 1.8, 62: 0.3}
 _OPERATORS = {r"\oint": (72, 73), r"\bigodot": (74, 75), r"\bigoplus": (76, 77), r"\bigotimes": (78, 79), r"\sum": (80, 88),
@@ -61,6 +65,7 @@ _OPERATORS = {r"\oint": (72, 73), r"\bigodot": (74, 75), r"\bigoplus": (76, 77),
               r"\bigwedge": (86, 94), r"\bigvee": (87, 95), r"\coprod": (96, 97)}
 _WIDE_ACCENTS = {r"\widehat": (98, 99, 100), r"\widetilde": (101, 102, 103)}
 _ROOTS = (112, 113, 114, 115, 116)
+_BRACE_HEIGHTS = {26: 2.4, 40: 3.0}  # the left braces that two lines fit beside, in sizes
 _LARGE_SIGNS = {number: sign for signs in (_BRACKETS, _OPERATORS, _WIDE_ACCENTS) for sign, numbers in signs.items() for number in numbers}
 _LARGE_SIGNS |= dict.fromkeys(_ROOTS, r"\sqrt")
 _AS_CHARACTERS = {"\u2211": r"\sum", "\u220f": r"\prod", "\u222b": r"\int", "\u222e": r"\oint", "\u22c3": r"\bigcup", "\u22c2": r"\bigcap",
@@ -237,8 +242,14 @@ def _piece_of(text: str) -> tuple[str, float] | None:
     """The bracket that a character of the large signs is a piece of, and the height of the piece in sizes; '' for the piece both
     braces are made longer with."""
     code = _CODE.fullmatch(text)
-    number = int(code[1]) if code else ord(text) if len(text) == 1 else -1
+    number = int(code[1]) if code else _PIECES_BY_NAME.get(text, ord(text)) if len(text) == 1 else -1
     return (_PIECE_OF[number], _PIECE_HEIGHTS.get(number, 0.6)) if number in _PIECE_OF else None
+
+
+def _height_of_a_brace(text: str) -> float:
+    """How high the left brace is that is drawn as this character of the large signs, in sizes; 0 for any other and for a low one."""
+    code = _CODE.fullmatch(text)
+    return _BRACE_HEIGHTS.get(int(code[1]) if code else ord(text) if len(text) == 1 else -1, 3.0 if text[:1] == "{" and len(text) == 2 else 0.0)
 
 
 def _in_latex(text: str, font: str | None) -> str | None:
