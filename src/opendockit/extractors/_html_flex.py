@@ -9,12 +9,11 @@ ids, one inside another), a rule inside `@media` counts as any other unless it i
 against one another (docs/decisions/html.md, the row on inline elements in a row).
 """
 
-from collections.abc import Iterable
 from itertools import islice
 import re
 
 from bs4 import BeautifulSoup, Tag
-from bs4.element import NavigableString, PageElement, PreformattedString
+from bs4.element import NavigableString, PageElement
 
 from opendockit._compat import sum
 from opendockit.extractors._html_base import _BLOCK_TAGS
@@ -31,6 +30,9 @@ _CHILDREN_WALKED_MAX = 1_000_000
 _ANCESTORS_MAX = 40
 # How many things inside an element are looked at for its words
 _LOOKED_AT_MAX = 60
+# An element with a `display` of its own that may set it apart, in the source of a page in small letters: a page without one and without
+# rules is not walked. (A quote or a colon written as a character reference is not seen)
+STYLED_IN_PLACE = re.compile(r"style\s*=[^<>]{0,400}?display\s*:\s*[-\w]*(?:flex|grid|block)")
 _COMMENT = re.compile(r"/\*[\s\S]*?(?:\*/|\Z)")
 _DISPLAY = re.compile(r"(?<![-\w])display\s*:\s*(?:-webkit-|-ms-)?((?:inline-)?)([-\w]+)", re.IGNORECASE)
 # What keeps the children of a row apart for the eye: then its loose words are parted from the elements beside them too
@@ -65,24 +67,28 @@ def part_what_a_row_sets_apart(soup: BeautifulSoup, rules: Rules) -> None:
     """Puts a space between inline elements that stand side by side without one and are boxes of their own (module docstring). `rules` are
     those of the page (`rows_and_blocks`), read while its style elements were in it; what is not shown is out of it by now.
     (Pinned by: test_html_flex.py)"""
-    parents = {id(tag.parent): tag.parent for tag in soup.find_all(_is_glued) if tag.parent is not None}
+    parents: dict[int, Tag] = {}
+    for tag in soup.descendants:  # (read straight: asked of every element, `find_all` takes several times as long)
+        if isinstance(tag, Tag) and _is_styled(tag, rules):
+            parents[id(tag)] = tag
+            if tag.parent is not None and tag.name not in _APART:
+                parents[id(tag.parent)] = tag.parent
     budget = _Budget(_STEPS_MAX)
     walked = _CHILDREN_WALKED_MAX
     for parent in parents.values():
+        if not _holds_glued(parent):
+            continue
         row = _display(parent, rules, budget)
-        # (an element without a word, as the icon behind a link, is no box of the text)
-        children = [child for child in parent.children if not isinstance(child, Tag) or child.name in _APART or _has_text(child)]
         if budget.left < 0:
             return
-        is_row = row in ("row", "spaced")
-        if not is_row and not rules and not any(isinstance(child, Tag) and child.get("style") for child in children):
-            continue
+        # (an element without a word, as the icon behind a link, is no box of the text)
+        children = [child for child in parent.children if not isinstance(child, Tag) or child.name in _APART or _has_text(child)]
         glued = [(one, other) for one, other in zip(children, children[1:], strict=False) if _touch(one, other)]
         if not glued or _is_no_running_text(parent):
             continue
         if row == "spaced":
             apart = glued
-        elif is_row:
+        elif row == "row":
             apart = [(one, other) for one, other in glued if _are_two_elements(one, other) and not _is_one_value(one, other)]
         else:
             made = {id(child): _display(child, rules, budget) for pair in glued for child in pair if isinstance(child, Tag)}
@@ -113,13 +119,26 @@ def _has_text(tag: Tag) -> bool:
     return seen == _LOOKED_AT_MAX
 
 
-def _is_glued(tag: Tag) -> bool:
-    """Whether an inline element has another thing of the line right behind it or before it, without a space."""
-    return tag.name not in _APART and (_touch(tag, _but_comments(tag.next_siblings)) or _touch(_but_comments(tag.previous_siblings), tag))
+def _holds_glued(parent: Tag) -> bool:
+    """Whether two things stand side by side in the element without a space, its elements without a word aside."""
+    before = None
+    for child in parent.children:
+        if isinstance(child, Tag) and child.name not in _APART and not _has_text(child):
+            continue
+        if before is not None and _touch(before, child):
+            return True
+        before = child
+    return False
 
 
-def _but_comments(siblings: Iterable[PageElement]) -> PageElement | None:
-    return next((node for node in siblings if not isinstance(node, PreformattedString)), None)
+def _is_styled(tag: Tag, rules: Rules) -> bool:
+    """Whether a style may make something of the element: a `display` of its own, or a rule that ends at its name, class or id."""
+    attrs = tag.attrs
+    if not attrs:
+        return tag.name in rules
+    style = attrs.get("style")
+    return (bool(style) and "display" in str(style).lower()
+            or bool(rules) and (tag.name in rules or f"#{attrs.get('id')}" in rules or any(f".{name}" in rules for name in _classes(tag))))
 
 
 def _touch(one: object, other: object) -> bool:
