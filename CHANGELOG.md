@@ -141,6 +141,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: the part of such a table on the next page keeps the names of its own models.
 - PDF: a number whose `1` and `9` are narrower than their place is one number (`0.0121`, not `0.01 2 1`), as in the tables of Chinese journals.
 - PDF: headings at the size of the text that a report sets in a colour of their own, without bold, are headings. They were paragraphs.
+- PDF: the tables of designed documents keep apart. A slanted line across the page, as the crease of a folded sheet, or the ground of a
+  title close over a table joined the tables beside or under each other into one; each is read by itself now.
+- PDF: labels whose letters are set apart are read as words on a line of their own too, and with a pair of letters the font sets closer:
+  `STATUS`, `CONFIDENTIAL` read `S TAT U S`, `C O N F I D E N T I A L`.
 - PDF: the degree sign of a temperature drawn as a small raised `o` is written `°` (`37 °C`, not `37 ^oC`).
 - Commas and quotes stored as control characters (U+0082 and others) between Chinese, Japanese or Korean letters are written; they were removed.
 - PDF: a page that holds nothing but a pale slanted watermark, set on it twice or more, is empty; the watermark was written as its text, with a warning that the page could not be analysed.
