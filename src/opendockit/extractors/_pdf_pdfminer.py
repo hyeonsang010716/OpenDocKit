@@ -28,7 +28,7 @@ from pdfminer import ascii85 as pdfminer_ascii85
 from pdfminer import layout as pdfminer_layout
 from pdfminer import pdffont, pdftypes
 from pdfminer.ascii85 import asciihexdecode
-from pdfminer.cmapdb import CMap, CMapDB, CMapParser, FileUnicodeMap
+from pdfminer.cmapdb import CMap, CMapDB, CMapParser, FileUnicodeMap, IdentityCMap
 from pdfminer.encodingdb import EncodingDB, name2unicode
 from pdfminer.glyphlist import glyphname2unicode
 from pdfminer.layout import (
@@ -64,6 +64,7 @@ from opendockit._compat import sum, sum_as_from_3_12
 from opendockit.exceptions import DocumentTooLargeError
 from opendockit.extractors import _pdf_rewrites  # installs the faster equals of three library functions
 from opendockit.extractors._pdf_bidi import _RIGHT_TO_LEFT, _is_mark
+from opendockit.extractors._pdf_cambria import _characters_of_cambria, _said_again
 from opendockit.extractors._pdf_drawn_glyphs import draw_glyph, drawn_glyph
 from opendockit.extractors._pdf_formula_fonts import (
     _LARGE,
@@ -966,6 +967,10 @@ def _render_char_few_copies(self: PDFPageAggregatorWithMarkedContent, *args: obj
             return advance
         _blended_fill(char.graphicstate)
         _symbol_font_glyph(char, font)
+        # Word's formulas saved by Adobe's library: the font says each of its letters twice or more. A ligature (`ff`) is no such letter
+        # (Pinned by: test_pdf_formulas.py::TestLettersTheFontSaysTwice)
+        if len(char._text) > 1 and _said_again(char._text):
+            char._text = char._text[0]
         if (named := getattr(font, _NAMED_CODES, None)) is not None:
             cid = kwargs.get("cid", args[5] if len(args) > 5 else None)
             if char._text.startswith("(cid:") or char._text == "\\" and cid == _CAP and cid not in named:
@@ -1770,7 +1775,9 @@ def _actual_text(props: object) -> str | None:
         return text  # a zero-width joiner or non-joiner is part of a spelling (`markdown.without_invisible`)
     if not any(unicodedata.category(letter)[0] not in "CZ" for letter in text):
         return None
-    return text
+    # One letter of a formula again and again, or U+FFFD: what Adobe's library makes of the letters of a word and of the large signs
+    # (`_pdf_cambria`). The glyphs say it better (Pinned by: test_pdf_cambria.py::TestTheTextOfASequence)
+    return None if _said_again(text) or not text.strip("\ufffd") else text
 
 
 def _stand_for(objs: list, start: int, actual: str) -> None:
@@ -3241,6 +3248,17 @@ def _truetype_font_with_the_descent_of_text(self: pdffont.PDFTrueTypeFont, *args
 pdffont.PDFTrueTypeFont.__init__ = _truetype_font_with_the_descent_of_text
 
 
+def _with_the_characters_of_cambria(font: pdffont.PDFCIDFont, spec: dict) -> None:
+    """Gives Word's font of formulas the characters its glyph numbers say, where the file says them wrong (`_pdf_cambria`)."""
+    said = font.unicode_map
+    if type(said) is not FileUnicodeMap or "CambriaMath" not in str(getattr(font, "basefont", "")).replace(" ", ""):
+        return
+    if type(font.cmap) is not IdentityCMap or isinstance(resolve1(spec.get("CIDToGIDMap")), pdftypes.PDFStream):
+        return  # its numbers are not those of the glyphs
+    font.unicode_map = FileUnicodeMap()
+    font.unicode_map.cid2unichr = _characters_of_cambria(said.cid2unichr)
+
+
 def _cid_font_with_code_keyed_unicode(self: pdffont.PDFCIDFont, rsrcmgr: object, spec: dict, *args: object) -> None:
     """A font that uses an embedded encoding CMap (`_EncodingCMap`) together with ToUnicode uses the character code itself as the
     character number, and its character widths (/W, /W2) are re-keyed to that code.
@@ -3253,6 +3271,7 @@ def _cid_font_with_code_keyed_unicode(self: pdffont.PDFCIDFont, rsrcmgr: object,
     Without ToUnicode a mapping table looked up by CID (Adobe-Korea1 etc.) has to be used, so the font is left as it is."""
     _cid_font_init(self, rsrcmgr, spec, *args)
     _with_the_descent_of_text(self)
+    _with_the_characters_of_cambria(self, spec)
     cmap = self.cmap
     if not isinstance(cmap, _EncodingCMap) or type(self.unicode_map) is not FileUnicodeMap:
         return

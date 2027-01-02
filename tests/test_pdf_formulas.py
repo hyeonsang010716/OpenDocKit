@@ -10,6 +10,7 @@ from opendockit.extractors._pdf_formula_fonts import _NAMES_OF_SIGNS, _as_meant,
 from opendockit.extractors._pdf_formula_text import _FORMULAS, _goes_on_small, _is_formula_alone, _last_letter, _note_formula
 from opendockit.extractors._pdf_formulas import _has_a_formula_at_it, _read_as
 from opendockit.extractors._pdf_outline import _squeezed
+from tests.builder import pdf_of_glyphs
 from tests.test_pdf import _raw_pdf
 
 
@@ -1023,6 +1024,23 @@ class TestTheSpaceBeforeAFormula:
         page.put("x", "italic").lowered("1").put(self._LONG).text()
 
         assert [len(one) for one in written] == [2]
+
+
+class TestLettersTheFontSaysTwice:
+    """Adobe's library writes the letters of Cambria Math twice into the list that says what each glyph is."""
+
+    @staticmethod
+    def _text(glyphs: list[str]) -> str:
+        return convert(pdf_of_glyphs([(72, 700, 12, glyphs, False)]), "a.pdf", ConvertOptions(page_markers=False)).text.strip()
+
+    def test_are_read_once(self):
+        assert self._text([*"rate ", "\U0001d6fd" * 2, *" and ", "\U0001d7cf" * 2]) == "rate \U0001d6fd and \U0001d7cf"
+
+    def test_two_glyphs_stay_two(self):
+        assert self._text([*"rate ", "\U0001d465", "\U0001d465"]) == "rate \U0001d465\U0001d465"
+
+    def test_a_ligature_stays(self):
+        assert self._text([*"o", "ff", *"er a", "tt", *"ic"]) == "offer attic"
 
 
 class TestTheSmallerSignsOfNewtx:
