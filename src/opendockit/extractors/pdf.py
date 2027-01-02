@@ -259,6 +259,7 @@ from opendockit.extractors._pdf_tagged_tables import (
     _page_tagged_tables,
     _tagged_tables,
 )
+from opendockit.extractors._pdf_title_styles import _mark_titles_by_their_style
 from opendockit.extractors._pdf_titled_parts import _join_ruled_parts_under_titles
 from opendockit.extractors._pdf_typed_ticks import _read_typed_ticks
 from opendockit.extractors._pdf_unmapped import _CID, _is_lost_table, _leave_out_lost_pieces, _unmapped_glyphs
@@ -989,6 +990,7 @@ def _write_pages(data: bytes, pages: list[_Page], options: ConvertOptions, extra
     """Each page written as a section, with its pictures, and the warnings of the pages that are pictures."""
     line_gap = _typical_line_gap(pages)
     _mark_lines_in_the_face_of_headings(pages, body_size)
+    _mark_titles_by_their_style(pages, body_size)
     _mark_texts_set_wider(pages, line_gap, body_size)
     _mark_sentences_over_wider_gaps(pages, line_gap, body_size)
     # set for this document's headings and pages only, and put back whatever happens (`_dates_head_sections`)
