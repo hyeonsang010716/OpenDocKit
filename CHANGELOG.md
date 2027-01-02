@@ -117,6 +117,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   taken for a tenth of a point, and every line was a paragraph. Their ligatures, opening quotes and dashes are read too: 'first' was 'rst'.
 - PDF: a table that Hangul clipped only in its shaded cells is read whole. Its header was the table, and the rows below it, or the
   figures beside their names, were other tables or loose lines.
+- PDF: a web address broken over lines is written in one piece where its links say so. `https://github.com/` with `acme/name` on the next line
+  named another page; in fifty papers 205 of 936 addresses were cut, and 10 are now.
+- PDF: signs set in the standard fonts Symbol and ZapfDingbats are read as what they are. `n ≥ 5` read `n ‡ 5`, `≤ 9` read `£ 9`, `χ²` read `c²`,
+  an arrow `fi` and a check mark `4`, in every PDF that names the font and no encoding, as those of reportlab do.
+- PDF: the boxes of a drawing that the page crops away no longer cut the text they lie over into the cells of a table.
 - PDF: in a table that sets the current quarter or year on a shaded ground, the figures on it keep the names of their rows. They came out
   as a table of their own, without names.
 - PDF: a ruled form with a shaded header is read as one table when a column runs through only some of its rows. Its cells came

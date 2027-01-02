@@ -41,7 +41,7 @@ from opendockit.extractors._pdf_code import _code_text
 from opendockit.extractors._pdf_drawings import _stand_in
 from opendockit.extractors._pdf_figure_labels import _write_labels_together
 from opendockit.extractors._pdf_formula_text import _goes_on_small, _is_formula_alone, _last_letter, _with_formulas_as
-from opendockit.extractors._pdf_links import _mark_links, link_table_text, relink_lines
+from opendockit.extractors._pdf_links import _mark_links, address_runs_on, addresses_over_lines, link_table_text, relink_lines
 from opendockit.extractors._pdf_model import (
     _BOLD_BODY_MAX_RATIO,
     _BOLD_HEADING_MIN_RATIO,
@@ -728,7 +728,7 @@ def _position_in_column(items: list[tuple[float, str, bool]], spans: list[tuple[
 def _group_paragraphs(lines: list[_Line], line_gap: _LineGap) -> list[_Paragraph]:
     paragraphs: list[_Paragraph] = []
     for index, line in enumerate(lines):
-        if (paragraphs and _continues(paragraphs[-1].lines[-1], line, line_gap)
+        if (paragraphs and (_continues(paragraphs[-1].lines[-1], line, line_gap) or _is_rest_of_an_address(paragraphs[-1].lines, line))
                 and not _opens_the_first_subsection(paragraphs[-1], lines, index)):
             paragraphs[-1].lines.append(line)
         else:
@@ -872,6 +872,12 @@ def _with_raised_heads(paragraphs: list[_Paragraph], marked: frozenset[int], bod
     return kept, marked, raised
 
 
+def _is_rest_of_an_address(lines: list[_Line], line: _Line) -> bool:
+    """Whether the line goes on with an address the paragraph `lines` ends in, set wider than the text or under its first words."""
+    previous = lines[-1]
+    return -previous.height <= line.top - previous.bottom <= 2 * previous.height and address_runs_on(lines, line)
+
+
 def _continues(previous: _Line, line: _Line, line_gap: _LineGap) -> bool:
     """Whether `line` is in the same paragraph as `previous`. `line_gap` is the ratio of the usual line gap to the line height."""
     if line.code or previous.code:
@@ -935,7 +941,7 @@ def _linked(text: str, paragraph: _Paragraph, *, escape: bool = False) -> str:
 
 def _paragraph_text(paragraph: _Paragraph, joint: str = "\n", whole: list[_Line] | None = None) -> str:
     """The lines of a paragraph joined with `joint`; a bullet on a line of its own is joined to the next line, and a line
-    broken inside a word to the rest of the word (`_breaks_inside_a_word`, `_hyphenated_word`). With the line break as
+    broken inside a word or an address to the rest of it (`_breaks_inside_a_word`, `_hyphenated_word`, `addresses_over_lines`). With the line break as
     the joint, a blank line stands where a paragraph ends inside the block (`_ends_its_paragraph`)."""
     parts: list[str] = []
     ends: set[int] = set()  # the parts a paragraph ends before (`_ends_its_paragraph`)
@@ -943,11 +949,12 @@ def _paragraph_text(paragraph: _Paragraph, joint: str = "\n", whole: list[_Line]
     measured = whole or lines  # a piece of a paragraph cut at its titles is measured against the whole (`_cut_at_titles`)
     right = max(line.x1 for line in measured)
     block = _block_of(measured) if joint == "\n" and len(measured) > 1 else None
+    goes_on, _ = addresses_over_lines(lines)
     for index, line in enumerate(lines):
         previous = lines[index - 1] if index else None
         if parts and _LONE_BULLET.match(parts[-1]):
             parts[-1] = f"{parts[-1]} {line.text}"
-        elif previous is not None and _breaks_inside_a_word(previous, line, right):
+        elif index in goes_on or previous is not None and _breaks_inside_a_word(previous, line, right):
             parts[-1] += line.text
         elif previous is not None and (whole := _hyphenated_word(parts[-1], line.text)) is not None:
             parts[-1] = whole
