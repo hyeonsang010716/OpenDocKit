@@ -66,6 +66,12 @@ _LARGE_SIGNS |= dict.fromkeys(_ROOTS, r"\sqrt")
 _AS_CHARACTERS = {"\u2211": r"\sum", "\u220f": r"\prod", "\u222b": r"\int", "\u222e": r"\oint", "\u22c3": r"\bigcup", "\u22c2": r"\bigcap",
                   "\u2a01": r"\bigoplus", "\u2a02": r"\bigotimes", "\u2210": r"\coprod", "\u22c0": r"\bigwedge", "\u22c1": r"\bigvee",
                   "\u221a": r"\sqrt"}
+# TeX of today says with a mark nobody sees (U+FE00 to U+FE0F) which size of a large sign it is. Before one the character is meant as itself,
+# not as a number of the font (Pinned by: test_pdf_formulas.py::TestLargeSignsWithTheirSize)
+_WITH_ITS_SIZE = re.compile("(.)[\ufe00-\ufe0f]")
+_OF_ANY_SIZE = _AS_CHARACTERS | {"\u02c6": r"\widehat", "\u02dc": r"\widetilde"} | {sign: sign for sign in "()[]|/"} | {
+    "{": r"\{", "}": r"\}", "\u2016": r"\|", "\u2225": r"\|", "\u27e8": r"\langle", "\u27e9": r"\rangle", "\u230a": r"\lfloor", "\u230b": r"\rfloor",
+    "\u2308": r"\lceil", "\u2309": r"\rceil"}
 _CODE = re.compile(r"\(cid:(\d+)\)")
 
 _SIGN_NAMES = {
@@ -103,6 +109,9 @@ _SIGNS_BY_LETTER = {"k": r"\|", "h": r"\langle", "i": r"\rangle", "j": "|", "b":
                     "f": r"\{", "g": r"\}", "n": r"\setminus", "p": r"\sqrt", "r": r"\nabla", "\u0338": r"\not", "6": r"\not", "7": r"\mapsto",
                     "8": r"\forall", "9": r"\exists", "0": "'", "1": r"\infty", "2": r"\in", "3": r"\ni", ";": r"\emptyset", "?": r"\perp",
                     "[": r"\cup", r"\\": r"\cap", "^": r"\wedge", "_": r"\vee", "!": r"\to"}
+# The fonts of signs of newtx draw their union under that number and say so; a bracket they name is one, at a number past those of TeX
+# (Pinned by: test_pdf_formulas.py::TestBracketsOfNewtx)
+_WITH_BRACKETS = re.compile(r"(?:.*\+)?TXB?SYS(?:$|[-\d])", re.IGNORECASE)
 # The letters and signs of the italic font of formulas and of the font of signs by their number (the encodings OML and OMS), for a font
 # that does not say what they are
 _BY_NUMBER = {
@@ -235,6 +244,9 @@ def _piece_of(text: str) -> tuple[str, float] | None:
 def _in_latex(text: str, font: str | None) -> str | None:
     """A character of a formula in LaTeX; None when nobody can say what it is."""
     if font == _LARGE:
+        sized = _WITH_ITS_SIZE.fullmatch(text)
+        if sized:
+            return _OF_ANY_SIZE.get(sized[1])
         code = _CODE.fullmatch(text)
         number = int(code[1]) if code else ord(text) if len(text) == 1 else -1
         return _AS_CHARACTERS.get(text) or _LARGE_SIGNS.get(number)

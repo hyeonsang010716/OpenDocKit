@@ -179,6 +179,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: the title of a paper that also runs in small letters over its later pages is kept. It was removed with them, as a line that repeats, and the paper had no title.
 - PDF: the title of a section and the title of its first subsection right under it ('2. Materials and Methods' and '2.1. Study Design') are two headings. They were two lines of text, and the other subsections a level too high.
 - PDF: the title of a section that stood as text between two numbered headings ('2.3. Devices' between '2.2.' and '2.4.') is a heading: the numbers of the others say so.
+- PDF: 'Abstract' set smaller than the body, as LaTeX sets it, is a heading, and so are 'Funding' and 'References' at the end of a paper in small letters. They were paragraphs of text.
 - PDF: a section keeps its number in '1 INTRODUCTION' set in capitals that are not bold, in '2.1 | Study design' and in '2.4. Idioms'. The number was a paragraph before the heading.
 - PDF: pieces of logos and icons are no longer read as ticked boxes or bullets before the text beside them ('☑ nutrients' in papers of MDPI).
 - PDF: the rows of a table ruled only between its columns, or under every few rows, are rows where figures stand side by side in
@@ -363,6 +364,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   sentence or the numbers of sections, equations or references show it.
 - PDF: a sentence is no longer cut into two paragraphs where a formula in a line, or uneven spacing, sets the next line a little farther away.
 - PDF: the integral signs of the LaTeX package esint are read as integrals. They were read as accents, and the formula fell into pieces.
+- PDF: sums, roots and brackets in papers made by a current TeX stay in their formula (`\sum_{i=1}^N`). A hidden mark of their size made them unknown signs,
+  and the formula fell into pieces.
+- PDF: an opening bracket in formulas set with newtx, the fonts of ACM papers, is no longer written as a union sign (`\in \cup 0, 1]`).
+- PDF: fractions that are exponents or limits are read as fractions (`x^{\frac{1}{p}}` came out as `x^p`), as are those with an exponent under their
+  rule, and the lower part of a fraction or a root keeps its indices.
 
 ## [0.4.5] - 2026-12-20
 

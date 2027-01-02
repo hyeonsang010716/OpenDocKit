@@ -16,7 +16,7 @@ from tests.test_pdf import _raw_pdf
 _FONTS = {"text": b"CMR10", "bold": b"CMBX10", "slanted": b"CMTI10", "italic": b"CMMI10", "signs": b"CMSY10", "large": b"CMEX10", "board": b"MSBM10",
           "abx": b"TeX-matha10", "esint": b"esint10", "times": b"Times-Roman"}
 _NAMES = {"arrowleft": 18, "alpha": 1, "beta": 2, "element": 3, "minus": 4, "lessequal": 5, "infinity": 6, "arrowright": 7, "radical": 8, "acute": 9, "asteriskmath": 11,
-          "tilde": 12, "similar": 14, "Gamma": 15, "periodcentered": 16, "dagger": 17, "degree": 20, "circumflex": 21, "grave": 22}
+          "tilde": 12, "similar": 14, "Gamma": 15, "periodcentered": 16, "dagger": 17, "degree": 20, "circumflex": 21, "grave": 22, "uni2211FE01": 23, "uni221AFE01": 24}
 _WIDTH = 500  # of every character, in thousandths of its size
 
 
@@ -194,6 +194,37 @@ class TestFractionsAndLargeSigns:
 
         assert page.text() == "text over it is here\nis $\\frac{1}{\\alpha}$ of it"
 
+    def test_a_fraction_that_is_an_exponent(self):
+        """Nothing of its size stands beside it. The exponent was `p`, and the 1 a line of its own."""
+        page = _Sheet().put("x", "italic")
+        left = page.x
+        page.put("1", size=6, up=7.3).put("p", "italic", 6, 0.8, -3).rule(left, page.x, 6).put("=", gap=3).put("y", "italic", gap=2.8)
+
+        assert page.text() == r"$x^{\frac{1}{p}} = y$"
+
+    def test_a_number_underlined_in_a_cell_is_no_fraction_with_the_next_row(self):
+        """The best value but one of a table, in letters smaller than the text: 202 and 195 were written as one fraction."""
+        page = _Sheet().put("The text of the page is larger than its table, and x", "text").lowered("i", "italic").put(" is a name").line(40)
+        page.put("202", size=6, up=1.2).put("195", size=6, up=-5.6, gap=-9).rule(72, 81, 0)
+
+        assert "frac" not in page.text()
+
+    def test_an_exponent_under_the_rule(self):
+        """TeX sets a lower part with an exponent deeper, and the index beside the exponent belongs to it as well."""
+        page = _Sheet().put("a", "italic").put("=", gap=2.8)
+        left = page.x + 4
+        page.put("1", up=6.8, gap=10).put("y", "italic", up=-9, gap=-11).put("n", "italic", 7, -4.2).put("0", size=7, up=-10.6, gap=-3.5).put("z", "italic", up=-9)
+        page.rule(left, page.x, 2.5)
+
+        assert page.text() == r"$a = \frac{1}{y_0^nz}$"
+
+    def test_a_lower_part_as_deep_without_an_exponent_is_none(self):
+        page = _Sheet().put("a", "italic").put("=", gap=2.8)
+        left = page.x + 4
+        page.put("1", up=6.8, gap=8).put("yz", "italic", up=-9, gap=-9).put("n", "italic", 7, -10.5).rule(left, page.x, 2.5)
+
+        assert "frac" not in page.text()
+
     def test_a_root_and_a_line_over_a_letter(self):
         page = _Sheet().put("radical", "signs", up=8.9).put("n", "italic")
         page.rule(page.x - 5, page.x, 9.1).put("lessequal", "signs", gap=2.8).put("z", "italic", gap=2.8).rule(page.x - 5, page.x, 5.8)
@@ -277,6 +308,35 @@ class TestTheIntegralsOfEsint:
 
     def test_an_accent_of_another_font_stays_one(self):
         assert _read_as("\u02c6", "CMR10")[0] != r"\int"
+
+
+class TestLargeSignsWithTheirSize:
+    """TeX of today writes a mark nobody sees after a large sign, for its size: the sign was unknown, and the formula fell apart at it."""
+
+    @pytest.mark.parametrize(("text", "latex"), [
+        ("\u2211\ufe01", r"\sum"), ("\u2211\ufe02", r"\sum"), ("\u221a\ufe04", r"\sqrt"), ("\u02c6\ufe01", r"\widehat"), ("(\ufe03", "("), ("{\ufe01", r"\{"),
+        ("]\ufe01", "]"), ("x\ufe01", None)])
+    def test_the_sign_is_meant_as_itself(self, text, latex):
+        assert _in_latex(text, "large") == latex
+
+    def test_a_sum_with_its_limits(self):
+        page = _Sheet().put("s", "italic").put("=", gap=2.8).put("n", "italic", 7, 12, 6).put("uni2211FE01", "large", 10, 9.6, -6.5)
+        page.put("k", "italic", 7, -8, -5).put("=1", size=7, up=-8).put("x", "italic", gap=3)
+
+        assert page.text() == r"$s = \sum_{k=1}^n x$"
+
+    def test_a_sign_left_alone_is_written_without_the_mark(self):
+        page = _Sheet().put("The sign ").put("uni221AFE01", "large", 10, 9.6).line(40).put("x", "italic").lowered("i").put(" is a name")
+
+        assert "\u221a" in page.text() and "\ufe01" not in page.text()
+
+
+class TestBracketsOfNewtx:
+    def test_a_bracket_the_font_names_is_no_union(self):
+        assert _read_as("[", "ABCDEF+txsys")[0] == _read_as("[", "txbsys")[0] == "[" and _read_as("\u222a", "ABCDEF+txsys")[0] == r"\cup"
+
+    def test_a_font_that_names_nothing_has_a_union_under_that_number(self):
+        assert _read_as("[", "ABCDEF+txsy")[0] == r"\cup"
 
 
 class TestNoWrongFormulas:
