@@ -96,19 +96,19 @@ class TestTheFirstCopy:
     def test_the_first_stays_where_its_chapter_does_not_name_it(self):
         """A file of customers: the list on its first page does not say whose the pages after it are."""
         names = ("Anna Marsh", "Ben Cole", "Carla Dent", "David Firth")
-        pages = [[(f"Customer {at}: {name}", 50, 60 + 16 * at, 10) for at, name in enumerate(names)]]
+        pages = [[(f"Customer: {name}", 50, 60 + 16 * at, 10) for at, name in enumerate(names)]]
         text = _text(pages + [[(f"Customer: {name}", 50, 40, 10)] for name in names for _ in range(4)])
 
-        assert [text.count(f"Customer: {name}") for name in names] == [1] * 4
-        assert text.index(f" {5 * 12}") > text.index("Customer: Ben Cole") > text.index(f" {5 * 12 - 1}")
+        assert [text.count(f"Customer: {name}") for name in names] == [2] * 4    # in the list, and over the first page
+        assert text.index(f" {5 * 12}") > text.rindex("Customer: Ben Cole") > text.index(f" {5 * 12 - 1}")
 
     def test_the_first_is_that_of_the_first_chapter(self):
         """Written once for each text, where it is first met: at the foot of its page if it stood there."""
         heads = ("The Trust of Ports", "The Trust of Ports", "The Trust of Lights", "The Trust of Lights")
-        text = _text(_book(lambda name, number: [(heads[number // 5], 200, 815, 9)]))
+        text = _text([[] if page < 2 else [(head, 200, 815, 9)] for head in heads for page in range(6)])
 
         assert text.count(heads[0]) == text.count(heads[1]) == 1
-        assert text.index(f" {2 * 12 - 1}\n") < text.index(heads[0]) < text.index("<!-- Page 3 -->")
+        assert text.index(f" {3 * 12 - 1}\n") < text.index(heads[0]) < text.index("<!-- Page 4 -->")
 
     def test_one_that_goes_as_a_repeated_line_is_kept_once(self):
         pages = [[("The Trust of Ports", 200, 40, 9)]] * 12 + [[("The Trust of Lights", 200, 40, 9)]] * 6
@@ -130,22 +130,23 @@ class TestTheFirstCopy:
     @pytest.mark.parametrize("head", ["Group {}", "Kept by the height {}", "Wrote down the water {}"])
     def test_words_met_here_and_there_do_not_say_it(self, head):
         """Each page has the words of the head in its sentences, and not the letter that tells the parts apart."""
-        text = _text([[(head.format(letter), 50, 40, 10), ("Of this group a man kept the height of the water, and wrote it down", 50, 400, 10)]
-                      for letter in "ABCD" for _ in range(5)])
+        text = _text([[(head.format(letter), 50, 40, 10), (f"Of this group a man of {_PLACES[page]} kept the height of the water, and wrote it down", 50, 400, 10)]
+                      for letter in "ABCD" for page in range(5)])
 
         assert [text.count(head.format(letter)) for letter in "ABCD"] == [1] * 4
 
     def test_a_sentence_that_holds_it_does_not_say_it(self):
-        pages = [[(head, 50, 40, 10), (f"They hold the book {head.lower()} from the master, and the crew may not read a word of it", 50, 400, 10)]
-                 for head in ("Confidential", "Withdrawn", "Repealed", "Forbidden") for _ in range(5)]
+        pages = [[(head, 50, 40, 10), (f"In {_PLACES[page]} they hold the book {head.lower()} from the master, and may not read a word of it", 50, 400, 10),
+                  (f"and the book of the crew of {_PLACES[page]} is {head.lower()}", 50, 424, 10)]
+                 for head in ("Confidential", "Withdrawn", "Repealed", "Forbidden") for page in range(5)]
         text = _text(pages)
 
         assert [text.count(head) for head in ("Confidential", "Withdrawn", "Repealed", "Forbidden")] == [1] * 4
 
     def test_the_rows_of_a_list_do_not_say_it(self):
         """The head is the longer half of each row."""
-        pages = [[(head, 50, 40, 10), ("Aldby, in coils of a hundred fathoms", 50, 420, 10)] for head in ("Chains", "In coils of a hundred", "Lamps", "Tar")
-                 for _ in range(5)]
+        pages = [[(head, 50, 40, 10), (f"{_PLACES[page]}, in coils of a hundred fathoms", 50, 420, 10)]
+                 for head in ("Chains", "In coils of a hundred", "Lamps", "Tar") for page in range(5)]
 
         assert _text(pages).count("In coils of a hundred") == 1
 
@@ -200,9 +201,9 @@ class TestWhatStays:
         assert [text.count(label) for label in labels] == [1] * 5
 
     def test_a_line_that_moves_down_from_page_to_page(self):
-        pages = _book(lambda name, number: [(name, 200, 34 + 3 * (number % 5), 9)], pages=6)
+        pages = _book(lambda name, number: [(name, 200, 34 + 3 * (number % 5), 9)])
 
-        assert [_text(pages).count(name) for name in _CHAPTERS] == [6] * 4
+        assert [_text(pages).count(name) for name in _CHAPTERS] == [5] * 4
 
     @pytest.mark.parametrize(("lines", "width", "left"), [(7, 200, 5), (8, 200, 1), (12, 24, 5), (12, 60, 1)])
     def test_what_running_text_is(self, lines, width, left):
@@ -227,12 +228,18 @@ class TestWhatStays:
 
         assert [text.count(name.split()[0]) for name in _CHAPTERS] == [5] * 4
 
-    @pytest.mark.parametrize("numbered", [True, False])
-    def test_lessons_that_count_with_the_numbers_of_the_pages(self, numbered):
+    @pytest.mark.parametrize("top", [None, 30, 815])
+    def test_lessons_that_count_with_the_numbers_of_the_pages(self, top):
         heads = [f"Lesson {number}" for number in range(1, 9)] + ["Answers to the lessons"] * 6 + ["List of the words"] * 6
-        text = _text([[(head, 50, 50, 10)] + ([(str(at), 290, 815, 9)] if numbered else []) for at, head in enumerate(heads, start=1)])
+        text = _text([[(head, 50, 50, 10)] + ([(str(at), 290, top, 9)] if top else []) for at, head in enumerate(heads, start=1)])
 
         assert [text.count(head) for head in heads[:8]] == [1] * 8
+
+    def test_lessons_at_the_foot_under_heads_with_the_number_of_the_page(self):
+        feet = [f"Lesson {number}" for number in range(1, 9)] + ["Answers to the lessons"] * 6 + ["List of the words"] * 6
+        text = _text([[(f"{_CHAPTERS[at // 5]} | {at + 1}", 50, 40, 9), (foot, 50, 815, 9)] for at, foot in enumerate(feet)])
+
+        assert [text.count(foot) for foot in feet[:8]] == [1] * 8
 
     def test_lessons_over_exercises_of_the_same_number(self):
         heads = [(f"Lesson {number}", f"Exercise {number}") for number in range(11, 18)] + [("Answers to the lessons", "")] * 6 + [("List of words", "")] * 6
