@@ -35,6 +35,7 @@ from opendockit.extractors._hangul import (
     typed_number,
 )
 from opendockit.extractors._inline import resolve_inline
+from opendockit.extractors._pdf_book_levels import _levels_in_a_book
 from opendockit.extractors._pdf_bylines import _bylines
 from opendockit.extractors._pdf_code import _code_text
 from opendockit.extractors._pdf_drawings import _stand_in
@@ -2481,7 +2482,8 @@ def _mark_the_title(paragraphs: list[_Paragraph], body_size: float, cited: froze
 def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) -> dict[_HeadingKey, int]:
     """Heading key (`_heading_key`) → level. The heading sizes in the document are mapped, largest first, to #, ## and ###
     (### from the fourth size onward); at the same size a bold heading at about the body size comes after a larger one, so
-    those come last. Decimal section numbers, where the document has them, say more (`_levels_by_section_numbers`).
+    those come last. In a book without an outline the sizes of its cover take none of these levels (`_levels_in_a_book`).
+    Decimal section numbers, where the document has them, say more (`_levels_by_section_numbers`).
 
     Deliberate: the long title of a paper (`_mark_the_title`) on a page after the first headings of the document takes
     no part in this. Its size is the first level where no other heading has it, and the level of the others where
@@ -2583,6 +2585,8 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
     ranked = sorted(keys, key=lambda key: (-key[0], key[1]))
     levels = {key: min(rank, _SIZE_LEVELS_MAX) for rank, key in enumerate(ranked, start=1)}
     marks = _levels_beside_the_outline(styles, ranked, levels)
+    if not marks:
+        levels.update(_levels_in_a_book(pages, [(page, key) for page, _, key in ordered], ranked, body_size))
     shift = min(marks, default=1) - 1
     for page in pages:
         page.outline_shift = shift

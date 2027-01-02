@@ -182,6 +182,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: the running heads of a book that change with the chapter are left out of the text. Those of a book stood in the middle of its sentences, and some were headings on every page.
 - PDF: titles that are not bold are headings where the style they are set in is met only as titles all through the document: in
   capitals, slanted, in another font, or told by their numbers alone ('I.', '1.', 'a)'). Books of law and many papers had them as text.
+- PDF: in a book without an outline the chapters, their sections and what stands under them are headings of three levels. The large letters of
+  the cover and the title page took the first two, and all of them were `###`.
 - PDF: 'Abstract' set smaller than the body, as LaTeX sets it, is a heading, and so are 'Funding' and 'References' at the end of a paper in small letters. They were paragraphs of text.
 - PDF: a section keeps its number in '1 INTRODUCTION' set in capitals that are not bold, in '2.1 | Study design' and in '2.4. Idioms'. The number was a paragraph before the heading.
 - PDF: pieces of logos and icons are no longer read as ticked boxes or bullets before the text beside them ('☑ nutrients' in papers of MDPI).
