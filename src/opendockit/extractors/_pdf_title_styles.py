@@ -43,14 +43,19 @@ _SMALLEST = 0.7            # size of a title in the size of the text, at least
 _TIMES_AT_AN_EDGE = 3      # times a line stands at the top or the foot of a page and is the running head
 _NAME_UNDER = 4.0          # how far under the title of a chapter its author stands, at most, in the size of the title
 _ENDS_BEFORE = 0.3         # how much shorter a line is than the one under it and ends there, of the width of that
+_TIMES_A_TITLE = 4         # how often a title is met in the document ('In Germany' in every chapter), on the average, at most
 _PASSES = 3                # looks at the document, each with the styles found before: a title may stand over a title
 
 # A font without a name, and one of a typewriter, whose lines are code
 _NO_NAME = frozenset({"", "unknown"})
 _TYPEWRITER = re.compile(r"mono|courier|typewriter|consol|menlo|cmtt|cmsltt|cmitt|sftt|letter ?gothic", re.IGNORECASE)
-# The kinds of number that begin again under each title over them; those of the examples of a book on language do not
-_BEGIN_AGAIN = {"bracket": re.compile(r"\(1\)"), "letter": re.compile(r"a[.)]"), "letters": re.compile(r"aa[.)]"), "lower": re.compile(r"\(?i[.)]")}
-_LABEL = re.compile(r"\s*(?:fig(?:ure|\.)?|table|source|note|chart|box|plate|map|photo|equation|abbildung|tabelle|tabla|tableau"
+# The kinds of number that begin again under each title over them, with their first; those of the examples of a book on
+# language do not
+_BEGIN_AGAIN = {"bracket": re.compile(r"\(1\)"), "letter": re.compile(r"a[.)]"), "letters": re.compile(r"aa[.)]"),
+                "lower": re.compile(r"\(?i[.)]")}
+_BETWEEN_NAMES = frozenset({"and", "de", "del", "der", "di", "da", "van", "von", "y", "e", "et", "und"})
+_LABEL = re.compile(r"\s*(?:fig(?:ure|\.)?|table|source|note|chart|box|plate|map|photo|equation|theorem|lemma|corollary|proposition|definition|proof"
+                    r"|abbildung|tabelle|tabla|tableau"
                     r"|그림|표|図|表|图)\b", re.IGNORECASE)
 _ENDS = re.compile(r"[.,;:\u3002\u3001\uff0c][)\"'\u201d\u2019\]]*\s*(?:\^?\{?\d+\}?)?\s*$")
 # The kinds of number a title begins with, each with the signs around it
@@ -58,14 +63,26 @@ _MARKS = (("roman", re.compile(r"[IVXL]{1,7}[.)]\s+\S")), ("capital", re.compile
           ("parts", re.compile(r"\d{1,2}(?:\.\d{1,2})+\.?\s+\S")),
           ("number", re.compile(r"\d{1,2}[.)]\s+\S")), ("bracket", re.compile(r"\(\d{1,2}\)\s+\S")), ("letter", re.compile(r"[a-z][.)]\s+\S")),
           ("letters", re.compile(r"([a-z])\1[.)]\s+\S")), ("lower", re.compile(r"\(?[ivx]{1,5}[.)]\s+\S")))
-_QUOTES = "\"'(\u201c\u2018\u00bf\u00a1["
+_OPENS = "\"'([\u00a7\u00ab\u201c\u2018\u00bf\u00a1["
 
 
 def _mark_titles_by_their_style(pages: list[_Page], body_size: float) -> None:
     """Give the lines of a title the number of the title (`_Line.title_run`) and the weight of a bold line, where the style
     they are set in is one of titles.
 
-    Deliberate: PROTOTYPE"""
+    A book sets its smaller titles in the size of the text, in capitals, slanted or in another font, and says nowhere that
+    they are bold. What tells them is where they stand: a style is one of titles where its lines stand with space over
+    them and text or another title right under them in seven of ten places it is met, four times on three pages at least.
+    The kind of number is part of the style: the titles of a thesis are set as the text, and only 'I.', '1.' and 'a)' tell
+    them (`_Style.mark`).
+
+    Deliberate: asked of the document, not of a line. A slanted line over a paragraph may be anything; twenty of them that
+    stand nowhere else are titles. What is set so again and again and is none is left out: running heads
+    (`_without_running_heads`), the persons of a play, the authors under the titles of chapters
+    (`_names_under_titles`), the examples of a book on language ('(12) …', which does not begin again at '(1)' under the
+    next title), lines of code, captions, and lines that begin with a sign, which are items. A line over one that is
+    not known to be text or a title, or right under one, is not counted for or against its style. Titles that are bold at the size of the
+    text, or larger, are left to the rules for those (Pinned by: test_pdf_title_styles.py)."""
     read = [page for page in pages if not page.simple]
     styles = {id(line): _style_of(line) for page in read for line in page.lines}
     characters: Counter[_Style] = Counter()
@@ -120,7 +137,7 @@ def _is_of_titles(style: _Style, group: list[_Run], others: int) -> bool:
     if first and sum(first.match(run.lines[0].text) is not None for run in group) < 2:
         return False
     # the persons of a play and the two of an interview are named again and again
-    if 2 * len({run.lines[0].text for run in group}) < len(group):
+    if _TIMES_A_TITLE * len({run.lines[0].text for run in group}) < len(group):
         return False
     return len(group) >= _TITLES_MIN and len({run.page for run in group}) >= _PAGES_MIN and len(group) >= _ROLE_SHARE * (len(group) + others)
 
@@ -133,9 +150,16 @@ def _ends_before_its_text(lines: list[_Line]) -> bool:
 
 def _names_under_titles(group: list[_Run], body_size: float) -> bool:
     """Whether most lines of a style stand right under a line in the size of a heading, as the author of a chapter does."""
-    under = sum(run.above is not None and run.above.size >= body_size * _HEADING_MIN_RATIO
-                and 0 < run.lines[0].top - run.above.top < _NAME_UNDER * run.above.size for run in group)
-    return 2 * under > len(group)
+    near = [(run, run.above) for run in group if run.above is not None and 0 < run.lines[0].top - run.above.top < _NAME_UNDER * run.above.size]
+    large = sum(above.size >= body_size * _HEADING_MIN_RATIO for _, above in near)
+    people = sum(above.bold and _reads_as_people(run.lines[0].text) for run, above in near)
+    return 2 * large > len(group) or 2 * people > len(group)
+
+
+def _reads_as_people(text: str) -> bool:
+    """'Ann Lee and Bo de Vries': every word begins with a capital, or is one of those between names."""
+    words = re.findall(r"[^\W\d_][\w.'\u2019-]*", text)
+    return len(words) > 1 and all(word[0].isupper() or word in _BETWEEN_NAMES for word in words)
 
 
 def _mark_of(text: str) -> str:
@@ -199,7 +223,8 @@ def _stands_as_a_title(run: _Run, styles: dict[int, _Style], text: _Style, known
     if (len(run.lines) > _LINES_MAX or len(said) > _CHARACTERS_MAX or not body_size * _SMALLEST <= first.size < body_size * _HEADING_MIN_RATIO
             or _TYPEWRITER.search(style.font) or _ends_before_its_text(run.lines)
             or any(line.links or line.footnote or line.outline_level or line.code for line in run.lines)
-            or _ENDS.search(said) or _LABEL.match(said) or not any(map(str.isalpha, said))):
+            or _ENDS.search(said) or _LABEL.match(said) or not any(map(str.isalpha, said))
+            or not (said[0].isalnum() or said[0] in _OPENS)):    # a sign before the line is that of an item
         return False
     if style == text and (under_gap := run.under.top - last.top if run.under is not None else 0) < _SPACE_ABOVE * step * body_size and under_gap > 0:
         return False
@@ -208,7 +233,12 @@ def _stands_as_a_title(run: _Run, styles: dict[int, _Style], text: _Style, known
         return False
     above, under = run.above, run.under
     if above is not None and above.top < first.top < above.top + _SPACE_ABOVE * step * body_size and above.x0 < first.x1 and first.x0 < above.x1:
-        return False
+        over = styles[id(above)]
+        over_mark = _mark_of(above.text)
+        if over == text and not over_mark or over == style and over_mark == _mark_of(said):
+            return False
+        if over not in known and over._replace(mark=over_mark) not in known:
+            return None    # right under a line that may be a title itself
     if (under is None or not 0 < under.top - last.top <= _SPACE_UNDER * step * body_size
             or under.x0 >= max(line.x1 for line in run.lines) or min(line.x0 for line in run.lines) >= under.x1):
         return False

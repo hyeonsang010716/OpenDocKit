@@ -2591,7 +2591,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
         _levels_under_roman_numbers(lettered, levels, shift)
     for key in late:
         levels.setdefault(key, 1)
-    _levels_of_titles_by_style(ordered, levels)
+    _levels_of_titles_by_style(pages, ordered, levels)
     _mark_skipped_sections(counted, levels, body_size)
     _mark_named_sections(pages, named, counted, levels)
     return levels
@@ -2616,17 +2616,24 @@ def _mark_named_sections(pages: list[_Page], named: list[_Named], counted: list[
         name.page.section_heads.setdefault(id(name.paragraph.lines[0]), min(level, _DEEPEST_LEVEL))
 
 
-def _levels_of_titles_by_style(titles: list[tuple[_Page, _Paragraph, _HeadingKey | None]], levels: dict[_HeadingKey, int]) -> None:
+def _levels_of_titles_by_style(pages: list[_Page], titles: list[tuple[_Page, _Paragraph, _HeadingKey | None]],
+                               levels: dict[_HeadingKey, int]) -> None:
     """Keep on their pages (`_Page.numbered_levels`) the levels of the titles told by their style (`_pdf_title_styles`)."""
     if not any(paragraph.lines[0].title_run for _, paragraph, _ in titles):
         return
-    headings = [_Heading(paragraph.lines[0], _level_on_its_page(page, paragraph, key, levels), own=(
-        paragraph.lines[0].title_run > 0 and not _outline_level(paragraph) and id(paragraph.lines[0]) not in page.numbered_levels
-        and len(_section_number(paragraph.lines[0].text)) < 2)) for page, paragraph, key in titles]
-    found = _levels_under_the_others(headings)
-    for page, paragraph, _ in titles:
-        if id(paragraph.lines[0]) in found:
-            page.numbered_levels[id(paragraph.lines[0])] = min(found[id(paragraph.lines[0])], _DEEPEST_LEVEL)
+    known = {id(paragraph.lines[0]): (page, paragraph, key) for page, paragraph, key in titles}
+    headings = []
+    for page in pages:
+        for line in page.lines:
+            if id(line) in known:
+                level = _level_on_its_page(*known[id(line)], levels)
+                headings.append(_Heading(line, level, own=(
+                    line.title_run > 0 and not _outline_level(known[id(line)][1]) and id(line) not in page.numbered_levels
+                    and len(_section_number(line.text)) < 2)))
+            elif id(line) in page.section_heads:
+                headings.append(_Heading(line, page.section_heads[id(line)], own=False))
+    for line, level in _levels_under_the_others(headings).items():
+        known[line][0].numbered_levels[line] = min(level, _DEEPEST_LEVEL)
 
 
 def _mark_skipped_sections(counted: list[tuple[_Page, _Paragraph, _HeadingKey | None, bool]], levels: dict[_HeadingKey, int],

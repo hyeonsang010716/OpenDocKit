@@ -72,6 +72,28 @@ class TestAStyleOfTitles:
         upper = {level for level, name in heads if name.isupper()}
         assert len(heads) == 15 and len(upper) == 1 and {level for level, name in heads if not name.isupper()} == {upper.pop() + 1}
 
+    def test_the_sections_of_a_paper_stand_under_its_title(self):
+        """Not under the affiliation set larger than the text between the two."""
+        names = ["Introduction", "Methods", "Results", "Discussion", "References"]
+        pages = [[(("Waters of the old town", "Times-Bold", 18), ("Institute of the Sea", "Times-Bold", 13), (names[0], _SANS, 10))],
+                 *_titled(_SANS, 10, names[1:], per_page=1)]
+
+        heads = {name: level for level, name in _heads(_write(pages))}
+        assert heads["Waters of the old town"] == 1 and {heads[name] for name in names} == {2}
+
+    def test_a_title_met_in_every_chapter(self):
+        names = ["In Germany", "In Korea", "In France", "In Italy", "In Spain"] * 3
+
+        assert [name for _, name in _heads(_write(_titled(_ITALIC, 10, names)))] == names
+
+    def test_two_kinds_of_number_right_under_each_other_are_two_titles(self):
+        pages = [[((f"{mark} {word} waters", _ITALIC, 10), (f"1. Depth at the {word}", _ITALIC, 10)), (f"2. Winds at the {word}", _ITALIC, 10)]
+                 for mark, word in zip(("I.", "II.", "III.", "IV.", "V."), _SEA, strict=False)]
+
+        heads = _heads(_write(pages, under=2.0))
+        assert len(heads) == 15 and {level for level, name in heads if name[0] == "I" or name[0] == "V"} == {1}
+        assert {level for level, name in heads if name[0].isdigit()} == {2}
+
 
 class TestNoTitles:
     def test_too_few(self):
@@ -106,3 +128,21 @@ class TestNoTitles:
 
     def test_a_line_of_code(self):
         assert _heads(_write(_titled("Courier", 10, [f"R> plot({name})" for name in _SEA]))) == []
+
+    def test_the_authors_under_the_titles_of_abstracts(self):
+        pages = [[((f"{word} waters".capitalize(), "Times-Bold", 10), (f"Ann {place} and Bo {place}", _ITALIC, 10))]
+                 for word, place in zip(_SEA, _PLACES, strict=False)]
+
+        assert [name for _, name in _heads(_write(pages))] == [f"{word} waters".capitalize() for word in _SEA]
+
+    @pytest.mark.parametrize("names", [[f"Theorem {number}" for number in range(1, 11)], [f"\u2022 {name}" for name in _NAMES],
+                                       [f"{number} EUR" for number in range(3, 90, 9)]])
+    def test_labels_items_and_values(self, names):
+        assert _heads(_write(_titled(_SANS, 10, names))) == []
+
+    def test_a_title_and_its_text_in_one_style(self):
+        """The short line and the long one under it, both in the font of titles."""
+        pages = [[((f"The {word}", _SANS, 10), (f"The {word} was measured by two readers at night and by one of them in the day", _SANS, 10))]
+                 for word in _SEA]
+
+        assert _heads(_write(pages, under=0.0)) == []
