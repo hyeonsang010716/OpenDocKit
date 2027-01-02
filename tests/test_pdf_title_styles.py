@@ -5,7 +5,8 @@ from io import BytesIO
 import pytest
 
 from opendockit import convert
-from opendockit.extractors._pdf_title_styles import _LABEL, _SENTENCE_ENDS, _mark_of
+from opendockit.extractors._pdf_model import _Line
+from opendockit.extractors._pdf_title_styles import _LABEL, _SENTENCE_ENDS, _Heading, _levels_under_the_others, _mark_of
 
 
 _ROMAN, _ITALIC, _SANS = "Times-Roman", "Times-Italic", "Helvetica"
@@ -48,6 +49,12 @@ def _heads(text: str) -> list[tuple[int, str]]:
 
 def _titled(font, size, names, per_page=2):
     return [[(name, font, size) for name in names[at:at + per_page]] for at in range(0, len(names), per_page)]
+
+
+def _line(text: str, run: int) -> _Line:
+    line = _Line(0.0, 10.0, 50.0, 200.0, text, 10.0)
+    line.title_run = run
+    return line
 
 
 _NAMES = [f"The {word} of the old town" for word in _SEA]
@@ -111,6 +118,14 @@ class TestAStyleOfTitles:
 
         heads = {name: level for level, name in _heads(_write(pages))}
         assert heads["Harbour waters"] == 2 and heads["Introduction"] == heads["Depth at the island"] == 3
+
+    def test_references_without_a_number_stand_beside_the_numbered_sections(self):
+        names = ["1. Introduction", "2. Depth at the harbour", "3. Winds at the harbour", "4. Conclusion"]
+        levels = _levels_under_the_others([_Heading(_line(name, run), level, own) for name, run, level, own in [
+            ("Waters of the old town", 0, 1, False), ("Abstract", 0, 3, False), *((name, run, 3, True) for run, name in enumerate(names, start=1)),
+            ("References", 5, 3, True), ("Ann Lee", 0, 3, False), ("Bo Marsh", 0, 3, False)]])
+
+        assert list(levels.values()) == [3] * 5
 
     def test_after_a_sentence_that_ends_with_the_mark_of_a_note(self):
         assert _SENTENCE_ENDS.search("from seven judges to nine.[^p53-25]") and _SENTENCE_ENDS.search("so it is \u201cright.\u201d 12")

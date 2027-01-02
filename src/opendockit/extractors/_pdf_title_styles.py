@@ -313,16 +313,20 @@ def _most(levels: Counter[int]) -> int:
 
 
 def _under_the_title(headings: list[_Heading]) -> int:
-    """The level of the sections: one under the first heading, where no other stands beside it; else that of the first."""
+    """The level of the sections: that of the others with such a name ('1. Introduction' over 'References'); else one under
+    the first heading, where no other stands beside it, or that of the first."""
     others = [heading for heading in headings if not heading.own]
     if not others:
         return 1
+    named = Counter(heading.level for heading in others if _names_a_section(heading.line.text))
+    if named:
+        return _most(named)
     top = min(heading.level for heading in others)
     return top + 1 if others[0].level == top and sum(heading.level == top for heading in others) == 1 else top
 
 
 def _of_sections(headings: list[_Heading], styles: dict[int, _Style]) -> set[_Style]:
-    """The styles of the sections of a paper: the first of their titles, or two of them, have the names of such sections,
+    """The styles of the sections of a paper: all of their titles, two of them or the first have the names of such sections,
     met once in the document."""
     times = Counter(_A_NUMBER.sub("", heading.line.text.strip()).casefold() for heading in headings)
     titles: defaultdict[_Style, list[bool]] = defaultdict(list)
@@ -332,5 +336,5 @@ def _of_sections(headings: list[_Heading], styles: dict[int, _Style]) -> set[_St
             titles[styles[id(heading.line)]].append(_names_a_section(text) and times[_A_NUMBER.sub("", text.strip()).casefold()] == 1)
     first = {styles[id(heading.line)]: place for place, heading in reversed([*enumerate(headings)]) if heading.own}
     # two headings of chapters after it: an 'Introduction' of one of them
-    return {style for style, named in titles.items() if sum(named) > 1 or named[0] and sum(
+    return {style for style, named in titles.items() if all(named) or sum(named) > 1 or named[0] and sum(
         not heading.own and not _names_a_section(heading.line.text) for heading in headings[first[style]:]) < 2}
