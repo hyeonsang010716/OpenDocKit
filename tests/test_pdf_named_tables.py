@@ -1,4 +1,5 @@
-"""What stands between the rules under 'Table 3: ...' is that table (`_pdf_named_tables`)."""
+"""What stands between the rules under 'Table 3: ...' is that table, and what stands between three rules or more with names of
+columns between the first two (`_pdf_named_tables`)."""
 
 from collections.abc import Callable
 import io
@@ -15,8 +16,11 @@ from opendockit.extractors._pdf_named_tables import (
     _TABLE_NAME,
     _are_the_frame_of_the_page,
     _columns_of,
+    _found_beside,
     _gaps_of,
     _goes_on_past_the_rules,
+    _had_no_room_above,
+    _has_names_and_rows,
     _heights_of_named_tables,
     _is_a_list,
     _joins_numbers,
@@ -152,15 +156,16 @@ class TestATableNamedByItsCaption:
         assert _tables(text) == [_SETTINGS_TABLE]
         assert text.index("| Metric") < text.index(_CAPTION)
 
-    def test_without_a_caption_it_stays_as_it_was(self):
-        text = _convert(lambda canvas: _table(canvas, _SETTINGS, caption=""))
+    def test_between_two_rules_without_a_caption_it_stays_as_it_was(self):
+        assert _tables(_convert(lambda canvas: _table(canvas, _SETTINGS, rules=(0, -1)))) == [_SETTINGS_TABLE]
+        text = _convert(lambda canvas: _table(canvas, _SETTINGS, rules=(0, -1), caption=""))
         assert _tables(text) == []
         assert _AS_LINES in text
 
     @pytest.mark.parametrize("caption", ["Table 1 shows the settings of the two runs.", "Tables 1 and 2 give the settings.",
                                          "The settings of the two runs are these.", "Figure 1: The settings of the two runs."])
     def test_a_sentence_about_a_table_names_none(self, caption):
-        text = _convert(lambda canvas: _table(canvas, _SETTINGS, caption=caption))
+        text = _convert(lambda canvas: _table(canvas, _SETTINGS, rules=(0, -1), caption=caption))
         assert _tables(text) == []
 
     @pytest.mark.parametrize("caption", ["Table 1 The settings of the runs .......... 4", "Table 1 The settings . . . . . 4",
@@ -168,9 +173,9 @@ class TestATableNamedByItsCaption:
     def test_a_line_of_a_list_of_tables_names_none(self, caption):
         """The name of a table with a leader to its page is a line of the list of tables: the rules it stands beside are
         those of the headings of the contents."""
-        text = _convert(lambda canvas: _table(canvas, _SETTINGS, caption=caption))
+        text = _convert(lambda canvas: _table(canvas, _SETTINGS, rules=(0, -1), caption=caption))
         assert _tables(text) == []
-        assert _tables(_convert(lambda canvas: _table(canvas, _SETTINGS, caption=caption.replace(" 4", "").rstrip(". \u2026")))) != []
+        assert _tables(_convert(lambda canvas: _table(canvas, _SETTINGS, rules=(0, -1), caption=caption.replace(" 4", "").rstrip(". \u2026")))) != []
 
     @pytest.mark.parametrize("caption", ["Table 1: The settings.", "TABLE II", "Table A.1. The settings", "Tab. 3: The settings",
                                          "Table 2 The settings of the runs", "Tabelle 4: Die Werte", "Tableau 2 : Les valeurs",
@@ -185,7 +190,7 @@ class TestATableNamedByItsCaption:
 
     def test_caption_too_far_over_the_rules(self):
         def draw(canvas):
-            _table(canvas, _SETTINGS, caption="")
+            _table(canvas, _SETTINGS, rules=(0, -1), caption="")
             canvas.setFont("Helvetica", 10)
             canvas.drawString(_LEFT, 640 + 90, _CAPTION)
 
@@ -194,13 +199,13 @@ class TestATableNamedByItsCaption:
     def test_the_caption_of_a_figure_names_no_table(self):
         def draw(canvas):
             bottom = _table(canvas, _SETTINGS)
-            _table(canvas, _PARTS, top=bottom - 40, caption="Figure 2: The parts of the frame.")
+            _table(canvas, _PARTS, top=bottom - 40, rules=(0, -1), caption="Figure 2: The parts of the frame.")
 
         assert _tables(_convert(draw)) == [_SETTINGS_TABLE]
 
     def test_a_caption_beside_the_rules_names_nothing(self, monkeypatch):
         def draw(canvas):
-            _table(canvas, _SETTINGS, caption="")
+            _table(canvas, _SETTINGS, rules=(0, -1), caption="")
             canvas.setFont("Helvetica", 10)
             canvas.drawString(_RIGHT + 20, 648, "Table 1: Another one.")
 
@@ -466,7 +471,8 @@ class TestTheLinesThatKeepTheirWords:
 
     @pytest.mark.parametrize(("rules", "texts", "heights"), [
         (_RULES, ["Table 1: The settings.", "Rain 12"], [(102.0, 220.0)]),
-        (_RULES, ["The settings.", "Rain 12"], []),  # no line names a table
+        (_RULES, ["The settings.", "Rain 12"], [(102.0, 220.0)]),  # no line names a table: three rules may be one
+        (_RULES[::2], ["The settings.", "Rain 12"], []),  # two are none
         (_RULES[:1], ["Table 1: The settings."], []),
         ([*_RULES, (300.0, 100.0, 200.0), (340.0, 100.0, 200.0)], ["Table 1: The settings."], [(102.0, 220.0), (300.0, 340.0)]),
         ([*_RULES, (300.0, 100.0, 150.0), (340.0, 100.0, 150.0)], ["Table 1: The settings."], [(102.0, 220.0)]),  # too short
@@ -566,7 +572,7 @@ class TestItsColumns:
     ])
     def test_two_cells_alone_beside_each_other_are_read_as_one(self, names, edges):
         rows = [[(80.0, 100.0, "a"), (140.0, 170.0, "b")]] * 4 + [[(80.0, 100.0, "a"), (108.0, 114.0, "one"), (118.0, 128.0, "two"), (140.0, 170.0, "b")]]
-        assert _without_lone_cells([74.0, 104.0, 116.0, 135.0, 176.0], set(), rows, names) == edges
+        assert _without_lone_cells([74.0, 104.0, 116.0, 135.0, 176.0], set(), rows, names, 9.0) == edges
 
     def test_a_cell_alone_in_its_row_and_its_column_is_a_column(self):
         rows = [[(80.0, 100.0, "a"), (140.0, 170.0, "b")]] * 4 + [[(108.0, 118.0, "alone")]]
@@ -832,7 +838,8 @@ class TestWhatIsLeftAsItWas:
         ({}, True),
         ({"x1": 520.0}, False),  # it reaches past the end of the rules: it holds what stands beside the table too
         ({"rows": [["n", "x y"], ["a", "1 2"], ["b", "3 4"], ["c", "5 6"]]}, False),  # two columns in one
-        ({"rows": [["n", "x y"], ["a<br>b<br>c", "1 2<br>3 4<br>5 6"]]}, True),  # fewer columns and fewer rows: another reading
+        ({"rows": [["n", "x y"], ["a<br>b<br>c", "1 2<br>3 4<br>5 6"]]}, False),  # three rows in one: a name and numbers for each
+        ({"rows": [["n", "x y"], ["a<br>b<br>c", "one<br>two<br>three"]]}, True),  # fewer columns and fewer rows: another reading
         ({"rows": [["a", "1", "2"], ["b", "3", "4"], ["c", "5", "6"]]}, False),  # the table without its header
     ])
     def test_a_table_found_whole_is_kept_unless_it_shows_what_it_missed(self, found, kept):
@@ -842,6 +849,13 @@ class TestWhatIsLeftAsItWas:
                           lines=[[_Line(top=top, bottom=top + 10, x0=80.0, x1=x1, text="n", size=9)]])
 
         assert _was_found_right(table(**found), table(), 72.0, 310.0) is kept
+
+    def test_several_rows_in_one_that_the_reading_has_too(self):
+        """Neither shows more than the other: the one found is kept."""
+        def table() -> _Table:
+            return _Table(top=100.0, text="", bottom=200.0, x0=80.0, x1=300.0, rows=[["n", "x"], ["a<br>b", "1<br>2"], ["c", "3"]])
+
+        assert _was_found_right(table(), table(), 72.0, 310.0)
 
     @pytest.mark.parametrize(("name", "values", "kept"), [
         ("", ["", "", "", "", "", "5"], True),  # one value, of the last row
@@ -1186,3 +1200,403 @@ class TestNameInTheMargin:
         ([(50, 60, 540), (800, 60, 540), (40, 30, 540)], True), ([(50, 200, 540), (800, 200, 540), (40, 60, 540)], False)])
     def test_the_frame_of_the_page(self, rules, frame):
         assert _are_the_frame_of_the_page(rules, rules[0][1], [rules[0][0], rules[1][0]], 842.0) is frame
+
+
+_NUMBERS = [["Method", "Score", "Time"], ["first", "0.81", "12.5"], ["second", "0.77", "30.1"], ["third", "0.93", "8.4"]]
+_NUMBERS_XS = (80, 240, 340)
+
+
+def _at(rows: list[list[str]], top: float) -> list[_Line]:
+    return _lines(rows, xs=_NUMBERS_XS, top=top)
+
+
+class TestBetweenRulesWithoutACaption:
+    """A table between three rules or more, with names of columns between the first two: no caption says where it begins
+    and ends, so what stands between two of the rules must be a part of a table."""
+
+    def test_it_is_read_from_its_region(self):
+        text = _convert(lambda canvas: _table(canvas, _SETTINGS, caption=""))
+        assert _tables(text) == [_SETTINGS_TABLE] and _AS_LINES not in text
+
+    def _regions(self, between: list[_Line], *rules: float, more: tuple[tuple[float, float, float], ...] = (), rows_at: float = 122.0) -> list[list[float]]:
+        """The heights of the rules of each region of a page: a table between rules at 102, 118 and 160, `between` under it
+        and a second table from 400 on."""
+        lines = [*_at(_NUMBERS[:1], 106), *_at(_NUMBERS[1:], rows_at), *between, *_at(_NUMBERS[:1], 404), *_at(_NUMBERS[1:], 420)]
+        page = _page(lines, [*((top, 72.0, 420.0) for top in (102, 118, 160, *rules, 400, 416, 460)), *more])
+        return [tops for (_, _, tops), below, _, _ in _named_regions(page).regions if below is None]
+
+    _TWO = [[102, 118, 160], [400, 416, 460]]
+
+    @pytest.mark.parametrize("between", [
+        [],  # free space
+        _lines([["Words of a line that stands alone between two tables of a page"]], top=170, xs=(80,)),  # and more free space
+        _lines([["One line of text under it"], ["and one more of them"]] * 9, top=164, xs=(80,)),  # rows of one piece each
+        _lines([["The caption of a figure stands here", "a b"], *[["some cell", "another"]] * 18], top=164),
+    ])
+    def test_two_tables_on_rules_of_one_width(self, between):
+        if len(between) > 20:
+            between[0].text = "Figure 2: The parts."
+        assert self._regions(between) == self._TWO
+
+    @pytest.mark.parametrize(("height", "whole"), [(185.0, True), (189.0, False)])
+    def test_the_free_space_a_table_may_have(self, height, whole):
+        """Three sizes of its text (9pt), from the last row to the rule under it."""
+        lines = [*_at(_NUMBERS[:1], 106), *_at(_NUMBERS[1:], 126)]
+        page = _page(lines, [(top, 72.0, 420.0) for top in (102, 118, height)])
+        assert len(_named_regions(page).regions) == whole
+
+    def test_a_justified_paragraph_is_no_row(self):
+        """Its words stand as far apart as cells, all of them alike; those of a row do not."""
+        words = ["Words", "of", "a", "line", "set", "to", "the", "width"]
+
+        def line(top: float, gaps: list[float], words: list[str] = words) -> _Line:
+            at, placed = 74.0, []
+            for word, gap in zip(words, [*gaps, 0.0], strict=True):
+                placed.append((at, at + 5.0 * len(word), word))
+                at += 5.0 * len(word) + gap
+            return _Line(top=top, bottom=top + 9, x0=74, x1=placed[-1][1], text=" ".join(words), size=9, words=tuple(placed))
+
+        def regions(gaps: list[float], words: list[str] = words) -> int:
+            return len(self._regions([line(164 + 12 * row, gaps, words) for row in range(19)]))
+
+        assert regions([28.0] * 7) == 2
+        assert regions([28.0, 28.0, 28.0, 20.0, 36.0, 28.0, 28.0]) == 1
+        # the space after a mark is wider in some of them
+        assert regions([28.0, 28.0, 28.0, 36.0, 28.0, 28.0, 28.0], [*words[:3], "line,", *words[4:]]) == 2
+
+    @pytest.mark.parametrize(("rules", "found"), [
+        ([(250.0, 100.0, 300.0), (300.0, 100.0, 300.0)], 2),  # a table of its own stands between the two
+        ([(250.0, 100.0, 300.0)], 1),  # a rule under a name
+        ([(250.0, 40.0, 300.0), (300.0, 40.0, 300.0)], 1),  # of a table beside them
+    ])
+    def test_the_rules_of_a_table_between_them(self, rules, found):
+        between = _at(_NUMBERS[1:] * 6 + _NUMBERS[1:2], 164)
+        assert len(self._regions(between, more=tuple(rules))) == found
+
+    def test_a_rule_drawn_twice(self):
+        """Under the names it is one rule of the table; under the rows it is the last of one table and the first of the next."""
+        rows = _at(_NUMBERS[1:] * 6 + _NUMBERS[1:2], 168)
+        assert self._regions(rows, 164) == [[102, 118, 160], [164, 400, 416, 460]]
+        names = [*_at(_NUMBERS[:1], 106), *_at(_NUMBERS[1:], 126)]
+        assert [region[0][2] for region in _named_regions(_page(names, [(top, 72.0, 420.0) for top in (102, 118, 122, 164)])).regions] == [[102, 118, 164]]
+
+    def test_a_region_with_a_caption_is_not_read_twice(self):
+        lines = [_CAPTION_LINE, *_lines(_SETTINGS)]
+        assert [below for _, below, _, _ in _named_regions(_page(lines, _RULES)).regions] == [False]
+
+    def test_rows_past_the_rules(self):
+        """The rules around the names and the first rows of a table that goes on are not the whole of its frame."""
+        lines = [*_at(_NUMBERS[:1], 106), *_at(_NUMBERS[1:] * 3, 122)]
+        rules = [(102.0, 72.0, 420.0), (118.0, 72.0, 420.0)]
+        for last, read in ((194.0, 0), (230.0, 1)):
+            page = _page(lines, [*rules, (last, 72.0, 420.0)], strokes=[], bands=[])
+            assert len(_named_tables(page, _named_regions(page))) == read, last
+
+    def test_the_bars_of_a_chart_cross_the_lines_of_its_grid(self):
+        lines = [*_at(_NUMBERS[:1], 106), *_at(_NUMBERS[1:], 122)]
+        rules = [(top, 72.0, 420.0) for top in (102.0, 118.0, 160.0)]
+        for bands, read in (([], 1), ([(110.0, 158.0, 90.0, 120.0)], 0), ([(120.0, 158.0, 90.0, 120.0)], 1)):
+            page = _page(lines, rules, strokes=[], bands=bands)
+            assert len(_named_tables(page, _named_regions(page))) == read
+
+    def test_two_tables_with_a_rule_of_both_between_them(self):
+        """Each was found with its own names."""
+        lines = [*_at(_NUMBERS[:1], 106), *_at(_NUMBERS[1:], 122), *_at([["Group", "Low", "High"]], 164), *_at(_NUMBERS[1:], 180)]
+        rules = [(top, 72.0, 420.0) for top in (102.0, 118.0, 160.0, 218.0)]
+
+        def found(names: list[str], top: float) -> _Table:
+            return _Table(top=top, text="", bottom=top + 50, x0=80, x1=360, rows=[names, *_NUMBERS[1:]])
+
+        for second, read in ((["Group", "Low", "High"], 0), (["fourth", "0.6", "7.5"], 1)):
+            page = _page(lines, rules, strokes=[], bands=[])
+            regions = _named_regions(page)
+            page.tables = [found(_NUMBERS[0], 106), found(second, 164)]
+            assert len(_named_tables(page, regions)) == read
+
+    @pytest.mark.parametrize(("upright", "read"), [
+        ((72.0, 102.0, 160.0), 0),  # the side of a box
+        ((420.0, 130.0, 160.0), 0),
+        ((230.0, 102.0, 160.0), 1),  # a line between two columns
+        ((72.0, 40.0, 103.0), 1),  # over the rules
+        ((72.0, 159.0, 300.0), 1),  # under them
+    ])
+    def test_a_vertical_line_at_an_end_of_the_rules(self, upright, read):
+        lines = [*_at(_NUMBERS[:1], 106), *_at(_NUMBERS[1:], 122)]
+        page = _page(lines, [(top, 72.0, 420.0) for top in (102.0, 118.0, 160.0)], strokes=[], bands=[], uprights=[upright])
+        assert len(_named_tables(page, _named_regions(page))) == read
+
+    @pytest.mark.parametrize(("others", "reach", "read"), [
+        ((102.0, 118.0, 160.0), 560.0, 0),  # the other half of a form
+        ((102.0, 118.0, 160.0), 420.0, 1),  # nothing that was found goes on there
+        ((102.0, 160.0), 560.0, 1),
+        ((110.0, 130.0, 170.0), 560.0, 1),  # at other heights: a table of its own
+    ])
+    def test_rules_beside_these_at_the_same_heights(self, others, reach, read):
+        lines = [*_at(_NUMBERS[:1], 106), *_at(_NUMBERS[1:], 122)]
+        for start, end in ((432.0, 580.0), (10.0, 60.0)):
+            page = _page(lines, [*((top, 72.0, 420.0) for top in (102.0, 118.0, 160.0)), *((top, start, end) for top in others)], strokes=[], bands=[])
+            regions = _named_regions(page)
+            left, right = (80.0, reach) if start > 420 else (80.0 - (reach - 420.0) / 2, 420.0)
+            page.tables = [_Table(top=106, text="", bottom=155, x0=left, x1=right, rows=[["a", "b"], ["c<br>d", "1<br>2"]])]
+            assert len(_named_tables(page, regions)) == read, start
+
+    def test_columns_of_text_between_rules_are_written_once(self):
+        """A newsletter: three titles between two rules, a column of text under each and a rule at the foot."""
+        from reportlab.lib.utils import simpleSplit
+
+        texts = {"River": "The council met in the spring to look at the plans for the river and the old bridge. Members asked how long it would take. ",
+                 "Market": "Visitors came from every part of the region and stayed for a week or more. The streets were full until late at night. ",
+                 "Harvest": "Farmers expect a good harvest after the mild winter. Prices of wheat fell a little in March but have held since then. "}
+
+        def draw(canvas):
+            for y in (702, 682, 682 - 12 * 15 - 10):
+                canvas.line(72, y, 520, y)
+            for x, (title, text) in zip((74, 228, 382), texts.items(), strict=True):
+                canvas.setFont("Helvetica-Bold", 11)
+                canvas.drawString(x, 688, title)
+                canvas.setFont("Helvetica", 9)
+                for number, line in enumerate(simpleSplit(f"{title} begins. {text * 9}", "Helvetica", 9, 138)[:15]):
+                    canvas.drawString(x, 668 - 12 * number, line)
+
+        text = _convert(draw)
+        assert [text.count(f"{title} begins.") for title in texts] == [1, 1, 1] and "| ---" not in text
+
+    @pytest.mark.parametrize(("title", "under", "cut"), [
+        (["The machines"], [["Device", "Place", "Name"]], True),  # the names of another table follow
+        (["The machines"], [["fourth", "0.52", "7.1"]], False),  # a row: the title of a group
+        (["The machines"], [["Device", "Place", "Name"], ["fourth", "0.52", "7.1"]], False),
+        (["The machines"], [["One more line"]], False),
+        (["The", "machines"], [["Device", "Place", "Name"]], False),
+    ])
+    def test_a_title_alone_between_two_tables(self, title, under, cut):
+        rows = _at(_NUMBERS[1:], 122)
+        last = 180 + 12 * len(under)
+        lines = [*_at(_NUMBERS[:1], 106), *rows, *_at([title], 166), *_at(under, 182), *_at(_NUMBERS[1:], last + 4)]
+        page = _page(lines, [(top, 72.0, 420.0) for top in (102, 118, 160, 178, last, last + 44)])
+        assert [region[0][2] for region in _named_regions(page).regions] == (
+            [[102, 118, 160], [178, last, last + 44]] if cut else [[102, 118, 160, 178, last, last + 44]])
+
+    def test_a_title_in_a_form_with_a_rule_under_every_row(self):
+        rows = [["Method", "Score", "Time"], ["first", "0.81", "12.5"], ["second", "0.77", "30.1"], ["The inspection"], ["Inside", "Physical", "None"],
+                ["Outside", "Physical", "None"], ["Value", "None", "None"]]
+        lines = [line for number, row in enumerate(rows) for line in _at([row], 106 + 16 * number)]
+        tops = [102.0 + 16 * number for number in range(len(rows) + 1)]
+        assert [region[0][2] for region in _named_regions(_page(lines, [(top, 72.0, 420.0) for top in tops])).regions] == [tops]
+
+    def test_the_columns_of_the_page_are_still_looked_for(self, monkeypatch):
+        """A page is read in columns when no caption names a table on it, whatever its rules are."""
+        looked: list[int] = []
+        monkeypatch.setattr(pdf, "_set_columns_apart", lambda page: looked.append(1) or [])
+        _convert(lambda canvas: _table(canvas, _SETTINGS, caption=""))
+        assert looked == [1]
+        _convert(lambda canvas: _table(canvas, _SETTINGS))
+        assert looked == [1]
+
+
+class TestTheLooksOfATable:
+    """`_has_names_and_rows`: what stands between three rules is a table when it has names of columns and rows of cells."""
+
+    def _has(self, rows: list[list[str]], *, names: int = 1, named: bool = True, lines: int = 0, under: int = 0) -> bool:
+        """`names`: how many rows stand over the second rule; `lines`: how many lines its names have, when they are one row
+        of the table; `under`: how many rows stand between the second rule and the third (all of them by default)."""
+        xs = tuple(80 + 60 * column for column in range(len(rows[0])))
+        top = [["Name"] * len(xs)] * lines or rows[:names]
+        own = [*_lines(top, xs=xs), *_lines(rows[names:], xs=xs, top=108 + 12 * len(top))]
+        second = 106.5 + 12 * len(top)
+        last = 120.0 + 12 * len(own)
+        return _has_names_and_rows(_Table(top=100, text="", bottom=last, x0=80, x1=400, rows=rows), tuple(own),
+                                   [100.0, second, second + 12 * under if under else last, last][:4 if under else 3], named)
+
+    _ROWS = [["a", "1", "2"], ["b", "3", "4"], ["c", "5", "6"], ["d", "7", "8"]]
+
+    def test_names_over_rows(self):
+        assert self._has([["Method", "Score", "Time"], *self._ROWS])
+        assert not self._has([["Method", "Score", "Time"], self._ROWS[0]])  # one row
+        assert not self._has([["10", "20", "30"], *self._ROWS])  # no names
+        assert not self._has([["Method", "", ""], *self._ROWS])  # one
+        rows = [["Method", "Score"], ["a", "1"], ["b", "2"]]
+        table = _Table(top=100, text="", bottom=150, x0=80, x1=400, rows=rows)
+        assert not _has_names_and_rows(table, tuple(_lines(rows)), [100.0, 160.0], True)  # all of it between two rules
+
+    def test_names_on_several_lines(self):
+        rows = [["Method", "Score", "Time"], *self._ROWS]
+        assert self._has(rows, lines=6) and not self._has(rows, lines=7)
+        assert self._has([["Kind", "Low", "High"]] * 3 + self._ROWS, names=3)
+        assert not self._has([["Kind", "Low", "High"]] * 4 + self._ROWS, names=4)  # rows with a rule under the fourth
+
+    def test_names_that_are_not_the_header(self):
+        """Rows over the second rule that were not read as the header name the columns when one of them has a cell in each."""
+        rows = [["", "Group", "", "Range"], ["Method", "", "", ""], ["", "20", "50", "90"], *[[*row, "9"] for row in self._ROWS]]
+        assert self._has(rows, names=3, named=False)
+        rows[2] = ["", "20", "", "90"]
+        assert not self._has(rows, names=3, named=False)
+
+    def test_the_last_row_of_the_table_above(self):
+        names = ["Method", "Score", "Time"]
+        assert not self._has([["Total", "all of them", ""], names, *self._ROWS], under=1)
+        assert self._has([["Total", "all of them", ""], names, *self._ROWS], under=2)
+        assert self._has([["", "all of them", ""], names, *self._ROWS], under=1, named=True) is False  # one name of three
+        assert self._has([["", "Low", "High"], names, *self._ROWS], under=1)  # the names of groups
+
+    def test_the_labels_of_a_chart(self):
+        rows = [["one", "two", "three"], ["96", "99", "98 96"], ["88", "89", "94"], ["70", "71", "72"]]
+        assert self._has(rows)
+        rows[2][2] = "94 92"
+        assert not self._has(rows)
+
+    def test_a_list_of_contents(self):
+        rows = [["Contents", "4"], ["Framework", "6"], ["Administration", "11"]]
+        assert not self._has(rows)
+        assert self._has([["Contents", "Page"], *rows[1:]]) and self._has([["Contents", "9"], *rows[1:]])
+
+    def test_a_first_column_without_a_name(self):
+        rows = [["", "Number"], ["Sentences", "9634"], ["Tokens", "8050"]]
+        assert self._has(rows)
+        assert not self._has([["Number", ""], *rows[1:]])
+        assert not self._has([["", "Number"], ["Sentences", "many"], ["Tokens", "more"]])
+        assert not self._has([["", "Number"], ["Words", ""], *rows[1:], ["Lines", "70"]])  # a row without a value
+
+    def test_rows_that_are_mostly_empty(self):
+        rows = [["Method", "Score", "Time"], ["a", "", ""], ["b", "1", "2"], ["c", "", ""], ["d", "3", "4"], ["e", "5", "6"]]
+        assert self._has(rows)
+        rows[2] = ["b", "", ""]
+        assert not self._has(rows)
+
+    def test_names_that_stand_for_several_rows(self):
+        """`\\multirow`: each name once, in the middle of its rows; the second column names every row, and the others hold values."""
+        def rows(first: int, text: str = "1", second: str = "kind") -> list[list[str]]:
+            return [["Set", "Kind", "Score"], *[["name" if row < first else "", second if row else "kind", text] for row in range(8)]]
+
+        assert self._has(rows(2))
+        assert not self._has(rows(1))  # one name for eight rows
+        assert not self._has(rows(2, text="word"))
+        assert not self._has(rows(2, second=""))
+        wide = [[*row, *row[2:], *row[2:]] for row in rows(2)]
+        assert self._has(wide)
+        wide[3][1] = ""  # a row of values without a name in the second column
+        assert not self._has(wide)
+        assert not self._has([["Set", "", "Score"], *rows(2)[1:]])
+
+
+class TestTablesFoundBesideIt:
+    """What the searches found elsewhere is kept when the page is looked at again: with lines gone they may not find it."""
+
+    def test_which_tables_are_kept(self):
+        def table(**more: object) -> _Table:
+            return _Table(**{"top": 300.0, "text": "", "bottom": 350.0, "x0": 80.0, "x1": 300.0, "rows": [["a", "b"]], **more})
+
+        lines = _lines([["a", "b"], ["c", "d"]], top=310)
+        before, beside, drawn = table(), table(), table(cells=((80.0, 300.0, 300.0, 350.0),))
+        over = table(top=120.0, bottom=150.0)
+        page = _page([lines[0]], [], tables=[before, beside, drawn, over])
+        kept, own = _found_beside(page, [before], lines, [tuple(_lines(_SETTINGS))])
+        assert [found is beside for found in kept] == [True]
+        assert own == {id(line) for line in lines[1:]}  # the first is still on the page: no cell of the table
+
+    def test_the_lines_of_a_cell_that_reach_past_the_box_of_the_table(self):
+        """The box of a last row with a cell of two lines may be that of its middle."""
+        lines = _lines([["a", "b"], ["c", "d"], ["of two", ""]], top=310)
+        last = _Line(top=322.0, bottom=331.0, x0=80.0, x1=120.0, text="c of two", size=9, joined=(lines[2], lines[4]))
+        found = _Table(top=310.0, text="", bottom=331.0, x0=80.0, x1=300.0, rows=[["a", "b"], ["c of two", "d"]], lines=[lines[:2], [last, lines[3]]])
+        _, own = _found_beside(_page([], [], tables=[found]), [], lines, [tuple(_lines(_SETTINGS))])
+        assert own == {id(line) for line in lines}
+
+    def test_a_table_the_second_look_does_not_find(self, monkeypatch):
+        find, looks = pdf._find_tables, []
+
+        def once(page):
+            looks.append(1)
+            if len(looks) == 1:
+                find(page)
+
+        def draw(canvas):
+            bottom = _table(canvas, _SETTINGS)
+            canvas.setFont("Helvetica", 9)
+            for number, row in enumerate(_MONTHS):
+                for x, cell in zip(_MONTHS_XS, row, strict=True):
+                    canvas.drawString(x, bottom - 60 - 13 * number, cell)
+
+        monkeypatch.setattr(pdf, "_find_tables", once)
+        text = _convert(draw)
+        assert len(looks) == 2 and _tables(text) == [_SETTINGS_TABLE, _MONTHS_TABLE]
+        assert all(text.count(month) == 1 for month in ("June", "August"))
+
+
+class TestCellsThatGoOnUnderTheirText:
+    """The lines of a row with two long cells or more have no first cell, or the rest of it: no space tells them from rows."""
+
+    _COLUMNS = [(74.0, 150.0), (150.0, 260.0), (260.0, 420.0)]
+    _ENDS = [140.0, 250.0, 410.0]
+
+    def _goes_on(self, upper: list[str], lower: list[str], ends: list[float] | None = None) -> bool:
+        xs = (80, 160, 270)
+        return _had_no_room_above(_lines([upper], xs=xs), _lines([lower], xs=xs), self._COLUMNS, ends or self._ENDS, 9.0)
+
+    @pytest.mark.parametrize(("lower", "goes_on"), [
+        (["", "structure", "in that row by one"], True),
+        (["", "structure", "Only the first"], True),  # a sentence begins on the line
+        (["", "Structure", "Only the first"], False),
+        (["goes", "structure", ""], True),
+        (["Goes", "structure", ""], False),
+        (["goes", "Structure", ""], False),
+        (["goes", "structure", "in that row by one"], False),  # a row of its own: it fills every column
+    ])
+    def test_they_begin_with_small_letters(self, lower, goes_on):
+        assert self._goes_on(["the label", "Row and the column", "In one row a long label is cut"], lower, [110.0, 245.0, 405.0]) is goes_on
+
+    def test_the_name_over_it_is_more_than_a_word(self):
+        """A dictionary of data: a name of one word, in small letters, and what it means, in each row."""
+        upper, lower = ["weight", "Row and the column", "In one row a long label is cut"], ["height", "structure", ""]
+        assert not self._goes_on(upper, lower, [110.0, 245.0, 405.0])
+        assert self._goes_on(["the weight", *upper[1:]], lower, [125.0, 245.0, 405.0])
+
+    def test_the_rest_of_a_name_alone(self):
+        upper = ["How is it to", "Row and the column", "In one row a long label is cut"]
+        assert self._goes_on(upper, ["the set go on", "", ""], [145.0, 245.0, 405.0])
+        assert not self._goes_on(upper, ["the set go on", "", ""], [155.0, 245.0, 405.0])  # there was room for it
+
+    def test_names_in_small_letters_and_what_they_mean(self):
+        rows = [["feature", "meaning"], ["about the building itself and what belongs to it", ""], ["number of rooms", "total number of rooms in the house"],
+                ["number of floors", "total number of floors in the house"], ["about the plot and the street that it stands on", ""],
+                ["area of the garden", "surface of the garden behind the house"], ["width of the street", "distance between the two sides of it"]]
+        for caption in ("", _CAPTION):
+            text = _convert(lambda canvas, caption=caption: _table(canvas, rows, xs=(78, 200), pitch=12, caption=caption))
+            assert all(f"| {name} | {meaning} |".replace("|  |", "| |") in text for name, meaning in rows), caption
+
+    def test_there_was_no_room_for_their_first_word(self):
+        upper, lower = ["the label", "Row and the column", "In one row a long label is cut"], ["", "structure", "in that row by one"]
+        assert self._goes_on(upper, lower, [140.0, 250.0, 410.0])
+        assert not self._goes_on(upper, lower, [140.0, 320.0, 410.0])
+        assert not self._goes_on(["the label", "", upper[2]], lower, [140.0, 250.0, 410.0])  # under no text
+
+    def test_one_of_the_cells_is_long(self):
+        assert not self._goes_on(["the label", "Row", "In one row"], ["", "structure", "in that row by one"], [140.0, 175.0, 320.0])
+
+    def test_in_a_table(self):
+        rows = [["Kind", "Group", "What it is"], ["One cell cut in two", "Row and column", "In one row a long label is cut in two cells, pushing each"],
+                ["", "structure", "value of that row one column to the right of its own"], ["Values left out", "Values", "A few cells are empty"]]
+        text = _convert(lambda canvas: _table(canvas, rows, xs=(78, 180, 275), right=530, pitch=10))
+        assert ("| One cell cut in two | Row and column structure | In one row a long label is cut in two cells, pushing each "
+                "value of that row one column to the right of its own |") in text
+
+
+class TestTheEndOfALongCell:
+    """The last words of the longest cells stand in a stretch where next to no other row has text: no column of their own."""
+
+    def _edges(self, plain: int, strays: list[tuple[float, float, str]], names: tuple = ()) -> list[float]:
+        rows = [[(80.0, 100.0, "a"), (160.0, 190.0, "b")]] * plain + [[(80.0, 110.0, "a longer"), stray, (160.0, 190.0, "b")] for stray in strays]
+        return _without_lone_cells([74.0, 111.0, 135.0, 196.0], set(), rows, names, 9.0)
+
+    def test_a_few_rows_of_many(self):
+        near = (113.0, 125.0, "end")
+        assert self._edges(40, [near, near]) == [74.0, 135.0, 196.0]  # 2 of 42
+        assert self._edges(20, [near, near]) == [74.0, 111.0, 135.0, 196.0]  # of 22: more than 6 %
+        assert self._edges(40, [near, (119.0, 131.0, "far")]) == [74.0, 111.0, 135.0, 196.0]  # further off than a space
+
+    def test_a_name_over_a_group_of_columns_is_not_its_name(self):
+        stray = (114.0, 128.0, "end")
+        assert self._edges(4, [stray], ((112.0, 134.0, "Name"),)) == [74.0, 111.0, 135.0, 196.0]
+        assert self._edges(4, [stray], ((90.0, 156.0, "A group"),)) == [74.0, 135.0, 196.0]
+        # a name wider than its column, over one value in the middle of it
+        assert self._edges(4, [(121.0, 125.0, "*")], ((105.0, 141.0, "Significance"),)) == [74.0, 111.0, 135.0, 196.0]
+        assert self._edges(4, [(121.0, 125.0, "*")]) == [74.0, 135.0, 196.0]  # without a name it is the end of a cell

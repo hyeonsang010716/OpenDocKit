@@ -177,12 +177,14 @@ from opendockit.extractors._pdf_model import (
     _visual_rows,
 )
 from opendockit.extractors._pdf_named_tables import (
+    _found_beside,
     _from_the_left,
     _heights_of_named_tables,
     _may_be_of_a_named_table,
     _Named,
     _named_regions,
     _named_tables,
+    _still_on_the_page,
 )
 from opendockit.extractors._pdf_names_above import _join_names_above
 from opendockit.extractors._pdf_names_over_cells import _join_names_over_cells
@@ -898,11 +900,12 @@ def _find_tables_and_order(page: _Page, stated: Collection[str]) -> None:
     _extract_ledgers(page)
     _extract_answer_columns(page)
     named = _named_regions(page)
-    columns = []
+    columns = [] if any(below is not None for _, below, _, _ in named.regions) else _set_columns_apart(page)
+    if columns:
+        named = _still_on_the_page(named, page)
     if named.regions:
         _find_tables_around_named_ones(page, named)
     else:
-        columns = _set_columns_apart(page)
         _find_tables(page)
     # after the regions were looked at: a table the searches found in parts is read whole from its region
     named = _join_names_above(page, stated)
@@ -941,9 +944,10 @@ def _find_tables(page: _Page) -> None:
 
 
 def _find_tables_around_named_ones(page: _Page, named: _Named) -> None:
-    """`_find_tables` for a page with a region its document names as a table (`_pdf_named_tables`). Where the searches do
+    """`_find_tables` for a page with a region between rules that may be a table (`_pdf_named_tables`). Where the searches do
     not find such a table whole it is read from its region, and the searches are taken back and look at the page again
-    without its lines: what they had made of them, with lines from beside the region, is then made of those lines alone
+    without its lines: what they had made of them, with lines from beside the region, is then made of those lines alone.
+    A table they found elsewhere is kept: with lines gone from the page they may not find it again
     (Pinned by: test_pdf_named_tables.py::TestTheRestOfThePage)."""
     lines, tables, drawings = list(page.lines), list(page.tables), list(page.drawings)
     prose_lines, listed_chars = set(page.prose_lines), page.listed_chars
@@ -953,14 +957,15 @@ def _find_tables_around_named_ones(page: _Page, named: _Named) -> None:
     read = _named_tables(page, named)
     if not read:
         return
+    kept, of_kept = _found_beside(page, tables, lines, [own for _, own in read])
     for item, state in written_on:
         for name, value in zip(item.__slots__, state, strict=True):
             setattr(item, name, value)
-    taken = {id(line) for _, own in read for line in own}
+    taken = {id(line) for _, own in read for line in own} | of_kept
     page.lines, page.tables, page.drawings = [line for line in lines if id(line) not in taken], tables, drawings
     page.prose_lines, page.listed_chars = prose_lines, listed_chars
     _find_tables(page)
-    page.tables.extend(table for table, _ in read)
+    page.tables += [*(table for table, _ in read), *kept]
     # the rows a writer shades at the end of a table are a table with rules of their own: they join the one read
     _join_parts_between_rules(page, {id(table) for table, _ in read})
     _join_group_headers(page)
