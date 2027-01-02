@@ -360,7 +360,7 @@ _STAYS_ON_THE_PAGE = ("#", "mailto:", "tel:", "javascript:")
 def _is_page_of_a_site(soup: BeautifulSoup) -> bool:
     """Whether the page has a menu (`<nav>`) or leads to more pages than a document does. Asked while the menus are still in it, and only
     of a page with an `<aside>`: what else is beside the text is no matter."""
-    if soup.find("aside") is None or soup.find("nav") is not None:
+    if soup.find("aside") is None or soup.find("nav") is not None or soup.find(attrs={"role": "navigation"}) is not None:
         return True
     links = soup.find_all(lambda tag: tag.name == "a" and not str(tag.get("href") or "#").strip().lower().startswith(_STAYS_ON_THE_PAGE),
                           limit=_LINKS_OF_A_DOCUMENT + 1)
@@ -393,9 +393,13 @@ def _drop_sidebars(soup: BeautifulSoup, of_a_site: bool) -> None:
     _decompose_all(beside)
 
 
+def _is_of_a_list_of_contents(tag: Tag) -> bool:
+    return tag.name in _HEADINGS or tag.name == "a" and str(tag.get("href") or "#").strip().startswith("#")
+
+
 def _is_only_links(aside: Tag) -> bool:
-    """Whether every word of the aside is in a link, its title aside."""
-    linked = {id(text) for link in aside.find_all(["a", *_HEADINGS]) for text in link.find_all(string=True)}
+    """Whether every word of the aside is in a link to a place of the same page, its title aside: a list of contents."""
+    linked = {id(text) for link in aside.find_all(_is_of_a_list_of_contents) for text in link.find_all(string=True)}
     return aside.find("a") is not None and all(id(text) in linked or isinstance(text, PreformattedString) or not text.strip()
                                                for text in aside.find_all(string=True))
 

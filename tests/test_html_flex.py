@@ -82,10 +82,66 @@ class TestChildrenThatAreBlocks:
         assert _text('<p class="line"><b>re</b><span>open</span></p>') == "**re**open"
 
 
+    @pytest.mark.parametrize(("html", "text"), [
+        ('<p><span class="cap">O</span>nce upon a time</p>', "Once upon a time"),
+        ('<p><span style="float:left;display:block">O</span>nce upon a time</p>', "Once upon a time"),
+        ('<p><span class="tag">Ctrl</span>+<span class="tag">C</span></p>', "Ctrl+C"),
+        ('<p>The <span class="tag">x</span>-axis and <span class="tag">a</span>\'s end</p>', "The x-axis and a's end"),
+        ('<p><span class="tag">\uc11c\uc6b8</span>\uc5d0\uc11c</p>', "\uc11c\uc6b8\uc5d0\uc11c"),
+        ('<p>word<sup class="tag">1</sup></p>', "word^1"),
+        ('<p>W<span class="tag"></span>ord</p>', "Word"),
+        ('<p><a href="https://a.b/c">the docs</a><i class="tag"></i>.</p>', "[the docs](https://a.b/c)."),
+    ])
+    def test_a_sentence_goes_on_through_a_box_in_it(self, html, text):
+        """A key, a tag or a link drawn as a button stands in its sentence, and so does an initial over two lines."""
+        style = "<style>.tag{display:inline-block;padding:2px} .cap{display:block;font-size:3em}</style>"
+
+        assert _text(style + html) == text
+
+
+class TestValuesInPieces:
+    @pytest.mark.parametrize("pieces", [
+        "$|19.99", "\u20ac|1,299|/mo", "2027|-|01|-|02", "12:|30", "joe|@|example.com", "https://|example.com|/path", "4|2",
+        "2027|\u5e74|5|\u6708", "Reviews (|25|)", "\u201cGreat book|\u201d", "W|e|ch|s|e|l"])
+    def test_a_value_is_one_word(self, pieces):
+        spans = "".join(f"<span>{piece}</span>" for piece in pieces.split("|"))
+
+        assert _text(f'<div class="row">{spans}</div>').replace("\\", "") == pieces.replace("|", "")
+
+    def test_a_row_with_a_gap_is_parted_at_its_signs(self):
+        assert _text('<div class="gap"><a>Home</a><span>/</span><a>News</a></div>') == "Home / News"
+
+    def test_letters_apart_by_a_gap_are_one_word(self):
+        assert _text('<div class="gap">' + "".join(f"<b>{letter}</b>" for letter in "SALE") + "</div>").replace("*", "") == "SALE"
+
+
+class TestRulesForElementsOfAName:
+    @pytest.mark.parametrize("css", [
+        ".menu { color: red; span { display: block } }",
+        "@media print { .x { color: red } span { display: block } }",
+        "@media (max-width: 480px) { a, span { display: block !important } }",
+        "span { display: block } .t span { display: inline }",
+    ])
+    def test_a_rule_for_every_element_of_a_name_is_not_read(self, css):
+        assert _text(f"<style>{css}</style><p>wri<span>tt</span>en</p>") == "written"
+
+    def test_the_rule_after_a_block_of_rules_is_read(self):
+        css = "@media print { .x { color: red } .y { color: red } } .card2 span { display: block }"
+
+        assert _text(f'<style>{css}</style><p class="card2"><span>Hall</span><span>Row 4</span></p>') == "Hall Row 4"
+
+
+class TestSelectorsThatAreNone:
+    @pytest.mark.parametrize("selector", [".a, >", ">", "> .a", ".a >", "", ",", ".", "..a", ".a" + " " * 5_000 + ".b:hover"])
+    def test_the_page_is_read(self, selector):
+        """One of them took the document down, and one of spaces alone took minutes."""
+        assert _text(f"<style>{selector}{{display:flex}}</style><p>re<i>open</i></p>") == "reopen"
+
+
 class TestLimits:
     """Past what is read no space is put in, and nothing else changes."""
 
-    @pytest.mark.parametrize("name", ["_CSS_CHARS_MAX", "_SELECTORS_MAX", "_MATCHES_MAX"])
+    @pytest.mark.parametrize("name", ["_CSS_CHARS_MAX", "_SELECTORS_MAX", "_STEPS_MAX", "_CHILDREN_WALKED_MAX"])
     def test_past_a_limit_the_page_is_read_as_it_was(self, name, monkeypatch):
         monkeypatch.setattr(_html_flex, name, 0)
 
@@ -95,16 +151,22 @@ class TestLimits:
     @pytest.mark.parametrize("make", [
         lambda n: "<style>.a{display:flex}</style>" + "<div class=a>" * n + "<b>x</b><b>y</b>" + "</div>" * n,
         lambda n: "<style>.a{display:flex}</style>" + "<div class=a><b>x</b><b>y</b></div>" * n,
-        lambda n: "<style>.a{display:flex}</style><div class=a>" + "<b>x</b><i>y</i>" * n + "</div>",
+        lambda n: "<style>.a{display:flex}</style><div class=a>" + "<b>xx</b><i>yy</i>" * n + "</div>",
         lambda n: "<style>" + ".a .b{display:flex}" * n + "</style>" + "<div class=b><b>x</b><b>y</b></div>" * (n // 10),
         lambda n: "<style>" + "display:flex " * n + "</style><div class=b><b>x</b><b>y</b></div>",
+        lambda n: "<style>" + "margin: gap:0" * n + "0" * n + "{display:inline-block;" + "margin:" * n + "gap:" + "0" * n + "}</style><b>x</b><i>y</i>",
         lambda n: "<style>.a{display:flex}</style>" + "<b>" * n + "x" + "</b><i>y</i>" * n,
-    ], ids=["deep", "rows", "children", "rules", "no-blocks", "inline-deep"])
+    ], ids=["deep", "rows", "children", "rules", "no-blocks", "declarations", "inline-deep"])
     def test_takes_linear_time(self, make):
         from opendockit.extractors._html_base import parse_html
 
         def seconds(size: int) -> float:
             soups = [parse_html(make(size)) for _ in range(3)]
-            return fastest(lambda: _html_flex.part_what_a_row_sets_apart(soups.pop()), 3)
+
+            def once() -> None:
+                soup = soups.pop()
+                _html_flex.part_what_a_row_sets_apart(soup, _html_flex.rows_and_blocks(soup))
+
+            return fastest(once, 3)
 
         assert seconds(16_000) < 12 * seconds(4_000) + 0.05

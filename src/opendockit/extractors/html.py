@@ -66,7 +66,7 @@ from opendockit.extractors._html_dom import (
     _with_table_around_bare_rows,
     _with_title_heading,
 )
-from opendockit.extractors._html_flex import part_what_a_row_sets_apart
+from opendockit.extractors._html_flex import part_what_a_row_sets_apart, rows_and_blocks
 from opendockit.extractors._html_mail import (
     _calendar_html,
     _declared_charset,
@@ -533,13 +533,14 @@ def _extract(text: str, encoding: str, options: ConvertOptions,
     base = _base_address(soup)
     _open_menus_holding_the_page(soup, whole)
     of_a_site = _is_page_of_a_site(soup)
-    part_what_a_row_sets_apart(soup)
+    rows = rows_and_blocks(soup)
     _decompose_all(_unrendered(soup))
     _drop_sidebars(soup, of_a_site)
     # Not only comments: a DOCTYPE in the middle of the body is a node of its own too, and its name came out as the paragraph
     # `html` (Pinned by: test_audit_html_text.py::TestDoctypeInsideTheBody)
     _decompose_all(soup.find_all(string=lambda node: isinstance(node, PreformattedString)))
     _drop_hidden(soup, kept=folded, whole=whole)
+    part_what_a_row_sets_apart(soup, rows)
     _drop_permalinks(soup)
     _keep_preserved_line_breaks(soup)
     _unwrap_line_numbered_code(soup)

@@ -216,6 +216,12 @@ class TestAsideOfADocument:
 
     def test_a_page_with_a_menu_is_one_of_a_site(self):
         assert "Belgrave" not in self._text(around="<nav>Home</nav>")
+        assert "Belgrave" not in self._text(around="<div role='navigation'>Home</div>")
+
+    def test_a_column_of_addresses_is_no_list_of_contents(self):
+        desk = "<aside><h2>Contact</h2><a href='mailto:desk@hotel.example'>desk@hotel.example</a> <a href='tel:+4420'>+44 20</a></aside>"
+
+        assert "desk@hotel.example" in convert(f"<body>{desk}{self._BODY}</body>".encode(), "a.html").text
 
     def test_the_contents_of_the_document_are_left_out(self):
         """An aside of nothing but links leads through the document; its words are those of the titles."""
