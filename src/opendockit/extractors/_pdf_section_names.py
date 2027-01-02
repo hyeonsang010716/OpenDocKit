@@ -29,7 +29,8 @@ _NAME_MIN_RATIO = 0.7
 _UNDER_LARGER_MAX = 0.3
 # The farthest the text under a name may begin, in the size of the name
 _UNDER_GAP_MAX = 4.0
-# How a line that is a text of its own ends
+# How a line that is a text of its own ends, and the characters of one that is the beginning of a text however it ends
+_LONG = 40
 _ENDS_A_SENTENCE = re.compile(r"[.!?。．！？다][)\"'\u201d\u2019\]]*\s*$")
 
 
@@ -84,9 +85,9 @@ def _one_of_a_row(name: _Line, page: _Page) -> bool:
 
 
 def _running(paragraph: _Paragraph) -> bool:
-    """Whether a paragraph is running text: several lines, or one that ends a sentence and is not bold."""
+    """Whether a paragraph is running text: several lines, or one that is not bold and is long or ends a sentence."""
     first = paragraph.lines[0]
-    return len(paragraph.lines) > 1 or (not first.bold and _ENDS_A_SENTENCE.search(first.text) is not None)
+    return len(paragraph.lines) > 1 or (not first.bold and (len(first.text) >= _LONG or _ENDS_A_SENTENCE.search(first.text) is not None))
 
 
 def _stands_over(name: _Paragraph, under: _Paragraph) -> bool:
@@ -122,14 +123,15 @@ def _level_of_names(named: list[_Named], titles: list[_Titled], last: int) -> li
     and the first page of a paper may stand behind a cover with its title (Pinned by: test_pdf_section_names.py)."""
     if not named or not titles:
         return []
-    alone = sum(title.level == titles[0].level for title in titles) == 1
+    alone = sum(title.level == titles[0].level for title in titles) == 1 and not _names_a_section(titles[0].paragraph.lines[0].text)
     sections = [title for title in titles[alone:] if title.parts == 1 or _names_a_section(title.paragraph.lines[0].text)]
     votes = Counter(title.level for title in sections)
     shared = Counter(title.level for title in titles[1:])
-    highest = min((depth for depth, times in shared.items() if times > 1), default=last)
-    level = min(votes, key=lambda depth: (-votes[depth], depth)) if votes else highest
+    level = (min(votes, key=lambda depth: (-votes[depth], depth)) if votes
+             else min((depth for depth, times in shared.items() if times > 1), default=last))
     if not any(_names_a_section(title.paragraph.lines[0].text) for title in sections):
-        level = min(level, highest)
+        level = min((depth for depth, times in shared.items() if times > 1 and min(title.level for title in titles) < depth < level),
+                    default=level)
     begun = {title.page.number for title in sections} | {name.page.number for name in named if not name.ends}
     begun |= set(sorted({title.page.number for title in titles})[1:2])
     met = Counter(_plain(name.paragraph) for name in named) + Counter(_plain(title.paragraph) for title in titles)

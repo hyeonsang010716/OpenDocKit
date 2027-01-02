@@ -114,6 +114,18 @@ class TestTheLevel:
         assert _headings(_paper(_sections(*titles, first="25 Years of Stone Bridges"))) == [
             "# 25 Years of Stone Bridges", "## Abstract", *(f"## {title}" for title in titles)]
 
+    def test_a_document_that_begins_with_a_section(self):
+        """An article without its title: the section it begins with is no title, though it stands alone on its level."""
+        assert _headings(_paper(_sections("Introduction")[1:])) == ["# Abstract", "# Introduction"]
+
+    def test_a_title_in_two_languages(self):
+        """Two titles on the first level are no sections: those with numbers are."""
+        page = [(60, "Die Brücken am Fluss", 17, _BOLD), *_body(80, 11), (190, "The Bridges on the River", 17, _BOLD),
+                (230, "Abstract", 10, _BOLD), *_body(248, 10, lines=_SMALL), (330, "1. The river", 14, _BOLD), *_body(360, 11),
+                (450, "2. The road", 14, _BOLD), *_body(480, 11)]
+
+        assert _headings(_paper(page))[2:] == ["## Abstract", "## 1. The river", "## 2. The road"]
+
     def test_the_steps_of_a_manual_are_no_sections(self):
         steps = [line for place in range(4)
                  for line in [(60 + 90 * place, f"{place + 1}. Open the valve {place}", 12.5, _BOLD), *_body(80 + 90 * place, 11)]]
@@ -146,6 +158,13 @@ class TestNamesThatAreNone:
     def test_a_name_over_one_sentence_is_a_heading(self):
         assert self._after([*_body(60, 11), (160, "Funding", 9, _BOLD), (172, "The authors had none.", 9, "Times-Roman"),
                             *_body(300, 11)]) == ["## Funding"]
+
+    def test_a_name_over_a_first_line_that_stands_apart_is_a_heading(self):
+        """The rest of the abstract is a paragraph of its own."""
+        page = _sections("The river", "The road")
+        del page[3:5]
+
+        assert "## Abstract" in _headings(_paper(page))
 
     def test_a_name_met_twice(self):
         """The references of each of several papers, or of each chapter."""
