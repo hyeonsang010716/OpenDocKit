@@ -3,6 +3,8 @@
 from io import BytesIO
 from types import SimpleNamespace
 
+import pytest
+
 from opendockit import convert
 from opendockit.extractors._pdf_book_levels import _levels_in_a_book
 
@@ -13,8 +15,9 @@ _CHAPTERS = ("Harbours", "Lighthouses", "Islands")
 _PLACES = [first + second for first in ("Ald", "Bram", "Cold", "Dun", "East", "Farn") for second in ("by", "ford", "ham", "ley", "ton", "wick")]
 
 
-def _write(pages, *, size=10.0, lines=12) -> list[tuple[int, str]]:
-    """The headings of a PDF. A page is a list of (title, size) with no text, or of (title, size, None) each over its text."""
+def _write(pages, *, size=10.0, lines=12, outline=None) -> list[tuple[int, str]]:
+    """The headings of a PDF. A page is a list of (title, size) with no text, or of (title, size, None) each over its text.
+    `outline`: size → depth of the headings its outline names."""
     from reportlab.pdfgen import canvas
 
     buffer = BytesIO()
@@ -26,6 +29,9 @@ def _write(pages, *, size=10.0, lines=12) -> list[tuple[int, str]]:
             top += 2 * height
             pdf.setFont("Times-Roman", height)
             pdf.drawString(50, 842 - top, title)
+            if height in (outline or {}):
+                pdf.bookmarkPage(title)
+                pdf.addOutlineEntry(title, title, outline[height])
             top += height + 8
             pdf.setFont("Times-Roman", size)
             for _ in range(lines if text else 0):
@@ -46,13 +52,18 @@ def _book(*sizes, chapters=_CHAPTERS):
     return pages
 
 
-def _levels_of(*pages):
-    """Size → level, for pages that each hold headings of these sizes. The pages behind the first two hold text."""
-    text = [SimpleNamespace(size=10.0, x0=50.0, x1=350.0)] * 8
-    made = [SimpleNamespace(lines=text if at > 1 else []) for at in range(len(pages))]
-    headings = [(page, (float(size), False)) for page, sizes in zip(made, pages, strict=True) for size in sizes]
-    ranked = sorted({key for _, key in headings}, reverse=True)
-    return {size: level for (size, _), level in _levels_in_a_book(made, headings, ranked, 10.0).items()}
+def _levels_of(*pages, front=2, more=10, line=(10.0, 300.0), first_line=None):
+    """Size → level, for pages that each hold headings of these sizes ('b' behind one: bold). Those after the `front` hold
+    text, and so do `more` pages without a heading after them. `line`: the size and the width of the lines of text."""
+    def text(size, width):
+        return SimpleNamespace(lines=[SimpleNamespace(size=size, x0=50.0, x1=50.0 + width)] * 8)
+
+    made = [SimpleNamespace(lines=[]) if at < front else text(*line) for at in range(len(pages) + more)]
+    if first_line:
+        made[0] = text(*first_line)
+    headings = [(page, (float(str(size).rstrip("b")), str(size).endswith("b"))) for page, sizes in zip(made, pages, strict=False) for size in sizes]
+    ranked = sorted({key for _, key in headings}, key=lambda key: (-key[0], key[1]))
+    return {f"{size:g}b" if bold else size: level for (size, bold), level in _levels_in_a_book(made, headings, ranked, 10.0).items()}
 
 
 def _levels(heads, *starts):
@@ -117,3 +128,51 @@ class TestOtherDocuments:
                  *([(f"On {name}", 24, None), (f"The Oldest {name}", 18, None)] for name in _CHAPTERS)]
 
         assert _levels(_write(pages, lines=3), "On ", "The Oldest") == [[3], [3]]
+
+    def test_an_outline_says_the_levels_itself(self):
+        """Of the headings it does not name too: these follow the chapters, and are smaller than the sections it names."""
+        pages = [[(f"On {name}", 18, None), (f"Paint of {name}", 12, None)] for name in _CHAPTERS]
+        pages.append([("The Oldest Harbour", 15, None)])
+
+        assert _levels(_write(_COVER + pages, outline={18: 0, 15: 1}), "On ", "The Oldest", "Paint") == [[2], [3], [4]]
+        assert _levels(_write(_COVER + pages), "On ", "The Oldest", "Paint") == [[2], [3], [3]]
+
+    def test_text_that_begins_late_is_behind_no_cover(self):
+        """A manual of short steps, or slides before a page of terms: their headings stand on the pages before the text."""
+        pages = [[30], [18, 14], [18, 14], [18, 14], [14], [14]]
+
+        assert _levels_of(*pages, front=4, more=5) == {}
+        assert _levels_of(*pages, front=4, more=6) == {30: 1, 18: 2, 14: 2}
+
+    @pytest.mark.parametrize("change", [{"line": (8.0, 300.0)}, {"line": (10.0, 190.0)}, {"first_line": (10.0, 300.0)}])
+    def test_what_is_no_text_behind_a_cover(self, change):
+        """Lines in another size than the text, narrow ones, and a first page that holds text itself."""
+        pages = [30], [26], [18, 14], [18, 14]
+
+        assert _levels_of(*pages) == {30: 1, 26: 2, 18: 2, 14: 3}
+        assert _levels_of(*pages, **change) == {}
+
+
+class TestOneTitleBehindTheCover:
+    """A size met once is no size of the headings, but what stands under it does not rise to its level."""
+
+    def test_the_sections_of_a_report_stand_under_its_title(self):
+        assert _levels_of([30], [14], [18, 14], [14, 14], [14]) == {30: 1, 18: 2, 14: 3}
+
+    def test_the_title_behind_a_picture(self):
+        assert _levels_of([], [14], [24, 18, 14], [18, 14], [18, 14]) == {24: 1, 18: 2, 14: 3}
+
+    def test_the_titles_of_articles_each_in_a_size_of_its_own(self):
+        assert _levels_of([70], [24], [32, 14], [26, 14], [36, 14]) == {70: 1, 36: 2, 32: 2, 26: 2, 24: 2, 14: 3}
+
+    def test_a_larger_line_at_the_end_is_not_the_title(self):
+        assert _levels_of([26], [18], [18, 14], [18, 14], [40]) == {26: 1, 18: 2, 14: 3, 40: 2}
+
+    def test_a_quotation_between_the_chapters_is_over_none(self):
+        assert _levels_of([30], [26], [18, 14], [18, 14], [22], [18, 14]) == {30: 1, 26: 2, 22: 2, 18: 2, 14: 3}
+
+    def test_a_foreword_set_like_a_section_does_not_raise_the_sections(self):
+        assert _levels_of([30], [26], [14, 14, 14], [18, 14], [18, 14]) == {30: 1, 26: 2, 18: 2, 14: 3}
+
+    def test_bold_headings_stand_under_plain_ones_of_their_size(self):
+        assert _levels_of([30], [26], [14, "12b"], [14, 12, "12b"], [12, "12b"]) == {30: 1, 26: 2, 14: 2, 12: 3, "12b": 4}

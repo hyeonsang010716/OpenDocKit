@@ -14,6 +14,10 @@ _RUNNING_LINES, _RUNNING_WIDTH = 8, 20
 # A size is one of the headings of a book when this many of them are set in it behind its cover
 _HEADINGS_OF_A_SIZE = 2
 _BOOK_LEVELS_MAX = 4
+# The pages before the text are the front of a book where they are at most one in this many
+_FRONT_SHARE = 3
+# A size stands under sizes met once (the one title over the sections of a report) when this part of its headings do
+_UNDER_ONE_TITLE = 0.75
 
 
 def _levels_in_a_book(pages: Sequence[_Page], headings: Sequence[tuple[_Page, _Key | None]], ranked: Sequence[_Key],
@@ -23,7 +27,8 @@ def _levels_in_a_book(pages: Sequence[_Page], headings: Sequence[tuple[_Page, _K
 
     The pages before the text (`_pages_before_the_text`) repeat the title, the series and the publisher in sizes of their
     own. The largest is the title, `#`; the others, and a size met once behind them, take no level from the headings of
-    the book. Each size of those stands one level under the size it most often follows, and never over a larger one.
+    the book. Each size of those stands one level under the size it most often follows (`_size_over`), and never over a
+    larger one.
 
     Deliberate: ranked with the others (`_heading_levels`), the sizes of the cover took `#` and `##`, and the chapters, the
     sections and what stands under them were all `###`. Only behind a cover: on the first page of an article the
@@ -38,14 +43,16 @@ def _levels_in_a_book(pages: Sequence[_Page], headings: Sequence[tuple[_Page, _K
     sizes = [key for key in ranked if counts[key] >= _HEADINGS_OF_A_SIZE]
     if not sizes:
         return {}
-    title = ranked[0] if ranked[0] not in sizes and any(key == ranked[0] for page, key in headings if id(page) in before) else None
+    on_the_cover = {key for page, key in headings if key and id(page) in before}
+    title = next((key for key in ranked if key in on_the_cover and key not in sizes), None)
+    if title and title[0] <= sizes[0][0]:
+        title = None
     first = 2 if title else 1
-    over = _followed_sizes(inside, sizes)
+    above = _sizes_above(inside, sizes)
     levels: dict[_Key, int] = {}
     level = first
     for key in sizes:
-        above = over[key]
-        level = min(max(level, levels[above] + 1 if above else first), _BOOK_LEVELS_MAX)
+        level = min(max(level, _level_under(above[key], levels, first)), _BOOK_LEVELS_MAX)
         levels[key] = level
     alone = {}
     for key in ranked:
@@ -61,23 +68,37 @@ def _levels_in_a_book(pages: Sequence[_Page], headings: Sequence[tuple[_Page, _K
 def _pages_before_the_text(pages: Sequence[_Page], body_size: float) -> int:
     """How many pages stand before the text of a document with a cover: the text begins where two pages that hold it
     follow each other, as the back of the title page may hold a few lines on the book. 0 where the first page or the one
-    after it begins the text, and where no such pages are."""
+    after it begins the text, where no such pages are, and where they come late: a manual of short steps, or slides before
+    a page of terms, has its headings on the pages before them."""
     running = [sum(abs(line.size - body_size) <= 0.6 and line.x1 - line.x0 >= _RUNNING_WIDTH * body_size
                    for line in page.lines) >= _RUNNING_LINES for page in pages]
     start = next((at for at in range(len(running) - 1) if running[at] and running[at + 1]), 0)
-    return start if start > 1 and not running[0] else 0
+    return start if 1 < start <= len(pages) / _FRONT_SHARE and not running[0] else 0
 
 
-def _followed_sizes(headings: Sequence[_Key], sizes: Sequence[_Key]) -> dict[_Key, _Key | None]:
-    """The larger size each of `sizes` most often stands under (None: under none of them)."""
+def _sizes_above(headings: Sequence[_Key], sizes: Sequence[_Key]) -> dict[_Key, Counter[_Key | bool]]:
+    """What the headings of each of `sizes` stand under, counted: the nearest larger one of `sizes`; True where only a
+    size met once is over the heading, and False where nothing is."""
     rank = {key: at for at, key in enumerate(sizes)}
-    above: dict[_Key, Counter[_Key | None]] = defaultdict(Counter)
-    open_sizes: list[_Key] = []
+    above: dict[_Key, Counter[_Key | bool]] = defaultdict(Counter)
+    over: list[_Key] = []
     for key in headings:
-        if key not in rank:
-            continue
-        while open_sizes and rank[open_sizes[-1]] >= rank[key]:
-            open_sizes.pop()
-        above[key][open_sizes[-1] if open_sizes else None] += 1
-        open_sizes.append(key)
-    return {key: above[key].most_common(1)[0][0] for key in sizes}
+        while over and (over[-1][0], not over[-1][1]) <= (key[0], not key[1]):
+            over.pop()
+        if key in rank:
+            above[key][next((size for size in reversed(over) if size in rank), bool(over))] += 1
+        over.append(key)
+    return above
+
+
+def _level_under(above: Counter[_Key | bool], levels: dict[_Key, int], first: int) -> int:
+    """The level of a size whose headings stand under `above` (`_sizes_above`).
+
+    Headings under nothing do not count where others stand under a size of the book: they are its foreword and its
+    summary, set like the sections of its chapters. A size met once counts where it stands over nearly all of them, as the
+    title of a report behind its cover does, or the titles of the articles of a magazine, each in a size of its own. A
+    quotation set large between two chapters stands over fewer."""
+    sizes = [(count, levels[key]) for key, count in above.items() if not isinstance(key, bool)]
+    if sizes:
+        return max(sizes)[1] + 1
+    return first + 1 if above[True] >= _UNDER_ONE_TITLE * sum(above.values()) else first
