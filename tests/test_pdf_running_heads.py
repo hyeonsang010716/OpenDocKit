@@ -219,7 +219,7 @@ class TestThePageLimit:
             if text is None:
                 continue
             lines = [_Line(20.0 * at, 20.0 * at + 10, 50.0, 200.0, piece, 10.0) for at, piece in enumerate(text)]
-            found.append([line.text for line in runs.told(number, (limit or len(pages)) - number, lines, [True] * len(lines), over_text)])
+            found.append([line.text for line in runs.told(number, (limit or len(pages)) - number, [[line] for line in lines], set(map(id, lines)), over_text)])
         return found
 
     def test_a_line_is_told_when_its_run_has_ended(self):
@@ -234,7 +234,7 @@ class TestThePageLimit:
     def test_running_text_on_one_page_of_a_run_is_enough(self):
         runs, line = _Runs(), _Line(40.0, 50.0, 50.0, 200.0, "a", 10.0)
 
-        assert not any(runs.told(number, 90, [line] if number < 5 else [], [True] * (number < 5), number == 1) for number in range(1, 9))
+        assert not any(runs.told(number, 90, [[line]] if number < 5 else [], {id(line)}, number == 1) for number in range(1, 9))
 
     def test_a_run_without_running_text_before_pages_that_were_not_read(self):
         assert self._told([["a"]] * 4 + [None, None, None, ["a"]], limit=90, over_text=False)[-1] == ["a"] * 4
@@ -242,7 +242,7 @@ class TestThePageLimit:
     def test_a_line_that_may_go_by_another_rule_is_never_told(self):
         runs, line = _Runs(), _Line(40.0, 50.0, 50.0, 200.0, "a", 10.0)
 
-        assert not any(runs.told(number, 90, [line] if number < 3 else [], [False] * (number < 3), True) for number in range(1, 9))
+        assert not any(runs.told(number, 90, [[line]] if number < 3 else [], set(), True) for number in range(1, 9))
 
     def test_a_number_at_either_end_is_none_of_the_text(self):
         """Any number here: whether it is that of the page is known at the end, and a line that may go is not counted."""
@@ -253,7 +253,7 @@ class TestThePageLimit:
         for number in range(1, 8):
             row = [(50.0, "The ports"), (150.0, "of Aldby")] if number % 2 else [(50.0, "The ports of Aldby")]
             lines = [_Line(40.0, 50.0, x0, x0 + 80, piece, 10.0) for x0, piece in row] if number < 5 else []
-            told += runs.told(number, 90, lines, [True] * len(lines), True)
+            told += runs.told(number, 90, [lines] if lines else [], set(map(id, lines)), True)
 
         assert told == []
 

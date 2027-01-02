@@ -53,9 +53,11 @@ def _heads_of_chapters(pages: Sequence[_Page], per_page: Sequence[dict[str, list
 
 
 def _rows_at_the_edges(at: int, page: _Page, keys: dict[str, list[_Line]], title_size: float) -> Iterator[_Row]:
-    lines = list({id(line): line for group in keys.values() for line in group}.values())
+    known = {id(line) for group in keys.values() for line in group}
     _, top, _, bottom = page.text_view or (0.0, 0.0, page.width, page.height)
-    for row in _visual_rows(lines):
+    for row in _visual_rows(page.lines) if known else ():
+        if not known.issuperset(map(id, row)):
+            continue
         if not title_size or max(line.size for line in row) < title_size:
             yield _Row(at, row[0].top, row[0].top < (top + bottom) / 2, " ".join(" ".join(line.text for line in row).split()), row)
 
@@ -122,13 +124,13 @@ class _Runs:
         # text → its last page, its pages in the run, whether one of them holds running text, its lines not yet told
         self._open: dict[str, tuple[int, int, bool, list[_Line]]] = {}
 
-    def told(self, number: int, left: int, lines: Sequence[_Line], may_count: Sequence[bool], text: bool) -> list[_Line]:
-        """The lines up to page `number`, with `left` pages behind it, that are told now. `lines`: those at the edges of the
-        page, `may_count`: whether each stays by every other rule, `text`: whether the page may hold running text."""
+    def told(self, number: int, left: int, rows: Sequence[Sequence[_Line]], counting: set[int], text: bool) -> list[_Line]:
+        """The lines up to page `number`, with `left` pages behind it, that are told now. `rows`: those at the edges of the
+        page (compared whole: a row may be in other pieces on the next), `counting`: the ids of the lines that stay by every
+        other rule, `text`: whether the page may hold running text."""
         told: list[_Line] = []
         here: defaultdict[str, list[_Line]] = defaultdict(list)
-        counting = {id(line) for line, counts in zip(lines, may_count, strict=True) if counts}
-        for row in _visual_rows(list(lines)):    # a row may be in other pieces on the next page
+        for row in rows:
             here[self._key(" ".join(line.text for line in row))] += [line for line in row if id(line) in counting]
         for key, own in here.items():
             page, count, over_text, held = self._open.pop(key, (number, 0, False, []))
