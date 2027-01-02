@@ -42,6 +42,10 @@ _A_NUMBER = re.compile(r"\d{1,2}[.\s|]+")
 _BODY_NAME = re.compile(r"(?i:introduction|background|(?:materials? and )?methods?|results(?: and discussion)?|discussion|conclusions?)")
 
 
+# The name of the first of them: what stands before it is no end
+_FIRST_NAME = re.compile(r"(?i:introduction|background)")
+
+
 def _names_a_section(text: str) -> bool:
     """Whether a heading is one of the names papers give their sections, its number apart."""
     text = _A_NUMBER.sub("", text.strip())
@@ -146,7 +150,8 @@ def _level_of_names(named: list[_Named], titles: list[_Titled], last: int, pages
     of contents or the label of a box; one with a deeper heading next after it ('2.2. Exercises', 'Warnings' after the
     summary of 'Signs') ends the chapter and not the book. A name of the end counts only after a page with a
     section or an abstract, or two with headings: on the first page 'Funding information' is a note on the authors beside the text,
-    and the first page of a paper may stand behind a cover with its title (Pinned by: test_pdf_section_names.py)."""
+    and the first page of a paper may stand behind a cover with its title; before the 'Introduction' it is such a note on
+    any page, and the rest of the abstract would stand under it (Pinned by: test_pdf_section_names.py)."""
     if not named or not titles:
         return []
     alone = sum(title.level == titles[0].level for title in titles) == 1 and not _names_a_section(titles[0].paragraph.lines[0].text)
@@ -166,7 +171,7 @@ def _level_of_names(named: list[_Named], titles: list[_Titled], last: int, pages
     met = Counter(text for page in pages for line in page.lines if (text := "".join(line.text.split()).casefold()) in names)
     once = [name for name in named if met[_plain(name.paragraph)] <= 1 and not plain[_plain(name.paragraph)]]
     return [(name, level) for name in once
-            if (not name.ends or any(number < name.page.number for number in begun))
+            if (not name.ends or (any(number < name.page.number for number in begun) and not _before_the_first(name, titles)))
             and not (alone and _next(name, titles) is titles[0]) and not _inside_a_chapter(name, titles, level)]
 
 
@@ -178,6 +183,12 @@ def _inside_a_chapter(name: _Named, titles: list[_Titled], level: int) -> bool:
     """Whether the next heading after a name is deeper than the name would be."""
     after = _next(name, titles)
     return after is not None and after.level > level
+
+
+def _before_the_first(name: _Named, titles: list[_Titled]) -> bool:
+    """Whether the next heading after a name is that of the first section: a note beside an abstract that goes on."""
+    after = _next(name, titles)
+    return after is not None and _FIRST_NAME.fullmatch(_A_NUMBER.sub("", after.paragraph.lines[0].text.strip())) is not None
 
 
 def _next(name: _Named, titles: list[_Titled]) -> _Titled | None:

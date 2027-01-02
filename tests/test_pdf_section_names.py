@@ -188,6 +188,15 @@ class TestNamesThatAreNone:
 
         assert "## Author details" not in _headings(_paper(cover, [*_sections("The river", "The road", "The mill"), *note]))
 
+    def test_a_note_beside_an_abstract_that_goes_on(self):
+        """On the second page, before the introduction: the rest of the abstract would stand under 'Funding'."""
+        front = [(60, "On the Flow of Water in Narrow Channels", 17, _BOLD), (110, "Abstract", 12, _BOLD), *_body(130, 11), *_body(300, 11)]
+        second = [*_under(60, "Funding information"), *_body(150, 11), (260, "1. Introduction", 14, _BOLD), *_body(290, 11),
+                  (400, "2. Methods", 14, _BOLD), *_body(430, 11)]
+
+        assert "Funding" not in " ".join(_headings(_paper(front, second)))
+        assert "## Funding information" in _headings(_paper(front, second[5:], second[:5]))
+
     def test_the_names_of_the_columns_of_a_table(self):
         from reportlab.lib.pagesizes import A4
         from reportlab.pdfgen import canvas
