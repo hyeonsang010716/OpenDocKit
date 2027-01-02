@@ -38,6 +38,9 @@ def _heads_of_chapters(pages: Sequence[_Page], per_page: Sequence[dict[str, list
     """The running heads, each with its text without the number of the page and the rows it is on, one run after the other.
     `per_page`: the rows at the edges of each page that may be taken out, by their keys.
 
+    The head of a section of two or three pages stands at their height too and is none of them: it stays, and is marked
+    (`_Line.at_a_head`) as no title. Once the other heads were gone, it was told as one by its style.
+
     Deliberate: asked of a book, not of a line. A line on a few pages in a row may be the title of a part of a price list, the
     question of an exam, the name on a label or the unit over a table, and taken out it is lost. What tells a head is its
     place: at one height of the pages one head follows the other, on half of the pages of the document or more, over running
@@ -50,7 +53,13 @@ def _heads_of_chapters(pages: Sequence[_Page], per_page: Sequence[dict[str, list
     texts = {at: _holds_running_text(pages[at].lines) for at in {row.page for run in heads for row in run}}
     heads = [run for run in heads if sum(texts[row.page] for row in run) >= _TEXT_SHARE * len(run)]
     places = {top: len({row.page for run in heads if abs(run[0].top - top) <= _RUN_HEIGHT for row in run}) for top in {run[0].top for run in heads}}
-    return [(_without_the_number(run[0], steps), run) for run in heads if places[run[0].top] >= _REPEAT_RATIO * len(pages)]
+    heads = [run for run in heads if places[run[0].top] >= _REPEAT_RATIO * len(pages)]
+    tops = {run[0].top for run in heads}
+    for row in rows if heads else ():
+        if any(abs(row.top - top) <= _RUN_HEIGHT for top in tops):
+            for line in row.lines:
+                line.at_a_head = True
+    return [(_without_the_number(run[0], steps), run) for run in heads]
 
 
 def _rows_at_the_edges(at: int, page: _Page, keys: dict[str, list[_Line]], title_size: float) -> Iterator[_Row]:
@@ -95,19 +104,21 @@ def _without_the_number(row: _Row, steps: frozenset[tuple[int, bool]]) -> str:
 
 
 def _runs_of(rows: Sequence[_Row], steps: frozenset[tuple[int, bool]]) -> list[list[_Row]]:
-    """The rows of one text and one height that follow each other."""
+    """The rows of one text and one height that follow each other. The title of a section may stand under its head on the
+    first page, with the same words."""
     runs: list[list[_Row]] = []
-    last: dict[tuple[str, bool], list[_Row]] = {}    # the head of a page may be its foot too
+    last: defaultdict[tuple[str, bool], list[list[_Row]]] = defaultdict(list)    # the head of a page may be its foot too
     for row in rows:
         text = _without_the_number(row, steps)
         if not text:
             continue
-        run = last.get((text, row.upper))
-        if run and 0 < row.page - run[-1].page <= _RUN_STEP and abs(row.top - run[0].top) <= _RUN_HEIGHT:
+        near = last[text, row.upper] = [run for run in last[text, row.upper] if row.page - run[-1].page <= _RUN_STEP]
+        run = next((run for run in near if run[-1].page < row.page and abs(row.top - run[0].top) <= _RUN_HEIGHT), None)
+        if run:
             run.append(row)
         else:
-            last[text, row.upper] = [row]
-            runs.append(last[text, row.upper])
+            near.append([row])
+            runs.append(near[-1])
     return runs
 
 

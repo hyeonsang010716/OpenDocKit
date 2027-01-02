@@ -204,7 +204,7 @@ def _without_running_heads(pages: list[_Page]) -> dict[int, list[_Line]]:
             places[said].append(number)
     running = {said for said, numbers in places.items() if len(numbers) >= _TIMES_AT_AN_EDGE
                and any(after - before <= _RUN_STEP for before, after in zip(numbers, numbers[1:], strict=False))}
-    return {page.number: [line for line in page.lines if edges[page.number].get(id(line)) not in running] for page in pages}
+    return {page.number: [line for line in page.lines if not line.at_a_head and edges[page.number].get(id(line)) not in running] for page in pages}
 
 
 def _at_the_edges(lines: list[_Line]) -> list[_Line]:
