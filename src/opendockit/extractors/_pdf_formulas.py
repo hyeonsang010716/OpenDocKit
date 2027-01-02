@@ -18,6 +18,7 @@ from opendockit.extractors._pdf_formula_fonts import (
     _FUNCTIONS,
     _ITALIC,
     _LARGE,
+    _MORE,
     _OPERATORS,
     _SIGNS,
     _WITH_BRACKETS,
@@ -51,6 +52,11 @@ _ROWS_BESIDE = 12  # how many rows before it a row is compared with
 _ROWS_NEAR = 400  # and how many a raised or lowered letter is looked for in
 _GLYPHS_MAX = 20_000  # a page of more letters than this is left as it is
 _THIN_SPACE = 0.13  # the space TeX sets after a comma, less what a slanted letter takes of it, in sizes
+_OPERATORS_AS_CHARACTERS = {
+    "\u222e": r"\oint", "\u2a00": r"\bigodot", "\u2a01": r"\bigoplus", "\u2a02": r"\bigotimes", "\u2211": r"\sum", "\u220f": r"\prod",
+    "\u222b": r"\int", "\u22c3": r"\bigcup", "\u22c2": r"\bigcap", "\u2a04": r"\biguplus", "\u22c0": r"\bigwedge", "\u22c1": r"\bigvee",
+    "\u2210": r"\coprod"}
+_HANGS_FROM = 0.95  # how far over the line TeX draws the large sign of a formula on a line of its own, in sizes
 _WORD_GAP = 0.17  # words are this far apart at least, in sizes
 
 _TEXT_STYLE = re.compile(r"(?P<bold>CMBX|SFBX|Bold|Medi)|(?P<italic>CMTI|SFTI|Ital|Obl)")
@@ -136,6 +142,10 @@ def _glyphs(chars: list[dict], rises: dict[tuple, float]) -> list[_Glyph]:
             continue
         y += rises.get((char["matrix"], char["y0"]), 0.0) if rises else 0.0
         found.append(_Glyph(text, char, font, char["size"], y, char["x0"], char["x1"], [char], style=style, drawn_at=y))
+        if font == _MORE and text in _OPERATORS_AS_CHARACTERS:
+            # A font of all of mathematics (Cambria Math, Latin Modern Math) has its large signs on the line, where TeX hangs them from
+            # over it (Pinned by: test_pdf_formulas.py::TestLimitsInAFontOfAllOfMathematics)
+            found[-1].text, found[-1].font, found[-1].base = _OPERATORS_AS_CHARACTERS[text], _LARGE, y + _HANGS_FROM * char["size"]
     return _under_their_accents(_in_one_piece(found))
 
 
@@ -504,6 +514,8 @@ def _name_at(glyphs: list[_Glyph], index: int) -> tuple[str, int]:
         glyph = glyphs[position]
         if glyph.font or not glyph.text.isalpha() or glyph.accent or word and glyph.x0 - glyphs[position - 1].end > _WORD_GAP * glyph.size:
             break
+        if word in _FUNCTIONS and glyph.style != glyphs[position - 1].style:
+            break  # `ln y`, whose letter is in the italic of the text
         word += glyph.text
         length += 1
         if glyph.scripts:
@@ -528,7 +540,8 @@ def _formulas_of(row: _Row) -> list[list[_Glyph]]:
         belongs = (name in _FUNCTIONS or name in _OTHER_NAMES or _has_a_formula_at_it(taken[-1])) if name else bool(glyph.text) and (
             glyph.font is not None or glyph.text in _TEXT_IN_FORMULAS and not (glyph.scripts and glyph.text in _STOPS)
             or any(script.font for script in glyph.scripts) and glyph.text not in _STOPS
-            or glyph.style == "bold" or glyph.style == "italic" and glyph.text not in _WORDS_OF_ONE_LETTER)
+            or glyph.text == "d" and _is_a_differential(runs[-1], glyphs[index:index + 2])
+            or glyph.style == "bold" or glyph.style == "italic" and not _is_a_word_alone(glyphs, index))
         if index and gap > _CELL_GAP * size and _ends_between(glyphs, index, gap / size):
             runs.append([])
         if belongs:
@@ -539,6 +552,22 @@ def _formulas_of(row: _Row) -> list[list[_Glyph]]:
     beside_a_dollar = {beside for place, glyph in enumerate(glyphs) if glyph.char["text"] == "$" for beside in glyphs[max(0, place - 1):place + 2]}
     return [run for run in map(_trimmed, (part for run in runs for part in _cut_at_high_brackets(run)))
             if run and run[0] not in beside_a_dollar and run[-1] not in beside_a_dollar and _shows_more_than_text(run)]
+
+
+def _is_a_differential(run: list[_Glyph], letters: list[_Glyph]) -> bool:
+    """Whether the first letter is the upright `d` of an integral: one is open, and a letter of a formula goes right after it."""
+    return len(letters) == 2 and letters[1].font is not None and letters[1].x0 - letters[0].end <= _THIN_SPACE * letters[0].size and any(
+        glyph.text in _INTEGRALS for glyph in run)
+
+
+def _is_a_word_alone(glyphs: list[_Glyph], index: int) -> bool:
+    """Whether the letter is the article of a sentence in italics, or its `I`: a space and a word go after it. `a_1^2` and the `a` of `a = b`
+    are letters of a formula (Pinned by: test_pdf_formulas.py::TestFractionsInTheItalicOfTheText)."""
+    glyph = glyphs[index]
+    if glyph.text not in _WORDS_OF_ONE_LETTER or glyph.scripts:
+        return False
+    following = glyphs[index + 1] if index + 1 < len(glyphs) else None
+    return following is None or not (following.text in _JOINS or following.text in _CLOSES or following.x0 - glyph.end <= _THIN_SPACE * glyph.size)
 
 
 def _cut_at_high_brackets(run: list[_Glyph]) -> list[list[_Glyph]]:
@@ -1110,7 +1139,7 @@ def _is_a_fraction(over: list[_Glyph], under: list[_Glyph], x0: float, x1: float
     parts = (*over, *under)
     small = 0 < _size_of(over) <= _SMALLER * (beside or raised_at)
     if not any(map(_is_of_formulas, parts)) and not all(glyph.text.isdigit() for glyph in parts) and not (
-            at_a_sign and (_stand_as_tex_sets_them(over, under, y) or small and all(map(_may_be_of_a_formula, parts)))):
+            at_a_sign and (_stand_as_tex_sets_them(over, under, y) or small and _may_be_of_a_formula(over) and _may_be_of_a_formula(under))):
         return False
     words = any(map(_has_words, (over, under))) and not ((beside or at_a_sign) and _stand_as_tex_sets_them(over, under, y))
     if words or any(map(_without_partner, (over, under))) or not _stand_close(over, under, y, small):
@@ -1138,8 +1167,16 @@ def _has_a_sign_at_it(glyphs: list[_Glyph], over: list[_Glyph], under: list[_Gly
                for glyph in glyphs)
 
 
-def _may_be_of_a_formula(glyph: _Glyph) -> bool:
-    return bool(glyph.style) or glyph.text in _TEXT_IN_FORMULAS
+def _may_be_of_a_formula(part: list[_Glyph]) -> bool:
+    """Whether the letters, in fonts of text, are those of a formula: in italics, figures, signs, the name of a function or an index."""
+    index, size = 0, _size_of(part)
+    while index < len(part):
+        name, length = _name_at(part, index)
+        glyph = part[index]
+        if not (glyph.style or glyph.text in _TEXT_IN_FORMULAS or glyph.size <= _SMALLER * size or name in _FUNCTIONS):
+            return False
+        index += length
+    return True
 
 
 def _has_words(glyphs: list[_Glyph]) -> bool:
@@ -1169,7 +1206,7 @@ def _stand_as_tex_sets_them(over: list[_Glyph], under: list[_Glyph], y: float) -
     """Whether both parts are as far from the rule as in a fraction of a formula of its own, to a few hundredths of a size: the names
     in it (`Precision + Recall`) are no line of text then. The rows of a table stand farther from its rules. An index in the upper part
     raises it a little, and an exponent in the lower one lowers that."""
-    return 0.4 <= (_base_of(over) - y) / _size_of(over) <= (0.55 if _has_an_index(over) else 0.47) and (
+    return 0.4 <= (_base_of(over) - y) / _size_of(over) <= (0.58 if _has_an_index(over) else 0.47) and (
         0.88 <= (y - _base_of(under)) / _size_of(under) <= (1.05 if _has_an_exponent(under) else 1))
 
 

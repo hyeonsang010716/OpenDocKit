@@ -95,6 +95,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: the formulas of papers whose letters are in the italic of the text (mathdesign, txfonts, kpfonts) are read whole. `T = 2L/c` set as a
+  fraction read `T = 2Lc`, `[X, Y]` was no formula, and the calligraphic capitals of ACM papers were lost.
+- PDF: sums and integrals set in Cambria Math (Word), Latin Modern Math and other fonts of all of mathematics have their limits. These stood on
+  lines of their own before and after the formula.
 - PDF: the formulas of Word documents saved through Adobe Acrobat or its library are read right. Their letters came out twice and, within a
   word, as the first one (`𝐹𝐹 = 𝐶𝐶 + 𝑖𝑖𝑖𝑖𝑖` for `NMI = DI + PIT`), and large brackets, sums and hats as `�`.
 - Pictures with Pillow 13.1 (released on 2027-01-02, and what a new install takes): a JPEG over 179 million pixels is read reduced again and not
