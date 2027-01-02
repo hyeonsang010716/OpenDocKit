@@ -170,7 +170,7 @@ def _hang_with_their_limits(glyphs: list[_Glyph]) -> list[_Glyph]:
             for seed in around:
                 if _is_a_limit(glyphs[seed], glyphs[seed], sign) and (line := _line_of_a_limit(glyphs, seed, sign.size)):
                     of = lines.setdefault(line[0], (line, []))[1]
-                    if place not in of and _is_a_limit(glyphs[line[0]], glyphs[line[-1]], sign):
+                    if place not in of and _is_at_the_middle(glyphs[line[0]], glyphs[line[-1]], sign):
                         of.append(place)
     limits = {at for line, of in lines.values() if of or len(line) > 1 for at in line}
     moved: dict[int, list[_Glyph]] = {}
@@ -209,9 +209,12 @@ def _of_signs_side_by_side(glyphs: list[_Glyph], line: range, of: list[int], sig
 
 def _is_a_limit(first: _Glyph, last: _Glyph, sign: _Glyph) -> bool:
     """Whether the small letters from the first to the last stand over or under the middle of the sign."""
-    size = sign.size
-    high, off = (first.base - sign.base) / size, (first.x0 + last.x1 - sign.x0 - sign.x1) / 2 / size
-    return first.size <= _SMALLER * size and abs(off) < 0.6 and (0.95 < high < 1.6 or -1.5 < high < -0.8)
+    high = (first.base - sign.base) / sign.size
+    return first.size <= _SMALLER * sign.size and (0.95 < high < 1.6 or -1.5 < high < -0.8) and _is_at_the_middle(first, last, sign)
+
+
+def _is_at_the_middle(first: _Glyph, last: _Glyph, sign: _Glyph) -> bool:
+    return abs(first.x0 + last.x1 - sign.x0 - sign.x1) < 1.2 * sign.size
 
 
 def _is_a_limit_beside(glyph: _Glyph, sign: _Glyph) -> bool:

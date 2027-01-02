@@ -578,6 +578,16 @@ class TestLimitsInAFontOfAllOfMathematics:
 
         assert page.text() == r"$y = \sum_{i=1} \sum_{j=1} x$"
 
+    def test_a_limit_with_an_index_stands_higher(self):
+        """Word lifts `N_b` by the depth of its index, past the height of other limits, and draws it after the formula."""
+        page = _Sheet().put("y", "italic").put("=", "whole", gap=2.8).put("summation", "whole", gap=5.6)
+        left = page.x
+        page.put("x", "italic", gap=5).put("+", "whole", gap=2.8).put("z", "italic", gap=2.8)
+        page.x = left
+        page.put("N", "whole", 7, 16.5, -4.5).put("b", "whole", 5, 14.9).put("i=1", "whole", 7, -12, -8)
+
+        assert page.text() == r"$y = \sum_{i=1}^{N_b}x + z$"
+
     def test_the_words_of_a_note_under_a_sum_are_no_limit(self):
         """Word for word apart as in a justified line: the two words under the sign were taken out of the note."""
         page = _Sheet().put("the whole of the cost is ").put("summation", "whole").put(" x")
