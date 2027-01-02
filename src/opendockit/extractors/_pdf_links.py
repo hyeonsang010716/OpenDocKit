@@ -561,7 +561,7 @@ def _mark_links(text: str, lines: list[_Line]) -> str:
         if not line.links:
             # Passed over where it stands next: a word of it may be the whole of a later line, whose link it took
             at = text.find(own, passed, passed + len(own) + _BETWEEN_LINES)
-            if at >= 0 and not re.search(r"\w", text[passed:at]):
+            if at >= 0:
                 passed = at + len(own)
             continue
         at = text.find(own, passed)

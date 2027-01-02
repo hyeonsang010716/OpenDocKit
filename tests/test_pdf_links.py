@@ -283,6 +283,36 @@ class TestAddressesOverLines:
 
         assert text == f"{before}{address}\n{last}"
 
+    @pytest.mark.parametrize(("lines", "links", "text"), [
+        (["Email us now", "Email"], [(1, "Email", "https://b.example/")], "Email us now\n[Email](https://b.example/)"),
+        (["The guide and Email", "Email"], [(0, "guide", "https://a.example/"), (1, "Email", "https://b.example/")],
+         "The [guide](https://a.example/) and Email\n[Email](https://b.example/)"),
+        # a word divided at the end of a line, written in one piece before the next link
+        (["All pretrained models of the guide are pre-", "trained and free."], [(0, "guide", "https://a.example/"), (1, "trained and", "https://b.example/")],
+         "All pretrained models of the [guide](https://a.example/) are pre[trained and](https://b.example/) free."),
+    ])
+    def test_a_link_is_looked_for_after_the_line_before(self, lines, links, text):
+        assert self._text(lines, links) == text
+
+    def test_which_line_goes_on_with_an_address(self):
+        from opendockit.extractors._pdf_model import _Line
+        from opendockit.extractors._pdf_paragraphs import _is_rest_of_an_address
+
+        address = "https://acme.example/name/x"
+
+        def line(text, top, piece=None, url=address):
+            ends = (piece, url) if piece else None
+            return _Line(top=top, bottom=top + 10, x0=0, x1=100, text=text, size=10,
+                         end_links=(ends if piece and text.startswith(piece) else None, ends))
+
+        start, middle = line("https://acme.example/", 0, "https://acme.example/"), line("name/", 20, "name/")
+        assert _is_rest_of_an_address([start, middle], line("x", 40, "x"))
+        assert not _is_rest_of_an_address([start, line("is name/", 20, "name/")], line("x", 40, "x"))  # words between the pieces
+        assert not _is_rest_of_an_address([line("https://acme.example/", 0, "https://acme.example/", "https://b.example/"), middle], line("x", 40, "x"))
+        assert not _is_rest_of_an_address([start, middle], line("x", 51, "x"))  # too far down
+        assert not _is_rest_of_an_address([start, middle], line("x", 15, "x"))  # above the end of the line before, in another column
+        assert not _is_rest_of_an_address([start, middle], line("x", 40))
+
     def test_the_full_stops_outside_the_boxes_of_three_links(self):
         address = "https://intranet.acme.example/a.html"
         links = [(0, "https://intranet", address), (1, "acme.example/a", address), (2, "html", address)]
