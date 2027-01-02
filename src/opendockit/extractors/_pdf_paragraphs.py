@@ -162,7 +162,10 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
             # the author's own heading (`_pdf_outline`), under the title of the document (`_levels_beside_the_outline`)
             level = min(min(line.outline_level for line in paragraph.lines) + page.outline_shift, _DEEPEST_LEVEL)
             page.headings_stated += index not in bars
-        page.headings += bool(bars[index] if index in bars else level)
+        # A small 'Abstract' the bookmarks leave out does not say that they leave out headings (Pinned by:
+        # test_pdf_section_names.py::test_a_document_whose_bookmarks_leave_the_name_out)
+        page.headings += bool(bars[index] if index in bars else level) and (
+            index in bars or id(paragraph.lines[0]) not in page.small_names or paragraph.lines[0].outline_level > 0)
         if index in bars:
             if not bars[index]:
                 continue  # the title of a bar, written with its label
@@ -2527,6 +2530,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
         page.labels = frozenset(id(line) for index in labels for line in paragraphs[index].lines)
         page.section_heads = {}
         page.whole_titles = set()
+        page.small_names = set()
         numbered_lines += _numbered_lines(page, paragraphs, body_size, over_the_break,
                                           frozenset(index for index, key in enumerate(found) if key is None and index not in labels))
         over_the_break = _number_at_the_foot(page, paragraphs)
@@ -2582,7 +2586,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
     for key in late:
         levels.setdefault(key, 1)
     _mark_skipped_sections(counted, levels, body_size)
-    _mark_named_sections(named, counted, levels)
+    _mark_named_sections(pages, named, counted, levels)
     return levels
 
 
@@ -2594,13 +2598,14 @@ def _level_on_its_page(page: _Page, paragraph: _Paragraph, key: _HeadingKey | No
     return page.numbered_levels.get(id(paragraph.lines[0]), levels.get(key, 0) if key else 0)
 
 
-def _mark_named_sections(named: list[_Named], counted: list[tuple[_Page, _Paragraph, _HeadingKey | None, bool]],
+def _mark_named_sections(pages: list[_Page], named: list[_Named], counted: list[tuple[_Page, _Paragraph, _HeadingKey | None, bool]],
                          levels: dict[_HeadingKey, int]) -> None:
     """Keep the names of sections set smaller than the body (`_pdf_section_names._named_sections`) on their pages as
     headings (`_Page.section_heads`), where the other headings say so and on the level they say (`_level_of_names`)."""
     titles = [_Titled(page, paragraph, len(_section_number(paragraph.lines[0].text)), level) for page, paragraph, key, _ in counted
               if (level := _level_on_its_page(page, paragraph, key, levels))]
-    for name, level in _level_of_names(named, titles, min(len(set(levels.values())) + 1, _SIZE_LEVELS_MAX)):
+    for name, level in _level_of_names(named, titles, min(len(set(levels.values())) + 1, _SIZE_LEVELS_MAX), pages):
+        name.page.small_names.add(id(name.paragraph.lines[0]))
         name.page.section_heads.setdefault(id(name.paragraph.lines[0]), min(level, _DEEPEST_LEVEL))
 
 

@@ -210,3 +210,85 @@ class TestNamesThatAreNone:
         pdf.save()
 
         assert "Summary" not in "".join(_headings(convert(buffer.getvalue(), "a.pdf").text))
+
+
+def _under(y: float, name: str = "Summary", lines: list[str] | None = None) -> _Lines:
+    """A small bold name over small text."""
+    return [(y, name, 9, _BOLD), *_body(y + 12, 9, lines=lines or _SMALL)]
+
+
+class TestDocumentsThatAreNoPapers:
+    def test_the_summary_of_a_part_of_a_chapter(self):
+        """'Warnings' belongs to 'Safety', not to the summary before it."""
+        page = [(60, "Pump Manual", 20, _BOLD), *_body(90), (170, "Safety", 15, _BOLD), *_body(190), (270, "Signs", 12.5, _BOLD), *_body(290),
+                *_under(380), (470, "Warnings", 12.5, _BOLD), *_body(490), (600, "Mounting", 15, _BOLD), *_body(620)]
+
+        assert _headings(_paper(page)) == ["# Pump Manual", "## Safety", "### Signs", "### Warnings", "## Mounting"]
+
+    @pytest.mark.parametrize("numbers", [("", "", ""), ("1. ", "2. ", "3. ")])
+    def test_chapters_that_each_have_an_introduction(self, numbers):
+        def chapter(title: str) -> _Lines:
+            return [(60, title, 18, _BOLD), *_body(85), (160, "Introduction", 13, _BOLD), *_body(180), (260, "Methods", 13, _BOLD), *_body(280),
+                    (360, "Results", 13, _BOLD), *_body(380)]
+
+        found = _headings(_paper([(100, "Bridges of the Valley", 26, _BOLD)], [*_under(100), *_body(300), *_body(400)],
+                                 *(chapter(number + name) for number, name in zip(numbers, ("Rivers", "Roads", "Mills"), strict=True)),
+                                 [*_body(60), *_body(140), *_under(260, "References")]))
+
+        assert found[1] == "## Summary" and found[-1] == "## References" and f"## {numbers[0]}Rivers" in found
+
+    def test_a_name_on_every_page_that_is_a_heading_on_none(self):
+        """Over bullets it is a label; over text on one page it is the same label."""
+        points = [(y, f"\u2022 {text}", 9, "Times-Roman") for y, text in ((182, "Two sizes"), (194, "Steel"), (206, "Blue"))]
+        pages = [[(60, title, 18, _BOLD), *_body(85), *([(170, "Summary", 9, _BOLD), *points] if listed else _under(170)),
+                  (290, f"Sizes of {title}", 13, _BOLD), *_body(310)] for title, listed in (("Pump", True), ("Valve", False), ("Pipe", True))]
+
+        assert not any("Summary" in line for line in _headings(_paper(*pages)))
+
+    def test_an_entry_of_a_list_of_contents(self):
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for lines in ([(100, "Bridges of the Valley", 24, _BOLD)],
+                      [(60, "Contents", 18, _BOLD), (100, "Summary", 10, _BOLD), (113, "The purpose of the work", 10, "Times-Roman", "12"),
+                       (125.5, "What was found in the year", 10, "Times-Roman", "13"), (146, "Rivers", 10, _BOLD),
+                       (159, "The rivers of the north", 10, "Times-Roman", "17"), (171.5, "The rivers of the south", 10, "Times-Roman", "19")],
+                      [(60, "Rivers", 18, _BOLD), *_body(90, 11)], [(60, "Roads", 18, _BOLD), *_body(90, 11)]):
+            for y, text, size, font, *number in lines:
+                pdf.setFont(font, size)
+                pdf.drawString(72, 842 - y, text)
+                if number:
+                    pdf.drawRightString(412, 842 - y, number[0])
+            pdf.showPage()
+        pdf.save()
+
+        assert not any("Summary" in line for line in _headings(convert(buffer.getvalue(), "a.pdf").text))
+
+    def test_one_of_several_labels(self):
+        page = [*_sections("The river", "The road"), *_under(620, "Water", ["Paid by the town."]), *_under(660, "Funding", ["Paid by the county."])]
+        front = _sections("The valley", "The town")
+
+        assert "## Funding" not in _headings(_paper(front, _sections("The river", "The road")[1:], page[-4:]))
+        assert "## Funding" in _headings(_paper(front, _sections("The river", "The road")[1:], page[-2:]))
+
+    def test_a_name_before_the_only_heading(self):
+        assert _headings(_paper([*_body(60), *_under(200), *_body(300)], [*_body(60), (200, "Contact", 16, _BOLD), *_body(230)])) == ["# Contact"]
+
+    @pytest.mark.parametrize("left_out", ["Abstract", "2. Methods"])
+    def test_a_document_whose_bookmarks_leave_the_name_out(self, left_out):
+        """Its author named the headings: 'Abstract' beside them does not say that others are missing; a section does."""
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842))
+        for y, text, size, font in _first_page():
+            pdf.setFont(font, size)
+            pdf.drawString(72, 842 - y, text)
+            if font == _BOLD and text not in ("Abstract", left_out):
+                pdf.bookmarkHorizontal(text, 0, 842 - y + size)
+                pdf.addOutlineEntry(text, text, 0)
+        pdf.save()
+        result = convert(buffer.getvalue(), "a.pdf")
+
+        assert "# Abstract" in result.text and result.headings_stated == (left_out == "Abstract")
