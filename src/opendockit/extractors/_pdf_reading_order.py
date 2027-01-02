@@ -147,6 +147,7 @@ _SECTION = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+[A-Z][^.]{2,70}$")
 _EQUATION = re.compile(r"(?:^|[$=].*)\((\d{1,3})\)$")
 _REFERENCE = re.compile(r"^\[(\d{1,3})\](?:\s|$)")
 _HEADING = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?|[IVX]{1,5}\.|[A-Z]\.(?:\d{1,2}\.?)*)\s+[A-Z][^.:;,]{2,70}$")
+_SHORT_HEADING = re.compile(r"^\d{1,2}(?:\.\d{1,2}){1,3}\.?\s+[A-Z][a-z]{3,}$")  # '4.1 Datasets': one word, after a number with a point
 _SENTENCE_LETTERS = 15   # a label of a figure is shorter
 
 
@@ -253,7 +254,7 @@ def _announces(upper: list[_Line]) -> bool:
     """Whether a part ends with the heading of a section, whose text must follow. A colon is no such end: a column is
     often broken after one, and hardly ever after a heading."""
     last = upper[-1].text.strip()
-    return len(last) >= _SENTENCE_LETTERS and _HEADING.search(last) is not None
+    return len(last) >= _SENTENCE_LETTERS and _HEADING.search(last) is not None or _SHORT_HEADING.search(last) is not None
 
 
 def _are_halves(upper: list[_Line], lower: list[_Line], across: list[tuple[float, float]]) -> bool:

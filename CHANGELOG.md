@@ -367,7 +367,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and the formula fell into pieces.
 - PDF: an opening bracket in formulas set with newtx, the fonts of ACM papers, is no longer written as a union sign (`\in \cup 0, 1]`).
 - PDF: fractions that are exponents or limits are read as fractions (`x^{\frac{1}{p}}` came out as `x^p`), as are those with an exponent under their
-  rule, and the lower part of a fraction or a root keeps its indices.
+  rule, and the lower part of a fraction or a root keeps its indices. So are a fraction right after an integral with a limit, one with
+  sums of long limits in it, and one of names (`\frac{2 \cdot \text{Precision} \cdot \text{Recall}}{\text{Precision} + \text{Recall}}`).
+- PDF: the index or exponent at the end of an upper part is no longer written as the upper limit of a sum under it (`\sum_C^{d,order} w_C`), nor what is
+  summed in a small fraction as the limit of its sum.
 
 ## [0.4.5] - 2026-12-20
 

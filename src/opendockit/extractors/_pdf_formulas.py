@@ -38,6 +38,8 @@ _BUILT = "built"  # the font of a part put together: a fraction, a root
 _SMALLER = 0.8805
 _SAME_BASE = 0.08  # letters whose bases differ by no more than this share of the size stand on one line
 _SCRIPT_SHIFT = 0.45  # a letter is raised or lowered by less than this share of the size of the line
+# The upper limit of a large sign stands less than this many sizes over the top of it (Pinned by: test_an_index_over_a_sum_is_no_limit_of_it)
+_OVER_A_SIGN = 0.45
 _GAP = 1.3  # a formula ends at a gap of this many sizes
 _CELL_GAP = 0.45  # and at one of this many when nothing joins the two sides: TeX sets letters next to each other closer
 _ONE_SIDED = 0.3  # a sign that joins two sides has as much room on both, but for this many sizes
@@ -284,8 +286,11 @@ def _goes_on(row: _Row, glyph: _Glyph) -> bool:
         if not (row.x1 - 0.4 * size <= glyph.x0 <= row.x1 + 3 * size and -0.4 * size <= glyph.base - row.base <= 2.8 * size) and row.size:
             return False
     elif not row.size:
-        small = glyph.size <= _SMALLER * last.size
-        if not (last.x0 - 2 * size if small else last.x1 - 0.4 * size) <= glyph.x0 <= last.x1 + 3 * size:
+        # In a small fraction the letters after a sum are as small as its limits, and stand between the two
+        small = glyph.size <= _SMALLER * last.size and not (
+            last.text in _OPERATORS and 0.6 * last.size < last.base - glyph.base < 0.75 * last.size and glyph.size > 0.6 * last.size)
+        # A long limit beside the sign (`k \in A(p, d)`) ends farther from it than the letters after a short one
+        if not (last.x0 - 2 * size if small else last.x1 - 0.4 * size) <= glyph.x0 <= max(last.x1 + 3 * size, row.x1 + size):
             return False
         if not last.base - 2.6 * last.size <= glyph.base <= last.base + 0.5 * last.size:
             return False
@@ -309,7 +314,8 @@ def _goes_on(row: _Row, glyph: _Glyph) -> bool:
 def _take_its_upper_limit(row: _Row, last: _Glyph, sign: _Glyph) -> None:
     """Move the letters over a large sign to it: drawn before it, they were taken for raised letters of the bracket before both."""
     over = [script for script in last.scripts if script.base > sign.base and script.x1 > sign.x0 - 0.1 * sign.size]
-    if over:
+    # The index of a letter of the line above, which ends over the sign, stands higher: `S_{d,order}` over `\sum_C w_C`
+    if over and min(script.base for script in over) - sign.base < _OVER_A_SIGN * sign.size:
         last.scripts = [script for script in last.scripts if script not in over]
         sign.scripts = over
         row.x1 = max(last.x1, *(script.x1 for script in last.scripts), sign.x0)
@@ -728,7 +734,7 @@ def _with_fractions(glyphs: list[_Glyph], rules: list[tuple[float, float, float]
     """The letters with each fraction, root and overlined part as one letter, the inner ones first."""
     body = Counter(glyph.size for glyph in glyphs).most_common(1)[0][0] if glyphs else 0.0
     for x0, x1, y in rules:
-        near = [glyph for glyph in glyphs if x0 - 1.5 <= (glyph.x0 + glyph.x1) / 2 <= x1 + 1.5 and abs(glyph.base - y) < 3 * glyph.size]
+        near = _letters_near(glyphs, x0, x1, y, body)
         root = next((glyph for glyph in glyphs if glyph.text == r"\sqrt" and abs(glyph.x1 - x0) < 0.12 * glyph.size + 0.5
                      and abs(glyph.base - y) < 0.35 * glyph.size), None)
         under = _nearest_row([glyph for glyph in near if glyph.base < y and glyph is not root], y, over=False)
@@ -750,6 +756,23 @@ def _with_fractions(glyphs: list[_Glyph], rules: list[tuple[float, float, float]
         first = next(index for index, glyph in enumerate(glyphs) if glyph in parts)
         glyphs = [*glyphs[:first], made, *(glyph for glyph in glyphs[first:] if glyph not in parts)]
     return glyphs
+
+
+def _letters_near(glyphs: list[_Glyph], x0: float, x1: float, y: float, body: float) -> list[_Glyph]:
+    """The letters over and under a rule, each no more than three of its sizes away, and the smaller ones that touch these."""
+    near: list[_Glyph] = []
+    for glyph in glyphs:
+        away = abs(glyph.base - y)
+        if x0 - 1.5 <= (glyph.x0 + glyph.x1) / 2 <= x1 + 1.5 and away < 3 * max(glyph.size, body) and (
+                away < 3 * glyph.size or any(_touches(before, glyph) for before in near)):
+            near.append(glyph)
+    return near
+
+
+def _touches(before: _Glyph, glyph: _Glyph) -> bool:
+    """Whether the letter is the next one of an index, or the index of one: the `min` of `E_{min}` under an integral."""
+    return before.font != _LARGE and glyph.size <= before.size and abs(glyph.x0 - before.x1) < 0.15 * before.size and (
+        abs(glyph.base - before.base) < _SHIFT_AT_A_RULE * before.size)
 
 
 def _stand_in(text: str, parts: list[_Glyph], x0: float, x1: float, base: float, size: float) -> _Glyph:
@@ -779,6 +802,9 @@ def _nearest_row(glyphs: list[_Glyph], y: float, over: bool) -> list[_Glyph]:
     base = next((glyph.base for glyph in line if glyph.size == size), nearest.base)
     if (base - y if over else y - base) > 1.6 * size:
         return []
+    # The limit of a large sign may be nearer to the rule than its line is
+    if line := [glyph for glyph in full if glyph.size > size / _SMALLER and abs(glyph.base - base) < 0.8 * size]:
+        size, base = line[0].size, line[0].base
     return [glyph for glyph in glyphs if (0 < glyph.base - base < 2.6 * size if glyph.font == _LARGE else abs(glyph.base - base) < 0.8 * size)]
 
 
@@ -790,14 +816,18 @@ def _is_a_fraction(over: list[_Glyph], under: list[_Glyph], x0: float, x1: float
     if not any(map(_is_of_formulas, parts)) and not all(glyph.text.isdigit() for glyph in parts):
         return False
     small = 0 < _size_of(over) <= _SMALLER * (beside or raised_at)
-    if any(_has_words(part) or _without_partner(part) for part in (over, under)) or not _stand_close(over, under, y, small):
+    words = any(map(_has_words, (over, under))) and not (beside and _stand_as_tex_sets_them(over, under, y))
+    if words or any(map(_without_partner, (over, under))) or not _stand_close(over, under, y, small):
         return False
     if all(glyph.text.isdigit() for glyph in parts) and not beside and _size_of(over) >= _SMALLER * body:
         return False  # a number of a table underlined, over the next one
     spans = [(min(glyph.x0 for glyph in part), max(glyph.x1 for glyph in part)) for part in (over, under)]
     size = max(_size_of(over), _size_of(under))
-    return all(abs(left + right - x0 - x1) <= _CENTRED * size for left, right in spans) and (
-        x1 - x0 - max(right - left for left, right in spans) < _LONGER * size and bool(_line_of(over)) and bool(_line_of(under)))
+    if x1 - x0 - max(right - left for left, right in spans) >= _LONGER * size or any(
+            abs(left + right - x0 - x1) > _CENTRED * size for left, right in spans):
+        return False
+    # With an unknown letter in it the whole line would be written as it is drawn
+    return all(line and _UNKNOWN not in line for line in map(_line_of, (over, under)))
 
 
 def _has_words(glyphs: list[_Glyph]) -> bool:
@@ -818,6 +848,12 @@ def _stand_close(over: list[_Glyph], under: list[_Glyph], y: float, small: bool)
     return ((small or _base_of(over) - y >= _OVER_AN_UNDERLINE * _size_of(over)) and (
         high or _base_of(over) - y <= _OVER_THE_RULE * _size_of(over)) and (
         deep or y - _base_of(under) <= (_UNDER_THE_RULE + _has_an_exponent(under) * _FOR_AN_EXPONENT) * _size_of(under)))
+
+
+def _stand_as_tex_sets_them(over: list[_Glyph], under: list[_Glyph], y: float) -> bool:
+    """Whether both parts are as far from the rule as in a fraction of a formula of its own, to a few hundredths of a size: the names
+    in it (`Precision + Recall`) are no line of text then. The rows of a table stand farther from its rules."""
+    return 0.4 <= (_base_of(over) - y) / _size_of(over) <= 0.47 and 0.88 <= (y - _base_of(under)) / _size_of(under) <= 1
 
 
 def _has_an_exponent(glyphs: list[_Glyph]) -> bool:

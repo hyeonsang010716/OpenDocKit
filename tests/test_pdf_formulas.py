@@ -217,6 +217,68 @@ class TestFractionsAndLargeSigns:
 
         assert page.text() == r"$a = \int_{x+y+zw} \frac{1}{xy}dx$"
 
+    def test_an_index_over_a_sum_is_no_limit_of_it(self):
+        """The last index of the upper part stands over the sign of the lower one, higher than a limit does."""
+        page = _Sheet().put("a", "italic").put("=", gap=2.8)
+        left = page.x + 4
+        page.put("x", "italic", up=6.8, gap=4).put("y", "italic", up=6.8).put("d", "italic", 7, 5.3)
+        page.put("P", "large", 10, -1.9, -9).put("i", "italic", 7, -12.3).put("z", "italic", up=-9.3, gap=1.7).rule(left, page.x, 2.5)
+
+        assert "xy_d" in page.text() and r"\sum_i z" in page.text()
+
+    def test_a_sum_in_a_small_fraction(self):
+        """What is summed is as small as the limits there, and no limit."""
+        page = _Sheet().put("a", "italic").put("=", gap=2.8)
+        left = page.x + 2
+        page.put("1", size=7, up=6.4, gap=8).put("P", "large", 10, 1.9, -9.5).put("i", "italic", 5, -8.6).put("z", "italic", 7, -4.9, 1).rule(left, page.x, 2.5)
+
+        assert page.text() == r"$a = \frac{1}{\sum_i z}$"
+
+    def test_the_lower_limit_in_the_lower_part(self):
+        """It is the farthest from the rule, and the upper limit is nearer to it than the line is."""
+        page = _Sheet().put("a", "italic").put("=", gap=2.8)
+        left = page.x + 4
+        page.put("1", up=6.8, gap=13).put("R", "large", 10, -1.2, -14).put("b", "italic", 7, -3.7).put("m", "italic", 5, -4.7)
+        page.put("c", "italic", 7, -12.8, -8).put("mn", "italic", 5, -13.8).put("dx", "italic", up=-9.2, gap=3).rule(left, page.x, 2.5)
+
+        assert page.text() == r"$a = \frac{1}{\int_{c_{mn}}^{b_m} dx}$"
+
+    def test_a_small_letter_of_the_line_below_is_no_part(self):
+        page = _Sheet().put("a", "italic").put("=", gap=2.8)
+        left = page.x + 4
+        page.put("1", up=6.8, gap=6.5).put("xy", "italic", up=-6.9, gap=-7.5).rule(left, left + 10, 2.5).put("n", "italic", 5, -14, -4)
+
+        assert r"$a = \frac{1}{xy}$" in page.text()
+
+    def test_letters_nobody_can_place_in_a_fraction_leave_the_rest_of_the_line(self):
+        """Two exponents over each other have no name in LaTeX; the line with such a fraction was written as it is drawn, all of it."""
+        page = _Sheet().put("a", "italic").lowered("i", "italic").put("=", gap=2.8)
+        left = page.x + 4
+        page.put("1", up=6.8, gap=5.25).put("G", "italic", up=-6.9, gap=-6.25).put("5", size=5, up=-2.5).put("2", size=5, up=-5.7, gap=-2.5)
+        page.rule(left, left + 7.5, 2.5)
+
+        assert "frac" not in page.text() and "$a_i" in page.text()
+
+    @pytest.mark.parametrize(("limit", "gap", "read"), [("x+y", 1.7, True), ("x+y+zw+x+y", 1.7, True), ("x+y+zw+x+y", 16, False)])
+    def test_a_sign_with_a_long_limit_in_a_fraction(self, limit, gap, read):
+        """The letter after the limit stands farther from the sign than three letters are wide: the part was two lines, and no fraction."""
+        page = _Sheet().put("a", "italic").put("=", gap=2.8)
+        left = page.x + 4
+        page.put("Z", "large", 10, 20.4, 4).put(limit, "italic", 7, 3.4, -2).put("b", "italic", up=6.8, gap=gap)
+        right, middle = page.x, (left + page.x) / 2
+        page.put("c", "italic", up=-6.9, gap=middle - 2.5 - right).rule(left, right, 2.5)
+
+        assert (rf"\frac{{\int_{{{limit}}} b}}{{c}}" in page.text()) == read
+
+    @pytest.mark.parametrize(("up", "down", "read"), [(6.8, -6.9, True), (8.3, -6.9, False), (6.8, -8.3, False)])
+    def test_names_in_a_fraction(self, up, down, read):
+        """Two names over a rule are a line of text, as in the head of a table, but for a fraction as far from its rule as TeX sets it."""
+        page = _Sheet().put("x", "italic").put("=", gap=2.8)
+        left = page.x + 4
+        page.put("best", up=up, gap=4).put("-", "italic", up=up, gap=2).put("cost", up=up, gap=2).put("cost", up=down, gap=-34.5).rule(left, left + 49, 2.5)
+
+        assert ("frac" in page.text()) == read
+
     def test_an_exponent_under_the_rule(self):
         """TeX sets a lower part with an exponent deeper, and the index beside the exponent belongs to it as well."""
         page = _Sheet().put("a", "italic").put("=", gap=2.8)
