@@ -16,7 +16,9 @@ from tests.test_pdf import _raw_pdf
 _FONTS = {"text": b"CMR10", "bold": b"CMBX10", "slanted": b"CMTI10", "italic": b"CMMI10", "signs": b"CMSY10", "large": b"CMEX10", "board": b"MSBM10",
           "abx": b"TeX-matha10", "esint": b"esint10", "times": b"Times-Roman"}
 _NAMES = {"arrowleft": 18, "alpha": 1, "beta": 2, "element": 3, "minus": 4, "lessequal": 5, "infinity": 6, "arrowright": 7, "radical": 8, "acute": 9, "asteriskmath": 11,
-          "tilde": 12, "similar": 14, "Gamma": 15, "periodcentered": 16, "dagger": 17, "degree": 20, "circumflex": 21, "grave": 22, "uni2211FE01": 23, "uni221AFE01": 24}
+          "tilde": 12, "similar": 14, "Gamma": 15, "periodcentered": 16, "dagger": 17, "degree": 20, "circumflex": 21, "grave": 22, "uni2211FE01": 23, "uni221AFE01": 24,
+          "bracelefttp": 25, "braceleftmid": 130, "braceleftbt": 27, "braceex": 28, "uni23A7": 29, "uni23A8": 30, "uni23A9": 31, "bracerighttp": 127,
+          "bracerightmid": 128, "bracerightbt": 129, "uni007BFE02": 131, "parenlefttp": 132, "parenleftbt": 133, "parenrighttp": 134, "parenrightbt": 135}
 _WIDTH = 500  # of every character, in thousandths of its size
 
 
@@ -65,7 +67,7 @@ class _Sheet:
         for at, name in enumerate(_FONTS.values()):
             objects[5 + at] = (b"<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+%s %s /FirstChar 0 /LastChar 255 /Widths [%s] /FontDescriptor << "
                                b"/Type /FontDescriptor /FontName /ABCDEF+%s /Flags 4 /Ascent 750 /Descent %d /FontBBox [0 -960 1000 750] >> >>"
-                               % (name, encoding, b"500 " * 256, name, -960 if name == b"CMSY10" else -250))
+                               % (name, encoding, b"500 " * 256, name, {b"CMSY10": -960, b"CMEX10": -2960}.get(name, -250)))
         if figure:
             drawn, resources = b"\n".join(figure.out), objects[3].partition(b"/Resources ")[2].removesuffix(b" >>")
             objects[5 + len(_FONTS)] = (b"<< /Type /XObject /Subtype /Form /BBox [0 0 595 842] /Resources %s /Length %d >>\nstream\n%s\nendstream"
@@ -358,6 +360,277 @@ class TestFractionsAndLargeSigns:
         page.put("n", "italic").put(".").rule(left, page.x, 9.1)
 
         assert page.text() == r"by $\sqrt{n}$."
+
+
+class TestCases:
+    """TeX draws a brace, then line after line beside it: the value, the condition at one place in all lines."""
+
+    def _page(self, *lines, brace="(", up=(7.2, -7.2), before=True) -> _Sheet:
+        """`f =`, the brace, and the lines: each a list of `(text, font, x)`, `x` after the brace."""
+        page = _Sheet()
+        if before:
+            page.put("f", "italic").put("=", gap=2.8).put("", gap=2.8)
+        page.put(brace, "large", 10, 17.5)
+        self.left = page.x
+        for height, line in zip(up, lines, strict=True):
+            for text, font, x in line:
+                page.x = self.left + x
+                page.put(text, font, up=height)
+        return page
+
+    _ONE = [("1", "text", 0), ("if", "text", 20), ("n", "italic", 33), ("is", "text", 41), ("odd,", "text", 54)]
+    _OTHER = [("0", "text", 0), ("otherwise.", "text", 20)]
+
+    def test_values_and_their_conditions(self):
+        page = self._page(self._ONE, self._OTHER)
+        page.x = 500
+        page.put("(3)")
+
+        assert page.text() == r"$f = \begin{cases} 1 & \text{if } n \text{ is odd}, \\ 0 & \text{otherwise}. \end{cases}$ (3)"
+
+    def test_what_follows_at_the_middle_is_no_part(self):
+        page = self._page(self._ONE, self._OTHER).put("where", gap=20).put("n", "italic", gap=3).put("=1", gap=3)
+
+        assert page.text().endswith(r"\text{otherwise}. \end{cases}$ where $n =1$")
+
+    def test_lines_without_a_second_column(self):
+        """A system of equations; what stands at different places is no column."""
+        page = self._page([("a", "italic", 0), ("=1", "text", 7), ("b", "italic", 40)], [("c", "italic", 0), ("=2", "text", 7), ("d", "italic", 52)])
+
+        assert page.text() == r"$f = \begin{cases} a =1 b \\ c =2 d \end{cases}$"
+
+    def test_a_number_on_the_left_is_no_part(self):
+        page = self._page(self._ONE, self._OTHER)
+        page.x = 40
+        page.put("(3)")
+
+        assert page.text() == r"(3) $f = \begin{cases} 1 & \text{if } n \text{ is odd}, \\ 0 & \text{otherwise}. \end{cases}$"
+
+    def test_the_text_below_is_no_part(self):
+        page = self._page(self._ONE, self._OTHER)
+        page.y -= 24
+        page.x = self.left + 5
+        page.put("below")
+
+        assert page.text().endswith("\\end{cases}$\nbelow")
+
+    def test_the_line_before_says_where_the_base_is(self):
+        """The brace of a font that is not as large as the letters does not stand at their middle."""
+        page = _Sheet().put("f", "italic", up=-1.6).put("=", up=-1.6, gap=2.8).put("", gap=2.8).put("(", "large", 10, 17.5)
+        left = page.x
+        for text, up in (("a", 7.2), ("b", -7.2)):
+            page.x = left
+            page.put(text, "italic", up=up)
+
+        assert page.text() == r"$f = \begin{cases} a \\ b \end{cases}$"
+
+    @pytest.mark.parametrize("lines", [[_ONE, []], [[(text, font, x + 15) for text, font, x in line] for line in (_ONE, _OTHER)]])
+    def test_one_line_and_lines_far_from_the_brace_are_none(self, lines):
+        assert r"\begin" not in self._page(*lines).text()
+
+    @pytest.mark.parametrize(("brace", "up", "high"), [("\x1a", 7.2, 14.5), ("uni007BFE02", 7.2, 17.5)])
+    def test_the_other_braces(self, brace, up, high):
+        """The next smaller one, and one named with its size."""
+        page = _Sheet().put("f", "italic").put("=", gap=2.8).put("", gap=2.8).put(brace, "large", 10, high)
+        left = page.x
+        for text, at in (("a", up), ("b", -up)):
+            page.x = left
+            page.put(text, "italic", up=at)
+
+        assert page.text() == r"$f = \begin{cases} a \\ b \end{cases}$"
+
+    def test_words_after_a_sign_and_after_a_bar(self):
+        page = self._page([("n", "italic", 0), ("element", "signs", 8), ("Set", "text", 16)], [("|n|", "text", 0), ("if", "text", 18), ("b", "italic", 31)])
+
+        assert page.text() == r"$f = \begin{cases} n \in \text{Set} \\ |n| \text{ if } b \end{cases}$"
+
+    @pytest.mark.parametrize("names", [("bracelefttp", "braceex", "braceleftmid", "braceex", "braceleftbt"),
+                                       ("uni23A7", "braceex", "uni23A8", "braceex", "uni23A9")])
+    def test_a_brace_of_pieces(self, names):
+        """Three lines: TeX draws the brace in pieces, and a file names them by one of two sets of characters."""
+        page = _Sheet().put("f", "italic").put("=", gap=2.8).put("", gap=2.8)
+        left = page.x
+        for name, up in zip(names, (25, 16, 11.5, -6.5, -11), strict=True):
+            page.x = left
+            page.put(name, "large", 10, up)
+        for text, up in (("1", 14.4), ("2", 0), ("3", -14.4)):
+            page.x = left + 5
+            page.put(text, up=up).put("for", up=up, gap=12).put("n", "italic", up=up, gap=3)
+
+        assert page.text() == r"$f = \begin{cases} 1 & \text{for } n \\ 2 & \text{for } n \\ 3 & \text{for } n \end{cases}$"
+
+    def test_a_set_of_two_lines_is_none(self):
+        page = self._page(self._ONE, self._OTHER).put(")", "large", 10, 17.5)
+
+        assert r"\begin" not in page.text()
+
+    def test_a_set_of_two_lines_in_braces_of_pieces_is_none(self):
+        page = _Sheet().put("f", "italic").put("=", gap=2.8).put("", gap=2.8)
+        for names, x in ((("bracelefttp", "braceleftmid", "braceleftbt"), 100), (("bracerighttp", "bracerightmid", "bracerightbt"), 150)):
+            for name, up in zip(names, (20, 11.5, -6), strict=True):
+                page.x = x
+                page.put(name, "large", 10, up)
+            if x == 100:
+                for text, up in (("a", 7.2), ("b", -7.2)):
+                    page.x = 105
+                    page.put(text, "italic", up=up)
+
+        assert r"\begin" not in page.text()
+
+    def test_a_set_within_a_line(self):
+        page = self._page([("n", "italic", 0), ("element", "signs", 7), ("n", "large", 14), ("1", "text", 21), ("o", "large", 27)], self._OTHER)
+
+        assert page.text() == r"$f = \begin{cases} n \in \{ 1\} \\ 0 \text{ otherwise}. \end{cases}$"
+
+    def test_cut_in_the_middle(self):
+        """What comes back up within the lines, as after a fraction that was not read, would be left out."""
+        page = self._page(self._ONE, self._OTHER)
+        page.x = self.left + 20
+        page.put("n", "italic").put("=3")
+
+        assert r"\begin" not in page.text()
+
+    @pytest.mark.parametrize(("size", "up"), [(7, -7.2), (10, -1.2)])
+    def test_a_small_or_close_line_is_no_case(self, size, up):
+        """The limit under a sign, and the lower part of a fraction that was not read."""
+        page = self._page(self._ONE, [], up=(7.2, 0))
+        page.x = self.left
+        page.put("k", "italic", size, up)
+
+        assert r"\begin" not in page.text()
+
+    def test_cases_within_cases(self):
+        """The inner brace first: its lines are one value of the outer one."""
+        page = _Sheet().put("f", "italic").put("=", gap=2.8).put("", gap=2.8)
+        left = page.x
+        for name, up in zip(("bracelefttp", "braceex", "braceleftmid", "braceex", "braceleftbt"), (30, 21, 11.5, -6.5, -16), strict=True):
+            page.x = left
+            page.put(name, "large", 10, up)
+        page.put("1", up=17)
+        page.x = left + 5
+        page.put("g", "italic", up=-10).put("(", "large", 10, 7.5)
+        inner = page.x
+        for text, up in (("a", -2.8), ("b", -17.2)):
+            page.x = inner
+            page.put(text, "italic", up=up)
+
+        assert page.text() == r"$f = \begin{cases} 1 \\ g\begin{cases} a \\ b \end{cases} \end{cases}$"
+
+    def test_a_sign_nobody_knows_leaves_the_lines(self):
+        """They are written as they were, and so is what stands before the brace."""
+        text = self._page([*self._ONE, ("x", "esint", 76)], [("a=", "italic", 0), ("b", "italic", 12)]).text()
+
+        assert r"\begin" not in text and "$a= b$" in text
+
+    def test_alone_it_keeps_its_place_over_the_text(self):
+        """The box of the brace reaches down to the next line."""
+        page = self._page(self._ONE, self._OTHER, before=False).line(30, 40).put("The next line of the page")
+
+        assert page.text() == (r"$\begin{cases} 1 & \text{if } n \text{ is odd}, \\ 0 & \text{otherwise}. \end{cases}$" "\n\nThe next line of the page")
+
+
+class TestHighBrackets:
+    """A bracket put together of pieces, which stands at the middle of the formula."""
+
+    def _bracket(self, page: _Sheet, side: str, up: float = 20.5) -> _Sheet:
+        left = page.x
+        for name, height in ((f"paren{side}tp", up), (f"paren{side}bt", up - 18)):
+            page.x = left
+            page.put(name, "large", 10, height)
+        return page
+
+    def test_around_a_sum(self):
+        page = self._bracket(_Sheet().put("a", "italic").put("=", gap=2.8).put("", gap=2.8), "left").put("x", "italic").lowered("i", "italic")
+
+        assert self._bracket(page, "right").raised("2").text() == r"$a = (x_i)^2$"
+
+    @pytest.mark.parametrize(("closed", "read"), [(True, "$a = (x_i)$"), (False, "$a = (x_i$")])
+    def test_a_matrix_after_one(self, closed, read):
+        """Its bracket stands as high as the one before and does not close it: read, the matrix would be its middle line."""
+        page = self._bracket(_Sheet().put("a", "italic").put("=", gap=2.8).put("", gap=2.8), "left").put("x", "italic").lowered("i", "italic")
+        page = self._bracket(self._bracket(page, "right") if closed else page, "left")
+        left = page.x
+        for text, up in (("b", 14), ("c", 0), ("d", -14)):
+            page.x = left
+            page.put(text, "italic", up=up)
+        text = self._bracket(page, "right").text()
+
+        assert read in text and "(c" not in text
+
+    def test_one_the_file_calls_a_space(self):
+        """The code of the highest `(` of the font is that of the space: left out, the formula had only the other half."""
+        page = _Sheet().put("a", "italic").put("=", gap=2.8).put(" ", "large", 10, 17.5, gap=2.8).put("x", "italic").put("!", "large", 10, 17.5)
+
+        assert page.text() == "$a = (x)$"
+
+    def test_one_around_another_as_high(self):
+        """The inner one is closed first, and the outer is still open then."""
+        page = self._bracket(_Sheet().put("a", "italic").put("=", gap=2.8).put("", gap=2.8), "left").put("b", "italic")
+        page = self._bracket(self._bracket(page, "left").put("x", "italic").lowered("i", "italic"), "right")
+        page = self._bracket(page, "right")
+        for text, up in (("c", 14), ("d", 0), ("e", -14)):
+            page.put(text, "italic", up=up)
+
+        assert "$a = (b(x_i))" in page.text()
+
+    def test_a_wide_limit_right_after_one(self):
+        """It begins before the sign and, with a fraction in it, stands higher over it than others; nothing is raised at the bracket."""
+        page = self._bracket(_Sheet().put("a", "italic").put("=", gap=2.8).put("", gap=2.8), "left")
+        page.put("2", size=7, up=15).put("n", "italic", 7, 15).put("+1", size=7, up=15).put("X", "large", 10, 9.6, -9.5).put("x", "italic", gap=6)
+
+        assert self._bracket(page, "right").text() == r"$a = ( \sum^{2n+1} x)$"
+
+    def test_the_other_half_needs_nothing_after_it(self):
+        """What is drawn next, a number far under it, does not say where the formula stands."""
+        page = self._bracket(_Sheet().put("a", "italic").put("=", gap=2.8).put("", gap=2.8), "left").put("x", "italic").lowered("i", "italic")
+        page = self._bracket(page, "right").line(40).put("The next line")
+
+        assert page.text() == "$a = (x_i)$\n\nThe next line"
+
+    @pytest.mark.parametrize("signs", [1, 5])
+    def test_a_small_fraction_after_one(self, signs):
+        """It is as large as the line of the bracket. The small letter before it, at the height of its rule by chance, does not say so, nor
+        does the next letter of the line, far behind large signs."""
+        page = self._bracket(_Sheet().put("k", "italic", 7, 0.75), "left")
+        left = page.x
+        page.put("1", size=7, up=4).put("2", size=7, up=-3.5, gap=-3.5).rule(left, page.x, 2.5)
+        for _ in range(signs):
+            page.put("X", "large", 10, 9.6, 2)
+
+        assert rf"$\frac{{1}}{{2}} {' '.join([chr(92) + 'sum'] * signs)} x$" in self._bracket(page.put("x", "italic", gap=2), "right").text()
+
+    def test_a_letter_nobody_knows_leaves_the_part_before(self):
+        page = self._bracket(_Sheet().put("a", "italic").lowered("i", "italic").put("=", gap=2.8).put("b", "italic", gap=2.8), "left")
+        page.put("x", "italic").put("y", "italic").put("circumflex", "abx", 7, 3.6)
+
+        assert page.text().startswith("$a_i = b$")
+
+    def test_one_outside_a_formula_is_written(self):
+        """`f(x_1, y_1)` with a wide gap after the comma is two formulas, and the bracket closes after the second."""
+        page = self._bracket(_Sheet().put("f", "italic"), "left").put("x", "italic").lowered("1").put(",").put("y", "italic", gap=6).lowered("1")
+
+        assert self._bracket(page, "right").text() == "$f(x_1$, $y_1$)"
+
+    def test_a_brace_at_the_height_of_a_fraction(self):
+        """The upper part of the fraction is on the base the brace is known by: its line does not go on there."""
+        page = _Sheet().put("f", "italic").put("=", gap=2.8).put("", gap=2.8)
+        left = page.x
+        for name, up in (("bracelefttp", 23), ("braceleftmid", 11.5), ("braceleftbt", -9)):
+            page.x = left
+            page.put(name, "large", 10, up)
+        x = page.x
+        page.put("1", up=10).put("2", up=-3.7, gap=-5).rule(x, page.x, 5.7).put("n", "italic", up=3.2, gap=3)
+        page.x = x
+        page.put("0", up=-13.7)
+
+        assert page.text() == r"$f = \begin{cases} \frac{1}{2} n \\ 0 \end{cases}$"
+
+    def test_a_root_of_a_fraction(self):
+        page = _Sheet().put("a", "italic").put("=", gap=2.8).put("", gap=2.8).put("s", "large", 10, 18)
+        left = page.x
+        page.put("x", "italic", up=6.8).put("y", "italic", up=-7, gap=-5).rule(left, page.x, 2.5).rule(left, page.x + 0.5, 18.2)
+
+        assert page.text() == r"$a = \sqrt{\frac{x}{y}}$"
 
 
 class TestTheIntegralsOfEsint:
