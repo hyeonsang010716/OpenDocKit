@@ -66,6 +66,76 @@ def _without_unbounded_shapes(page: object) -> object:
     return page.filter(lambda obj: id(obj) not in dropped)
 
 
+# A line that runs off level or upright by more than this (pt) and by more than this share of its length is no rule of a table. A page
+# scanned askew by a degree is under it
+_SLANT, _SLANT_SHARE = 3.0, 0.02
+
+
+def _without_slanted_lines(page: object) -> object:
+    """Page without the lines that run neither level nor upright (for finding tables). `page` itself when there are none.
+
+    pdfplumber takes every line that is not level for an upright rule at its left end, as tall as the line: two creases of a folded sheet
+    drawn from the top of an audit paper to its foot joined the tables of its two columns into one, with the prose between them
+    (Pinned by: test_pdf_slanted_lines.py)."""
+    def is_slanted(line: dict) -> bool:
+        short, long = sorted((line["x1"] - line["x0"], line["bottom"] - line["top"]))
+        return short > _SLANT and short > _SLANT_SHARE * long
+
+    slanted = {id(line) for line in page.lines if is_slanted(line)}
+    if not slanted:
+        return page
+    return page.filter(lambda obj: id(obj) not in slanted)
+
+
+# A heading on a ground of its own between two tables (`_without_standing_bands`): how high (pt) the ground is, how wide at least, how far
+# the rules over and under it stay away (nearer is the ground of a row; further, the finder does not join them), and the share of its
+# width a rule covers
+_BAND_HEIGHT, _BAND_MIN_WIDTH = (8.0, 32.0), 100.0
+_BAND_CLEAR = (0.9, 3.3)
+_BAND_RULED = 0.8
+_BAND_RULE_THICKNESS = 1.6
+_BAND_MAX_SHAPES, _BANDS_MAX = 20_000, 200
+
+
+def _without_standing_bands(page: object) -> object:
+    """Page without the grounds of headings that stand clear of the table under them (for finding tables). `page` itself when there are none.
+
+    The ground of a heading row of a table ends at the rules of the table. A ground that leaves 2pt free to the next rule is that of a
+    title over the table, but the finder takes edges 3pt apart for one: an accident report with six tables, each under its title on a
+    ground, came out as one table of ten columns (Pinned by: test_pdf_standing_bands.py)."""
+    fills = [rect for rect in page.rects
+             if rect.get("fill") and not rect.get("stroke") and rect["x1"] - rect["x0"] >= _BAND_MIN_WIDTH
+             and _BAND_HEIGHT[0] <= rect["bottom"] - rect["top"] <= _BAND_HEIGHT[1]]
+    if not fills or len(page.rects) + len(page.lines) > _BAND_MAX_SHAPES:
+        return page
+    rules: list[tuple[float, float, float]] = []  # (height, left, right) of each level rule, a thin fill by both its edges
+    for shape in (*page.rects, *page.lines):
+        if shape["x1"] - shape["x0"] > 1 and (shape.get("stroke") or shape["bottom"] - shape["top"] <= _BAND_RULE_THICKNESS):
+            rules += [(height, shape["x0"], shape["x1"]) for height in {shape["top"], shape["bottom"]}]
+    rules.sort()
+    heights = [rule[0] for rule in rules]
+
+    def ruled(band: dict, low: float, high: float) -> bool:
+        """Whether rules between the two heights cover the width of the band."""
+        covered, reached = 0.0, band["x0"]
+        for left, right in sorted(rule[1:] for rule in rules[bisect_left(heights, low):bisect_right(heights, high)]):
+            covered += max(0.0, min(right, band["x1"]) - max(left, reached))
+            reached = max(reached, right)
+        return covered >= _BAND_RULED * (band["x1"] - band["x0"])
+
+    near, far = _BAND_CLEAR
+    standing = {id(band) for band in fills
+                if ruled(band, band["bottom"] + near, band["bottom"] + far)
+                and not ruled(band, band["bottom"] - near, band["bottom"] + near) and not ruled(band, band["top"] - near, band["top"] + near)}
+    if not 0 < len(standing) <= _BANDS_MAX:
+        return page
+    bands = [band for band in fills if id(band) in standing]
+    # what is drawn on the band goes with it: the bar at its left end
+    return page.filter(lambda obj: id(obj) not in standing and not (obj.get("object_type") == "rect" and any(
+        band["top"] - 0.1 <= obj["top"] and obj["bottom"] <= band["bottom"] + 0.1 and band["x0"] - 0.1 <= obj["x0"] and obj["x1"] <= band["x1"] + 0.1
+        for band in bands)))
+
+
 def _without_glyph_outlines(page: object) -> object:
     """Page without the small curves that draw characters as outlines (for finding ruled tables). `page` itself when there are none.
 

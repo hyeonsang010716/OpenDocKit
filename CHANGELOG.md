@@ -95,6 +95,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: the tables of designed documents keep apart. A slanted line across the page, as the crease of a folded sheet, or the ground of a
+  title close over a table joined the tables beside or under each other into one; each is read by itself now.
+- PDF: labels whose letters are set apart are read as words on a line of their own too, and with a pair of letters the font sets closer:
+  `STATUS`, `CONFIDENTIAL` read `S TAT U S`, `C O N F I D E N T I A L`.
 - Pictures with Pillow 13.1 (released on 2027-01-02, and what a new install takes): a JPEG over 179 million pixels is read reduced again and not
   refused as corrupted, and a PNG whose palette has transparent entries keeps them.
 - PDF: signs of papers set with LaTeX that were left out or read as two are read as what they are: `≠` (a sentence said `j = k` for `j ≠ k`), `∉`,
