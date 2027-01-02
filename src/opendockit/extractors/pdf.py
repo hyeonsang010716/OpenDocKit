@@ -244,6 +244,7 @@ from opendockit.extractors._pdf_sideways import _SidewaysPage, _stands_on_its_he
 from opendockit.extractors._pdf_sign_columns import _join_sign_columns
 from opendockit.extractors._pdf_strikes import _attach_strikes
 from opendockit.extractors._pdf_striped_tables import _drawn_past_the_page
+from opendockit.extractors._pdf_symbol_fonts import with_a_mark_of_a_list
 from opendockit.extractors._pdf_table_filters import (
     _straighten_rules,
     _without_chart_bars,
@@ -2034,7 +2035,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
             text, top, bottom = _drop_cap(inside, text) or (text, top, bottom)
         sizes = [char["size"] for char in inside if char["text"].strip()]
         size = _small_caps_size(inside) or (statistics.median(sizes) if sizes else 0.0)
-        text = _drawn_text(text)
+        text = with_a_mark_of_a_list(_drawn_text(text), inside)
         letters, math_letters, digits, big_signs = _letters_of(inside)
         lines.append(_Line(top=top, bottom=bottom, x0=line["x0"], x1=line["x1"], text=text,
                            size=size, parts=_gap_parts(inside, text, size),
