@@ -176,6 +176,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: the name of the journal over a paper, a link to it or a name the page cites with a volume or a DOI, set larger than the title, is no longer the heading over it, and a title of several lines under it is a heading.
 - PDF: signs that link to an ORCID or to CrossMark, and logos that link to their journal, are no longer read as ticked boxes after an author or inside a title.
 - PDF: authors written one after the other in two lines that happen to line up are text, no longer a table.
+- PDF: the title of a paper that also runs in small letters over its later pages is kept. It was removed with them, as a line that repeats, and the paper had no title.
 - PDF: the title of a section and the title of its first subsection right under it ('2. Materials and Methods' and '2.1. Study Design') are two headings. They were two lines of text, and the other subsections a level too high.
 - PDF: the title of a section that stood as text between two numbered headings ('2.3. Devices' between '2.2.' and '2.4.') is a heading: the numbers of the others say so.
 - PDF: 'Abstract' set smaller than the body, as LaTeX sets it, is a heading, and so are 'Funding' and 'References' at the end of a paper in small letters. They were paragraphs of text.

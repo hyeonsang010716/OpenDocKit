@@ -85,6 +85,9 @@ _PAGE_NUMBER_APART = 0.25
 # digit groups with one dot ('6.8'). A date written with dots ('2024.01.05') has three digit groups and is not a decimal.
 _VALUE_TOKEN = re.compile(r"\d,\d{3}(?!\d)|[%‰₩$€£¥]|^\D*\d+\.\d+\D*$")
 _NON_WORD = re.compile(r"[\W_]+")
+# How much larger than its running head the title of a document is set at least (`_spare_the_titles`)
+_TITLE_OVER_ITS_COPIES = 1.2
+_SAME_SIZE = 0.5   # points between two lines of one size, at most
 # A word of a repeated line (`_keep_the_first_copy`): two letters or digits or more of any script. A number is one, so that a
 # case number or the number of a form can be what a line alone says
 _WORD = re.compile(r"[^\W_]{2,}")
@@ -458,6 +461,7 @@ def _remove_repeated_margins(pages: list[_Page]) -> None:
                                   _SIDE_REPEAT_RATIO)
              for side in (0, 1)}
     removed = [repeated | sides[page.number % 2] for page in pages]
+    _spare_the_titles(pages, per_page, removed, title_size)
     _keep_the_first_copy(pages, per_page, removed, numbered)
     for page, keys, gone in zip(pages, per_page, removed, strict=True):
         drop = _dropped(keys, gone)
@@ -900,6 +904,32 @@ def _remove_repeated_margin_tables(pages: list[_Page]) -> None:
             held |= new
             _, top, _, bottom = page.text_view or (0.0, 0.0, page.width, page.height)
             (page.head_lines if (table.top + table.bottom) / 2 < (top + bottom) / 2 else page.foot_lines).append(said)
+
+
+def _spare_the_titles(pages: list[_Page], per_page: list[dict[str, list[_Line]]], removed: list[set[str]], title_size: float) -> None:
+    """Take the title of a document out of the copies of a repeated line, where the other copies are its running head.
+
+    Deliberate: a line of title size is compared with the lines of its own text (`_row_key`), and a paper has its title in
+    large letters at the top of its first page and in small ones over the third, the fifth…: the title went as one of
+    the copies, and its words stood nowhere. Large is at least title size and `_TITLE_OVER_ITS_COPIES` times the size
+    most copies have: a head as large on every page is a running head still. And nothing on its page is larger: the name of
+    the journal or of its section ('Review') over the title of a paper is a head too (Pinned by:
+    test_pdf_title_and_running_head.py)."""
+    if not title_size:
+        return
+    sizes: dict[str, list[float]] = {}
+    for keys, gone in zip(per_page, removed, strict=True):
+        for key in gone:
+            sizes.setdefault(key, []).extend(line.size for line in keys.get(key, ()))
+    usual = {key: sorted(found)[(len(found) - 1) // 2] for key, found in sizes.items() if found}
+    for page, keys, gone in zip(pages, per_page, removed, strict=True):
+        largest = None
+        for key in gone.intersection(keys):
+            least = max(title_size, usual[key] * _TITLE_OVER_ITS_COPIES)
+            if any(line.size >= least for line in keys[key]):
+                largest = largest or max((line.size for line in page.lines if _LETTERS.search(line.text)), default=0.0)
+                keys[key] = [line for line in keys[key]
+                             if line.size < max(least, largest - _SAME_SIZE) or not _LETTERS.search(line.text)]
 
 
 def _dropped(keys: dict[str, list[_Line]], gone: set[str]) -> set[int]:
