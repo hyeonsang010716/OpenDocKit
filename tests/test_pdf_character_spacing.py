@@ -586,6 +586,9 @@ class TestAWordSetApart:
     def test_one_word_among_others(self):
         assert self._line(("crowded nuclei ", 0), ("showing", 1.4), (" prominent parts", 0)) == "crowded nuclei showing prominent parts"
 
+    def test_letters_in_the_order_of_their_alphabet_are_items(self):
+        assert self._line(("Choose one of the answers: ", 0), ("ABCDE", 3)) == "Choose one of the answers: A B C D E"
+
     def test_capitals_set_closer(self):
         """The narrowest gap of the line said that it had no spacing."""
         assert self._line(("ANN", 1.4), ("U", 0.7), ("AL REPORT ON PROPERTY", 1.4)) == "ANNUAL REPORT ON PROPERTY"
@@ -604,6 +607,38 @@ class TestAWordSetApart:
     ])
     def test_what_only_stands_apart_stays_apart(self, pieces):
         assert self._line(*pieces) == f"{pieces[0][0]}{' '.join(pieces[1][0])}"
+
+    @staticmethod
+    def _label(*pieces: tuple[str, float], prose: str = "the words of a line that the file parts with spaces") -> str:
+        """The line of `pieces`, alone over two lines of `prose`."""
+        def draw(pdf, index):
+            run = pdf.beginText(72, 700)
+            run.setFont("Helvetica", 10)
+            for text, spacing in pieces:
+                run.setCharSpace(spacing)
+                run.textOut(text)
+            pdf.drawText(run)
+            pdf.setFont("Helvetica", 10)
+            for row in range(2):
+                pdf.drawString(72, 640 - 14 * row, prose)
+
+        return convert(_korean_pdf(draw), "a.pdf", ConvertOptions(page_markers=False)).text.lstrip("# ").splitlines()[0]
+
+    @pytest.mark.parametrize("pieces", [
+        [("S", 1.7), ("TA", 0.9), ("TUS", 1.7)], [("D", 1.7), ("A", 0.9), ("TE", 1.7)], [("TO", 1.7), ("T", 0.9), ("AL", 1.7)],
+        [("FABRIC", 2.5)], [("YEAR", 1.7)]])
+    def test_a_label_on_a_line_of_its_own(self, pieces):
+        """Its line has no space to say where a word ends, but the page writes its spaces."""
+        assert self._label(*pieces) == "".join(text for text, _ in pieces)
+
+    def test_a_label_of_a_page_that_writes_no_spaces_stays(self):
+        assert self._label(("S", 1.7), ("TA", 0.9), ("TUS", 1.7), prose="nospaces") == "S TAT U S"
+
+    @pytest.mark.parametrize("pieces", [
+        [("1", 2), ("23", 1.2), ("45", 2)],           # numbers, a pair of them closer
+        [("AB", 1.2), ("CD", 2), ("EF", 3.4)]])       # no spacing most of the gaps have
+    def test_what_is_no_word_of_its_own_stays_apart(self, pieces):
+        assert self._label(*pieces) == " ".join("".join(text for text, _ in pieces))
 
     def test_a_link_over_the_word_stays(self):
         """The text of a link is read letter by letter, and was not found in the line any more."""

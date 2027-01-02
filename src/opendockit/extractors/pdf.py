@@ -254,6 +254,8 @@ from opendockit.extractors._pdf_table_filters import (
     _without_glyph_outlines,
     _without_highlights,
     _without_nested_fills,
+    _without_slanted_lines,
+    _without_standing_bands,
     _without_unadvanced_spaces,
     _without_unbounded_shapes,
 )
@@ -269,7 +271,7 @@ from opendockit.extractors._pdf_typed_ticks import _read_typed_ticks
 from opendockit.extractors._pdf_unmapped import _CID, _is_lost_table, _leave_out_lost_pieces, _unmapped_glyphs
 from opendockit.extractors._pdf_unseen import _Drawn, _drawn_page, _unseen_chars
 from opendockit.extractors._pdf_vertical import _turned_page, _TurnedPage
-from opendockit.extractors._pdf_wide_spacing import _without_gaps_in_words, _without_spacing_gaps
+from opendockit.extractors._pdf_wide_spacing import _without_gaps_in_words, _without_spacing_gaps, _writes_spaces
 from opendockit.extractors._properties import moment
 from opendockit.markdown import solid_length
 from opendockit.models import ConvertOptions, Extraction, Section, SectionKind, name_in_warning
@@ -1919,8 +1921,9 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
     drawings: list[tuple[float, float, float, float]] = []
     label_grids: list[tuple[float, float, float, float]] = []
     strokes = _open_strokes(page)
-    tables = _with_headers_above(page, _real_tables(_without_unadvanced_spaces(_without_highlights(_without_chart_bars(
-        _without_nested_fills(_without_glyph_outlines(_without_unbounded_shapes(page)))))), strokes, drawings, named_figures, label_grids))
+    searched = _without_glyph_outlines(_without_standing_bands(_without_slanted_lines(_without_unbounded_shapes(page))))
+    searched = _without_unadvanced_spaces(_without_highlights(_without_chart_bars(_without_nested_fills(searched))))
+    tables = _with_headers_above(page, _real_tables(searched, strokes, drawings, named_figures, label_grids))
     # What is taken out of the body flow is not the whole table area but the characters actually inside cells. Characters where the
     # table finder could not build a cell (e.g. a table continued onto the next page without a bottom border) are not held by any
     # cell, so removing by area would make them vanish silently
@@ -1998,6 +2001,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
                                                              if line["x0"] - 1 <= char["x0"] <= line["x1"] + 1])
     groups = list({id(inside): inside for *_, inside in prepared}.values())  # each identical group of characters once
     spacings = _letter_spacings(groups)
+    spaces_written = _writes_spaces(groups)
     pitches = _fixed_pitches(groups)
 
     fixed_fonts = _fixed_fonts(chars)
@@ -2034,7 +2038,7 @@ def _read_page_once(page: object, placement_fit: tuple[float, float] | None) -> 
             text = _number_set_apart(_text_from_chars(inside)) or text  # '.1' beside an item read from right to left
         if not leftwards:
             text = (_fixed_pitch_text(inside, pitches) or _letter_spaced_text(inside, spacings)
-                    or _without_gaps_in_words(inside, _without_spacing_gaps(inside, text, spacings)))
+                    or _without_gaps_in_words(inside, _without_spacing_gaps(inside, text, spacings), spaces_written=spaces_written))
         has_copies, shadowed = copy_index.at(line)  # removed characters under the line (`_CopyIndex`)
         if has_copies:
             kept = _text_without_artifacts(line, text, inside, kept_lines, shadowed)

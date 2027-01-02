@@ -66,6 +66,136 @@ def _without_unbounded_shapes(page: object) -> object:
     return page.filter(lambda obj: id(obj) not in dropped)
 
 
+# A line that runs off level or upright by more than this (pt) and by more than this share of its length is no rule of a table. A page
+# scanned askew by a degree is under it
+_SLANT, _SLANT_SHARE = 3.0, 0.02
+
+
+def _without_slanted_lines(page: object) -> object:
+    """Page without the lines that run neither level nor upright (for finding tables). `page` itself when there are none.
+
+    pdfplumber takes every line that is not level for an upright rule at its left end, as tall as the line: two creases of a folded sheet
+    drawn from the top of an audit paper to its foot joined the tables of its two columns into one, with the prose between them
+    (Pinned by: test_pdf_slanted_lines.py). One that ends where an upright rule or a rectangle does is drawn on the table: between column
+    heads written at an angle, or through an empty corner."""
+    def is_slanted(line: dict) -> bool:
+        short, long = sorted((line["x1"] - line["x0"], line["bottom"] - line["top"]))
+        return short > _SLANT and short > _SLANT_SHARE * long
+
+    askew = [line for line in page.lines if is_slanted(line)]
+    if not askew:
+        return page
+    corners = {(round(shape[side]), round(shape[end])) for shape in (*page.rects, *page.lines) if not is_slanted(shape)
+               and shape["bottom"] - shape["top"] > _SLANT for side in ("x0", "x1") for end in ("top", "bottom")}
+
+    def meets_a_rule(line: dict) -> bool:
+        return any((round(x) + right, round(y) + down) in corners for x, y in line.get("pts") or () for right in (-1, 0, 1) for down in (-1, 0, 1))
+
+    slanted = {id(line) for line in askew if not meets_a_rule(line)}
+    if not slanted:
+        return page
+    return page.filter(lambda obj: id(obj) not in slanted)
+
+
+# A heading on a ground of its own between two tables (`_without_standing_bands`): how high (pt) the ground is, how wide at least, how far
+# the rules over and under it stay away (nearer is the ground of a row; further, the finder does not join them), and the share of its
+# width a rule covers
+_BAND_HEIGHT, _BAND_MIN_WIDTH = (8.0, 32.0), 100.0
+_BAND_CLEAR = (0.9, 3.3)
+_BAND_RULED = 0.8
+_BAND_RULE_THICKNESS = 1.6
+# ... and how far apart, in sizes, two characters of the title on it stand at most: further apart are the cells of a striped row
+_BAND_TITLE_GAP = 2.0
+_BAND_MAX_SHAPES, _BANDS_MAX = 20_000, 60
+# ... and how many rules one page may look at for it
+_BAND_WORK = 300_000
+# ... and how far (pt) over it the table before ends at most, and how far the same column of two tables may lie apart
+_BAND_AFTER_A_TABLE, _BAND_SAME_COLUMN = 6.0, 1.5
+
+
+def _without_standing_bands(page: object) -> object:
+    """Page without the grounds of headings that stand clear of the table under them (for finding tables). `page` itself when there are none.
+
+    The ground of a heading row of a table ends at the rules of the table. A ground that leaves 2pt free to the next rule is that of a
+    title over the table, but the finder takes edges 3pt apart for one: an accident report with six tables, each under its title on a
+    ground, came out as one table of ten columns (Pinned by: test_pdf_standing_bands.py). It parts two tables only when their columns are
+    unlike: a group row on a ground, or the names of the columns on one, belong to the table. The other grounds of its look go with it."""
+    fills = [rect for rect in page.rects
+             if rect.get("fill") and not rect.get("stroke") and rect["x1"] - rect["x0"] >= _BAND_MIN_WIDTH
+             and _BAND_HEIGHT[0] <= rect["bottom"] - rect["top"] <= _BAND_HEIGHT[1]]
+    if not fills or len(page.rects) + len(page.lines) > _BAND_MAX_SHAPES:
+        return page
+    rules: list[tuple[float, float, float]] = []  # (height, left, right) of each level rule, a thin fill by both its edges
+    for shape in (*page.rects, *page.lines):
+        if shape["x1"] - shape["x0"] > 1 and (shape.get("stroke") or shape["bottom"] - shape["top"] <= _BAND_RULE_THICKNESS):
+            rules += [(height, shape["x0"], shape["x1"]) for height in {shape["top"], shape["bottom"]}]
+    rules.sort()
+    heights = [rule[0] for rule in rules]
+
+    looked_at = 0
+
+    def ruled(band: dict, low: float, high: float) -> bool:
+        """Whether rules between the two heights cover the width of the band."""
+        nonlocal looked_at
+        covered, reached = 0.0, band["x0"]
+        first, last = bisect_left(heights, low), bisect_right(heights, high)
+        looked_at += last - first
+        if looked_at > _BAND_WORK:
+            return False
+        for left, right in sorted(rule[1:] for rule in rules[first:last]):
+            covered += max(0.0, min(right, band["x1"]) - max(left, reached))
+            reached = max(reached, right)
+        return covered >= _BAND_RULED * (band["x1"] - band["x0"])
+
+    near, far = _BAND_CLEAR
+    # Grounds side by side are the cells of a row
+    ends = Counter((round(rect["top"]), round(rect[side]), side) for rect in page.rects
+                   if rect.get("fill") and rect["bottom"] - rect["top"] >= _BAND_HEIGHT[0] for side in ("x0", "x1"))
+    standing = {id(band) for band in fills
+                if ruled(band, band["bottom"] + near, band["bottom"] + far)
+                and not ruled(band, band["bottom"] - near, band["bottom"] + near) and not ruled(band, band["top"] - near, band["top"] + near)}
+    if not 0 < len(standing) <= _BANDS_MAX or looked_at > _BAND_WORK:
+        return page
+    written = sorted((char for char in page.chars if char["text"].strip()), key=lambda char: char["top"])
+    tops = [char["top"] for char in written]
+
+    def has_a_neighbour(band: dict) -> bool:
+        return any(ends[round(band["top"]), round(band[side]) + off, other] for side, other in (("x0", "x1"), ("x1", "x0")) for off in (-1, 0, 1))
+
+    def holds_a_title(band: dict) -> bool:
+        """Whether what is written on the band is one piece of text."""
+        on_it = written[bisect_left(tops, band["top"] - 2):bisect_right(tops, band["bottom"])]
+        title = sorted((char for char in on_it if char["bottom"] <= band["bottom"] + 2 and band["x0"] <= char["x0"] <= band["x1"]),
+                       key=lambda char: char["x0"])
+        return bool(title) and all(right["x0"] - left["x1"] <= _BAND_TITLE_GAP * right["size"] for left, right in pairwise(title))
+
+    uprights = [(shape["top"], shape["bottom"], side) for shape in (*page.rects, *page.lines)
+                if shape["bottom"] - shape["top"] > _BAND_RULE_THICKNESS
+                and (shape.get("stroke") or shape["x1"] - shape["x0"] <= _BAND_RULE_THICKNESS)
+                for side in {shape["x0"], shape["x1"]}]
+
+    def parts_unlike_columns(band: dict) -> bool:
+        """Whether a table ends right over the band and one begins right under it, each with a column edge the other has not."""
+        over, under = ([side for top, bottom, side in uprights if band["x0"] + 3 < side < band["x1"] - 3 and top < high and bottom > low]
+                       for low, high in ((band["top"] - _BAND_AFTER_A_TABLE, band["top"]), (band["bottom"], band["bottom"] + far + 2)))
+        return all(any(all(abs(side - other) > _BAND_SAME_COLUMN for other in others) for side in sides) for sides, others in (
+            (over, under), (under, over)))
+
+    def look(band: dict) -> tuple:
+        return round(band["x0"]), round(band["x1"]), round(band["bottom"] - band["top"]), str(band.get("non_stroking_color"))
+
+    bands = [band for band in fills if id(band) in standing and not has_a_neighbour(band) and holds_a_title(band)]
+    parting = {look(band) for band in bands if parts_unlike_columns(band)}
+    bands = [band for band in bands if look(band) in parting]
+    if not bands:
+        return page
+    standing = {id(band) for band in bands}
+    # what is drawn on the band goes with it: the bar at its left end
+    return page.filter(lambda obj: id(obj) not in standing and not (obj.get("object_type") == "rect" and any(
+        band["top"] - 0.1 <= obj["top"] and obj["bottom"] <= band["bottom"] + 0.1 and band["x0"] - 0.1 <= obj["x0"] and obj["x1"] <= band["x1"] + 0.1
+        for band in bands)))
+
+
 def _without_glyph_outlines(page: object) -> object:
     """Page without the small curves that draw characters as outlines (for finding ruled tables). `page` itself when there are none.
 
