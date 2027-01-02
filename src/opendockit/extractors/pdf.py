@@ -239,6 +239,7 @@ from opendockit.extractors._pdf_ruled_tables import (
     _with_open_below,
     _written_cells,
 )
+from opendockit.extractors._pdf_running_heads import _Runs
 from opendockit.extractors._pdf_shaded_tables import _shade_bands, _thin_rules
 from opendockit.extractors._pdf_sideways import _SidewaysPage, _stands_on_its_head, _with_its_text_upright
 from opendockit.extractors._pdf_sign_columns import _join_sign_columns
@@ -1335,9 +1336,11 @@ class _EdgeTally:
     removes: bool = True
     seen: Counter = field(default_factory=Counter)  # text → number of pages it appeared on
     seen_by_side: tuple[Counter, Counter] = field(default_factory=lambda: (Counter(), Counter()))  # even pages, odd pages
+    runs: _Runs = field(default_factory=_Runs)
 
     def unrepeatable(self, number: int, rim: list[_Line]) -> list[_Line]:
-        """The lines among the margin lines `rim` of page `number` that cannot be removed."""
+        """The lines among the margin lines of the pages up to `number`, whose own are `rim`, of which it is known from this page
+        on that they cannot be removed: one that may be the running head of a chapter is known two pages later (`_Runs`)."""
         if not self.removes:
             return rim
         keys = [_DIGITS.sub("#", "".join(line.text.split())) for line in rim]
@@ -1347,9 +1350,9 @@ class _EdgeTally:
             self.seen_by_side[side][key] += 1
         left = self.limit - number
         side_total, side_read = _side_pages(self.limit, side), _side_pages(number, side)
-        return [line for line, key in zip(rim, keys, strict=True)
-                if self.seen[key] + left < max(3, self.limit * _REPEAT_RATIO)
-                and self.seen_by_side[side][key] + side_total - side_read < max(3, side_total * _SIDE_REPEAT_RATIO)]
+        stays = [self.seen[key] + left < max(3, self.limit * _REPEAT_RATIO)
+                 and self.seen_by_side[side][key] + side_total - side_read < max(3, side_total * _SIDE_REPEAT_RATIO) for key in keys]
+        return self.runs.told(number, left, keys, rim, stays)
 
 
 def _side_pages(count: int, side: int) -> int:

@@ -32,6 +32,7 @@ from opendockit.extractors._pdf_model import (
     _Table,
     _visual_rows,
 )
+from opendockit.extractors._pdf_running_heads import _heads_of_chapters
 from opendockit.markdown import solid_length
 
 
@@ -461,7 +462,9 @@ def _remove_repeated_margins(pages: list[_Page]) -> None:
     sides = {side: _repeated_keys([keys for page, keys in zip(pages, per_page, strict=True) if page.number % 2 == side],
                                   _SIDE_REPEAT_RATIO)
              for side in (0, 1)}
-    removed = [repeated | sides[page.number % 2] for page in pages]
+    # and the title of the chapter, which changes with it and reaches neither
+    chapters = _heads_of_chapters(pages, per_page, title_size)
+    removed = [repeated | sides[page.number % 2] | heads for page, heads in zip(pages, chapters, strict=True)]
     _spare_the_titles(pages, per_page, removed, title_size)
     _keep_the_first_copy(pages, per_page, removed, numbered)
     for page, keys, gone in zip(pages, per_page, removed, strict=True):
