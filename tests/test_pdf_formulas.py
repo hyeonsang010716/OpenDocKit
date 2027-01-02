@@ -529,6 +529,176 @@ class TestCases:
         assert page.text() == (r"$\begin{cases} 1 & \text{if } n \text{ is odd}, \\ 0 & \text{otherwise}. \end{cases}$" "\n\nThe next line of the page")
 
 
+class TestMatrices:
+    """TeX sets the lines of a matrix, and the two of a binomial, about the middle of the brackets, a line 1.2 sizes under the other.
+    The codes of the font for round brackets used here are those of the space and of `!`, for square ones of `"` and `#`."""
+
+    def _page(self, *lines, opens=" ", closes="!", up=(6, -6), size=10, high=14.1, rules=()) -> _Sheet:
+        """`a =`, the bracket, the lines, each a list of `(text, font, x)`, `x` after the bracket, and the other bracket."""
+        page = _Sheet().put("a", "italic").put("=", gap=2.8).put("", gap=2.8)
+        page.put(opens, "large", 10, high)
+        self.left = left = end = page.x
+        for height, line in zip(up, lines, strict=True):
+            for text, font, x in line:
+                page.x = left + x
+                page.put(text, font, size, height)
+                end = max(end, page.x)
+        for x0, x1, height in rules:
+            page.rule(left + x0, left + x1, height)
+        page.x = end
+        return page.put(closes, "large", 10, high)
+
+    _ROWS = [("b", "italic", 0), ("0", "text", 15)], [("1", "text", 0), ("c", "italic", 15)]
+
+    def test_rows_and_columns(self):
+        assert self._page(*self._ROWS).put("=1", gap=2.8).text() == r"$a = \begin{pmatrix} b & 0 \\ 1 & c \end{pmatrix} =1$"
+
+    def test_square_brackets_and_a_cell_without_text(self):
+        page = self._page(self._ROWS[0], self._ROWS[1][1:], opens='"', closes="#")
+
+        assert page.text() == r"$a = \begin{bmatrix} b & 0 \\ & c \end{bmatrix}$"
+
+    def test_a_gap_in_one_row_is_no_column(self):
+        """The other line goes on there."""
+        page = self._page([("b", "italic", 0), ("c", "italic", 15)], [("bcde", "italic", 0)])
+
+        assert page.text() == r"$a = \begin{pmatrix} b c \\ bcde \end{pmatrix}$"
+
+    def _high(self, *letters, width=28) -> _Sheet:
+        """The same with brackets of pieces, as high as three lines; the letters are `(x, text, up)`."""
+        page = _Sheet().put("a", "italic").put("=", gap=2.8).put("", gap=2.8)
+        for side in ("left", "right"):
+            left = page.x
+            for name, height in ((f"paren{side}tp", 20.5), (f"paren{side}bt", 2.5)):
+                page.x = left
+                page.put(name, "large", 10, height)
+            if side == "left":
+                left = page.x
+                for x, text, up in letters:
+                    page.x = left + x
+                    page.put(text, "italic" if text.isalpha() else "text", up=up)
+                page.x = left + width
+        return page
+
+    _COLUMN = (0, "b", 12), (0, "c", 0), (0, "d", -12)
+
+    def test_brackets_of_pieces_and_dots(self):
+        """Three full stops, one under the other or down a slope, are one sign on the line of the last."""
+        page = self._high((0, "b", 12), (15, "0", 12), (0, ".", 8), (0, ".", 4), (0, ".", 0), (15, ".", 7), (19, ".", 4), (23, ".", 1),
+                          (0, "0", -12), (15, "c", -12))
+
+        assert page.text() == r"$a = \begin{pmatrix} b & 0 \\ \vdots & \ddots \\ 0 & c \end{pmatrix}$"
+
+    def test_dots_of_a_line_are_others(self):
+        page = self._page([("b", "italic", 0), (".", "text", 5), (".", "text", 10), (".", "text", 15), ("c", "italic", 20)], [("c", "italic", 0)])
+
+        assert page.text() == r"$a = \begin{pmatrix} b\ldots c \\ c \end{pmatrix}$"
+
+    def test_what_is_raised_at_one(self):
+        assert self._high(*self._COLUMN, width=5).put("T", "italic", 7, 16.6).text() == r"$a = \begin{pmatrix} b \\ c \\ d \end{pmatrix}^T$"
+        assert self._page(*self._ROWS).put("T", "italic", 7, 10.2).text() == r"$a = \begin{pmatrix} b & 0 \\ 1 & c \end{pmatrix}^T$"
+
+    def test_lines_beside_the_middle_of_high_brackets(self):
+        assert r"\begin" not in self._high((0, "b", 14), (0, "c", 3), (0, "d", -9), width=5).text()
+
+    def test_columns_near_each_other(self):
+        """Half a size is enough; the spaces at a sign, one over the other, are less."""
+        near = [("b", "italic", 0), ("0", "text", 10)], [("1", "text", 0), ("c", "italic", 10)]
+        sums = [("b", "italic", 0), ("=", "text", 7.8), ("c", "italic", 15.6)], [("d", "italic", 0), ("=", "text", 7.8), ("e", "italic", 15.6)]
+
+        assert self._page(*near).text() == r"$a = \begin{pmatrix} b & 0 \\ 1 & c \end{pmatrix}$"
+        assert self._page(*sums).text() == r"$a = \begin{pmatrix} b = c \\ d = e \end{pmatrix}$"
+
+    @pytest.mark.parametrize(("up", "first", "read"), [
+        ((6, -6), [("b", "italic", 0), ("0", "text", 15)], r"\begin{pmatrix} b & 0 \\ \frac{1}{2} & c \end{pmatrix}"),
+        ((6.8, -6.9), [("b", "italic", 0)], r"\begin{pmatrix} b \\ \frac{1}{2}c \end{pmatrix}")])
+    def test_a_fraction_in_a_cell(self, up, first, read):
+        """Its rule is its own, and it takes the two lines as far from each other as the parts of a binomial."""
+        page = self._page(first, [("c", "italic", 15 if len(first) > 1 else 4)], up=up, rules=[(0, 3.5, up[1] + 2.5)])
+        closing, end = page.out.pop(), page.x
+        page.x = self.left
+        page.put("1", size=7, up=up[1] + 3.9).put("2", size=7, up=up[1] - 3.4, gap=-3.5)
+        page.out.append(closing)
+        page.x = end
+
+        assert page.text() == f"$a = {read}$"
+
+    def test_a_bracket_that_is_not_as_high(self):
+        page = self._page(*self._ROWS[:1], up=(6,))
+        page.out.pop()
+        page.x -= 20
+        page.put("1", up=-6).put("c", "italic", up=-6, gap=10)
+
+        assert r"\begin" not in page.put("!", "large", 10, 20).text()
+
+    def test_letters_of_other_places(self):
+        """A letter drawn between the two that stands before them."""
+        assert r"\begin" not in self._page([("b", "italic", 0), ("0", "text", 15)], [("1", "text", -12), ("c", "italic", 15)]).text()
+
+    _TWO = [("n", "italic", 0)], [("k", "italic", 0)]
+
+    def test_a_binomial(self):
+        """Its parts stand farther from each other than two rows."""
+        assert self._page(*self._TWO, up=(6.8, -6.9)).text() == r"$a = \binom{n}{k}$"
+
+    def test_a_small_binomial_in_a_line(self):
+        page = self._page(*self._TWO, up=(4.3, -3.6), size=7, high=8.3).put("=1", gap=2.8)
+
+        assert page.text() == r"$a = \binom{n}{k} =1$"
+
+    def test_a_column_of_two_rows(self):
+        assert self._page(*self._TWO).text() == r"$a = \begin{pmatrix} n \\ k \end{pmatrix}$"
+        assert self._page(*self._TWO, opens='"', closes="#", up=(6.8, -6.9)).text() == r"$a = \begin{bmatrix} n \\ k \end{bmatrix}$"
+
+    def test_a_rule_between_the_two_is_that_of_a_fraction(self):
+        """Nothing else says it is no binomial: TeX sets both alike."""
+        page = self._page([("m", "text", 0), ("x", "text", 9)], [("k", "text", 4)], up=(6.8, -6.9), rules=[(0, 14, 2.5)])
+
+        assert r"\binom" not in page.text()
+
+    def test_a_rule_that_is_no_fraction(self):
+        text = self._page([("nmbc", "italic", 0)], [("kl", "italic", 0)], up=(6.8, -6.9), rules=[(12, 20, 1)]).text()
+
+        assert r"\begin" not in self._page(*self._ROWS, rules=[(8, 13, 1)]).text() and r"\frac" not in text and r"\binom" not in text
+
+    @pytest.mark.parametrize("up", [(9, -3), (4, -4)])
+    def test_lines_not_about_the_middle_or_too_close(self, up):
+        """The limit of a sum, or a set over two lines."""
+        text = self._page(*self._ROWS, up=up).text()
+
+        assert r"\begin" not in text and r"\binom" not in text
+
+    def test_one_line_is_none(self):
+        assert self._page([("b", "italic", 0)], up=(0,)).text() == "$a = (b)$"
+
+    def test_a_letter_nobody_knows(self):
+        """The lines stay as they were, and the formula in another cell is one."""
+        text = self._page([("x", "esint", 0), ("0", "text", 15)], [("1", "text", 0), ("c", "italic", 15), ("=", "text", 22.8), ("b", "italic", 30.6)]).text()
+
+        assert r"\begin" not in text and "$c = b$" in text
+
+    def test_alone_it_keeps_its_place_over_the_text(self):
+        """The box of the bracket reaches down to the next line."""
+        page = _Sheet().put(" ", "large", 10, 14.1)
+        left = page.x
+        for text, up in (("b", 6), ("c", -6)):
+            page.x = left
+            page.put(text, "italic", up=up)
+        page = page.put("!", "large", 10, 14.1).line(30, 40).put("The next line of the page")
+
+        assert page.text() == "$\\begin{pmatrix} b \\\\ c \\end{pmatrix}$\n\nThe next line of the page"
+
+    def test_one_in_another(self):
+        page = _Sheet().put("a", "italic").put("=", gap=2.8).put(" ", "large", 10, 14.1, gap=2.8).put("x", "italic")
+        page.put(" ", "large", 10, 14.1)
+        left = page.x
+        for text, up in (("b", 6), ("c", -6)):
+            page.x = left
+            page.put(text, "italic", up=up)
+
+        assert page.put("!", "large", 10, 14.1).put("!", "large", 10, 14.1).text() == r"$a = (x\begin{pmatrix} b \\ c \end{pmatrix})$"
+
+
 class TestHighBrackets:
     """A bracket put together of pieces, which stands at the middle of the formula."""
 
@@ -545,17 +715,17 @@ class TestHighBrackets:
         assert self._bracket(page, "right").raised("2").text() == r"$a = (x_i)^2$"
 
     @pytest.mark.parametrize(("closed", "read"), [(True, "$a = (x_i)$"), (False, "$a = (x_i$")])
-    def test_a_matrix_after_one(self, closed, read):
-        """Its bracket stands as high as the one before and does not close it: read, the matrix would be its middle line."""
+    def test_lines_after_one(self, closed, read):
+        """Its bracket stands as high as the one before and does not close it: read, the lines would be the one in the middle."""
         page = self._bracket(_Sheet().put("a", "italic").put("=", gap=2.8).put("", gap=2.8), "left").put("x", "italic").lowered("i", "italic")
         page = self._bracket(self._bracket(page, "right") if closed else page, "left")
         left = page.x
-        for text, up in (("b", 14), ("c", 0), ("d", -14)):
+        for text, up in (("b", 14), ("c", 0), ("d", -9)):
             page.x = left
             page.put(text, "italic", up=up)
         text = self._bracket(page, "right").text()
 
-        assert read in text and "(c" not in text
+        assert read in text and "(c" not in text and r"\begin" not in text
 
     def test_one_the_file_calls_a_space(self):
         """The code of the highest `(` of the font is that of the space: left out, the formula had only the other half."""
