@@ -104,8 +104,23 @@ class TestShapesAndTheirClip:
     def test_a_slanted_line_that_runs_out_is_left_as_it_is(self):
         assert _boxes(_CLIP + b"100 -50 m 300 400 l S Q", "lines") == [(100, -50, 300, 400)]
 
-    def test_a_clip_that_shows_nothing_cuts_nothing(self):
-        assert _boxes(b"q 50 100 50 50 re W n 300 300 50 50 re W n 0 g 60 -10 20 200 re f Q") == [(60, -10, 80, 190)]
+    @pytest.mark.parametrize("second", [b"300 300 50 50", b"300 100 50 50", b"50 300 50 50", b"103 100 50 50"])
+    def test_nothing_is_seen_under_two_clips_that_lie_apart(self, second):
+        clips = b"q 50 100 50 50 re W n " + second + b" re W n 0 g "
+
+        assert _boxes(clips + b"60 -10 20 200 re f 60 110 250 20 re f Q 60 110 20 20 re f") == [(60, 110, 80, 130)]
+
+    def test_clips_that_all_but_touch_cut_nothing(self):
+        assert _boxes(b"q 50 100 50 50 re W n 101 100 50 50 re W n 0 g 60 110 250 20 re f 60 -10 250 200 re f Q") == [(60, 110, 310, 130), (60, -10, 310, 190)]
+
+    def test_the_part_of_a_drawing_that_is_cropped_away_is_no_table_in_the_text(self):
+        """A paper shows the right half of a drawing it embeds whole. Each box of the left half has a clip of its own, outside the box of
+        the form: they lay over the text beside the figure and cut its words in two."""
+        boxes = b"".join(b"q %d %d 100 40 re W n %d %d 100 40 re S Q " % (x, y, x, y) for x in (-210, -105, 0) for y in (0, 45, 90))
+        words = b"".join(_at(60, 405 + 15 * line, b"These words of the text stand where a box is drawn") for line in range(9))
+        page = _page(words + b"q 1 0 0 1 300 400 cm /Fm Do Q", forms={b"Fm": _form(boxes, box=b"[0 0 105 135]")})
+
+        assert convert(page, "a.pdf").text.count("These words of the text stand where a box is drawn") == 9
 
     def test_the_path_of_a_cut_shape_is_that_of_what_is_left(self):
         with pdfplumber.open(BytesIO(_page(_CLIP + b"0.5 g 100 -500 200 900 re f Q"))) as pdf:
