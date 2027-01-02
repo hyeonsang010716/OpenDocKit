@@ -5,6 +5,7 @@ from io import BytesIO
 import pytest
 
 from opendockit import convert
+from opendockit.extractors._pdf_title_styles import _LABEL, _SENTENCE_ENDS, _mark_of
 
 
 _ROMAN, _ITALIC, _SANS = "Times-Roman", "Times-Italic", "Helvetica"
@@ -16,7 +17,7 @@ _PLACES = [first + second for first in ("Ald", "Bram", "Cold", "Dun", "East") fo
 _SEA = ("harbour", "lighthouse", "island", "current", "anchorage", "channel", "shoal", "beacon", "estuary", "headland")
 
 
-def _write(pages, *, gap=12.0, above=14.0, under=6.0, size=10.0) -> str:
+def _write(pages, *, gap=12.0, above=14.0, under=6.0, size=10.0, text=_TEXT) -> str:
     """Pages of (text, font, size) titles, each over three lines of text; the titles of a tuple stand right over each other."""
     from reportlab.pdfgen import canvas
 
@@ -27,13 +28,13 @@ def _write(pages, *, gap=12.0, above=14.0, under=6.0, size=10.0) -> str:
         top = 60.0
         for block in titles:
             top += above
-            for text, font, height in block if isinstance(block[0], tuple) else (block,):
+            for title, font, height in block if isinstance(block[0], tuple) else (block,):
                 pdf.setFont(font, height)
-                pdf.drawString(50, 595 - top, text)
+                pdf.drawString(50, 595 - top, title)
                 top += gap + under
             pdf.setFont(_ROMAN, size)
             place = next(places)
-            for line in _TEXT:
+            for line in text:
                 pdf.drawString(50, 595 - top, line.format(place))
                 top += gap
         pdf.showPage()
@@ -94,6 +95,27 @@ class TestAStyleOfTitles:
         assert len(heads) == 15 and {level for level, name in heads if name[0] == "I" or name[0] == "V"} == {1}
         assert {level for level, name in heads if name[0].isdigit()} == {2}
 
+    def test_a_larger_style_leaves_the_bold_headings_on_their_level(self):
+        """Ranked by its size, the slanted 11 pt put the bold 10 pt a level down."""
+        pages = [[("Waters of the old town", "Times-Bold", 18)], *[
+            [(f"{word} waters".capitalize(), "Times-Bold", 10), (f"Depth at the {word}", _ITALIC, 11)] for word in _SEA[:6]]]
+
+        heads = _heads(_write(pages))
+        assert {level for level, name in heads if name.endswith("waters")} == {2}
+        assert {level for level, name in heads if name.startswith("Depth")} == {3}
+
+    def test_the_introduction_of_one_chapter_does_not_lift_its_style(self):
+        pages = [[("Waters of the old town", "Times-Bold", 20)], *[
+            [(f"{word} waters".capitalize(), "Times-Bold", 14), (f"Depth at the {word}" if place else "Introduction", _ITALIC, 10)]
+            for place, word in enumerate(_SEA[:6])]]
+
+        heads = {name: level for level, name in _heads(_write(pages))}
+        assert heads["Harbour waters"] == 2 and heads["Introduction"] == heads["Depth at the island"] == 3
+
+    def test_after_a_sentence_that_ends_with_the_mark_of_a_note(self):
+        assert _SENTENCE_ENDS.search("from seven judges to nine.[^p53-25]") and _SENTENCE_ENDS.search("so it is \u201cright.\u201d 12")
+        assert not _SENTENCE_ENDS.search("as the keeper of the harbour wrote")
+
 
 class TestNoTitles:
     def test_too_few(self):
@@ -146,3 +168,27 @@ class TestNoTitles:
                  for word in _SEA]
 
         assert _heads(_write(pages, under=0.0)) == []
+
+    def test_a_formula(self):
+        assert _heads(_write(_titled(_ITALIC, 10, [f"Depth({word}) = tide + wind" for word in _SEA]))) == []
+
+    def test_words_set_off_inside_a_sentence(self):
+        """The text goes on under them in small letters."""
+        text = ("and then the reader of {} closed the book, which was not opened again in that year at", *_TEXT[1:])
+
+        assert _heads(_write(_titled(_ITALIC, 10, _NAMES), text=text)) == []
+
+    def test_the_persons_of_a_hearing(self):
+        """Twelve of them, each met two or three times."""
+        names = [f"{first} {last}" for first, last in zip(("Ann", "Bo", "Cy", "Di", "Ed", "Flo"), ("Lee", "Marsh", "Chen", "Stone", "Young", "Hill"), strict=True)]
+
+        assert _heads(_write(_titled(_ITALIC, 10, [names[place * 5 % 6] for place in range(18)], per_page=3))) == []
+
+    @pytest.mark.parametrize("text", ["\u56f31 The harbour", "\ud45c3 The harbour", "\uadf8\ub9bc 3. The harbour", "\u51fa\u5178\uff1aThe harbour",
+                                      "Foto: Ann Lee", "Theorem 2", "Table of the tides"])
+    def test_labels_of_captions(self, text):
+        assert _LABEL.match(text)
+
+    def test_numbers_of_two_kinds_are_two_styles(self):
+        """'1.' and the '1)' under it, as reports in Korean have them."""
+        assert _mark_of("1. The harbour") != _mark_of("1) The harbour") and _mark_of("i) The harbour") == _mark_of("ii) The harbour")

@@ -2495,6 +2495,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
     numbered_lines: list[_NumberedLine] = []
     styles: list[_Style] = []
     late: set[_HeadingKey] = set()
+    unranked: set[_HeadingKey] = set()
     slanted: list[tuple[_Page, _Paragraph]] = []
     lettered: list[tuple[_Page, _Paragraph, _HeadingKey | None]] = []
     ordered: list[tuple[_Page, _Paragraph, _HeadingKey | None]] = []  # the headings, in order
@@ -2546,7 +2547,11 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
         if title is not None and styles:
             late.update(key for index, key in headings if paragraphs[index] is title)
             headings = [(index, key) for index, key in headings if paragraphs[index] is not title]
-        keys.update(key for _, key in headings)
+        # a title told by its style alone has the level of its style, not of its size (`_levels_of_titles_by_style`): ranked,
+        # its size put the headings smaller than it a level down
+        styled = {index for index, _ in headings if paragraphs[index].lines[0].title_run and not _section_number(paragraphs[index].lines[0].text)}
+        keys.update(key for index, key in headings if index not in styled)
+        unranked.update(key for index, key in headings if index in styled)
         kept = dict(headings)
         # with the titles only the outline makes headings, which have no key
         titled = [(paragraph, kept.get(index)) for index, paragraph in enumerate(paragraphs) if index in kept or _outline_level(paragraph)]
@@ -2561,8 +2566,8 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
             plain = frozenset(index for index, paragraph in enumerate(paragraphs)
                               if found[index] is None and index not in labels and not _outline_level(paragraph))
             named += _named_sections(page, paragraphs, plain, body_size)
-        styles += [_style(kept.get(index), paragraph, number) for index, paragraph in enumerate(paragraphs)
-                   if index in kept or _outline_level(paragraph)]
+        styles += [_style(None if index in styled else kept.get(index), paragraph, number) for index, paragraph in enumerate(paragraphs)
+                   if index in kept and index not in styled or _outline_level(paragraph)]
         numbered_titles += [(page, paragraphs[index].lines[0], key, number, _outline_level(paragraphs[index]))
                             for index, key in headings if (number := _section_number(paragraphs[index].lines[0].text))]
     texts = [" ".join(entry.line.text.split()) for entry in numbered_lines]
@@ -2591,6 +2596,8 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
         _levels_under_roman_numbers(lettered, levels, shift)
     for key in late:
         levels.setdefault(key, 1)
+    for key in unranked:
+        levels.setdefault(key, _SIZE_LEVELS_MAX)
     _levels_of_titles_by_style(pages, ordered, levels)
     _mark_skipped_sections(counted, levels, body_size)
     _mark_named_sections(pages, named, counted, levels)
@@ -2626,6 +2633,8 @@ def _levels_of_titles_by_style(pages: list[_Page], titles: list[tuple[_Page, _Pa
     for page in pages:
         for line in page.lines:
             if id(line) in known:
+                if id(line) in page.section_heads:
+                    page.numbered_levels.setdefault(id(line), page.section_heads[id(line)])
                 level = _level_on_its_page(*known[id(line)], levels)
                 headings.append(_Heading(line, level, own=(
                     line.title_run > 0 and not _outline_level(known[id(line)][1]) and id(line) not in page.numbered_levels

@@ -6,6 +6,7 @@ import re
 from typing import NamedTuple
 
 from opendockit._compat import sum
+from opendockit.extractors._pdf_bylines import _read_names
 from opendockit.extractors._pdf_model import _BOLD_HEADING_MIN_RATIO, _HEADING_MIN_RATIO, _Line, _Page
 from opendockit.extractors._pdf_section_names import _A_NUMBER, _names_a_section
 
@@ -43,6 +44,7 @@ _SMALLEST = 0.7            # size of a title in the size of the text, at least
 _TIMES_AT_AN_EDGE = 3      # times a line stands at the top or the foot of a page and is the running head
 _NAME_UNDER = 4.0          # how far under the title of a chapter its author stands, at most, in the size of the title
 _ENDS_BEFORE = 0.3         # how much shorter a line is than the one under it and ends there, of the width of that
+_TIMES_A_PERSON = 1.5      # the same of names and of lines in capitals, which may be the persons who speak
 _TIMES_A_TITLE = 4         # how often a title is met in the document ('In Germany' in every chapter), on the average, at most
 _PASSES = 3                # looks at the document, each with the styles found before: a title may stand over a title
 
@@ -51,18 +53,26 @@ _NO_NAME = frozenset({"", "unknown"})
 _TYPEWRITER = re.compile(r"mono|courier|typewriter|consol|menlo|cmtt|cmsltt|cmitt|sftt|letter ?gothic", re.IGNORECASE)
 # The kinds of number that begin again under each title over them, with their first; those of the examples of a book on
 # language do not
-_BEGIN_AGAIN = {"bracket": re.compile(r"\(1\)"), "letter": re.compile(r"a[.)]"), "letters": re.compile(r"aa[.)]"),
+_BEGIN_AGAIN = {"bracket": re.compile(r"\(1\)"), "letter": re.compile(r"\(?a[.)]"), "letters": re.compile(r"aa[.)]"),
                 "lower": re.compile(r"\(?i[.)]")}
-_BETWEEN_NAMES = frozenset({"and", "de", "del", "der", "di", "da", "van", "von", "y", "e", "et", "und"})
-_LABEL = re.compile(r"\s*(?:fig(?:ure|\.)?|table|source|note|chart|box|plate|map|photo|equation|theorem|lemma|corollary|proposition|definition|proof"
-                    r"|abbildung|tabelle|tabla|tableau"
-                    r"|그림|표|図|表|图)\b", re.IGNORECASE)
-_ENDS = re.compile(r"[.,;:\u3002\u3001\uff0c][)\"'\u201d\u2019\]]*\s*(?:\^?\{?\d+\}?)?\s*$")
+_LABEL = re.compile(r"\s*(?:(?:fig(?:ure|\.)?|table|source|note|chart|box|plate|map|photo|foto|equation|theorem|lemma|corollary|proposition"
+                    r"|definition|proof|continued|quelle|abbildung|abb|tabelle|tab|tabla|tableau|figura)\b|(?:그림|표|사진|출처|자료|図|表|图|圖|写真|出典|資料|来源)\s*[\d:：.])",
+                    re.IGNORECASE)
+# What a line of a formula or of a form holds, and how one that goes on ends
+_NO_WORDS = re.compile(r"[=<>\u2264\u2265\u2208\u2211]|_{3}|\.{4}")
+_GOES_ON = re.compile(r"\b(?:or|and|und|oder|et|ou|y|e|o)$", re.IGNORECASE)
+_WORD = re.compile(r"[^\W\d_]{3}|[\u1100-\u11ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]{2}")
+# How the text over a title ends: a sentence, with its quotes and the numbers of its notes, or a formula with its number
+_SENTENCE_ENDS = re.compile(r"(?:\(\d+(?:\.\d+)?\)|[.?!\u3002\uff01\uff1f\u2026][)\"'\u201d\u2019\u00bb\]]*)\s*"
+                            r"(?:\[\^[^\]]*\]\s*)*(?:\^?\{?[\d,\s*\u2020]+\}?)?\s*$")
+_ENDS = re.compile(r"[.,;:\u3002\u3001\uff0c\uff1a\uff1b][)\"'\u201d\u2019\]]*\s*(?:\^?\{?\d+\}?)?\s*$")
 # The kinds of number a title begins with, each with the signs around it
-_MARKS = (("roman", re.compile(r"[IVXL]{1,7}[.)]\s+\S")), ("capital", re.compile(r"\(?[A-Z][.)]\s+\S")),
-          ("parts", re.compile(r"\d{1,2}(?:\.\d{1,2})+\.?\s+\S")),
-          ("number", re.compile(r"\d{1,2}[.)]\s+\S")), ("bracket", re.compile(r"\(\d{1,2}\)\s+\S")), ("letter", re.compile(r"[a-z][.)]\s+\S")),
-          ("letters", re.compile(r"([a-z])\1[.)]\s+\S")), ("lower", re.compile(r"\(?[ivx]{1,5}[.)]\s+\S")))
+_MARKS = (("lower", re.compile(r"\(?[ivx]{1,5}[.)]\s+\S")),
+          ("roman", re.compile(r"[IVXL]{1,7}[.)]\s+\S")), ("capital", re.compile(r"\(?[A-Z][.)]\s+\S")),
+          ("parts", re.compile(r"\d{1,2}(?:\.\d{1,2})+\.?\s+\S")), ("number", re.compile(r"\d{1,2}\.\s+\S")),
+          ("half", re.compile(r"\d{1,2}\)\s+\S")),
+          ("bracket", re.compile(r"\(\d{1,2}\)\s+\S")), ("letter", re.compile(r"\(?[a-z][.)]\s+\S")),
+          ("letters", re.compile(r"([a-z])\1[.)]\s+\S")))
 _OPENS = "\"'([\u00a7\u00ab\u201c\u2018\u00bf\u00a1["
 
 
@@ -137,7 +147,9 @@ def _is_of_titles(style: _Style, group: list[_Run], others: int) -> bool:
     if first and sum(first.match(run.lines[0].text) is not None for run in group) < 2:
         return False
     # the persons of a play and the two of an interview are named again and again
-    if _TIMES_A_TITLE * len({run.lines[0].text for run in group}) < len(group):
+    said = [run.lines[0].text for run in group]
+    people = sum(text.isupper() or _reads_as_people(text) for text in said)
+    if (_TIMES_A_PERSON if 2 * people > len(said) else _TIMES_A_TITLE) * len(set(said)) < len(said):
         return False
     return len(group) >= _TITLES_MIN and len({run.page for run in group}) >= _PAGES_MIN and len(group) >= _ROLE_SHARE * (len(group) + others)
 
@@ -157,9 +169,8 @@ def _names_under_titles(group: list[_Run], body_size: float) -> bool:
 
 
 def _reads_as_people(text: str) -> bool:
-    """'Ann Lee and Bo de Vries': every word begins with a capital, or is one of those between names."""
-    words = re.findall(r"[^\W\d_][\w.'\u2019-]*", text)
-    return len(words) > 1 and all(word[0].isupper() or word in _BETWEEN_NAMES for word in words)
+    """'Ann Lee and Bo de Vries', and 'Ann Lee, University of the Sea'."""
+    return not _mark_of(text) and (_read_names(text).loosely or _read_names(text.split(",")[0]).loosely)    # 'I. Introduction'
 
 
 def _mark_of(text: str) -> str:
@@ -223,7 +234,7 @@ def _stands_as_a_title(run: _Run, styles: dict[int, _Style], text: _Style, known
     if (len(run.lines) > _LINES_MAX or len(said) > _CHARACTERS_MAX or not body_size * _SMALLEST <= first.size < body_size * _HEADING_MIN_RATIO
             or _TYPEWRITER.search(style.font) or _ends_before_its_text(run.lines)
             or any(line.links or line.footnote or line.outline_level or line.code for line in run.lines)
-            or _ENDS.search(said) or _LABEL.match(said) or not any(map(str.isalpha, said))
+            or _NO_WORDS.search(said) or _GOES_ON.search(said) or not _WORD.search(said) or _ENDS.search(said) or _LABEL.match(said)
             or not (said[0].isalnum() or said[0] in _OPENS)):    # a sign before the line is that of an item
         return False
     if style == text and (under_gap := run.under.top - last.top if run.under is not None else 0) < _SPACE_ABOVE * step * body_size and under_gap > 0:
@@ -243,6 +254,12 @@ def _stands_as_a_title(run: _Run, styles: dict[int, _Style], text: _Style, known
             or under.x0 >= max(line.x1 for line in run.lines) or min(line.x0 for line in run.lines) >= under.x1):
         return False
     beneath = styles[id(under)]
+    # words set off inside a sentence, which goes on under them
+    if under.text[:1].islower() and not _mark_of(under.text):
+        return None
+    if (above is not None and above.top < first.top and styles[id(above)] == text and not _mark_of(above.text)
+            and not _SENTENCE_ENDS.search(above.text)):
+        return False if above.text.rstrip()[-1:] in ",:;" else None
     mark = _mark_of(under.text)
     if beneath.font == text.font and not (beneath.bold or beneath.italic or beneath.capitals or mark) and abs(under.size - body_size) <= 0.6:
         return len(under.text) >= _TEXT_UNDER
@@ -264,7 +281,7 @@ def _levels_under_the_others(headings: list[_Heading]) -> dict[int, int]:
     or the style it is first met under, and goes back to its place when it is met again; the level most of its titles get is
     that of all of them. A style whose other titles have a level (by their numbers) has that, and the one of the sections of
     a paper ('Introduction', 'References') stands right under the title, whatever stands between: its authors, its journal."""
-    styles = {id(heading.line): _style_of(heading.line)._replace(mark=_mark_of(heading.line.text), font="", bold=False) for heading in headings}
+    styles = {id(heading.line): _style_of(heading.line)._replace(mark=_mark_of(heading.line.text), bold=False) for heading in headings}
     given: defaultdict[_Style, Counter[int]] = defaultdict(Counter)
     for heading in headings:
         if heading.line.title_run and not heading.own:
@@ -313,4 +330,7 @@ def _of_sections(headings: list[_Heading], styles: dict[int, _Style]) -> set[_St
         if heading.own:
             text = heading.line.text
             titles[styles[id(heading.line)]].append(_names_a_section(text) and times[_A_NUMBER.sub("", text.strip()).casefold()] == 1)
-    return {style for style, named in titles.items() if named[0] or sum(named) > 1}
+    first = {styles[id(heading.line)]: place for place, heading in reversed([*enumerate(headings)]) if heading.own}
+    # two headings of chapters after it: an 'Introduction' of one of them
+    return {style for style, named in titles.items() if sum(named) > 1 or named[0] and sum(
+        not heading.own and not _names_a_section(heading.line.text) for heading in headings[first[style]:]) < 2}
