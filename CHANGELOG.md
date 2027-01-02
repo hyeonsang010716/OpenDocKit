@@ -95,6 +95,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: the boxes of a drawing that the page crops away no longer cut the text they lie over into the cells of a table.
 - Pictures with Pillow 13.1 (released on 2027-01-02, and what a new install takes): a JPEG over 179 million pixels is read reduced again and not
   refused as corrupted, and a PNG whose palette has transparent entries keeps them.
 - PDF: signs of papers set with LaTeX that were left out or read as two are read as what they are: `≠` (a sentence said `j = k` for `j ≠ k`), `∉`,

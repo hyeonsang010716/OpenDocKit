@@ -2757,6 +2757,8 @@ def _paint_path_inside_its_clip(self: PDFPageAggregatorWithMarkedContent, gstate
         return
     args = (stroke, fill, *args)
     clip = getattr(gstate, _CLIP, None)
+    if clip is not None and max(clip[0] - clip[2], clip[1] - clip[3]) > _CLIP_SLACK:
+        return  # clips that have no part in common: nothing is seen
     shapes = getattr(self.cur_item, "_objs", None)
     if clip is None or shapes is None or self.__dict__.get(_PAINTING):
         _paint_path(self, gstate, *args)
