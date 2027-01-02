@@ -4,6 +4,7 @@ pages, and the body font size and line gap of the document.
 
 from collections import Counter
 from collections.abc import Iterator
+from copy import copy
 from dataclasses import dataclass
 from itertools import count, pairwise
 import math
@@ -911,25 +912,28 @@ def _spare_the_titles(pages: list[_Page], per_page: list[dict[str, list[_Line]]]
 
     Deliberate: a line of title size is compared with the lines of its own text (`_row_key`), and a paper has its title in
     large letters at the top of its first page and in small ones over the third, the fifth…: the title went as one of
-    the copies, and its words stood nowhere. Large is at least title size and `_TITLE_OVER_ITS_COPIES` times the size
-    most copies have: a head as large on every page is a running head still. And nothing on its page is larger: the name of
-    the journal or of its section ('Review') over the title of a paper is a head too (Pinned by:
-    test_pdf_title_and_running_head.py)."""
+    the copies, and its words stood nowhere. It is the copy on the first page that has the line, at least of title size
+    and `_TITLE_OVER_ITS_COPIES` times as large as the largest on every other page: a name as large on a second page (each
+    invoice of a file, each chapter, the head of every page with the same name small at its foot) is a running head
+    still. And nothing on its page is larger: the name of the journal or of its section ('Review') over the title of a
+    paper is a head too. A copy of the line stands for it in `per_page`, where the other pieces of its row keep their
+    places (Pinned by: test_pdf_title_and_running_head.py)."""
     if not title_size:
         return
-    sizes: dict[str, list[float]] = {}
-    for keys, gone in zip(per_page, removed, strict=True):
-        for key in gone:
-            sizes.setdefault(key, []).extend(line.size for line in keys.get(key, ()))
-    usual = {key: sorted(found)[(len(found) - 1) // 2] for key, found in sizes.items() if found}
-    for page, keys, gone in zip(pages, per_page, removed, strict=True):
-        largest = None
+    sizes: dict[tuple[str, str], dict[int, float]] = {}  # of a repeated line: the largest size it has on each page
+    for index, (keys, gone) in enumerate(zip(per_page, removed, strict=True)):
         for key in gone.intersection(keys):
-            least = max(title_size, usual[key] * _TITLE_OVER_ITS_COPIES)
-            if any(line.size >= least for line in keys[key]):
-                largest = largest or max((line.size for line in page.lines if _LETTERS.search(line.text)), default=0.0)
-                keys[key] = [line for line in keys[key]
-                             if line.size < max(least, largest - _SAME_SIZE) or not _LETTERS.search(line.text)]
+            for line in keys[key]:
+                found = sizes.setdefault((key, line.text), {})
+                found[index] = max(found.get(index, 0.0), line.size)
+    for (key, text), found in sizes.items():
+        first = min(found)
+        others = max((size for index, size in found.items() if index != first), default=found[first])
+        if found[first] < max(title_size, others * _TITLE_OVER_ITS_COPIES) or not _LETTERS.search(text):
+            continue
+        if found[first] < max(line.size for line in pages[first].lines if _LETTERS.search(line.text)) - _SAME_SIZE:
+            continue
+        per_page[first][key] = [copy(line) if line.text == text and line.size == found[first] else line for line in per_page[first][key]]
 
 
 def _dropped(keys: dict[str, list[_Line]], gone: set[str]) -> set[int]:

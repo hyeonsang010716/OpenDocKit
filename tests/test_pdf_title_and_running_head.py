@@ -45,6 +45,50 @@ def test_the_title_stays_and_its_running_heads_go(sizes, top):
     assert text.count(_TITLE) == 1 and f"# {_TITLE}\n" in text
 
 
+def _pages(*pages: list[tuple[float, float, str, float]]) -> str:
+    """Pages of text with these lines besides: (x, y from the top, text, size)."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+
+    buffer = BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=A4)
+    for number, lines in enumerate(pages):
+        for x, y, text, size in lines:
+            pdf.setFont("Times-Bold", size)
+            pdf.drawString(x, A4[1] - y, text)
+        pdf.setFont("Times-Roman", 10)
+        for place in range(30):
+            pdf.drawString(72, A4[1] - 130 - 12 * place, _BODY[(place + number) % len(_BODY)])
+        pdf.showPage()
+    pdf.save()
+    return convert(buffer.getvalue(), "a.pdf").text
+
+
+_NAME = "Nordwind Logistics"
+
+
+@pytest.mark.parametrize("pages", [
+    [[(72, 50, _NAME, 12.5), (480, 50, f"Page {number}", 10)] for number in range(1, 6)],   # beside the number of the page
+    [[(72, 50, _NAME, 16), (72, 800, _NAME, 8)]] * 5,                                       # small at the foot of the page
+    [[(72, 50, _NAME, 18 if number % 3 == 0 else 8)] for number in range(6)],               # over each invoice of a file
+    [[(72, 50, _NAME, 8 if number != 2 else 18)] for number in range(5)],                   # not the first of its copies
+])
+def test_the_name_of_a_company_is_a_running_head(pages):
+    text = _pages(*pages)
+
+    assert text.count(_NAME) == 1 and f"# {_NAME}" not in text
+
+
+def test_the_other_pieces_of_its_row_stay_on_its_page():
+    row = [(72, "Handbook of Mills"), (270, "Zephyr Foundation"), (430, "Kestrel Edition")]
+    first = [(x, 50 if x > 72 else 50 + 6.5, text, 9 if x > 72 else 18) for x, text in row]
+
+    text = _pages(first, *[[(x, 50, text, 9) for x, text in row]] * 4)
+
+    page = text.partition("<!-- Page 2 -->")[0]
+    assert all(page.count(piece) == text.count(piece) == 1 for _, piece in row) and "# Handbook of Mills" in page
+
+
 def test_a_head_as_large_on_every_page_is_a_running_head():
     """It stays once, as the first copy of every line whose words stand nowhere else, and is no heading."""
     text = _paper([0, 17, 17, 17], top=50)
