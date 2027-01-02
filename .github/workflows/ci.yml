@@ -143,7 +143,7 @@ jobs:
         run: uv run --no-sync pytest -n auto -m "not timing"
 
   minimum-dependencies:
-    timeout-minutes: 50  # it runs the timing tests too (see `test`)
+    timeout-minutes: 65  # it runs the timing tests too (see `test`): 35 to 44 minutes, and once 50 in January 2027
     # Runs the suite against the oldest versions allowed by pyproject.toml, on the oldest Python it allows (the exact release:
     # "3.11" would take the newest 3.11), so the declared lower bounds stay true.
     runs-on: ubuntu-latest

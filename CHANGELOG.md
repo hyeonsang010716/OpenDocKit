@@ -187,6 +187,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: the title of a paper that also runs in small letters over its later pages is kept. It was removed with them, as a line that repeats, and the paper had no title.
 - PDF: the title of a section and the title of its first subsection right under it ('2. Materials and Methods' and '2.1. Study Design') are two headings. They were two lines of text, and the other subsections a level too high.
 - PDF: the title of a section that stood as text between two numbered headings ('2.3. Devices' between '2.2.' and '2.4.') is a heading: the numbers of the others say so.
+- PDF: the running heads of a book that change with the chapter are left out of the text. They stood in the middle of its sentences, and some were headings on every page.
 - PDF: titles that are not bold are headings where the style they are set in is met only as titles all through the document: in
   capitals, slanted, in another font, or told by their numbers alone ('I.', '1.', 'a)'). Books of law and many papers had them as text.
 - PDF: in a book without an outline the chapters, their sections and what stands under them are headings of three levels. The large letters of

@@ -2,7 +2,7 @@
 pages, and the body font size and line gap of the document.
 """
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from copy import copy
 from dataclasses import dataclass
@@ -32,6 +32,7 @@ from opendockit.extractors._pdf_model import (
     _Table,
     _visual_rows,
 )
+from opendockit.extractors._pdf_running_heads import _RUN_PAGES, _RUN_STEP, _heads_of_chapters, _names_the_chapter, _Row
 from opendockit.markdown import solid_length
 
 
@@ -461,7 +462,10 @@ def _remove_repeated_margins(pages: list[_Page]) -> None:
     sides = {side: _repeated_keys([keys for page, keys in zip(pages, per_page, strict=True) if page.number % 2 == side],
                                   _SIDE_REPEAT_RATIO)
              for side in (0, 1)}
+    # and the title of the chapter, which changes with it and reaches neither
+    heads = _heads_of_chapters(pages, per_page, title_size)
     removed = [repeated | sides[page.number % 2] for page in pages]
+    _take_out_the_heads(pages, per_page, removed, heads, title_size)
     _spare_the_titles(pages, per_page, removed, title_size)
     _keep_the_first_copy(pages, per_page, removed, numbered)
     for page, keys, gone in zip(pages, per_page, removed, strict=True):
@@ -905,6 +909,35 @@ def _remove_repeated_margin_tables(pages: list[_Page]) -> None:
             held |= new
             _, top, _, bottom = page.text_view or (0.0, 0.0, page.width, page.height)
             (page.head_lines if (table.top + table.bottom) / 2 < (top + bottom) / 2 else page.foot_lines).append(said)
+
+
+def _take_out_the_heads(pages: list[_Page], per_page: list[dict[str, list[_Line]]], removed: list[set[str]],
+                        heads: list[tuple[str, list[_Row]]], title_size: float) -> None:
+    """Take the running heads of chapters from the lines of their pages, but for those that go as repeated lines anyway
+    (`removed`).
+
+    Deliberate: the first copy of a head stays where its chapter does not name it (`_names_the_chapter`): on the pages the
+    head is on, or in a title on the two before. Asked by single words and of the whole document, as for a repeated line
+    (`_keep_the_first_copy`), a file of customers with a list of their names on its first page said on no page whose it
+    is. A head that is met again more than `_RUN_PAGES` pages later is asked again: other customers stood between (Pinned
+    by: test_pdf_running_heads.py::TestTheFirstCopy)."""
+    gone: defaultdict[int, set[int]] = defaultdict(set)
+    met: dict[str, int] = {}    # a head → the last page it is on so far
+    first: list[tuple[str, list[_Row]]] = []
+    for text, rows in heads:
+        taken = [row for row in rows if not {id(line) for line in row.lines} <= _dropped(per_page[row.page], removed[row.page])]
+        for row in taken:
+            gone[row.page].update(id(line) for line in row.lines)
+        if taken and rows[0].page - met.get(text, -_RUN_PAGES - 1) > _RUN_PAGES:
+            first.append((text, rows))
+        met[text] = rows[-1].page
+    for index, drop in gone.items():
+        pages[index].lines = [line for line in pages[index].lines if id(line) not in drop]
+    for text, rows in first:
+        start, end = rows[0].page, rows[-1].page + 1
+        before = ([line for line in page.lines if line.size >= title_size] for page in pages[max(0, start - _RUN_STEP):start])
+        if _lettered(text) and not any(_names_the_chapter(text, lines) for lines in (*before, *(page.lines for page in pages[start:end]))):
+            (pages[start].head_lines if rows[0].upper else pages[start].foot_lines).append(text)
 
 
 def _spare_the_titles(pages: list[_Page], per_page: list[dict[str, list[_Line]]], removed: list[set[str]], title_size: float) -> None:
