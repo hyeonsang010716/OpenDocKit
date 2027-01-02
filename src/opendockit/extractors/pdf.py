@@ -239,7 +239,7 @@ from opendockit.extractors._pdf_ruled_tables import (
     _with_open_below,
     _written_cells,
 )
-from opendockit.extractors._pdf_running_heads import _TEXT_LINES, _holds_running_text, _Runs
+from opendockit.extractors._pdf_running_heads import _may_hold_running_text, _Runs
 from opendockit.extractors._pdf_shaded_tables import _shade_bands, _thin_rules
 from opendockit.extractors._pdf_sideways import _SidewaysPage, _stands_on_its_head, _with_its_text_upright
 from opendockit.extractors._pdf_sign_columns import _join_sign_columns
@@ -1391,7 +1391,7 @@ def _countable_chars(page: _Page, tally: _EdgeTally | None = None) -> int:
         kept = {id(line) for line in rim}
         lines = [line for line in lines if id(line) not in kept]
         if tally is not None:
-            lines.extend(tally.unrepeatable(page.number, rim, _holds_running_text(page.lines, _TEXT_LINES // 2)))
+            lines.extend(tally.unrepeatable(page.number, rim, _may_hold_running_text(page.lines)))
     # (a table of nothing but such glyphs is not written on a page that has lost its text: `_leave_out_lost_pieces`)
     tables = [table.text for table in page.tables if not (page.lost_text and _is_lost_table(table))]
     return sum(solid_length(_LEADER_DOTS.sub("", _CID.sub("", text)))

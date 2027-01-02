@@ -465,7 +465,7 @@ def _remove_repeated_margins(pages: list[_Page]) -> None:
     # and the title of the chapter, which changes with it and reaches neither
     heads = _heads_of_chapters(pages, per_page, title_size)
     removed = [repeated | sides[page.number % 2] for page in pages]
-    _take_out_the_heads(pages, per_page, removed, heads)
+    _take_out_the_heads(pages, per_page, removed, heads, title_size)
     _spare_the_titles(pages, per_page, removed, title_size)
     _keep_the_first_copy(pages, per_page, removed, numbered)
     for page, keys, gone in zip(pages, per_page, removed, strict=True):
@@ -912,12 +912,12 @@ def _remove_repeated_margin_tables(pages: list[_Page]) -> None:
 
 
 def _take_out_the_heads(pages: list[_Page], per_page: list[dict[str, list[_Line]]], removed: list[set[str]],
-                        heads: list[tuple[str, list[_Row]]]) -> None:
-    """Take the running heads of chapters from the lines of their pages and from the rows that are compared, but for those
-    that go as repeated lines anyway (`removed`).
+                        heads: list[tuple[str, list[_Row]]], title_size: float) -> None:
+    """Take the running heads of chapters from the lines of their pages, but for those that go as repeated lines anyway
+    (`removed`).
 
     Deliberate: the first copy of a head stays, once in the document, where a word of it does not stand on the pages it is
-    first met on or the two before them. Asked of the whole document, as for a repeated line (`_keep_the_first_copy`), a
+    first met on or in a title on the two before them. Asked of the whole document, as for a repeated line (`_keep_the_first_copy`), a
     file of customers with a list of their names on its first page said on no page whose it is (Pinned by:
     test_pdf_running_heads.py::TestHeadsOfChapters::test_the_first_stays_where_its_chapter_does_not_name_it)."""
     gone: defaultdict[int, set[int]] = defaultdict(set)
@@ -929,13 +929,12 @@ def _take_out_the_heads(pages: list[_Page], per_page: list[dict[str, list[_Line]
                 gone[row.page] |= own
                 first.setdefault(text, rows)
     for index, drop in gone.items():
-        page, keys = pages[index], per_page[index]
-        page.lines = [line for line in page.lines if id(line) not in drop]
-        left = {key: [line for line in lines if id(line) not in drop] for key, lines in keys.items()}
-        per_page[index] = {key: lines for key, lines in left.items() if lines}
+        pages[index].lines = [line for line in pages[index].lines if id(line) not in drop]
     for text, rows in first.items():
         wanted = _words(text)
-        for page in pages[max(0, rows[0].page - _RUN_STEP):rows[-1].page + 1]:
+        for page in pages[max(0, rows[0].page - _RUN_STEP):rows[0].page]:
+            wanted -= {word for line in page.lines if line.size >= title_size for word in _words(line.text)}
+        for page in pages[rows[0].page:rows[-1].page + 1]:
             for said in _left(page, set()) if wanted else ():
                 wanted -= _words(said)
         if wanted:

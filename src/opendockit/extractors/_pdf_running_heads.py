@@ -48,13 +48,8 @@ def _heads_of_chapters(pages: Sequence[_Page], per_page: Sequence[dict[str, list
     heads = [run for run in _runs_of(rows, steps) if len(run) >= _RUN_PAGES]
     texts = {at: _holds_running_text(pages[at].lines) for at in {row.page for run in heads for row in run}}
     heads = [run for run in heads if sum(texts[row.page] for row in run) >= _TEXT_SHARE * len(run)]
-    found = []
-    for run in heads:
-        beside = [other for other in heads if other[0].upper == run[0].upper and abs(other[0].top - run[0].top) <= _RUN_HEIGHT]
-        if (len({_without_the_number(other[0], steps) for other in beside}) > 1
-                and len({row.page for other in beside for row in other}) >= _REPEAT_RATIO * len(pages)):
-            found.append((_without_the_number(run[0], steps), run))
-    return found
+    places = {top: len({row.page for run in heads if abs(run[0].top - top) <= _RUN_HEIGHT for row in run}) for top in {run[0].top for run in heads}}
+    return [(_without_the_number(run[0], steps), run) for run in heads if places[run[0].top] >= _REPEAT_RATIO * len(pages)]
 
 
 def _rows_at_the_edges(at: int, page: _Page, keys: dict[str, list[_Line]], title_size: float) -> Iterator[_Row]:
@@ -96,22 +91,27 @@ def _without_the_number(row: _Row, steps: frozenset[int]) -> str:
 def _runs_of(rows: Sequence[_Row], steps: frozenset[int]) -> list[list[_Row]]:
     """The rows of one text and one height that follow each other."""
     runs: list[list[_Row]] = []
-    last: dict[str, list[_Row]] = {}
+    last: dict[tuple[str, bool], list[_Row]] = {}    # the head of a page may be its foot too
     for row in rows:
         text = _without_the_number(row, steps)
         if not text:
             continue
-        run = last.get(text)
+        run = last.get((text, row.upper))
         if run and 0 < row.page - run[-1].page <= _RUN_STEP and abs(row.top - run[0].top) <= _RUN_HEIGHT:
             run.append(row)
         else:
-            last[text] = [row]
-            runs.append(last[text])
+            last[text, row.upper] = [row]
+            runs.append(last[text, row.upper])
     return runs
 
 
-def _holds_running_text(lines: Sequence[_Line], least: int = _TEXT_LINES) -> bool:
-    return sum(line.x1 - line.x0 >= _TEXT_WIDTH * line.size for line in lines) >= least
+def _holds_running_text(lines: Sequence[_Line]) -> bool:
+    return sum(line.x1 - line.x0 >= _TEXT_WIDTH * line.size for line in lines) >= _TEXT_LINES
+
+
+def _may_hold_running_text(lines: Sequence[_Line]) -> bool:
+    """The same of a page as it is read, whose lines may still be in pieces: half of the width those lines have."""
+    return 2 * sum((line.x1 - line.x0) / line.size for line in lines if line.size) >= _TEXT_LINES * _TEXT_WIDTH
 
 
 class _Runs:
@@ -127,8 +127,9 @@ class _Runs:
         page, `may_count`: whether each stays by every other rule, `text`: whether the page may hold running text."""
         told: list[_Line] = []
         here: defaultdict[str, list[_Line]] = defaultdict(list)
-        for line, counts in zip(lines, may_count, strict=True):
-            here[self._key(line.text)] += [line] if counts else []
+        counting = {id(line) for line, counts in zip(lines, may_count, strict=True) if counts}
+        for row in _visual_rows(list(lines)):    # a row may be in other pieces on the next page
+            here[self._key(" ".join(line.text for line in row))] += [line for line in row if id(line) in counting]
         for key, own in here.items():
             page, count, over_text, held = self._open.pop(key, (number, 0, False, []))
             if number - page > _RUN_STEP:    # pages between them that were read for their text alone
