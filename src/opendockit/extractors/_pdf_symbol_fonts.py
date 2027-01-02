@@ -48,7 +48,8 @@ def read_as_signs(font: PDFType1Font, spec: dict) -> None:
 
     The fonts hold no letters, so an encoding of letters (WinAnsiEncoding) named for one that is not in the file is passed over, as
     pdfium does for a Type 1 font; it draws the letters for a TrueType font, where the one file seen means the pieces of a brace. The names
-    a PDF gives to single codes (/Differences) go first, those of ZapfDingbats (`a20`) among them, which pdfminer does not know. A font that is in the file is read by the encoding named for it, and by that of its program."""
+    a PDF gives to single codes (/Differences) go first, those of ZapfDingbats (`a20`) among them, which pdfminer does not know.
+    A font that is in the file is read by the encoding named for it, and by that of its program."""
     name = str(font.basefont)
     table = _table_of(name)
     if table is None:
