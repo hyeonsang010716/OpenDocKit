@@ -95,6 +95,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: a table between rules, as papers draw them, is read whole also where no caption stands right over or under it. Its names were lines of
+  text before it, rows of several names were one row with the values stacked in each cell, or it came out in pieces.
 - PDF: small fractions within a line of a Word document are fractions, no longer an index and an exponent (`=_2^1`).
 - PDF: the formulas of Word documents saved through Adobe Acrobat or its library are read right. Their letters came out twice and, within a
   word, as the first one (`𝐹𝐹 = 𝐶𝐶 + 𝑖𝑖𝑖𝑖𝑖` for `NMI = DI + PIT`), and large brackets, sums and hats as `�`.

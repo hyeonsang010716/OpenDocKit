@@ -157,6 +157,7 @@ class TestTableInParts:
             join(page)
 
         monkeypatch.setattr(pdf, "_join_parts_between_rules", counted)
+        monkeypatch.setattr(pdf, "_named_tables", lambda page, named: [])  # which reads what stands between the rules as one
         return seen
 
     def _page(self, *, second: list[list[str]] | None = None, start: float = 286, rules: tuple[float, ...] = (200, 222, 274, 328),
