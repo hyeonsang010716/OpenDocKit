@@ -1,0 +1,99 @@
+"""Titles told by the style they are set in, whatever its size and weight."""
+
+from io import BytesIO
+
+import pytest
+
+from opendockit import convert
+
+
+_ROMAN, _ITALIC, _SANS = "Times-Roman", "Times-Italic", "Helvetica"
+# the text of every section is of its own: lines met at the edge of several pages are running heads
+_TEXT = ("The samples of {} were measured twice by each of the two readers, who did not",
+         "know of the result at {}, and the mean of the two was taken where they did not agree,",
+         "which was so in one of ten. The reader of {} saw the others and decided.")
+_PLACES = [first + second for first in ("Ald", "Bram", "Cold", "Dun", "East") for second in ("by", "ford", "ham", "ley", "ton", "wick")]
+_SEA = ("harbour", "lighthouse", "island", "current", "anchorage", "channel", "shoal", "beacon", "estuary", "headland")
+
+
+def _write(pages, *, gap=12.0, above=14.0, under=6.0, size=10.0) -> str:
+    """Pages of (text, font, size) titles, each over three lines of text; the titles of a tuple stand right over each other."""
+    from reportlab.pdfgen import canvas
+
+    buffer = BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=(420, 595), invariant=1)
+    places = iter(_PLACES)
+    for titles in pages:
+        top = 60.0
+        for block in titles:
+            top += above
+            for text, font, height in block if isinstance(block[0], tuple) else (block,):
+                pdf.setFont(font, height)
+                pdf.drawString(50, 595 - top, text)
+                top += gap + under
+            pdf.setFont(_ROMAN, size)
+            place = next(places)
+            for line in _TEXT:
+                pdf.drawString(50, 595 - top, line.format(place))
+                top += gap
+        pdf.showPage()
+    pdf.save()
+    return convert(buffer.getvalue(), "book.pdf").text
+
+
+def _heads(text: str) -> list[tuple[int, str]]:
+    return [(len(line) - len(line.lstrip("#")), line.lstrip("# ")) for line in text.split("\n") if line.startswith("#")]
+
+
+def _titled(font, size, names, per_page=2):
+    return [[(name, font, size) for name in names[at:at + per_page]] for at in range(0, len(names), per_page)]
+
+
+_NAMES = [f"The {word} of the old town" for word in _SEA]
+
+
+class TestAStyleOfTitles:
+    @pytest.mark.parametrize(("font", "size", "names"), [
+        (_ITALIC, 10, _NAMES), (_SANS, 10, _NAMES), (_ROMAN, 9, [name.upper() for name in _NAMES]), (_ROMAN, 11, _NAMES)])
+    def test_its_lines_are_headings(self, font, size, names):
+        assert [name for _, name in _heads(_write(_titled(font, size, names)))] == names
+
+    @pytest.mark.parametrize("marks", [("I.", "II.", "III.", "IV.", "V.", "VI."), ("1.", "2.", "3.", "4.", "5.", "6."), ("a)", "b)", "c)", "d)", "e)", "f)")])
+    def test_titles_told_by_their_numbers_alone(self, marks):
+        names = [f"{mark} {name}" for mark, name in zip(marks, _NAMES, strict=False)]
+
+        assert [name for _, name in _heads(_write(_titled(_ROMAN, 10, names)))] == names
+
+    def test_a_style_stands_under_the_one_it_is_met_under(self):
+        pages = [[((f"{word} waters".upper(), _ROMAN, 10), (f"Depth at the {word}", _ITALIC, 10)), (f"Winds at the {word}", _ITALIC, 10)]
+                 for word in _SEA[:5]]
+
+        heads = _heads(_write(pages))
+        upper = {level for level, name in heads if name.isupper()}
+        assert len(heads) == 15 and len(upper) == 1 and {level for level, name in heads if not name.isupper()} == {upper.pop() + 1}
+
+
+class TestNoTitles:
+    def test_too_few(self):
+        assert _heads(_write(_titled(_ITALIC, 10, _NAMES[:3], per_page=1))) == []
+
+    def test_on_two_pages(self):
+        assert _heads(_write(_titled(_ITALIC, 10, _NAMES[:6], per_page=3))) == []
+
+    def test_sentences(self):
+        assert _heads(_write(_titled(_ITALIC, 10, [f"{name} was lost." for name in _NAMES]))) == []
+
+    def test_no_space_over_the_line(self):
+        """The first words of a paragraph in slanted letters."""
+        assert _heads(_write(_titled(_ITALIC, 10, _NAMES), above=0.0, under=0.0)) == []
+
+    def test_the_author_under_the_title_of_a_chapter(self):
+        people = ("Ann Lee", "Bo Chen", "Cy Young", "Di Marsh", "Ed Stone")
+        pages = [[((f"{word} waters".capitalize(), "Times-Bold", 16), (name, _ITALIC, 10))] for word, name in zip(_SEA, people, strict=False)]
+
+        assert [name for _, name in _heads(_write(pages))] == [f"{word} waters".capitalize() for word in _SEA[:5]]
+
+    def test_the_items_of_a_list(self):
+        names = [f"{number}. Keep the boat in the harbour when the wind comes from the north" for number in range(1, 11)]
+
+        assert _heads(_write(_titled(_ROMAN, 10, names), above=0.0, under=0.0)) == []

@@ -235,6 +235,8 @@ class _Line:
     # the body size is told from the body only by this (`_is_bold_heading`); lines built from other lines leave it False,
     # but a number or bullet joined to its item, which has the weight of the item (`_pdf_row_joins._join_row_fragments`).
     bold: bool = False
+    # The number of the title the line is part of, told by the style it is set in (`_pdf_title_styles`); 0 for none
+    title_run: int = 0
     # Whether the line is set in a slanted face (`_is_italic_line`)
     italic: bool = False
     # The family of the font and the colour its letters are drawn in (`_pdf_heading_face._face_of`)

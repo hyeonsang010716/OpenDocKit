@@ -66,6 +66,7 @@ from opendockit.extractors._pdf_paper_title import _names_of_the_journal, _title
 from opendockit.extractors._pdf_ruled_tables import _in_cell, _spanned_text
 from opendockit.extractors._pdf_skipped_sections import _next_numbers, _Numbered, _reads_as_a_title, _skipped_sections
 from opendockit.extractors._pdf_strikes import restrike_lines, strike_table_text, strike_text
+from opendockit.extractors._pdf_title_styles import _levels_under_the_others
 from opendockit.markdown import escape_block_marks, render_table
 
 
@@ -876,6 +877,8 @@ def _continues(previous: _Line, line: _Line, line_gap: _LineGap) -> bool:
         # and its lines, which the entry marks in one place, are one paragraph however far apart: a title set in a box with
         # wide spacing came out as two headings (Pinned by: test_pdf_outline.py::TestTitlesInAColumn)
         return True
+    if line.title_run or previous.title_run:
+        return line.title_run == previous.title_run
     if line.footnote_start or line.footnote != previous.footnote:
         # Each linked note is a paragraph of its own: a footnote definition joined to the body line above it, or to the note
         # before it, would not start a definition in Markdown. The wrapped lines of a note stay with it whatever their spacing —
@@ -1541,7 +1544,8 @@ def _is_bold_heading(paragraph: _Paragraph, body_size: float, side_by_side: froz
     if any(id(line) in side_by_side for line in paragraph.lines):
         return False
     text = " ".join(line.text for line in paragraph.lines).strip()
-    if max(line.size for line in paragraph.lines) < body_size * _BOLD_HEADING_MIN_RATIO or _CAPTION_START.match(text):
+    if (not paragraph.lines[0].title_run and max(line.size for line in paragraph.lines) < body_size * _BOLD_HEADING_MIN_RATIO
+            or _CAPTION_START.match(text)):
         return False
     if previous is not None and previous.lines[-1].text.rstrip().endswith(","):
         return False
@@ -2489,6 +2493,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
     late: set[_HeadingKey] = set()
     slanted: list[tuple[_Page, _Paragraph]] = []
     lettered: list[tuple[_Page, _Paragraph, _HeadingKey | None]] = []
+    ordered: list[tuple[_Page, _Paragraph, _HeadingKey | None]] = []  # the headings, in order
     counted: list[tuple[_Page, _Paragraph, _HeadingKey | None, bool]] = []  # the headings, and the paragraphs that begin with a number
     over_the_break = False
     letters = _letters_under_roman_numbers(pages, body_size)
@@ -2541,6 +2546,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
         titled = [(paragraph, kept.get(index)) for index, paragraph in enumerate(paragraphs) if index in kept or _outline_level(paragraph)]
         slanted += [(page, paragraph) for paragraph, key in titled
                     if (key[1] if key else _heading_size(paragraph) <= body_size * _HEADING_SIZE_RATIO) and _slanted(paragraph)]
+        ordered += [(page, paragraph, key) for paragraph, key in titled]
         lettered += [(page, paragraph, key) for paragraph, key in titled if letters]
         counted += [(page, paragraph, kept.get(index), index in labels) for index, paragraph in enumerate(paragraphs)
                     if index in kept or _outline_level(paragraph)
@@ -2575,8 +2581,25 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
         _levels_under_roman_numbers(lettered, levels, shift)
     for key in late:
         levels.setdefault(key, 1)
+    _levels_of_titles_by_style(ordered, levels)
     _mark_skipped_sections(counted, levels, body_size)
     return levels
+
+
+def _levels_of_titles_by_style(titles: list[tuple[_Page, _Paragraph, _HeadingKey | None]], levels: dict[_HeadingKey, int]) -> None:
+    """Keep on their pages (`_Page.numbered_levels`) the levels of the titles told by their style (`_pdf_title_styles`)."""
+    if not any(paragraph.lines[0].title_run for _, paragraph, _ in titles):
+        return
+    headings = []
+    for page, paragraph, key in titles:
+        first = paragraph.lines[0]
+        outlined = _outline_level(paragraph)
+        level = outlined + page.outline_shift if outlined else page.numbered_levels.get(id(first), levels.get(key, 0) if key else 0)
+        headings.append((first, 0 if first.title_run and not outlined else level))
+    found = _levels_under_the_others(headings)
+    for page, paragraph, _ in titles:
+        if id(paragraph.lines[0]) in found:
+            page.numbered_levels[id(paragraph.lines[0])] = min(found[id(paragraph.lines[0])], _DEEPEST_LEVEL)
 
 
 def _mark_skipped_sections(counted: list[tuple[_Page, _Paragraph, _HeadingKey | None, bool]], levels: dict[_HeadingKey, int],
