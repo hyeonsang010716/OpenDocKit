@@ -178,6 +178,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: authors written one after the other in two lines that happen to line up are text, no longer a table.
 - PDF: the title of a section and the title of its first subsection right under it ('2. Materials and Methods' and '2.1. Study Design') are two headings. They were two lines of text, and the other subsections a level too high.
 - PDF: the title of a section that stood as text between two numbered headings ('2.3. Devices' between '2.2.' and '2.4.') is a heading: the numbers of the others say so.
+- PDF: 'Abstract' set smaller than the body, as LaTeX sets it, is a heading, and so are 'Funding' and 'References' at the end of a paper in small letters. They were paragraphs of text.
 - PDF: a section keeps its number in '1 INTRODUCTION' set in capitals that are not bold, in '2.1 | Study design' and in '2.4. Idioms'. The number was a paragraph before the heading.
 - PDF: pieces of logos and icons are no longer read as ticked boxes or bullets before the text beside them ('☑ nutrients' in papers of MDPI).
 - PDF: the rows of a table ruled only between its columns, or under every few rows, are rows where figures stand side by side in

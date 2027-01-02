@@ -64,6 +64,7 @@ from opendockit.extractors._pdf_model import (
 )
 from opendockit.extractors._pdf_paper_title import _names_of_the_journal, _title_of_the_paper
 from opendockit.extractors._pdf_ruled_tables import _in_cell, _spanned_text
+from opendockit.extractors._pdf_section_names import _level_of_names, _Named, _named_sections, _Titled
 from opendockit.extractors._pdf_skipped_sections import _next_numbers, _Numbered, _reads_as_a_title, _skipped_sections
 from opendockit.extractors._pdf_strikes import restrike_lines, strike_table_text, strike_text
 from opendockit.markdown import escape_block_marks, render_table
@@ -161,7 +162,10 @@ def _render_page(page: _Page, heading_levels: dict[tuple[float, bool], int], lin
             # the author's own heading (`_pdf_outline`), under the title of the document (`_levels_beside_the_outline`)
             level = min(min(line.outline_level for line in paragraph.lines) + page.outline_shift, _DEEPEST_LEVEL)
             page.headings_stated += index not in bars
-        page.headings += bool(bars[index] if index in bars else level)
+        # A small 'Abstract' the bookmarks leave out does not say that they leave out headings (Pinned by:
+        # test_pdf_section_names.py::test_a_document_whose_bookmarks_leave_the_name_out)
+        page.headings += bool(bars[index] if index in bars else level) and (
+            index in bars or id(paragraph.lines[0]) not in page.small_names or paragraph.lines[0].outline_level > 0)
         if index in bars:
             if not bars[index]:
                 continue  # the title of a bar, written with its label
@@ -2490,6 +2494,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
     slanted: list[tuple[_Page, _Paragraph]] = []
     lettered: list[tuple[_Page, _Paragraph, _HeadingKey | None]] = []
     counted: list[tuple[_Page, _Paragraph, _HeadingKey | None, bool]] = []  # the headings, and the paragraphs that begin with a number
+    named: list[_Named] = []
     over_the_break = False
     letters = _letters_under_roman_numbers(pages, body_size)
     # from the page of the first section on: a slanted 'A. Johnson' on the cover is the author
@@ -2525,6 +2530,7 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
         page.labels = frozenset(id(line) for index in labels for line in paragraphs[index].lines)
         page.section_heads = {}
         page.whole_titles = set()
+        page.small_names = set()
         numbered_lines += _numbered_lines(page, paragraphs, body_size, over_the_break,
                                           frozenset(index for index, key in enumerate(found) if key is None and index not in labels))
         over_the_break = _number_at_the_foot(page, paragraphs)
@@ -2545,6 +2551,10 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
         counted += [(page, paragraph, kept.get(index), index in labels) for index, paragraph in enumerate(paragraphs)
                     if index in kept or _outline_level(paragraph)
                     or any(line.text[:1].isdigit() and _section_number(line.text) for line in paragraph.lines)]
+        if bold_allowed:
+            plain = frozenset(index for index, paragraph in enumerate(paragraphs)
+                              if found[index] is None and index not in labels and not _outline_level(paragraph))
+            named += _named_sections(page, paragraphs, plain, body_size)
         styles += [_style(kept.get(index), paragraph, number) for index, paragraph in enumerate(paragraphs)
                    if index in kept or _outline_level(paragraph)]
         numbered_titles += [(page, paragraphs[index].lines[0], key, number, _outline_level(paragraphs[index]))
@@ -2576,7 +2586,27 @@ def _heading_levels(pages: list[_Page], body_size: float, line_gap: _LineGap) ->
     for key in late:
         levels.setdefault(key, 1)
     _mark_skipped_sections(counted, levels, body_size)
+    _mark_named_sections(pages, named, counted, levels)
     return levels
+
+
+def _level_on_its_page(page: _Page, paragraph: _Paragraph, key: _HeadingKey | None, levels: dict[_HeadingKey, int]) -> int:
+    """The level a heading is written on: that of the outline, of its number or of its key."""
+    outlined = _outline_level(paragraph)
+    if outlined:
+        return outlined + page.outline_shift
+    return page.numbered_levels.get(id(paragraph.lines[0]), levels.get(key, 0) if key else 0)
+
+
+def _mark_named_sections(pages: list[_Page], named: list[_Named], counted: list[tuple[_Page, _Paragraph, _HeadingKey | None, bool]],
+                         levels: dict[_HeadingKey, int]) -> None:
+    """Keep the names of sections set smaller than the body (`_pdf_section_names._named_sections`) on their pages as
+    headings (`_Page.section_heads`), where the other headings say so and on the level they say (`_level_of_names`)."""
+    titles = [_Titled(page, paragraph, len(_section_number(paragraph.lines[0].text)), level) for page, paragraph, key, _ in counted
+              if (level := _level_on_its_page(page, paragraph, key, levels))]
+    for name, level in _level_of_names(named, titles, min(len(set(levels.values())) + 1, _SIZE_LEVELS_MAX), pages):
+        name.page.small_names.add(id(name.paragraph.lines[0]))
+        name.page.section_heads.setdefault(id(name.paragraph.lines[0]), min(level, _DEEPEST_LEVEL))
 
 
 def _mark_skipped_sections(counted: list[tuple[_Page, _Paragraph, _HeadingKey | None, bool]], levels: dict[_HeadingKey, int],
@@ -2597,8 +2627,7 @@ def _mark_skipped_sections(counted: list[tuple[_Page, _Paragraph, _HeadingKey | 
         number = _section_number(first.text)
         outlined = _outline_level(paragraph)
         if key or outlined:
-            level = outlined + page.outline_shift if outlined else page.numbered_levels.get(id(first), levels.get(key, 0) if key else 0)
-            numbered.append(_Numbered(page, paragraph, number, level, outlined=outlined > 0))
+            numbered.append(_Numbered(page, paragraph, number, _level_on_its_page(page, paragraph, key, levels), outlined=outlined > 0))
             continue
         # a title right over its text is the first line of their paragraph, where its author ended it: not where the
         # title goes on in the next line, as one of two lines set in the middle does ('2.2. Devices Used for' / 'the …')
