@@ -94,6 +94,8 @@ _BAND_HEIGHT, _BAND_MIN_WIDTH = (8.0, 32.0), 100.0
 _BAND_CLEAR = (0.9, 3.3)
 _BAND_RULED = 0.8
 _BAND_RULE_THICKNESS = 1.6
+# ... and how far apart, in sizes, two characters of the title on it stand at most: further apart are the cells of a striped row
+_BAND_TITLE_GAP = 2.0
 _BAND_MAX_SHAPES, _BANDS_MAX = 20_000, 200
 
 
@@ -124,12 +126,31 @@ def _without_standing_bands(page: object) -> object:
         return covered >= _BAND_RULED * (band["x1"] - band["x0"])
 
     near, far = _BAND_CLEAR
+    # Grounds side by side are the cells of a row
+    ends = Counter((round(rect["top"]), round(rect[side]), side) for rect in page.rects
+                   if rect.get("fill") and rect["bottom"] - rect["top"] >= _BAND_HEIGHT[0] for side in ("x0", "x1"))
     standing = {id(band) for band in fills
                 if ruled(band, band["bottom"] + near, band["bottom"] + far)
                 and not ruled(band, band["bottom"] - near, band["bottom"] + near) and not ruled(band, band["top"] - near, band["top"] + near)}
     if not 0 < len(standing) <= _BANDS_MAX:
         return page
-    bands = [band for band in fills if id(band) in standing]
+    written = sorted((char for char in page.chars if char["text"].strip()), key=lambda char: char["top"])
+    tops = [char["top"] for char in written]
+
+    def has_a_neighbour(band: dict) -> bool:
+        return any(ends[round(band["top"]), round(band[side]) + off, other] for side, other in (("x0", "x1"), ("x1", "x0")) for off in (-1, 0, 1))
+
+    def holds_a_title(band: dict) -> bool:
+        """Whether what is written on the band is one piece of text."""
+        on_it = written[bisect_left(tops, band["top"] - 2):bisect_right(tops, band["bottom"])]
+        title = sorted((char for char in on_it if char["bottom"] <= band["bottom"] + 2 and band["x0"] <= char["x0"] <= band["x1"]),
+                       key=lambda char: char["x0"])
+        return bool(title) and all(right["x0"] - left["x1"] <= _BAND_TITLE_GAP * right["size"] for left, right in pairwise(title))
+
+    bands = [band for band in fills if id(band) in standing and not has_a_neighbour(band) and holds_a_title(band)]
+    if not bands:
+        return page
+    standing = {id(band) for band in bands}
     # what is drawn on the band goes with it: the bar at its left end
     return page.filter(lambda obj: id(obj) not in standing and not (obj.get("object_type") == "rect" and any(
         band["top"] - 0.1 <= obj["top"] and obj["bottom"] <= band["bottom"] + 0.1 and band["x0"] - 0.1 <= obj["x0"] and obj["x1"] <= band["x1"] + 0.1
