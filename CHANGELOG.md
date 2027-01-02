@@ -99,6 +99,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   named another page; in fifty papers 205 of 936 addresses were cut, and 10 are now.
 - PDF: the formulas of Word documents saved through Adobe Acrobat or its library are read right. Their letters came out twice and, within a
   word, as the first one (`𝐹𝐹 = 𝐶𝐶 + 𝑖𝑖𝑖𝑖𝑖` for `NMI = DI + PIT`), and large brackets, sums and hats as `�`.
+- PDF: signs set in the standard fonts Symbol and ZapfDingbats are read as what they are. `n ≥ 5` read `n ‡ 5`, `≤ 9` read `£ 9`, `χ²` read `c²`,
+  an arrow `fi` and a check mark `4`, in every PDF that names the font and no encoding, as those of reportlab do.
 - Pictures with Pillow 13.1 (released on 2027-01-02, and what a new install takes): a JPEG over 179 million pixels is read reduced again and not
   refused as corrupted, and a PNG whose palette has transparent entries keeps them.
 - PDF: signs of papers set with LaTeX that were left out or read as two are read as what they are: `≠` (a sentence said `j = k` for `j ≠ k`), `∉`,
