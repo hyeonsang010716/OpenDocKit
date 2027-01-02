@@ -95,10 +95,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
-- PDF: the formulas of papers whose letters are in the italic of the text (mathdesign, txfonts, kpfonts) are read whole. `T = 2L/c` set as a
-  fraction read `T = 2Lc`, `[X, Y]` was no formula, and the calligraphic capitals of ACM papers were lost.
-- PDF: sums and integrals set in Cambria Math (Word), Latin Modern Math and other fonts of all of mathematics have their limits. These stood on
-  lines of their own before and after the formula.
 - PDF: small fractions within a line of a Word document are fractions, no longer an index and an exponent (`=_2^1`).
 - PDF: the formulas of Word documents saved through Adobe Acrobat or its library are read right. Their letters came out twice and, within a
   word, as the first one (`𝐹𝐹 = 𝐶𝐶 + 𝑖𝑖𝑖𝑖𝑖` for `NMI = DI + PIT`), and large brackets, sums and hats as `�`.
@@ -158,6 +154,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the header. First rows that have no fill either are in the table too.
 - PDF: a table with stripes nearly white (`#f9f9f9`, as in many web pages and statements) is one table. Its shaded rows were tables of their
   own and the rows between them loose lines. A row with text on two lines between two stripes no longer ends the table.
+- PDF: the formulas of papers whose letters are in the italic of the text (mathdesign, txfonts, kpfonts) are read whole. `T = 2L/c` set as a
+  fraction read `T = 2Lc`, `[X, Y]` was no formula, and the calligraphic capitals of ACM papers were lost.
+- PDF: sums and integrals set in Cambria Math (Word), Latin Modern Math and other fonts of all of mathematics have their limits. These stood on
+  lines of their own before and after the formula.
 - PDF: a label set from top to bottom in a table cell is one word when it holds kana (`適切な支援`, not `適 切 な 支 援`).
 - PDF: Japanese, Chinese and Korean lines set with character spacing are read without a space after every character when they also
   hold a comma, a digit or a bracket set close ('保 護 者 の 皆 様 に'). A search did not find the words of such lines.
