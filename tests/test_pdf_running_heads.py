@@ -142,6 +142,18 @@ class TestTheFirstCopy:
 
         assert [text.count(head) for head in ("Confidential", "Withdrawn", "Repealed", "Forbidden")] == [1] * 4
 
+    def test_the_rows_of_a_list_do_not_say_it(self):
+        """The head is the longer half of each row."""
+        pages = [[(head, 50, 40, 10), ("Aldby, in coils of a hundred fathoms", 50, 420, 10)] for head in ("Chains", "In coils of a hundred", "Lamps", "Tar")
+                 for _ in range(5)]
+
+        assert _text(pages).count("In coils of a hundred") == 1
+
+    def test_a_title_after_its_number_says_it(self):
+        pages = [[(f"Chapter {at + 1}. {name}", 50, 110, 18)] if page == 0 else [(name, 200, 40, 9)] for at, name in enumerate(_CHAPTERS) for page in range(5)]
+
+        assert [_text(pages).count(name) for name in _CHAPTERS] == [1] * 4
+
     def test_a_title_on_a_later_page_of_the_run_says_it(self):
         pages = [[(name, 200, 40, 9)] + ([(name, 50, 110, 18)] if page == 3 else []) for name in _CHAPTERS for page in range(5)]
 

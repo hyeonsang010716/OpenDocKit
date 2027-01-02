@@ -122,17 +122,16 @@ def _may_hold_running_text(lines: Sequence[_Line]) -> bool:
 
 def _names_the_chapter(text: str, lines: Sequence[_Line]) -> bool:
     """Whether the whole text of a head stands in a line of its own or in two or three under each other, as the title of its
-    chapter does. Words met here and there say nothing: 'Allergic to penicillin' over a page on which someone 'was
+    chapter does, after its number at most. Words met here and there say nothing: 'Allergic to penicillin' over a page on which someone 'was
     given penicillin and was not thought allergic to it'."""
     wanted = _plain(text)
     said = [_plain(line.text) for line in lines]
-    return any(wanted in (title := "".join(said[at:at + many])) and 2 * len(wanted) >= len(title)
+    return any((title := f" {' '.join(said[at:at + many])}").endswith(f" {wanted}") and 2 * len(wanted) >= len(title)
                for at in range(len(said)) for many in (1, 2, 3))
 
 
 def _plain(text: str) -> str:
-    """The words of a text in small letters, each between two spaces."""
-    return f" {' '.join(re.findall(_WORDS, text.casefold()))} ".replace("  ", " ")
+    return " ".join(_WORDS.findall(text.casefold()))
 
 
 class _Runs:
