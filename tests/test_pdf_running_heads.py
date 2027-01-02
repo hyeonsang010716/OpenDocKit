@@ -177,7 +177,7 @@ class TestWhatStays:
 
         buffer = BytesIO()
         pdf = canvas.Canvas(buffer, pagesize=(595, 842), invariant=1)
-        sections = [(f"The ports of {_PLACES[at]}", 2 if at % 3 == 2 else 6) for at in range(9)]
+        sections = [(f"The ports of {_PLACES[at]}", 2 if at % 3 == 2 else 6) for at in range(18)]
         row = 0
         for name, pages in sections:
             for page in range(pages):
@@ -194,7 +194,7 @@ class TestWhatStays:
         pdf.save()
         lines = convert(buffer.getvalue(), "book.pdf").text.split("\n")
 
-        assert [sum(line.startswith("#") and line.endswith(name) for line in lines) for name, _ in sections] == [1] * 9
+        assert [sum(line.startswith("#") and line.endswith(name) for line in lines) for name, _ in sections] == [1] * 18
         # the title, and its heads where it is short
         assert [sum(line.endswith(name) for line in lines) for name, _ in sections] == [3 if pages == 2 else 1 for _, pages in sections]
 

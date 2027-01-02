@@ -107,13 +107,13 @@ def _runs_of(rows: Sequence[_Row], steps: frozenset[tuple[int, bool]]) -> list[l
     """The rows of one text and one height that follow each other. The title of a section may stand under its head on the
     first page, with the same words."""
     runs: list[list[_Row]] = []
-    last: defaultdict[tuple[str, bool], list[list[_Row]]] = defaultdict(list)    # the head of a page may be its foot too
+    last: defaultdict[str, list[list[_Row]]] = defaultdict(list)    # the head of a page may be its foot too
     for row in rows:
         text = _without_the_number(row, steps)
         if not text:
             continue
-        near = last[text, row.upper] = [run for run in last[text, row.upper] if row.page - run[-1].page <= _RUN_STEP]
-        run = next((run for run in near if run[-1].page < row.page and abs(row.top - run[0].top) <= _RUN_HEIGHT), None)
+        near = last[text] = [run for run in last[text] if row.page - run[-1].page <= _RUN_STEP]
+        run = next((run for run in near if abs(row.top - run[0].top) <= _RUN_HEIGHT), None)
         if run:
             run.append(row)
         else:
