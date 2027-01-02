@@ -8,6 +8,7 @@ from typing import NamedTuple
 from opendockit._compat import sum
 from opendockit.extractors._pdf_bylines import _read_names
 from opendockit.extractors._pdf_model import _BOLD_HEADING_MIN_RATIO, _HEADING_MIN_RATIO, _Line, _Page
+from opendockit.extractors._pdf_running_heads import _RUN_STEP
 from opendockit.extractors._pdf_section_names import _A_NUMBER, _names_a_section
 
 
@@ -193,10 +194,17 @@ def _step_of(pages: list[_Page], styles: dict[int, _Style], text: _Style) -> flo
 
 
 def _without_running_heads(pages: list[_Page]) -> dict[int, list[_Line]]:
-    """The lines of each page without those at its top or foot that are met there on several pages, their numbers apart."""
+    """The lines of each page without those at its top or foot that are met there on several pages, their numbers apart, two
+    of them near each other: 'I. Introduction' at the top of a page in each of ten chapters is a title (Pinned by:
+    test_pdf_title_styles.py::TestAStyleOfTitles::test_a_title_at_the_top_of_pages_far_from_each_other)."""
     edges = {page.number: {id(line): re.sub(r"[\W\d_]+", "", line.text).lower() for line in _at_the_edges(page.lines)} for page in pages}
-    times = Counter(said for page in edges.values() for said in set(page.values()))
-    return {page.number: [line for line in page.lines if times[edges[page.number].get(id(line), "\0")] < _TIMES_AT_AN_EDGE] for page in pages}
+    places: defaultdict[str, list[int]] = defaultdict(list)
+    for number in sorted(edges):
+        for said in set(edges[number].values()):
+            places[said].append(number)
+    running = {said for said, numbers in places.items() if len(numbers) >= _TIMES_AT_AN_EDGE
+               and any(after - before <= _RUN_STEP for before, after in zip(numbers, numbers[1:], strict=False))}
+    return {page.number: [line for line in page.lines if not line.at_a_head and edges[page.number].get(id(line)) not in running] for page in pages}
 
 
 def _at_the_edges(lines: list[_Line]) -> list[_Line]:

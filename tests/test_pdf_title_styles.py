@@ -72,6 +72,12 @@ class TestAStyleOfTitles:
 
         assert [name for _, name in _heads(_write(_titled(_ROMAN, 10, names)))] == names
 
+    def test_a_title_at_the_top_of_pages_far_from_each_other(self):
+        """The first title of every chapter is no running head, though it is met at the top of several pages."""
+        pages = [[("The Beginning" if at % 3 == 0 else name, _ITALIC, 10)] for at, name in enumerate(_NAMES + _NAMES[:2])]
+
+        assert [name for _, name in _heads(_write(pages))].count("The Beginning") == 4
+
     def test_a_style_stands_under_the_one_it_is_met_under(self):
         pages = [[((f"{word} waters".upper(), _ROMAN, 10), (f"Depth at the {word}", _ITALIC, 10)), (f"Winds at the {word}", _ITALIC, 10)]
                  for word in _SEA[:5]]
