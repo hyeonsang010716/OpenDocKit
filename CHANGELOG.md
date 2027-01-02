@@ -95,6 +95,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- PDF: the formulas of Word documents saved through Adobe Acrobat or its library are read right. Their letters came out twice and, within a
+  word, as the first one (`𝐹𝐹 = 𝐶𝐶 + 𝑖𝑖𝑖𝑖𝑖` for `NMI = DI + PIT`), and large brackets, sums and hats as `�`.
 - Pictures with Pillow 13.1 (released on 2027-01-02, and what a new install takes): a JPEG over 179 million pixels is read reduced again and not
   refused as corrupted, and a PNG whose palette has transparent entries keeps them.
 - PDF: signs of papers set with LaTeX that were left out or read as two are read as what they are: `≠` (a sentence said `j = k` for `j ≠ k`), `∉`,
