@@ -41,7 +41,7 @@ from opendockit.extractors._pdf_code import _code_text
 from opendockit.extractors._pdf_drawings import _stand_in
 from opendockit.extractors._pdf_figure_labels import _write_labels_together
 from opendockit.extractors._pdf_formula_text import _goes_on_small, _is_formula_alone, _last_letter, _with_formulas_as
-from opendockit.extractors._pdf_links import _mark_links, link_table_text, relink_lines
+from opendockit.extractors._pdf_links import _mark_links, address_runs_on, addresses_over_lines, link_table_text, relink_lines
 from opendockit.extractors._pdf_model import (
     _BOLD_BODY_MAX_RATIO,
     _BOLD_HEADING_MIN_RATIO,
@@ -902,7 +902,10 @@ def _continues(previous: _Line, line: _Line, line_gap: _LineGap) -> bool:
     gap = line.top - previous.bottom
     allowed = line_gap.allowed(previous.size, previous.height)
     horizontally_overlaps = line.x0 < previous.x1 and previous.x0 < line.x1
-    return -previous.height * 0.3 <= gap and (gap <= allowed or line.goes_on) and horizontally_overlaps
+    if -previous.height * 0.3 <= gap and (gap <= allowed or line.goes_on) and horizontally_overlaps:
+        return True
+    # the rest of an address, set wider than the text or under the first words of it
+    return -previous.height <= gap <= 2 * previous.height and address_runs_on(previous, line)
 
 
 def _weight_breaks(previous: _Line, line: _Line) -> bool:
@@ -935,7 +938,7 @@ def _linked(text: str, paragraph: _Paragraph, *, escape: bool = False) -> str:
 
 def _paragraph_text(paragraph: _Paragraph, joint: str = "\n", whole: list[_Line] | None = None) -> str:
     """The lines of a paragraph joined with `joint`; a bullet on a line of its own is joined to the next line, and a line
-    broken inside a word to the rest of the word (`_breaks_inside_a_word`, `_hyphenated_word`). With the line break as
+    broken inside a word or an address to the rest of it (`_breaks_inside_a_word`, `_hyphenated_word`, `addresses_over_lines`). With the line break as
     the joint, a blank line stands where a paragraph ends inside the block (`_ends_its_paragraph`)."""
     parts: list[str] = []
     ends: set[int] = set()  # the parts a paragraph ends before (`_ends_its_paragraph`)
@@ -943,11 +946,12 @@ def _paragraph_text(paragraph: _Paragraph, joint: str = "\n", whole: list[_Line]
     measured = whole or lines  # a piece of a paragraph cut at its titles is measured against the whole (`_cut_at_titles`)
     right = max(line.x1 for line in measured)
     block = _block_of(measured) if joint == "\n" and len(measured) > 1 else None
+    goes_on, _ = addresses_over_lines(lines)
     for index, line in enumerate(lines):
         previous = lines[index - 1] if index else None
         if parts and _LONE_BULLET.match(parts[-1]):
             parts[-1] = f"{parts[-1]} {line.text}"
-        elif previous is not None and _breaks_inside_a_word(previous, line, right):
+        elif index in goes_on or previous is not None and _breaks_inside_a_word(previous, line, right):
             parts[-1] += line.text
         elif previous is not None and (whole := _hyphenated_word(parts[-1], line.text)) is not None:
             parts[-1] = whole

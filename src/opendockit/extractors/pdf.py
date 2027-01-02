@@ -1582,7 +1582,7 @@ _TEXT_UPRIGHT = "text_upright"
 
 def _read_page_from(source: object, page: object, placement_fit: tuple[float, float] | None) -> _Page:
     """Reads `page` from the `source` document. If that is another document (the one with text-box grouping off), the same page of
-    that document is opened, read and closed. Under `_KEEP_LINKS` the web links are set on the lines from the page that was read
+    that document is opened, read and closed. The web links are set on the lines from the page that was read
     (`_attach_links`): its characters are laid out already. A page of vertical writing gets neither links nor words: both are places
     on the page as it is drawn, and its lines stand turned."""
     if source is page.pdf:
@@ -1603,8 +1603,12 @@ def _attach_what_stands_on(page: object, read: _Page) -> None:
     upright = page.__dict__.pop(_TEXT_UPRIGHT, None)
     if read.before_turning is not None and upright is None:
         return
-    if _KEEP_LINKS.get():
-        read.link_entries = _attach_links(upright or page, read.lines)
+    read.link_entries = _attach_links(upright or page, read.lines)
+    if not _KEEP_LINKS.get():
+        # The links told where an address goes on in the next line (`_Line.end_links`)
+        read.link_entries = []
+        for line in read.lines:
+            line.links = ()
     read.strike_entries = _attach_strikes(upright or page, read.lines)
     read.words = _words_of(page)
 

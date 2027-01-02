@@ -247,6 +247,10 @@ class _Line:
     outline_entry: int = -1
     # The (text, address, place in the text) of the web links over the line (`_pdf_links._attach_links`)
     links: tuple[tuple[str, str, int], ...] = ()
+    # The (text, address) of the link the line begins with and of the one it ends with, also of one that is not written
+    # because its text is the address (`_pdf_links._attach_links`): an address set over two lines is told by them
+    # (`_pdf_links.addresses_over_lines`)
+    end_links: tuple[tuple[str, str] | None, ...] = ()
     # The (text, place in the text) of the struck-through text of the line (`_pdf_strikes._attach_strikes`)
     strikes: tuple[tuple[str, int], ...] = ()
     # Whether the last glyph drawn on the line is a space: True when it is, False when the line draws its spaces as glyphs and

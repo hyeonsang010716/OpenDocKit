@@ -153,6 +153,120 @@ class TestLinksOverLines:
         assert ("\n" in written) == apart
 
 
+class TestAddressesOverLines:
+    """An address the page breaks over lines, each piece with a link to the whole of it (TeX, Word): written as it is, in one
+    piece. 'https://github.com/' and 'a/b' under it named another page and none; of 936 addresses in fifty papers 205 were cut."""
+
+    @staticmethod
+    def _text(lines, links, step=13, **options):
+        placed = [(100 + step * index, line) for index, line in enumerate(lines)]
+        return convert(_page(placed, links), "a.pdf", options=ConvertOptions(**options)).sections[0].text
+
+    @pytest.mark.parametrize(("address", "pieces"), [
+        ("https://github.com/acme/long-name", ["https://github.com/", "acme/long-name"]),
+        ("https://github.com/acme/name", ["https://github.com/acme/", "name"]),    # a piece that looks like a word
+        ("https://github.com/acme/name", ["https:", "//github.", "com/acme/", "name"]),
+        ("https://www.github.com/acme/name/", ["github.com/", "acme/name"]),
+        ("https://doi.org/10.1000/abc.12", ["10.1000/", "abc.12"]),
+        ("https://a.example/~user/pre-trained", ["https://a.example/~user/pre-", "trained"]),
+        ("https://a.example/a%20b/c", ["https://a.example/a%20b/", "c"]),
+        ("https://a.example/caf%C3%A9/menu", ["https://a.example/caf\u00e9/", "menu"]),
+        ("https://github.com/acme/name", ["https://GitHub.com/", "Acme/Name"]),
+        ("https://a.example/long-name/b", ["https://a.example/long\u2013name/", "b"]),    # a dash set for the hyphen
+    ])
+    def test_the_pieces_are_one_address(self, address, pieces):
+        lines = [f"The code of the study is at {pieces[0]}", *pieces[1:-1], f"{pieces[-1]}, with the data."]
+
+        text = self._text(lines, [(index, piece, address) for index, piece in enumerate(pieces)])
+
+        assert text == f"The code of the study is at {''.join(pieces)}, with the data."
+
+    def test_the_full_stop_outside_the_box_of_the_link(self):
+        address = "https://github.com/acme/name"
+
+        text = self._text(["The code is at https://github.", "com/acme/name."], [(0, "https://github", address), (1, "com/acme/name", address)])
+
+        assert text == "The code is at https://github.com/acme/name."
+
+    def test_the_full_stop_inside_the_box_of_the_link(self):
+        address = "https://github.com/acme/name"
+
+        text = self._text(["The code is at https://github.com/acme/", "name."], [(0, "https://github.com/acme/", address), (1, "name.", address)])
+
+        assert text == "The code is at https://github.com/acme/name."
+
+    def test_the_hyphen_of_an_address_stays(self):
+        """Though the document writes the two halves as one word."""
+        address = "https://a.example/pre-trained"
+
+        text = self._text(["All pretrained models are at https://a.example/pre-", "trained and free."],
+                          [(0, "https://a.example/pre-", address), (1, "trained", address)])
+
+        assert text == "All pretrained models are at https://a.example/pre-trained and free."
+
+    def test_lines_set_far_apart(self):
+        """Lines wide enough apart to be paragraphs of their own, as a justified entry of a list of references leaves them."""
+        address = "https://github.com/acme/name"
+        lines = [(100 + 13 * index, f"Line {index} of the text, which is set close.") for index in range(8)]
+        lines += [(230, "https:"), (256, "//github.com/"), (282, "acme/name"), (308, "More text.")]
+
+        text = convert(_page(lines, [(8, "https:", address), (9, "//github.com/", address), (10, "acme/name", address)]), "a.pdf").sections[0].text
+
+        assert text.endswith("close.\n\nhttps://github.com/acme/name\n\nMore text.")
+
+    def test_two_links_set_far_apart_stay_two_paragraphs(self):
+        lines = [(100 + 13 * index, f"Line {index} of the text, which is set close.") for index in range(8)] + [(230, "https://a.example/"), (256, "one")]
+
+        text = convert(_page(lines, [(8, "https://a.example/", "https://a.example/one"), (9, "one", "https://b.example/one")]), "a.pdf").sections[0].text
+
+        assert text.endswith("close.\n\nhttps://a.example/\n\n[one](https://b.example/one)")
+
+    def test_an_address_that_is_not_written_to_its_end_keeps_its_link(self):
+        address = "https://github.com/acme/name/issues"
+
+        text = self._text(["The code is at https://github.com/acme/", "name on the web."],
+                          [(0, "https://github.com/acme/", address), (1, "name", address)])
+
+        assert text == f"The code is at https://github.com/acme/\n[name]({address}) on the web."
+
+    def test_other_links_of_the_lines_stay(self):
+        address = "https://github.com/acme/name"
+
+        text = self._text(["See the guide and https://github.com/", "acme/name and the report"],
+                          [(0, "guide", "https://b.example/"), (0, "https://github.com/", address), (1, "acme/name", address),
+                           (1, "report", "https://c.example/")])
+
+        assert text == "See the [guide](https://b.example/) and https://github.com/acme/name and the [report](https://c.example/)"
+
+    def test_without_links(self):
+        address = "https://github.com/acme/name"
+        links = [(0, "guide", "https://b.example/"), (0, "https://github.com/", address), (1, "acme/name", address)]
+
+        assert self._text(["See the guide and https://github.com/", "acme/name."], links, keep_links=False) == f"See the guide and {address}."
+
+    def test_two_addresses_one_after_the_other(self):
+        one, two = "https://github.com/acme/name", "https://github.com/acme/other"
+
+        text = self._text(["See https://github.com/acme/", "name, https://github.com/", "acme/other and more."],
+                          [(0, "https://github.com/acme/", one), (1, "name", one), (1, "https://github.com/", two), (2, "acme/other", two)])
+
+        assert text == f"See {one}, {two} and more."
+
+    @pytest.mark.parametrize(("lines", "links"), [
+        # words of the text that stand in the address, and two addresses under each other
+        (["Read the annual", "report of the year"], [(0, "annual", "https://a.example/annualreport"), (1, "report", "https://a.example/annualreport")]),
+        (["https://a.example/one", "https://a.example/two"], [(0, "https://a.example/one", "https://a.example/one"), (1, "https://a.example/two", "https://a.example/two")]),
+        (["https://a.example/", "one"], [(0, "https://a.example/", "https://a.example/"), (1, "one", "https://a.example/one")]),
+        (["https://a.example/one", "one"], [(0, "https://a.example/one", "https://a.example/one"), (1, "one", "https://a.example/one")]),
+        (["https://a.example/", "one"], [(0, "https://a.example/", "https://a.example/one"), (1, "one", "https://b.example/")]),
+        (["https://a.example/one,", "two"], [(0, "https://a.example/one", "https://a.example/one/two"), (1, "two", "https://a.example/one/two")]),
+    ])
+    def test_lines_that_are_no_pieces_of_one_address_stay_apart(self, lines, links):
+        text = self._text(lines, links, keep_links=True)
+
+        assert not text.replace("[", "").startswith(lines[0] + lines[1])
+
+
 class TestPlaces:
     def test_the_link_is_on_the_word_under_it_not_an_earlier_one(self):
         line = "The report and the report of the board."
