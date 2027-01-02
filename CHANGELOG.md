@@ -362,6 +362,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   sentence or the numbers of sections, equations or references show it.
 - PDF: a sentence is no longer cut into two paragraphs where a formula in a line, or uneven spacing, sets the next line a little farther away.
 - PDF: the integral signs of the LaTeX package esint are read as integrals. They were read as accents, and the formula fell into pieces.
+- PDF: sums, roots and brackets in papers made by a current TeX stay in their formula (`\sum_{i=1}^N`). A hidden mark of their size made them unknown signs,
+  and the formula fell into pieces.
+- PDF: an opening bracket in formulas set with newtx, the fonts of ACM papers, is no longer written as a union sign (`\in \cup 0, 1]`).
 
 ## [0.4.5] - 2026-12-20
 
