@@ -880,6 +880,7 @@ _RULE_HEIGHT, _RULES_MAX = 1.3, 300
 _CENTRED, _LONGER = 0.4, 0.35  # the parts of a fraction are in the middle of its rule, and the longer one as long as it, in sizes
 _OVER_AN_UNDERLINE = 0.36
 _OVER_THE_RULE, _UNDER_THE_RULE = 0.75, 1.1  # how far the base of the parts of a fraction lies from its rule at most, in sizes
+_UNDER_THE_RULE_IN_A_LINE = 1.16  # and in a small one within a line, where Word sets the lower part 1.10 to 1.13 under it
 _SHIFT_AT_A_RULE = 0.55  # `_SCRIPT_SHIFT` for an exponent right under a rule
 _FOR_AN_EXPONENT = 0.1  # the lower part hangs this much deeper when it has an exponent
 _AXIS = 0.25  # the middle of a formula, where the rule of a fraction stands, in sizes over the base
@@ -1257,12 +1258,14 @@ def _has_words(glyphs: list[_Glyph]) -> bool:
 
 def _stand_close(over: list[_Glyph], under: list[_Glyph], y: float, small: bool) -> bool:
     """Whether the lines over and under a rule are where TeX sets them in a fraction: the upper one 0.43 of its size over the rule, or
-    right on it in a `small` one within a line of text, and the lower one 0.94 of its size under it. The rule that underlines a
+    right on it in a `small` one within a line of text, and the lower one 0.94 of its size under it, in a small one of Word 1.13
+    (Pinned by: test_pdf_formulas.py::TestFractionsInALineOfWord). The rule that underlines a
     number is nearer to it. A part that is a fraction itself, or holds a large sign, is as high as it is."""
     high, deep = (any(glyph.font in (_LARGE, _BUILT) for glyph in part) for part in (over, under))
+    lowest = (_UNDER_THE_RULE_IN_A_LINE if small else _UNDER_THE_RULE) + _has_an_exponent(under) * _FOR_AN_EXPONENT
     return ((small or _base_of(over) - y >= _OVER_AN_UNDERLINE * _size_of(over)) and (
         high or _base_of(over) - y <= _OVER_THE_RULE * _size_of(over)) and (
-        deep or y - _base_of(under) <= (_UNDER_THE_RULE + _has_an_exponent(under) * _FOR_AN_EXPONENT) * _size_of(under)))
+        deep or y - _base_of(under) <= lowest * _size_of(under)))
 
 
 def _stand_as_tex_sets_them(over: list[_Glyph], under: list[_Glyph], y: float) -> bool:

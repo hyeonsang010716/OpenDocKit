@@ -187,6 +187,23 @@ class TestNamesWithRaisedMarks:
         assert _has_a_formula_at_it(name)
 
 
+class TestFractionsInALineOfWord:
+    """Word sets the lower part of a small fraction 1.13 of its size under the rule, TeX 0.94."""
+
+    def test_is_no_index(self):
+        page = _Sheet().put("x", "italic").put("=", gap=2.8)
+        left = page.x + 2.8
+        page.put("1", size=7, up=5.6, gap=2.8).put("2", size=7, up=-5.4, gap=-3.5).rule(left, page.x, 2.5).put("y", "italic")
+
+        assert page.text() == r"$x = \frac{1}{2}y$"
+
+    def test_one_of_full_size_is_as_near_as_before(self):
+        """The rule of a table, with a row over and one under it."""
+        page = _Sheet().put("x", "italic", up=4.4).put("y", "italic", up=-11.3, gap=-5).rule(72, 77, 0)
+
+        assert "frac" not in page.text()
+
+
 class TestFractionsAndLargeSigns:
     def test_a_fraction(self):
         page = _Sheet().put("a", "italic").put("=", gap=2.8)
