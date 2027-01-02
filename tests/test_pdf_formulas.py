@@ -430,6 +430,17 @@ class TestFractionsInTheItalicOfTheText:
 
         assert r"\frac{\ln y+\ln z}{\text{yz}}" in page.rule(left, right, 2.5).text()
 
+    def test_words_of_a_fraction_are_one_piece_of_text(self):
+        """LaTeX sets `\\text{true} \\text{pairs}` without the space between them."""
+        page = _Sheet().put("F", "charter").put("=", "ot1", gap=2.8)
+        left = page.x + 4
+        page.put("true", "upright", up=6.8, gap=4).put("pairs", "upright", up=6.8, gap=3.3)
+        right = page.x
+        page.put("all", "upright", up=-6.9, gap=(left - right) / 2 - 22).put("pairs", "upright", up=-6.9, gap=3.3)
+        page.x = right
+
+        assert page.rule(left, right, 2.5).text() == r"$F = \frac{\text{true pairs}}{\text{all pairs}}$"
+
     def test_the_letter_a_with_an_index_or_before_a_sign(self):
         """It was taken for the article wherever it stood: `a_1^2b` lost its index, and `a = b` its first letter."""
         page = _Sheet().put("x", "charter").put("=", "ot1", gap=2.8).put("a", "charter", gap=2.8).raised("2", "upright").lowered("1", "upright", back=3.5)
@@ -441,6 +452,11 @@ class TestFractionsInTheItalicOfTheText:
         page = _Sheet().put("is ", "slanted").put("a", "slanted").put("x", "italic", gap=3.3).lowered("i", "italic")
 
         assert page.put(" so", "slanted").text() == "is a $x_i$ so"
+
+    def test_the_letter_of_an_item_is_no_formula(self):
+        page = _Sheet().put("w", "italic").lowered("i", "italic").put(".", "slanted").put("(a)", "slanted", gap=3.3)
+
+        assert page.put("N", "italic", gap=3.3).lowered("j", "italic").text() == "$w_i$. (a) $N_j$"
 
     def test_without_a_sign_beside_it_a_word_over_a_rule_is_none(self):
         """The names of a table over the rule of their column, on a page that has formulas."""
@@ -470,6 +486,41 @@ class TestLimitsInAFontOfAllOfMathematics:
         page.put("b", "italic", 7, 9).put("0", "whole", 7, -6, -3.5).put("x", "italic", gap=1.7).raised("2", "whole")
 
         assert page.put("d", "whole", gap=1).put("x", "italic").text() == r"$y = \int_0^b x^2dx$"
+
+    def test_beside_a_sum_in_a_line_of_word(self):
+        """Word sets them beside the sign there, by less than the limits of a formula on a line of its own."""
+        page = _Sheet().put("so ").put("y", "italic").put("=", "whole", gap=2.8).put("summation", "whole", gap=2.8)
+        page.put("n", "whole", 7, 3.5).put("j=1", "whole", 7, -2.8, -3.5).put("x", "italic", gap=1.7).lowered("j", "italic")
+
+        assert page.put(" holds").text() == r"so $y = \sum_{j=1}^n x_j$ holds"
+
+    @pytest.mark.parametrize("before", [True, False])
+    def test_drawn_before_the_sign_or_after_the_formula(self, before):
+        page = _Sheet().put("y", "italic").put("=", "whole", gap=2.8)
+        at = page.x + 2.8
+
+        def limits() -> None:
+            rest, page.x = page.x, at
+            page.put("i=1", "whole", 7, -10, 2.8).put("n", "whole", 7, 12, -7)
+            page.x = rest
+        if before:
+            limits()
+        page.put("summation", "whole", gap=7.8).put("x", "italic", gap=6)
+        if not before:
+            limits()
+
+        assert page.text() == r"$y = \sum_{i=1}^n x$"
+
+    def test_in_the_lower_part_of_a_fraction(self):
+        """The sign stood over the rule when it was taken to hang from over its line."""
+        page = _Sheet().put("y", "italic").put("=", "whole", gap=2.8)
+        left = page.x + 4
+        page.put("summation", "whole", up=-7, gap=4).put("n", "whole", 7, -3.5).put("j=1", "whole", 7, -9.8, -3.5).put("x", "italic", up=-7, gap=1.7)
+        right = page.x
+        page.put("z", "italic", up=6.8, gap=(left - right) / 2 - 2.5)
+        page.x = right
+
+        assert page.rule(left, right, 2.5).text() == r"$y = \frac{z}{\sum_{j=1}^n x}$"
 
     def test_a_d_without_an_integral_is_text(self):
         page = _Sheet().put("x", "italic").raised("2", "whole").put("d", "upright").put("x", "italic")

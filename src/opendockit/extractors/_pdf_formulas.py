@@ -56,7 +56,11 @@ _OPERATORS_AS_CHARACTERS = {
     "\u222e": r"\oint", "\u2a00": r"\bigodot", "\u2a01": r"\bigoplus", "\u2a02": r"\bigotimes", "\u2211": r"\sum", "\u220f": r"\prod",
     "\u222b": r"\int", "\u22c3": r"\bigcup", "\u22c2": r"\bigcap", "\u2a04": r"\biguplus", "\u22c0": r"\bigwedge", "\u22c1": r"\bigvee",
     "\u2210": r"\coprod"}
-_HANGS_FROM = 0.95  # how far over the line TeX draws the large sign of a formula on a line of its own, in sizes
+# Words in a formula: `\text{true} \text{elements}`, which LaTeX sets without the space between them
+_WORDS_APART = re.compile(r"(?<=\\text\{)([^\W\d_]+(?:\} \\text\{[^\W\d_]+)+)(?=\})")
+_LIMITS_WITHIN = 30  # letters drawn before or after the sign
+_SHIFT_OF_A_LETTER = 0.7  # what is raised higher than this beside an integral is no exponent
+_HANGS_FROM = 1.05  # how far over the line TeX draws the large sign of a formula on a line of its own, in sizes
 _WORD_GAP = 0.17  # words are this far apart at least, in sizes
 
 _TEXT_STYLE = re.compile(r"(?P<bold>CMBX|SFBX|Bold|Medi)|(?P<italic>CMTI|SFTI|Ital|Obl)")
@@ -142,11 +146,63 @@ def _glyphs(chars: list[dict], rises: dict[tuple, float]) -> list[_Glyph]:
             continue
         y += rises.get((char["matrix"], char["y0"]), 0.0) if rises else 0.0
         found.append(_Glyph(text, char, font, char["size"], y, char["x0"], char["x1"], [char], style=style, drawn_at=y))
-        if font == _MORE and text in _OPERATORS_AS_CHARACTERS:
-            # A font of all of mathematics (Cambria Math, Latin Modern Math) has its large signs on the line, where TeX hangs them from
-            # over it (Pinned by: test_pdf_formulas.py::TestLimitsInAFontOfAllOfMathematics)
-            found[-1].text, found[-1].font, found[-1].base = _OPERATORS_AS_CHARACTERS[text], _LARGE, y + _HANGS_FROM * char["size"]
-    return _under_their_accents(_in_one_piece(found))
+    return _under_their_accents(_in_one_piece(_hang_with_their_limits(found)))
+
+
+def _hang_with_their_limits(glyphs: list[_Glyph]) -> list[_Glyph]:
+    """The letters with the sums and integrals of a font of all of mathematics (Cambria Math, Latin Modern Math) as large signs where their
+    limits stand over and under them, each followed by these: such a font has its signs on the line, where TeX hangs them from over it, and
+    Word draws the limits before the sign or after the whole formula. One whose limits are beside it, in a line of text, takes them as any
+    letter does (Pinned by: test_pdf_formulas.py::TestLimitsInAFontOfAllOfMathematics)."""
+    moved: dict[int, list[_Glyph]] = {}
+    for place, sign in enumerate(glyphs):
+        if sign.font != _MORE or sign.text not in _OPERATORS_AS_CHARACTERS:
+            continue
+        sign.text = _OPERATORS_AS_CHARACTERS[sign.text]
+        around = range(max(0, place - _LIMITS_WITHIN), min(len(glyphs), place + _LIMITS_WITHIN))
+        seeds = [at for at in around if _is_a_limit(glyphs[at], sign)]
+        if sign.text not in _INTEGRALS and any(_is_beside(glyphs[at], sign) for at in around):
+            continue
+        if not seeds:
+            continue
+        sign.font, sign.base = _LARGE, sign.base + _HANGS_FROM * sign.size
+        if sign.text not in _INTEGRALS:
+            of_it = {at for seed in seeds for at in _line_of_a_limit(glyphs, seed, sign.size)}
+            moved[place] = [glyphs[at] for at in sorted(of_it)]
+    taken = {id(glyph) for limits in moved.values() for glyph in limits}
+    return [one for place, glyph in enumerate(glyphs) if id(glyph) not in taken for one in (glyph, *moved.get(place, ()))] if taken else glyphs
+
+
+def _is_a_limit(glyph: _Glyph, sign: _Glyph) -> bool:
+    """Whether the small letter stands over or under the sign, or as high beside an integral as no exponent does."""
+    size = sign.size
+    if glyph.size > _SMALLER * size:
+        return False
+    high, off = (glyph.base - sign.base) / size, ((glyph.x0 + glyph.x1) - (sign.x0 + sign.x1)) / 2 / size
+    if sign.text in _INTEGRALS:
+        return 0 < off < 1.4 and _SHIFT_OF_A_LETTER < high < 1.6
+    return abs(off) < 0.6 and (0.95 < high < 1.6 or -1.5 < high < -0.8)
+
+
+def _is_beside(glyph: _Glyph, sign: _Glyph) -> bool:
+    return glyph.size <= _SMALLER * sign.size and -0.1 * sign.size < glyph.x0 - sign.x1 < 0.2 * sign.size and (
+        0.2 * sign.size < abs(glyph.base - sign.base) < 0.6 * sign.size)
+
+
+def _line_of_a_limit(glyphs: list[_Glyph], seed: int, size: float) -> range:
+    """The letters drawn one after the other on the line of a limit, with their own indices."""
+    first = last = seed
+    base = glyphs[seed].base
+
+    def goes_on(glyph: _Glyph, beside: _Glyph) -> bool:
+        return glyph.size <= _SMALLER * size and abs(glyph.base - base) < 0.3 * size and (
+            max(glyph.x0 - beside.x1, beside.x0 - glyph.x1) < 0.35 * size)
+
+    while first and goes_on(glyphs[first - 1], glyphs[first]):
+        first -= 1
+    while last + 1 < len(glyphs) and goes_on(glyphs[last + 1], glyphs[last]):
+        last += 1
+    return range(first, last + 1)
 
 
 def _in_one_piece(glyphs: list[_Glyph]) -> list[_Glyph]:
@@ -503,7 +559,7 @@ def _text_of(glyphs: list[_Glyph]) -> str:
         text = drawn.sub(lambda found, sign=sign: sign + " " * text[found.end():found.end() + 1].isalnum(), text)
     while (together := _ONE_ALPHABET.sub(r"\1{\2\3}", text)) != text:  # `\mathfrak{hol}`, not a command for each letter
         text = together
-    return text
+    return _WORDS_APART.sub(lambda words: words[1].replace(r"} \text{", " "), text)
 
 
 def _name_at(glyphs: list[_Glyph], index: int) -> tuple[str, int]:
@@ -566,6 +622,8 @@ def _is_a_word_alone(glyphs: list[_Glyph], index: int) -> bool:
     glyph = glyphs[index]
     if glyph.text not in _WORDS_OF_ONE_LETTER or glyph.scripts:
         return False
+    if 0 < index < len(glyphs) - 1 and glyphs[index - 1].text == "(" and glyphs[index + 1].text == ")":
+        return index < 2 or glyphs[index - 1].x0 - glyphs[index - 2].end > _THIN_SPACE * glyph.size  # the number of an item, not `f(a)`
     following = glyphs[index + 1] if index + 1 < len(glyphs) else None
     return following is None or not (following.text in _JOINS or following.text in _CLOSES or following.x0 - glyph.end <= _THIN_SPACE * glyph.size)
 
@@ -843,8 +901,8 @@ def _with_fractions(glyphs: list[_Glyph], rules: list[tuple[float, float, float]
         near = _letters_near(glyphs, x0, x1, y, body)
         root = next((glyph for glyph in glyphs if glyph.text == r"\sqrt" and abs(glyph.x1 - x0) < 0.12 * glyph.size + 0.5
                      and abs(glyph.base - y) < 0.35 * glyph.size), None)
-        under = _nearest_row([glyph for glyph in near if glyph.base < y and glyph is not root], y, over=False)
-        over = [] if root else _nearest_row([glyph for glyph in near if glyph.base >= y], y, over=True)
+        under = _nearest_row([glyph for glyph in near if _level_of(glyph) < y and glyph is not root], y, over=False)
+        over = [] if root else _nearest_row([glyph for glyph in near if _level_of(glyph) >= y], y, over=True)
         if root is not None and under and under[-1].text in _STOPS and not under[-1].scripts:
             under = under[:-1]  # the full stop of the sentence, under the end of the rule
         if root is not None and _line_of(under):
@@ -1082,11 +1140,16 @@ def _start_of_the_conditions(lines: list[list[_Glyph]]) -> float:
     return place
 
 
+def _level_of(glyph: _Glyph) -> float:
+    """Where the letter is drawn: a sign of a font of all of mathematics on the line, though its limits are taken as if it hung from over it."""
+    return glyph.drawn_at if glyph.font == _LARGE else glyph.base
+
+
 def _letters_near(glyphs: list[_Glyph], x0: float, x1: float, y: float, body: float) -> list[_Glyph]:
     """The letters over and under a rule, each no more than three of its sizes away, and the smaller ones that touch these."""
     near: list[_Glyph] = []
     for glyph in glyphs:
-        away = abs(glyph.base - y)
+        away = abs(_level_of(glyph) - y)
         if x0 - 1.5 <= (glyph.x0 + glyph.x1) / 2 <= x1 + 1.5 and away < 3 * max(glyph.size, body) and (
                 away < 3 * glyph.size or any(_touches(before, glyph) for before in near)):
             near.append(glyph)
