@@ -18,13 +18,17 @@ _FONTS = tuple((kind, re.compile(names)) for kind, names in (
              r"MATHDESIGN-.*-EXTENSION|FOURIER-MATH-EXTENSION|KP--M-EX|EUEX|YHEX|YHCMEX|TEX-MATHX|ESINT)(?:$|[-\d])"),
     (_BOARD, r"(?:MSBM|PAZOMATHBLACKBOARD\w*|BBOLD|BBM|BBMSS|BBMBX|DSROM|DSSS|TXMIAX)(?:$|[-\d])"),
     (_FRAKTUR, r"EUF[MB](?:$|[-\d])"),
-    (_SCRIPT, r"(?:RSFS|RSFSO|EUS[MB])(?:$|[-\d])"),
+    (_SCRIPT, r"(?:RSFS|RSFSO|EUS[MB]|STIXMATHCALLIGRAPHY)(?:$|[-\d])"),
     (_MORE, r"(?:MSAM|STANDARDSYML|STMARY|WASY|TEX-MATH[AB]|MNSYMBOL|MATHDESIGN-.*-MATHDESIGNSYMBOL[AB]|TXSY[ABC]|PXSY[ABC]|"
             r"KP--M-SY[ABC])(?:$|[-\d])"),
 ))
 _GREEK_CAPITALS = frozenset("\u0393\u0394\u2206\u0398\u039b\u039e\u03a0\u03a3\u03a5\u03a6\u03a8\u03a9\u2126")
 _WHOLE_MATH = re.compile(r"(?:LATINMODERNMATH|STIXTWOMATH|STIXMATH|XITSMATH|TEXGYRE\w+MATH|ASANA-?MATH|LIBERTINUS(?:T1)?MATH|FIRAMATH|NEWCMMATH|"
                          r"CAMBRIAMATH|GARAMOND-?MATH|NEWCOMPUTERMODERNMATH)")
+
+# The upright fonts mathdesign and txfonts take the signs of a formula from, while the letters beside them are those of the italic of the text:
+# `[X, Y]` with both in Charter was no formula. The text itself has its signs from elsewhere
+_ROMAN_OF_FORMULAS = re.compile(r"(?:MATHDESIGN-.*-OT1|RTXB?R|RPXB?R)(?:$|[-\d])")
 
 
 @lru_cache(maxsize=4096)
@@ -35,6 +39,8 @@ def _formula_font(name: str, text: str = "") -> str | None:
     if _WHOLE_MATH.match(plain.replace(" ", "")):
         return None if text.isascii() and text.isalpha() else _MORE
     plain = re.sub(r"\d+$", "", re.sub(r"-REGULAR$", "", plain)) or plain
+    if not text.isalnum() and _ROMAN_OF_FORMULAS.match(plain):
+        return _MORE
     return next((kind for kind, names in _FONTS if names.match(plain)), None)
 
 
@@ -261,6 +267,11 @@ def _as_meant(text: str, name: str) -> str | None:
         code = _CODE.fullmatch(text)
         number = _SMALLER_SIGNS.get(int(code[1]) if code else ord(text) if len(text) == 1 else -1)
         return f"(cid:{number})" if number else text
+    if len(text) == 1 and "\ue22d" <= text <= "\ue246" and plain.startswith("STIX"):
+        # the capitals of its calligraphic font, which Unicode had no place for; ACM sets `\mathcal` in it
+        # (Pinned by: test_pdf_formulas.py::TestCalligraphicCapitalsOfStix)
+        letter = f"MATHEMATICAL SCRIPT CAPITAL {chr(ord(text) - 0xE22D + ord('A'))}"
+        return unicodedata.lookup(letter if letter[-1] not in "BEFHILMR" else letter.removeprefix("MATHEMATICAL "))
     signs = _OF_ASCII_NAMES.match(plain) if text.isascii() and not text.startswith("(cid:") else None
     if signs:
         return None if signs[1] else _MORE_BY_LETTER.get(text)

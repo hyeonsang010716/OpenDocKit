@@ -7,6 +7,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
+from itertools import groupby
 import re
 
 from pdfminer.layout import LTChar, LTContainer, LTFigure, LTPage, LTTextLineHorizontal
@@ -820,7 +821,8 @@ def _with_fractions(glyphs: list[_Glyph], rules: list[tuple[float, float, float]
         if root is not None and _line_of(under):
             made = _stand_in(rf"\sqrt{{{_line_of(under)}}}", [root, *under], root.x0, x1, _base_of(under), _size_of(under))
         elif over and under and _is_a_fraction(over, under, x0, x1, y, beside := _size_beside(glyphs, {*over, *under}, x0, x1, y),
-                                                   _size_it_is_raised_at(glyphs, x0, x1, y), body) and not any(
+                                                   _size_it_is_raised_at(glyphs, x0, x1, y), body,
+                                                   _has_a_sign_at_it(glyphs, over, under, x0, x1, y)) and not any(
                 _goes_on_past(glyphs, part, x0, x1, [rule for rule in rules if abs(rule[2] - y) < 1]) for part in (over, under)):
             size = beside or max(_size_of(over), _size_of(under))
             made = _stand_in(rf"\frac{{{_line_of(over)}}}{{{_line_of(under)}}}", [*over, *under], x0, x1, y - _AXIS * size, size)
@@ -1102,14 +1104,15 @@ def _nearest_row(glyphs: list[_Glyph], y: float, over: bool) -> list[_Glyph]:
 
 
 def _is_a_fraction(over: list[_Glyph], under: list[_Glyph], x0: float, x1: float, y: float, beside: float,
-                   raised_at: float, body: float) -> bool:
+                   raised_at: float, body: float, at_a_sign: bool = False) -> bool:
     """Whether the rule is as long as the longer of the two and each is in the middle of it, as TeX sets a fraction: a rule of a
     table has cells over and under it that begin where they like."""
     parts = (*over, *under)
-    if not any(map(_is_of_formulas, parts)) and not all(glyph.text.isdigit() for glyph in parts):
-        return False
     small = 0 < _size_of(over) <= _SMALLER * (beside or raised_at)
-    words = any(map(_has_words, (over, under))) and not (beside and _stand_as_tex_sets_them(over, under, y))
+    if not any(map(_is_of_formulas, parts)) and not all(glyph.text.isdigit() for glyph in parts) and not (
+            at_a_sign and (_stand_as_tex_sets_them(over, under, y) or small and all(map(_may_be_of_a_formula, parts)))):
+        return False
+    words = any(map(_has_words, (over, under))) and not ((beside or at_a_sign) and _stand_as_tex_sets_them(over, under, y))
     if words or any(map(_without_partner, (over, under))) or not _stand_close(over, under, y, small):
         return False
     if all(glyph.text.isdigit() for glyph in parts) and not beside and _size_of(over) >= _SMALLER * body:
@@ -1123,13 +1126,32 @@ def _is_a_fraction(over: list[_Glyph], under: list[_Glyph], x0: float, x1: float
     return all(line and _UNKNOWN not in line for line in map(_line_of, (over, under)))
 
 
+def _has_a_sign_at_it(glyphs: list[_Glyph], over: list[_Glyph], under: list[_Glyph], x0: float, x1: float, y: float) -> bool:
+    """Whether a letter in a font of formulas, or a fraction, stands right beside the rule with its middle at it. Where the letters of a
+    formula are those of the italic of the text (mathdesign, txfonts, kpfonts) nothing in `2L/c` is of such a font but the `=` before it
+    (Pinned by: test_pdf_formulas.py::TestFractionsInTheItalicOfTheText)."""
+    parts = {*over, *under}
+    as_tex = _stand_as_tex_sets_them(over, under, y)
+    return any(glyph.font is not None and glyph not in parts
+               and -0.1 * glyph.size < max(glyph.x0 - x1, x0 - glyph.x1) < (3 if as_tex else 1) * glyph.size
+               and (abs(y - glyph.base) < 2 * glyph.size if glyph.font == _LARGE else abs(glyph.base + _AXIS * glyph.size - y) < 0.1 * glyph.size)
+               for glyph in glyphs)
+
+
+def _may_be_of_a_formula(glyph: _Glyph) -> bool:
+    return bool(glyph.style) or glyph.text in _TEXT_IN_FORMULAS
+
+
 def _has_words(glyphs: list[_Glyph]) -> bool:
-    """Whether two words or more stand among the letters, as in a line of text."""
-    index, words = 0, 0
-    while index < len(glyphs):
-        word, length = _name_at(glyphs, index)
-        words += bool(word) and word not in _FUNCTIONS and word not in _OTHER_NAMES
-        index += length
+    """Whether two words or more stand among the letters, as in a line of text. A letter and its index (`d_i`) are no word, nor are the
+    name of a function and the letter right after it (`ln y`), which is of another font."""
+    words = 0
+    for _, same in groupby(glyphs, key=lambda glyph: (glyph.size, glyph.style)):
+        line, index = list(same), 0
+        while index < len(line):
+            word, length = _name_at(line, index)
+            words += bool(word) and word not in _FUNCTIONS and word not in _OTHER_NAMES
+            index += length
     return words > 1
 
 
@@ -1145,13 +1167,20 @@ def _stand_close(over: list[_Glyph], under: list[_Glyph], y: float, small: bool)
 
 def _stand_as_tex_sets_them(over: list[_Glyph], under: list[_Glyph], y: float) -> bool:
     """Whether both parts are as far from the rule as in a fraction of a formula of its own, to a few hundredths of a size: the names
-    in it (`Precision + Recall`) are no line of text then. The rows of a table stand farther from its rules."""
-    return 0.4 <= (_base_of(over) - y) / _size_of(over) <= 0.47 and 0.88 <= (y - _base_of(under)) / _size_of(under) <= 1
+    in it (`Precision + Recall`) are no line of text then. The rows of a table stand farther from its rules. An index in the upper part
+    raises it a little, and an exponent in the lower one lowers that."""
+    return 0.4 <= (_base_of(over) - y) / _size_of(over) <= (0.55 if _has_an_index(over) else 0.47) and (
+        0.88 <= (y - _base_of(under)) / _size_of(under) <= (1.05 if _has_an_exponent(under) else 1))
 
 
 def _has_an_exponent(glyphs: list[_Glyph]) -> bool:
     size, base = _size_of(glyphs), _base_of(glyphs)
     return any(glyph.size <= _SMALLER * size and glyph.base - base > _SAME_BASE * size for glyph in glyphs)
+
+
+def _has_an_index(glyphs: list[_Glyph]) -> bool:
+    size, base = _size_of(glyphs), _base_of(glyphs)
+    return any(glyph.size <= _SMALLER * size and base - glyph.base > _SAME_BASE * size for glyph in glyphs)
 
 
 def _goes_on_past(glyphs: list[_Glyph], part: list[_Glyph], x0: float, x1: float, rules: list[tuple[float, float, float]]) -> bool:
