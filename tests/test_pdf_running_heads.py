@@ -120,6 +120,12 @@ class TestTheFirstCopy:
 
         assert "Page" not in text.replace("<!-- Page", "")
 
+    @pytest.mark.parametrize("bar", ["|", "-"])
+    def test_it_is_written_without_the_bar_beside_the_number(self, bar):
+        text = _text(_book(lambda name, number: [(f"{number + 1} {bar} The Trust of {name.split()[0]}", 200, 40, 9)]))
+
+        assert f"\nThe Trust of {_CHAPTERS[0].split()[0]}\n" in text
+
     def test_it_is_written_again_when_others_stood_between(self):
         names = ("Anna Marsh", "Ben Cole", "Carla Dent", "Anna Marsh", "Dora Finch")
         text = _text([[(f"Case of {name}", 50, 40, 10)] for name in names for _ in range(5)])

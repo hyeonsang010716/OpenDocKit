@@ -18,8 +18,8 @@ _RUN_HEIGHT = 4.0    # points between two heads of one place, at most
 _TEXT_LINES, _TEXT_WIDTH = 8, 20
 _TEXT_SHARE = 0.75   # of the pages of a head, those that hold running text at least
 _NUMERAL = r"(?P<number>\d{1,4}|[ivxlc]{1,8})"
-_NUMBER_FIRST = re.compile(rf"[\s|\u00b7\u2013-]*{_NUMERAL}(?:[\s|\u00b7\u2013-]+(?P<rest>.+))?$")
-_NUMBER_LAST = re.compile(rf"(?P<rest>.*?[\s|\u00b7\u2013-]+){_NUMERAL}[\s|\u00b7\u2013-]*$")
+_NUMBER_FIRST = re.compile(rf"[\s|\u2502\u00b7\u2013-]*{_NUMERAL}(?:[\s|\u2502\u00b7\u2013-]+(?P<rest>.+))?$")
+_NUMBER_LAST = re.compile(rf"(?P<rest>.*?[\s|\u2502\u00b7\u2013-]+){_NUMERAL}[\s|\u2502\u00b7\u2013-]*$")
 _WORDS = re.compile(r"[^\W_]+")
 _ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100}
 
@@ -77,7 +77,7 @@ def _numbers_of(text: str) -> Iterator[tuple[int, str]]:
     for pattern in (_NUMBER_FIRST, _NUMBER_LAST):
         found = pattern.match(text)
         if found:
-            yield _value(found["number"]), (found["rest"] or "").strip(" |\u00b7\u2013-")
+            yield _value(found["number"]), (found["rest"] or "").strip(" |\u2502\u00b7\u2013-")
 
 
 def _value(numeral: str) -> int:
@@ -182,5 +182,5 @@ class _Runs:
         page, '3 Harbours 3' on a right one)."""
         text = " ".join(text.split())
         while found := _NUMBER_FIRST.match(text) or _NUMBER_LAST.match(text):
-            text = (found["rest"] or "").strip(" |\u00b7\u2013-")
+            text = (found["rest"] or "").strip(" |\u2502\u00b7\u2013-")
         return text
