@@ -2,10 +2,10 @@
 (`display: flex`) read `Total52`.
 
 Without a space between them two inline elements are one word (`<b>re</b>open`), and so they are read. In a row or a grid each child is
-a box of its own, and so is a child with `display: block`: a name and its value, the number and the title of a section. A space is
-put between them. Nothing else is done with the style, so a rule read wrongly costs a space: the selectors are read simply (names,
-classes and ids, one inside another), a rule inside `@media` counts as any other, and rules are not weighed against one another
-(docs/decisions/html.md, the row on inline elements in a row).
+a box of its own, and so is a child with `display: block`, or `inline-block` with a margin, a padding or a width: a name and its value,
+the number and the title of a section. A space is put between them. Nothing else is done with the style, so a rule read wrongly costs a
+space: the selectors are read simply (names, classes and ids, one inside another), a rule inside `@media` counts as any other, and rules
+are not weighed against one another (docs/decisions/html.md, the row on inline elements in a row).
 """
 
 from collections.abc import Iterable
@@ -26,9 +26,12 @@ _MATCHES_MAX = 200_000
 # How far up the elements a selector names first are looked for
 _ANCESTORS_MAX = 40
 _COMMENT = re.compile(r"/\*[\s\S]*?(?:\*/|\Z)")
-_DISPLAY = re.compile(r"(?<![-\w])display\s*:\s*(?:-webkit-|-ms-)?(?:inline-(?=flex|grid))?([-\w]+)", re.IGNORECASE)
+_DISPLAY = re.compile(r"(?<![-\w])display\s*:\s*(?:-webkit-|-ms-)?((?:inline-)?)([-\w]+)", re.IGNORECASE)
 # What keeps the children of a row apart for the eye: then its loose words are parted from the elements beside them too
 _SPACED = re.compile(r"(?<![-\w])(?:(?:column-)?gap\s*:\s*(?:0*\.?0*[1-9]|[a-z])|justify-content\s*:\s*space-)", re.IGNORECASE)
+# What keeps an `inline-block` from the letters beside it. One without is a phrase that is not to be broken over lines, as Japanese pages
+# write their titles, and its sentence goes on
+_WITH_ROOM = re.compile(r"(?<![-\w])(?:(?:margin|padding)(?:-(?:left|right|inline)(?:-\w+)?)?|(?:min-)?width)\s*:\s*[^;]*[1-9]", re.IGNORECASE)
 _SELECTOR = re.compile(r"(?:[a-zA-Z][\w-]*)?(?:[.#][\w-]+)*(?:\s*[\s>]\s*(?:[a-zA-Z][\w-]*)?(?:[.#][\w-]+)*)*")
 _NAME = re.compile(r"([.#]?)([\w-]+)")
 # Elements that stand on lines or in cells of their own in any case, and those whose text is no running text
@@ -62,8 +65,6 @@ def part_what_a_row_sets_apart(soup: BeautifulSoup) -> None:
             continue
         if row in ("row", "spaced"):
             apart = [(one, other) for one, other in glued if row == "spaced" or _are_two_boxes(one, other)]
-            if row == "row" and _is_spelled_out(children):
-                continue
         else:
             blocks: set[int] = set()
             for child in {id(child): child for pair in glued for child in pair if isinstance(child, Tag)}.values():
@@ -71,6 +72,8 @@ def part_what_a_row_sets_apart(soup: BeautifulSoup) -> None:
                 if display == "block":
                     blocks.add(id(child))
             apart = [(one, other) for one, other in glued if id(one) in blocks or id(other) in blocks]
+        if row != "spaced" and _is_spelled_out(children):
+            continue
         for one, other in apart:
             if not _closes_what_is_before(other):
                 one.insert_after(NavigableString(" "))
@@ -133,9 +136,9 @@ def _what(style: str) -> str | None:
     last = None
     for last in _DISPLAY.finditer(style):
         pass
-    value = last.group(1).lower() if last is not None else ""
-    if value not in ("flex", "grid"):
-        return "block" if value == "block" else None
+    inline, value = last.group(1, 2) if last is not None else ("", "")
+    if value.lower() not in ("flex", "grid"):
+        return "block" if value.lower() == "block" and (not inline or _WITH_ROOM.search(style)) else None
     return "spaced" if _SPACED.search(style) else "row"
 
 

@@ -70,6 +70,14 @@ class TestChildrenThatAreBlocks:
             "**National Centre** Autumn season")
         assert _text('<p><span style="display:block">Hall</span><span>Row 4</span></p>') == "Hall Row 4"
 
+    def test_a_box_in_the_line_is_parted_where_it_has_room(self):
+        """The times of a recipe on the web: `Prep time: 20 MinCook time: 3 H`."""
+        child = '<span style="display: inline-block; {}">{}</span>'
+
+        assert _text(f'<p>{child.format("padding: 5px", "20 Min")}{child.format("padding: 5px", "Cook time")}</p>') == "20 Min Cook time"
+        assert _text(f'<p>{child.format("margin: 0", "編集とは")}{child.format("color: red", "仕事です")}</p>') == "編集とは仕事です"
+        assert _text("<p>" + "".join(child.format("margin: 2px", letter) for letter in "SALE") + "</p>") == "SALE"
+
     def test_the_elements_a_selector_names_first_are_asked_for(self):
         assert _text('<p class="line"><b>re</b><span>open</span></p>') == "**re**open"
 
