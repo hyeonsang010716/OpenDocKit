@@ -64,7 +64,10 @@ _TEXT_IN_FORMULAS = frozenset("0123456789()[]=+,.;:!/|<>*'")
 _OTHER_NAMES = frozenset("diag rank span sgn tr Tr Re Im Var Cov div supp argmax argmin Hom End Aut Ext Tor id Id im coker sign vol Vol".split())
 _WITH_LIMITS = frozenset("lim sup inf max min".split())
 _RELATIONS = frozenset(r"= < > \le \ge \ne \equiv \approx \simeq \cong \sim \propto \ll \gg \in \notin \ni \subset \supset \subseteq \supseteq "
-                       r"\to \mapsto \Rightarrow \Leftrightarrow \prec \succ \preceq \succeq \leftarrow \hookrightarrow \perp \models".split())
+                       r"\to \mapsto \Rightarrow \Leftrightarrow \prec \succ \preceq \succeq \leftarrow \hookrightarrow \perp \models "
+                       r"\nsim \ncong \nsupseteq \nless \ngtr \nleq \ngeq \nparallel \nmid \nvdash \nvDash := =: \leadsto \triangleq \Vdash "
+                       r"\sqsubseteq \sqsupseteq".split()) | frozenset(
+    "\\not\\" + sign for sign in ("equiv", "simeq", "approx", "subset", "supset", "ni"))
 _JOINS = _RELATIONS | frozenset(r"+ - * / \cdot \times \pm \mp \cup \cap \setminus \otimes \oplus \wedge \vee \circ | \|".split())
 # Signs TeX puts together of several, and the sign they are
 _DOTS = ((re.compile(r"\\cdot\s*\\cdot\s*\\cdot(?![A-Za-z])"), r"\cdots"), (re.compile(r"\.\s*\.\s*\."), r"\ldots"))
@@ -73,8 +76,11 @@ _DOTS = ((re.compile(r"\\cdot\s*\\cdot\s*\\cdot(?![A-Za-z])"), r"\cdots"), (re.c
 _OF_TWO = {("-", r"\to"): (r"\longrightarrow", -0.05), ("=", r"\Rightarrow"): (r"\Longrightarrow", -0.05),
            (r"\leftarrow", "-"): (r"\longleftarrow", -0.05), (r"\Leftarrow", "="): (r"\Longleftarrow", -0.05),
            (r"\leftarrow", r"\to"): (r"\longleftrightarrow", -0.05), (r"\Leftarrow", r"\Rightarrow"): (r"\Longleftrightarrow", -0.05),
+           (r"\mapsto", "-"): (r"\longmapsto", 0.05), (r"\longmapsto", r"\to"): (r"\longmapsto", -0.05),
            (r"\mapsto", r"\to"): (r"\mapsto", 0.05), (r"\not", "="): (r"\ne", 0.05), (r"\not", r"\in"): (r"\notin", 0.05),
+           (r"\hbar", "h"): (r"\hbar", -0.4),  # MathDesign draws the stroke alone, and the letter over it
            (r"\in", "/"): (r"\notin", -0.05), ("/", r"\in"): (r"\notin", -0.05)}
+_INTEGRALS = frozenset((r"\int", r"\oint"))  # their limits stand beside them, on one line
 _MATRICES = {"(": "pmatrix", "[": "bmatrix"}
 _HALF_HEIGHTS = (0.6, 0.9, 1.16, 1.46)  # of the brackets of one piece, in sizes
 _MOST_IN_A_MATRIX = 2000  # letters
@@ -421,10 +427,27 @@ def _scripts_of(glyph: _Glyph) -> str:
                                     for position, one in enumerate(groups) for other in groups[:position]):
         return _UNKNOWN  # those of two lines
     raised = "".join(_text_of(group.glyphs) for group in groups if group.base > middle)
-    lowered = "".join(_text_of(group.glyphs) for group in groups if group.base <= middle)
+    lowered = _lowered([group for group in groups if group.base <= middle], glyph.text in _OPERATORS and glyph.text not in _INTEGRALS)
     primes = re.match(r"'*", raised)[0]
     raised = raised[len(primes):]
     return primes + (f"_{_braced(lowered)}" if lowered else "") + (f"^{_braced(raised)}" if raised else "")
+
+
+def _lowered(groups: list[_Row], under_an_operator: bool) -> str:
+    """What is lowered at a letter. The lines of the limit of a large sign go one under the other from the top, as in
+    `\\substack{j=1 \\\\ j\\ne k}`: by their left ends the second was read before the first
+    (Pinned by: test_pdf_formulas.py::TestLimitsOfTwoLines)."""
+    lines: list[list[_Row]] = []
+    if under_an_operator and any(_lie_in_each_other(one, other) for position, one in enumerate(groups) for other in groups[:position]):
+        for group in sorted(groups, key=lambda group: -group.base):
+            if lines and lines[-1][0].base - group.base <= _SAME_BASE * group.size:
+                lines[-1].append(group)
+            else:
+                lines.append([group])
+    if len(lines) < 2:
+        return "".join(_text_of(group.glyphs) for group in groups)
+    texts = ["".join(_text_of(group.glyphs) for group in sorted(line, key=lambda group: group.glyphs[0].x0)) for line in lines]
+    return r"\substack{" + r" \\ ".join(texts) + "}"
 
 
 def _follows(group: _Row, script: _Glyph) -> bool:
@@ -652,17 +675,20 @@ class _PageOfFormulas(DerivedPage):
         for char in page.chars:
             if char["text"].isspace() and abs(char["matrix"][5]) < _FAR:
                 spaces.setdefault(round(char["matrix"][5]), []).append(char)
+        in_order = _as_drawn(page, page.chars)
+        places = {id(char): place for place, char in enumerate(in_order)}
         for row, run in formulas:
             inside = [char for letter in run for glyph in (letter, *letter.scripts) for char in glyph.chars]
             instead |= {id(char): [] for char in inside}
-            instead[id(inside[0])] = one = _as_one(row, run, inside)
+            instead[id(inside[0])] = one = _as_one(
+                row, run, inside, _drawn_before(in_order, min((places[id(char)] for char in inside if id(char) in places), default=0)))
             _note_formula(one[-1]["text"])
             drawn = [placed for char in inside for placed in (char, *self.signs.get(id(char), ()))]
             self.written |= {id(char): (one, len(inside)) for char in drawn}
             left, right = min(char["x0"] for char in inside), max(char["x1"] for char in inside)
             instead |= {id(char): [] for level in (-1, 0, 1) for char in spaces.get(round(row.base) + level, ())
                         if left < (char["x0"] + char["x1"]) / 2 < right and abs(char["matrix"][5] - row.base) < _SAME_BASE * row.size}
-        chars = [one for char in _as_drawn(page, page.chars) for one in instead.get(id(char), [char])]
+        chars = [one for char in in_order for one in instead.get(id(char), [char])]
         self._objects = {**page.objects, "char": chars}
         self._layout = LTPage(page.page_number, (0.0, 0.0, float(page.width), float(page.height)))
         left = float(page.mediabox[0])  # which pdfplumber adds to every place pdfminer gives it
@@ -729,9 +755,17 @@ def _as_high_as_its_row(row: _Row, glyph: _Glyph) -> dict:
             "doctop": like["doctop"] - up, "matrix": (*char["matrix"][:5], row.base)}
 
 
-def _as_one(row: _Row, run: list[_Glyph], inside: list[dict]) -> list[dict]:
+def _drawn_before(chars: list[dict], place: int) -> dict | None:
+    """The last character drawn before the one at that place, but for spaces."""
+    return next((char for char in reversed(chars[max(0, place - _SPACES_MAX):place]) if not char["text"].isspace()), None)
+
+
+def _as_one(row: _Row, run: list[_Glyph], inside: list[dict], previous: dict | None) -> list[dict]:
     """The formula as a character on the base of its row, after a space where it begins a word: pdfminer sees none before a character
-    as wide as that."""
+    as wide as that. None past more than a size when the character drawn before it (`previous`) ends the line above, far to the right:
+    the formula begins a line of the right column, and the space from the end of the left one left no gap between the columns, so that a
+    paragraph of the left one was read in the middle of the right one. Right after a smaller letter, which is on no row of its own, it
+    has its space too (Pinned by: test_pdf_formulas.py::TestTheSpaceBeforeAFormula)."""
     model = _as_high_as_its_row(row, next((glyph for glyph in (*run, *row.glyphs) if glyph.font not in (_LARGE, _BUILT)), run[0]))
     x0, x1 = min(char["x0"] for char in inside), max(char["x1"] for char in inside)
 
@@ -739,10 +773,19 @@ def _as_one(row: _Row, run: list[_Glyph], inside: list[dict]) -> list[dict]:
         return {**model, "text": text, "x0": x0, "x1": x1, "width": x1 - x0, "adv": x1 - x0,
                 "matrix": (*model["matrix"][:4], x0, model["matrix"][5])}
 
-    before = max((glyph.end for glyph in row.glyphs if glyph.x0 < run[0].x0), default=x0)
-    space = [placed(" ", before, x0)] if _WORD_GAP * row.size < x0 - before < 3 * row.size else []
+    before = max((glyph.end for glyph in row.glyphs if glyph.x0 < run[0].x0), default=None)
+    begins_its_line = False
+    if previous is not None:
+        if before is None and x0 - row.size < previous["x1"] <= x0 and previous["top"] < model["bottom"] and previous["bottom"] > model["top"]:
+            before = previous["x1"]
+        begins_its_line = previous["bottom"] <= model["top"] + 0.5 * row.size and previous["x1"] > x0 + _LINE_OF_A_COLUMN * row.size
+    gap = x0 - before if before is not None else 0.0
+    space = [placed(" ", before, x0)] if _WORD_GAP * row.size < gap < (1 if begins_its_line else 3) * row.size else []
     return [*space, placed(f"${_text_of(run)}$", x0, x1)]
 
+
+_SPACES_MAX = 20  # the characters looked at for the one before a formula
+_LINE_OF_A_COLUMN = 10  # a line this much longer than its first formula, in sizes, is one of a column and no cell of a table
 
 # A thin rule of a formula is no higher than this (pt); a page with more of them is a drawing
 _RULE_HEIGHT, _RULES_MAX = 1.3, 300
