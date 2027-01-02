@@ -12,6 +12,7 @@ from opendockit.extractors._pdf_formulas import _has_a_formula_at_it, _read_as
 from opendockit.extractors._pdf_outline import _squeezed
 from tests.builder import pdf_of_glyphs
 from tests.test_pdf import _raw_pdf
+from tests.timing import fastest
 
 
 _FONTS = {"text": b"CMR10", "bold": b"CMBX10", "slanted": b"CMTI10", "italic": b"CMMI10", "signs": b"CMSY10", "large": b"CMEX10", "board": b"MSBM10",
@@ -475,6 +476,17 @@ class TestFractionsInTheItalicOfTheText:
 
         assert page.put("N", "italic", gap=3.3).lowered("j", "italic").text() == "$w_i$. (a) $N_j$"
 
+    def test_a_letter_after_a_word_of_the_sentence_is_a_word(self):
+        page = _Sheet().put("x", "italic").lowered("i", "italic").put(" has ", "upright").put("Vitamin A", "slanted")
+
+        assert "Vitamin A $= y_j$" in page.put("=", "ot1", gap=2.8).put("y", "italic", gap=2.8).lowered("j", "italic").text()
+
+    def test_two_amounts_under_each_other_are_no_fraction(self):
+        """An underlined amount of a table over the next one, beside a sign of formulas."""
+        page = _Sheet().put("x", "charter").put("=", "ot1", gap=2.8)
+
+        assert "frac" not in self._fraction(page, "1,234", "5,678").text()
+
     def test_without_a_sign_beside_it_a_word_over_a_rule_is_none(self):
         """The names of a table over the rule of their column, on a page that has formulas."""
         page = _Sheet().put("x", "italic").lowered("i", "italic").put(" is a name", "upright").line(40)
@@ -538,6 +550,59 @@ class TestLimitsInAFontOfAllOfMathematics:
         page.x = right
 
         assert page.rule(left, right, 2.5).text() == r"$y = \frac{z}{\sum_{j=1}^n x}$"
+
+    def test_the_indices_of_the_lines_over_and_under_a_sum_stay_where_they_are(self):
+        """In running text the index of one line stands as high over the sum of the next as an upper limit would."""
+        page = _Sheet().put("the cost of ").put("x", "italic").lowered("i", "italic").put(" is set").line(12)
+        page.put("and the sum ").put("summation", "whole").put(" x is all").line(12)
+        page.put("and so that ").put("y", "italic").raised("2", "whole").put(" is known")
+
+        assert page.text() == "the cost of $x_i$ is set\nand the sum ∑ x is all\nand so that $y^2$ is known"
+
+    def test_of_sums_under_each_other_each_has_its_own(self):
+        """A limit between two lines was written at both sums."""
+        page = _Sheet()
+        for at in range(3):
+            page.put("y", "italic").put("=", "whole", gap=2.8).put("summation", "whole", gap=2.8)
+            page.put("n", "whole", 7, 11, -4.5).put("i=1", "whole", 7, -10, -7).put("x", "italic", gap=1.7).line(24)
+
+        assert page.text().split("\n") == [r"$y = \sum_{i=1}^n x$"] * 3
+
+    def test_of_two_sums_beside_each_other_each_has_its_own(self):
+        """Drawn after both signs, as Word does, the limits stand as close as one line of letters."""
+        page = _Sheet().put("y", "italic").put("=", "whole", gap=2.8).put("summation", "whole", gap=5.6)
+        left = page.x
+        page.put("summation", "whole", gap=7.2).put("x", "italic", gap=5)
+        page.x = left
+        page.put("i=1", "whole", 7, -10, -7.75).put("j=1", "whole", 7, -10, 1.7)
+
+        assert page.text() == r"$y = \sum_{i=1} \sum_{j=1} x$"
+
+    def test_the_words_of_a_note_under_a_sum_are_no_limit(self):
+        """Word for word apart as in a justified line: the two words under the sign were taken out of the note."""
+        page = _Sheet().put("the whole of the cost is ").put("summation", "whole").put(" x")
+        page.line(11)
+        for word in "1 See the annual report of the whole bank for more of this".split():
+            page.put(word, "text", 7, gap=5)
+
+        assert "1 See the annual report of the whole bank for more of this" in page.text()
+
+    @pytest.mark.timing
+    def test_many_signs_over_each_other_take_no_letter_twice(self):
+        """Each of 24 large sums within a winding band of small letters took all of them: the page grew to ten times its letters."""
+        def page(sign: str) -> _Sheet:
+            page = _Sheet()
+            for number in range(2000):
+                if number == 1250:  # in the middle of a line
+                    for at in range(24):
+                        page.x, page.y = 265 + at * 3.1, 600 + at % 5 * 2.1
+                        page.put(sign, "whole", 100)
+                row, at = divmod(number, 500)
+                page.x, page.y = 20 + (499 - at if row % 2 else at) * 1.1, 495 + row * 1.4
+                page.put("a", "text", 1)
+            return page
+
+        assert fastest(lambda: page("summation").text()) < 3 * fastest(lambda: page("x").text()) + 0.2
 
     def test_a_d_without_an_integral_is_text(self):
         page = _Sheet().put("x", "italic").raised("2", "whole").put("d", "upright").put("x", "italic")
