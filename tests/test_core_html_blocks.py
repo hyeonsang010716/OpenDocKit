@@ -42,8 +42,8 @@ class TestMenuHoldingThePage:
 
     @pytest.mark.parametrize("menu", [
         "<nav><h1>Navigation</h1><ul><li>Home</li><li>News</li></ul></nav>",
-        "<aside><h1>About us</h1><p>We have written about ships and harbours since 1980.</p></aside>",
-        "<aside><article><h2>Read next</h2><p>Another story.</p></article></aside>",
+        "<nav>Home</nav><aside><h1>About us</h1><p>We have written about ships and harbours since 1980.</p></aside>",
+        "<nav>Home</nav><aside><article><h2>Read next</h2><p>Another story.</p></article></aside>",
         "<nav><main></main>Home News</nav>",
         "<nav><ul><li>Home</li></ul><main hidden>loading</main></nav>",
         "<nav>Menu<noscript><main>template</main></noscript></nav>",
@@ -56,8 +56,8 @@ class TestMenuHoldingThePage:
 
     @pytest.mark.parametrize("menu", [
         '<nav><ul role="main"><li>Home</li><li>News</li></ul></nav>',
-        '<aside><div role="main"><p>We use cookies.</p></div></aside>',
-        "<aside><h1>About us</h1><p>We write about ships and harbours.</p></aside>",
+        '<nav>Home</nav><aside><div role="main"><p>We use cookies.</p></div></aside>',
+        "<nav>Home</nav><aside><h1>About us</h1><p>We write about ships and harbours.</p></aside>",
     ])
     def test_a_menu_beside_the_main_content_is_still_a_menu(self, menu):
         """Index pages write each story as one link, so the few words of the menu are nearly all of the text outside links."""
@@ -148,7 +148,7 @@ class TestAsideInsideTheMainContent:
     removed as before."""
 
     def test_warning_and_note_inside_an_article_are_kept(self):
-        html = ('<html><body><aside class="sidebar">사이드 메뉴</aside><main><article><h1>API 가이드</h1>'
+        html = ('<html><body><nav>메뉴</nav><aside class="sidebar">사이드 메뉴</aside><main><article><h1>API 가이드</h1>'
                 '<p>요청 한도는 분당 60회입니다.</p><aside class="warning"><strong>경고:</strong> API 키를 넣지 마세요.</aside>'
                 '<aside class="note">참고: v1 은 종료됩니다.</aside><p>다음 단계로 진행합니다.</p></article></main></body></html>')
 
@@ -168,7 +168,7 @@ class TestAsideInsideTheMainContent:
     def test_aside_inside_a_role_main_element_is_kept(self, role):
         """Sphinx themes, docs.python.org and Read the Docs mark the body `<div role="main">` and write footnotes and topics as
         `<aside>`. They were removed as side menus."""
-        html = (f'<body><aside class="menu"><p>사이드 메뉴</p></aside><div class="body" role="{role}"><h1>설정</h1>'
+        html = (f'<body><nav>메뉴</nav><aside class="menu"><p>사이드 메뉴</p></aside><div class="body" role="{role}"><h1>설정</h1>'
                 '<p>기본 제한 시간은 30초입니다.</p><aside class="topic"><p>요약: 연결 전에 설정합니다.</p></aside>'
                 '<aside class="footnote" role="doc-footnote"><p>이전 버전은 10초였습니다.</p></aside></div></body>')
 
@@ -184,11 +184,53 @@ class TestAsideInsideTheMainContent:
         assert convert(html.encode(), "a.html").text == "본문 첫 문단입니다.\n\n바닥글 안내 문구입니다. 문의는 고객센터로 해 주세요."
 
     def test_sidebar_aside_outside_the_main_content_is_still_dropped(self):
-        html = "<body><div class=wrap><aside><ul><li>메뉴 1</li><li>메뉴 2</li></ul></aside><div><p>본문</p></div></div></body>"
+        html = "<body><nav>메뉴</nav><div class=wrap><aside><ul><li>메뉴 1</li><li>메뉴 2</li></ul></aside><div><p>본문</p></div></div></body>"
 
         result = convert(html.encode(), "a.html")
 
         assert result.text == "본문"
+
+
+class TestAsideOfADocument:
+    """A contract, a hotel confirmation or a certificate written as HTML has no menu and leads nowhere. What stands in its `<aside>`
+    is a column of the document: the guest's name and address, the scope of a certificate. They were removed without a word."""
+
+    _GUEST = "<aside class='sidebar'><h2>Helena Wexford</h2><p>16 Belgrave Mews West, London</p>{}</aside>"
+    _BODY = "<main><h1>Confirmation</h1><p>Two nights from 14 May.</p></main>"
+
+    def _text(self, guest: str = "", around: str = "") -> str:
+        return convert(f"<body>{self._GUEST.format(guest)}{self._BODY}{around}</body>".encode(), "a.html").text
+
+    def test_it_is_read_where_it_stands(self):
+        assert self._text() == ("## Helena Wexford\n\n16 Belgrave Mews West, London\n\n# Confirmation\n\nTwo nights from 14 May.")
+
+    @pytest.mark.parametrize("place", ["#terms", "mailto:desk@hotel.example", "tel:+44201234", " JavaScript:print()"])
+    def test_links_that_stay_on_the_page_are_not_counted(self, place):
+        assert "Belgrave" in self._text(around=f'<p><a href="{place}">Terms</a> and <a>more</a></p>' * 8)
+
+    def test_a_few_links_to_sources_are_no_site(self):
+        assert "Belgrave" in self._text(around='<p><a href="https://hotel.example/">the hotel</a></p>' * 5)
+
+    def test_a_page_with_many_links_is_one_of_a_site(self):
+        assert "Belgrave" not in self._text(around='<p><a href="/next">Another hotel</a></p>' * 6)
+
+    def test_a_page_with_a_menu_is_one_of_a_site(self):
+        assert "Belgrave" not in self._text(around="<nav>Home</nav>")
+        assert "Belgrave" not in self._text(around="<div role='navigation'>Home</div>")
+
+    def test_a_column_of_addresses_is_no_list_of_contents(self):
+        desk = "<aside><h2>Contact</h2><a href='mailto:desk@hotel.example'>desk@hotel.example</a> <a href='tel:+4420'>+44 20</a></aside>"
+
+        assert "desk@hotel.example" in convert(f"<body>{desk}{self._BODY}</body>".encode(), "a.html").text
+
+    def test_the_contents_of_the_document_are_left_out(self):
+        """An aside of nothing but links leads through the document; its words are those of the titles."""
+        contents = "<aside><!-- toc --><h2>Contents</h2><ul><li><a href='#a'>Scope</a></li><li><a href='#b'>Term</a></li></ul></aside>"
+
+        assert convert(f"<body>{contents}{self._BODY}</body>".encode(), "a.html").text == "# Confirmation\n\nTwo nights from 14 May."
+
+    def test_one_inside_another_is_read_once(self):
+        assert self._text("<aside>Gold member</aside>").count("Gold member") == 1
 
 
 class TestBlankLinesInsideAQuote:

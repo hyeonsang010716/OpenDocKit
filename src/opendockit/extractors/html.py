@@ -46,6 +46,7 @@ from opendockit.extractors._html_dom import (
     _folded_answers,
     _foster_parent_table_content,
     _image_placeholder,
+    _is_page_of_a_site,
     _keep_expander_buttons,
     _keep_preserved_line_breaks,
     _keep_svg_labels,
@@ -65,6 +66,7 @@ from opendockit.extractors._html_dom import (
     _with_table_around_bare_rows,
     _with_title_heading,
 )
+from opendockit.extractors._html_flex import STYLED_IN_PLACE, part_what_a_row_sets_apart, rows_and_blocks
 from opendockit.extractors._html_mail import (
     _calendar_html,
     _declared_charset,
@@ -91,6 +93,7 @@ from opendockit.extractors._mail import (
     mail_messages,
 )
 from opendockit.extractors._notation import omitted_rows_warning
+from opendockit.extractors._symbols import SYMBOL_GLYPHS
 from opendockit.extractors._xml import markup_left, restore_markup
 from opendockit.markdown import restore_spans, solid_length, spans_left
 from opendockit.models import ConvertOptions, Extraction, RawImage, Section, SectionKind
@@ -526,16 +529,24 @@ def _extract(text: str, encoding: str, options: ConvertOptions,
         _put_typed_formulas(soup)
         if title:
             metadata["title"] = typed_formulas_written(title)
-    if "skip" in text.lower():   # every link of a page is looked at
+    # A step for one kind of element walks the whole page for it: not where the source holds none
+    lowered = text.lower()
+    if "skip" in lowered:   # every link of a page is looked at
         _drop_skip_links(soup)
     base = _base_address(soup)
     _open_menus_holding_the_page(soup, whole)
+    has_asides = "<aside" in lowered
+    of_a_site = not has_asides or "<nav" in lowered or _is_page_of_a_site(soup)
+    styled = rows_and_blocks(soup) if "<style" in lowered and "display" in lowered else {}
     _decompose_all(_unrendered(soup))
-    _drop_sidebars(soup)
+    if has_asides:
+        _drop_sidebars(soup, of_a_site)
     # Not only comments: a DOCTYPE in the middle of the body is a node of its own too, and its name came out as the paragraph
     # `html` (Pinned by: test_audit_html_text.py::TestDoctypeInsideTheBody)
-    _decompose_all(soup.find_all(string=lambda node: isinstance(node, PreformattedString)))
+    _decompose_all([node for node in soup.descendants if isinstance(node, PreformattedString)])
     _drop_hidden(soup, kept=folded, whole=whole)
+    if styled or STYLED_IN_PLACE.search(lowered):
+        part_what_a_row_sets_apart(soup, styled)
     _drop_permalinks(soup)
     _keep_preserved_line_breaks(soup)
     _unwrap_line_numbered_code(soup)
@@ -552,12 +563,15 @@ def _extract(text: str, encoding: str, options: ConvertOptions,
     # Equations, form values, super/subscripts, ruby and strikethrough are turned into text before rendering, so they come out the
     # same on paths that only collect text, such as headings, table cells and folded lists.
     _put_math(soup)
-    _put_symbol_fonts(soup)
+    if any(font in lowered for font in SYMBOL_GLYPHS):
+        _put_symbol_fonts(soup)
     _put_form_values(soup)
-    _put_quotes(soup)  # before the scripts and rubies, which are turned into text with a `<q>` inside them
+    if "<q" in lowered:
+        _put_quotes(soup)  # before the scripts and rubies, which are turned into text with a `<q>` inside them
     _mark_note_references(soup)  # before the scripts: a raised reference is no exponent
     _mark_scripts(soup)
-    _put_ruby(soup)
+    if "<ruby" in lowered:
+        _put_ruby(soup)
     _mark_struck_text(soup, links=options.keep_links, emphasis=options.keep_emphasis)
 
     _flatten_nested_headings(soup)
