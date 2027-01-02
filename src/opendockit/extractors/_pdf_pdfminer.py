@@ -76,7 +76,7 @@ from opendockit.extractors._pdf_formula_fonts import (
     _sign_by_number,
 )
 from opendockit.extractors._pdf_model import _ARTIFACT, _SYMBOL_BULLETS, _is_white
-from opendockit.extractors._pdf_symbol_fonts import own_encoding
+from opendockit.extractors._pdf_symbol_fonts import read_as_signs
 from opendockit.extractors._symbols import symbol_glyph
 
 
@@ -1425,7 +1425,7 @@ def _type1_font_with_its_own_encoding(self: pdffont.PDFType1Font, rsrcmgr: objec
     _type1_font_init(self, rsrcmgr, spec)
     _with_the_descent_of_text(self)
     if isinstance(spec, dict):
-        self.cid2unicode = own_encoding(self, spec)  # of Symbol and ZapfDingbats
+        read_as_signs(self, spec)
     if type(self) is not pdffont.PDFType1Font or not isinstance(spec, dict) or "Encoding" in spec:
         return
     try:

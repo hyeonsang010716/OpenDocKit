@@ -3,6 +3,7 @@
 import re
 
 from pdfminer import encodingdb
+from pdfminer.fontmetrics import FONT_METRICS
 from pdfminer.pdffont import PDFType1Font
 from pdfminer.pdftypes import resolve1
 from pdfminer.psparser import PSLiteral
@@ -10,41 +11,58 @@ from pdfminer.psparser import PSLiteral
 from opendockit.extractors._symbol_font import SYMBOL, ZAPF_DINGBATS, ZAPF_DINGBATS_NAMED
 
 
-# The font's name (without the prefix of a subset and what follows a comma or a hyphen, in small letters) and its codes. The euro
-# sign was given to A0 of Symbol later.
+# The euro sign was given to A0 of Symbol later
 _SYMBOL = {**SYMBOL, 0xA0: "\u20ac"}
+# A font's name, without the prefix of a subset and what follows a comma or a hyphen, in small letters
 _FONTS = {"symbol": _SYMBOL, "symbolmt": _SYMBOL, "zapfdingbats": ZAPF_DINGBATS, "itczapfdingbats": ZAPF_DINGBATS, "zapfdingbatsitc": ZAPF_DINGBATS}
+# The characters pdfminer's widths of Symbol name otherwise than `SYMBOL` does, and what it names them (from F8E5 on, the private use area)
+_NAMED_OTHERWISE = {"\u0394": "\u2206", "\u03a9": "\u2126", "\u03bc": "\xb5", "\u203e": "\uf8e5", "\u23d0": "\uf8e6", "\u23af": "\uf8e7",
+                    "\xae": "\uf8e8", "\xa9": "\uf8e9", "\u2122": "\uf8ea", "\u27e8": "\u2329", "\u27e9": "\u232a", "\u23ae": "\uf8f5",
+                    **{chr(0x239B + number): chr(code) for number, code in enumerate((*range(0xF8EB, 0xF8EE), *range(0xF8F6, 0xF8F9),
+                                                                                    *range(0xF8EE, 0xF8F1), *range(0xF8F9, 0xF8FC),
+                                                                                    *range(0xF8F1, 0xF8F4), 0xF8F4, *range(0xF8FC, 0xF8FF)))}}
 
 
-def own_encoding(font: PDFType1Font, spec: dict) -> dict[int, str]:
-    """The characters of the codes of a simple font, read by pdfminer, where the font is Symbol or ZapfDingbats and the PDF names no
-    encoding for it: the codes are those of the font (PDF 32000-1, 9.6.6.1), which pdfminer reads as letters by StandardEncoding.
+def _widths() -> dict[str, dict[str | int, float]]:
+    """The widths of the two fonts by character. pdfminer has them, but names a sign of ZapfDingbats by the number in the name of its glyph
+    (`a20` is the character of number 20), so that each sign was as wide as another or had no width."""
+    symbol, dingbats = (dict(FONT_METRICS[name][1]) for name in ("Symbol", "ZapfDingbats"))
+    signs = {character: dingbats.get(chr(int(name[1:]))) for name, character in ZAPF_DINGBATS_NAMED.items()}
+    signs = {" ": 278, **{character: width for character, width in signs.items() if width is not None}}
+    return {"Symbol": {**symbol, **{character: symbol[name] for character, name in _NAMED_OTHERWISE.items() if name in symbol}},
+            "ZapfDingbats": {**dingbats, **signs}}
 
-    `n \u2265 5` read `n \u2021 5`, `\u2264 9` read `\u00a3 9`, `\u03c7\u00b2` read `c\u00b2`, an arrow `fi` and a check mark `4`, and nothing
-    said so. A program that draws with the fonts every reader has (reportlab) writes each such sign this way (Pinned by:
-    test_pdf_symbol_fonts.py).
 
-    The names a PDF gives to single codes (/Differences) go first, those of ZapfDingbats (`a20`) among them, which pdfminer does not
-    know. A font with an encoding of another name is read by it, and one whose program was read, by that."""
-    read, name = font.cid2unicode, font.basefont if isinstance(font.basefont, str) else ""
+_WIDTHS = _widths()
+
+
+def read_as_signs(font: PDFType1Font, spec: dict) -> None:
+    """Gives a simple font that is Symbol or ZapfDingbats the characters of its own codes, and their widths.
+
+    Every PDF reader has the two fonts, and a PDF that draws with them names the font and no more: the codes are those of the font
+    (PDF 32000-1, 9.6.6.1). pdfminer reads them as letters by StandardEncoding: `n \u2265 5` read `n \u2021 5`, `\u2264 9` read `\u00a3 9`,
+    `\u03c7\u00b2` read `c\u00b2`, an arrow `fi` and a check mark `4`, and nothing said so. A program that draws with these fonts (reportlab) writes
+    each such sign this way (Pinned by: test_pdf_symbol_fonts.py).
+
+    The fonts hold no letters, so an encoding of letters (WinAnsiEncoding) named for one that is not in the file is passed over, as
+    pdfium does. The names a PDF gives to single codes (/Differences) go first, those of ZapfDingbats (`a20`) among them, which
+    pdfminer does not know. A font that is in the file is read by the encoding named for it, and by that of its program."""
+    name = str(font.basefont)
     table = _FONTS.get(re.split(r"[,-]", re.sub(r"^[A-Z]{6}\+", "", name), maxsplit=1)[0].replace(" ", "").casefold())
     if table is None:
-        return read
+        return
+    if name in _WIDTHS:
+        font.widths = _WIDTHS[name]
     encoding = resolve1(spec.get("Encoding"))
-    named: dict[int, str] = {}
-    if isinstance(encoding, dict):
-        named = _named(encoding.get("Differences"))
-        if encoding.get("BaseEncoding") is not None:
-            return {**read, **named}
-    elif encoding is not None or hasattr(font, "fontfile") or _is_drawn_by_its_numbers(spec):
-        return read
-    return {**table, **named}
-
-
-def _is_drawn_by_its_numbers(spec: dict) -> bool:
-    """Whether the font is a TrueType one with its program: what its codes draw is said by the `cmap` table of that program."""
+    named = _named(encoding.get("Differences")) if isinstance(encoding, dict) else {}
     descriptor = resolve1(spec.get("FontDescriptor"))
-    return isinstance(descriptor, dict) and "FontFile2" in descriptor
+    program = isinstance(descriptor, dict) and next((key for key in ("FontFile", "FontFile2", "FontFile3") if key in descriptor), None)
+    if program:
+        base = encoding.get("BaseEncoding") if isinstance(encoding, dict) else encoding
+        if base is not None or encoding is None and (program == "FontFile2" or hasattr(font, "fontfile")):
+            font.cid2unicode = {**font.cid2unicode, **named} if named else font.cid2unicode
+            return
+    font.cid2unicode = {**table, **named}
 
 
 def _named(differences: object) -> dict[int, str]:

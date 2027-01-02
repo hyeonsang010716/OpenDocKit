@@ -2,9 +2,12 @@
 
 from io import BytesIO
 
+import pdfplumber
 import pytest
 
 from opendockit import convert
+from opendockit.extractors import _pdf_pdfminer  # noqa: F401 (pdfplumber reads the fonts through it)
+from opendockit.extractors._pdf_symbol_fonts import _WIDTHS
 from opendockit.extractors._symbol_font import SYMBOL, ZAPF_DINGBATS, ZAPF_DINGBATS_NAMED
 
 
@@ -28,6 +31,11 @@ def _signs(font: bytes, codes: bytes, *more: bytes) -> str:
     text = convert(_pdf(font, codes, *more), "a.pdf").sections[0].text
     assert text.startswith("Sign")
     return "".join(text[4:].split())
+
+
+def _chars(font: bytes, codes: bytes) -> list[dict]:
+    with pdfplumber.open(BytesIO(_pdf(font, codes))) as pdf:
+        return pdf.pages[0].chars
 
 
 _TYPE1 = b"/Subtype/Type1/FirstChar 0/LastChar 255/Widths[" + b"600 " * 256 + b"]/BaseFont/"
@@ -69,9 +77,21 @@ class TestTheCodesOfTheFont:
 
 
 class TestTheEncodingOfTheFile:
-    def test_an_encoding_with_a_name_goes_first(self):
-        assert _signs(_TYPE1 + b"Symbol/Encoding/WinAnsiEncoding", b"ab") == "ab"
-        assert _signs(_TYPE1 + b"Symbol/Encoding<</BaseEncoding/WinAnsiEncoding/Differences[97/beta]>>", b"ab") == "\u03b2b"
+    def test_an_encoding_of_letters_is_passed_over(self):
+        """The font has no letters: pdfium draws the same signs."""
+        assert _signs(_TYPE1 + b"Symbol/Encoding/WinAnsiEncoding", b"ab") == "\u03b1\u03b2"
+        assert _signs(_TYPE1 + b"Symbol/Encoding<</BaseEncoding/WinAnsiEncoding/Differences[97/beta]>>", b"ab") == "\u03b2\u03b2"
+        assert _signs(_TYPE1 + b"ZapfDingbats/Encoding/StandardEncoding", b"48") == "\u2714\u2718"
+
+    @pytest.mark.parametrize("program", [b"FontFile", b"FontFile2", b"FontFile3"])
+    def test_an_encoding_of_a_font_in_the_file_goes_first(self, program):
+        descriptor = b"<</Type/FontDescriptor/FontName/ABCDEF+Symbol/Flags 4/" + program + b" 8 0 R>>"
+        empty = b"<</Length 0/Length1 0>>stream\n\nendstream"
+
+        assert _signs(_TYPE1 + b"ABCDEF+Symbol/FontDescriptor 7 0 R/Encoding/WinAnsiEncoding", b"ab", descriptor, empty) == "ab"
+        named = b"ABCDEF+ZapfDingbats/FontDescriptor 7 0 R/Encoding<</BaseEncoding/WinAnsiEncoding/Differences[65/a20]>>"
+        assert _signs(_TYPE1 + named, b"AB", descriptor, empty) == "\u2714B"
+        assert _signs(_TYPE1 + b"ABCDEF+Symbol/FontDescriptor 7 0 R/Encoding<</Differences[65/emptyset]>>", b"Ab", descriptor, empty) == "\u2205\u03b2"
 
     def test_names_of_single_codes_go_first(self):
         """The codes they do not name are those of the font."""
@@ -83,7 +103,6 @@ class TestTheEncodingOfTheFile:
         font = _TYPE1 + b"ZapfDingbats/Encoding<</Differences[65/.notdef 129/a71/a20]>>"
 
         assert _signs(font, b"\x81A\x82") == "\u25cf\u2714"
-        assert _signs(_TYPE1 + b"ZapfDingbats/Encoding<</BaseEncoding/WinAnsiEncoding/Differences[65/a20]>>", b"AB") == "\u2714B"
 
     def test_a_program_that_says_its_codes_goes_first(self):
         program = b"%!PS-AdobeFont-1.0: Symbol\n/Encoding 256 array\ndup 97 /beta put\nreadonly def\ncurrentfile eexec\n"
@@ -104,6 +123,11 @@ class TestTheEncodingOfTheFile:
     @pytest.mark.parametrize("encoding", [b"<</Differences 7>>", b"<</Differences[(a) null 97 98.5/alpha/#ff/beta]>>", b"<<>>"])
     def test_broken_encodings_do_not_fail(self, encoding):
         assert _signs(_TYPE1 + b"Symbol/Encoding" + encoding, b"ab") == "\u03b1\u03b2"
+        # (a page pdfminer fails on is read by pdfium, which has the signs too)
+        assert [char["text"] for char in _chars(_TYPE1 + b"Symbol/Encoding" + encoding, b"ab")[-2:]] == ["\u03b1", "\u03b2"]
+
+    def test_a_name_written_as_a_string_does_not_fail(self):
+        assert [char["text"] for char in _chars(_TYPE1[:-len(b"/BaseFont/")] + b"/BaseFont(Symbol)", b"ab")[-2:]] == ["a", "b"]
 
 
 def test_the_tables():
@@ -113,3 +137,28 @@ def test_the_tables():
         "\u2701\u2714\u2605\u25cf\u2775\u2460\u2780\u2794\u2192\u27be")
     assert [ZAPF_DINGBATS_NAMED[name] for name in ("a1", "a20", "a71", "a120", "a191")] == list("\u2701\u2714\u25cf\u2460\u27be")
     assert SYMBOL[0xB3] == "\u2265"
+
+
+def test_the_widths():
+    """Those of Adobe, which reportlab has by the names of the glyphs: pdfminer gave a sign the width of another, or none."""
+    from reportlab.pdfbase import _fontdata_widths_symbol, _fontdata_widths_zapfdingbats
+
+    dingbats = {ZAPF_DINGBATS_NAMED.get(name, " "): width for name, width in _fontdata_widths_zapfdingbats.widths.items()}
+    assert {sign: _WIDTHS["ZapfDingbats"].get(sign) for sign in dingbats} == dingbats
+    by_code = {code: _fontdata_widths_symbol.widths[name] for code, name in enumerate(_symbol_names()) if name}
+    # Of the two forms of a sign that is one character (with serifs and without) the widths are those of the second
+    by_code |= {0xD2: by_code[0xE2], 0xD3: by_code[0xE3], 0xD4: by_code[0xE4]}
+    assert {code: _WIDTHS["Symbol"].get({**SYMBOL, 0xA0: "\u20ac"}[code]) for code in by_code} == by_code
+
+
+def _symbol_names() -> tuple:
+    from reportlab.pdfbase import _fontdata_enc_symbol
+
+    return _fontdata_enc_symbol.SymbolEncoding
+
+
+def test_signs_take_their_place_on_the_line():
+    """Without a width a sign and the word after it were as far apart as two columns."""
+    check, cross = _chars(b"/Subtype/Type1/BaseFont/ZapfDingbats", b"\x34\x38")[-2:]
+
+    assert round(check["width"], 2) == round(0.846 * 11, 2) and cross["x0"] == pytest.approx(check["x1"])
