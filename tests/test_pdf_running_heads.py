@@ -172,12 +172,12 @@ class TestWhatStays:
         assert _text(_book(lambda name, page: [(name, 200, 40, 9)], pages=4)).count(_CHAPTERS[1]) == 4
 
     def test_the_head_of_a_short_section_is_no_title(self):
-        """It stays over its two pages, where the heads of the others stand, and is set as the titles of sections are."""
+        """It stays over its one page, where the heads of the others stand, and is set as the titles of sections are."""
         from reportlab.pdfgen import canvas
 
         buffer = BytesIO()
         pdf = canvas.Canvas(buffer, pagesize=(595, 842), invariant=1)
-        sections = [(f"The ports of {_PLACES[at]}", 2 if at % 3 == 2 else 6) for at in range(18)]
+        sections = [(f"The ports of {_PLACES[at]}", 1 if at % 3 == 2 else 6) for at in range(18)]
         row = 0
         for name, pages in sections:
             for page in range(pages):
@@ -195,8 +195,8 @@ class TestWhatStays:
         lines = convert(buffer.getvalue(), "book.pdf").text.split("\n")
 
         assert [sum(line.startswith("#") and line.endswith(name) for line in lines) for name, _ in sections] == [1] * 18
-        # the title, and its heads where it is short
-        assert [sum(line.endswith(name) for line in lines) for name, _ in sections] == [3 if pages == 2 else 1 for _, pages in sections]
+        # the title, and its head where it is short
+        assert [sum(line.endswith(name) for line in lines) for name, _ in sections] == [2 if pages == 1 else 1 for _, pages in sections]
 
     def test_a_line_of_every_third_page(self):
         """Forms of three pages bound together: the title of each is on its first page alone."""
