@@ -99,6 +99,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   title close over a table joined the tables beside or under each other into one; each is read by itself now.
 - PDF: labels whose letters are set apart are read as words on a line of their own too, and with a pair of letters the font sets closer:
   `STATUS`, `CONFIDENTIAL` read `S TAT U S`, `C O N F I D E N T I A L`.
+- PDF: the formulas of Word documents saved through Adobe Acrobat or its library are read right. Their letters came out twice and, within a
+  word, as the first one (`𝐹𝐹 = 𝐶𝐶 + 𝑖𝑖𝑖𝑖𝑖` for `NMI = DI + PIT`), and large brackets, sums and hats as `�`.
 - Pictures with Pillow 13.1 (released on 2027-01-02, and what a new install takes): a JPEG over 179 million pixels is read reduced again and not
   refused as corrupted, and a PNG whose palette has transparent entries keeps them.
 - PDF: signs of papers set with LaTeX that were left out or read as two are read as what they are: `≠` (a sentence said `j = k` for `j ≠ k`), `∉`,
@@ -189,6 +191,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: the title of a paper that also runs in small letters over its later pages is kept. It was removed with them, as a line that repeats, and the paper had no title.
 - PDF: the title of a section and the title of its first subsection right under it ('2. Materials and Methods' and '2.1. Study Design') are two headings. They were two lines of text, and the other subsections a level too high.
 - PDF: the title of a section that stood as text between two numbered headings ('2.3. Devices' between '2.2.' and '2.4.') is a heading: the numbers of the others say so.
+- PDF: the running heads of a book that change with the chapter are left out of the text. They stood in the middle of its sentences, and some were headings on every page.
 - PDF: titles that are not bold are headings where the style they are set in is met only as titles all through the document: in
   capitals, slanted, in another font, or told by their numbers alone ('I.', '1.', 'a)'). Books of law and many papers had them as text.
 - PDF: in a book without an outline the chapters, their sections and what stands under them are headings of three levels. The large letters of

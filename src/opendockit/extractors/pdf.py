@@ -239,6 +239,7 @@ from opendockit.extractors._pdf_ruled_tables import (
     _with_open_below,
     _written_cells,
 )
+from opendockit.extractors._pdf_running_heads import _may_hold_running_text, _Runs
 from opendockit.extractors._pdf_shaded_tables import _shade_bands, _thin_rules
 from opendockit.extractors._pdf_sideways import _SidewaysPage, _stands_on_its_head, _with_its_text_upright
 from opendockit.extractors._pdf_sign_columns import _join_sign_columns
@@ -1337,9 +1338,13 @@ class _EdgeTally:
     removes: bool = True
     seen: Counter = field(default_factory=Counter)  # text → number of pages it appeared on
     seen_by_side: tuple[Counter, Counter] = field(default_factory=lambda: (Counter(), Counter()))  # even pages, odd pages
+    runs: _Runs = field(default_factory=_Runs)
 
-    def unrepeatable(self, number: int, rim: list[_Line]) -> list[_Line]:
-        """The lines among the margin lines `rim` of page `number` that cannot be removed."""
+    def unrepeatable(self, number: int, rows: list[list[_Line]], text: bool) -> list[_Line]:
+        """The lines among the margin lines of the pages up to `number`, whose own are in `rows`, of which it is known from this page
+        on that they cannot be removed: one that may be the running head of a chapter is known two pages later (`_Runs`).
+        `text`: whether the page may hold running text."""
+        rim = [line for row in rows for line in row]
         if not self.removes:
             return rim
         keys = [_DIGITS.sub("#", "".join(line.text.split())) for line in rim]
@@ -1349,9 +1354,9 @@ class _EdgeTally:
             self.seen_by_side[side][key] += 1
         left = self.limit - number
         side_total, side_read = _side_pages(self.limit, side), _side_pages(number, side)
-        return [line for line, key in zip(rim, keys, strict=True)
-                if self.seen[key] + left < max(3, self.limit * _REPEAT_RATIO)
-                and self.seen_by_side[side][key] + side_total - side_read < max(3, side_total * _SIDE_REPEAT_RATIO)]
+        stays = {id(line) for key, line in zip(keys, rim, strict=True) if self.seen[key] + left < max(3, self.limit * _REPEAT_RATIO)
+                 and self.seen_by_side[side][key] + side_total - side_read < max(3, side_total * _SIDE_REPEAT_RATIO)}
+        return self.runs.told(number, left, rows, stays, text)
 
 
 def _side_pages(count: int, side: int) -> int:
@@ -1378,7 +1383,8 @@ def _countable_chars(page: _Page, tally: _EdgeTally | None = None) -> int:
     """
     lines = page.lines
     if not page.simple:
-        edge = {id(line) for row in _edge_rows(_visual_rows(lines)) for line in row}
+        rows = _visual_rows(lines)
+        edge = {id(line) for row in _edge_rows(rows) for line in row}
         rim = [line for line in lines if id(line) in edge or _in_margin(line, page)]
         if tally is None or tally.removes:
             # What the document marks as a header or a footer goes when one more page holds it, wherever it stands
@@ -1389,7 +1395,8 @@ def _countable_chars(page: _Page, tally: _EdgeTally | None = None) -> int:
         kept = {id(line) for line in rim}
         lines = [line for line in lines if id(line) not in kept]
         if tally is not None:
-            lines.extend(tally.unrepeatable(page.number, rim))
+            at_the_edges = [[line for line in row if id(line) in kept] for row in rows]
+            lines.extend(tally.unrepeatable(page.number, at_the_edges, _may_hold_running_text(page.lines)))
     # (a table of nothing but such glyphs is not written on a page that has lost its text: `_leave_out_lost_pieces`)
     tables = [table.text for table in page.tables if not (page.lost_text and _is_lost_table(table))]
     return sum(solid_length(_LEADER_DOTS.sub("", _CID.sub("", text)))
