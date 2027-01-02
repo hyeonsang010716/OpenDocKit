@@ -836,9 +836,12 @@ def _goes_on_past(glyphs: list[_Glyph], part: list[_Glyph], x0: float, x1: float
 
 
 def _is_beside_a_larger(small: _Glyph, glyphs: list[_Glyph]) -> bool:
-    """Whether the letter is one raised or lowered after a letter of the line, as the one before a small fraction may be."""
-    return any(small.size <= _SMALLER * glyph.size and -0.1 * small.size <= small.x0 - glyph.x1 < 3 * small.size
-               and _SAME_BASE * glyph.size < abs(small.base - glyph.base) < _reach_of(glyph) * glyph.size for glyph in glyphs)
+    """Whether the letter is one raised or lowered after a letter of the line, as the one before a small fraction may be, or a limit of
+    a large sign: that of an integral stands as high as the lower part of the fraction after it."""
+    return any(glyph.size >= small.size / _SMALLER and (
+        -small.size <= small.x0 - glyph.x1 < 3 * small.size and abs(small.base - glyph.base) < 3 * glyph.size if glyph.font == _LARGE else
+        -0.1 * small.size <= small.x0 - glyph.x1 < 3 * small.size
+        and _SAME_BASE * glyph.size < abs(small.base - glyph.base) < _reach_of(glyph) * glyph.size) for glyph in glyphs)
 
 
 def _is_overlined(under: list[_Glyph], x0: float, x1: float, y: float) -> bool:

@@ -209,6 +209,14 @@ class TestFractionsAndLargeSigns:
 
         assert "frac" not in page.text()
 
+    def test_the_limit_of_an_integral_beside_the_lower_part(self):
+        """It stands as high as the lower part, which seemed to go on past the rule."""
+        page = _Sheet().put("a", "italic").put("=", gap=2.8).put("Z", "large", 10, 13.6, 1.7).put("x+y+zw", "italic", 7, -6.9, -2)
+        left = page.x + 2
+        page.put("1", up=6.8, gap=4.5).put("xy", "italic", up=-6.9, gap=-7.5).rule(left, page.x, 2.5).put("dx", "italic", gap=1)
+
+        assert page.text() == r"$a = \int_{x+y+zw} \frac{1}{xy}dx$"
+
     def test_an_exponent_under_the_rule(self):
         """TeX sets a lower part with an exponent deeper, and the index beside the exponent belongs to it as well."""
         page = _Sheet().put("a", "italic").put("=", gap=2.8)
