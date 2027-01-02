@@ -710,6 +710,8 @@ _RULE_HEIGHT, _RULES_MAX = 1.3, 300
 _CENTRED, _LONGER = 0.4, 0.35  # the parts of a fraction are in the middle of its rule, and the longer one as long as it, in sizes
 _OVER_AN_UNDERLINE = 0.36
 _OVER_THE_RULE, _UNDER_THE_RULE = 0.75, 1.1  # how far the base of the parts of a fraction lies from its rule at most, in sizes
+_SHIFT_AT_A_RULE = 0.55  # `_SCRIPT_SHIFT` for an exponent right under a rule
+_FOR_AN_EXPONENT = 0.1  # the lower part hangs this much deeper when it has an exponent
 _AXIS = 0.25  # the middle of a formula, where the rule of a fraction stands, in sizes over the base
 
 
@@ -735,7 +737,8 @@ def _with_fractions(glyphs: list[_Glyph], rules: list[tuple[float, float, float]
             under = under[:-1]  # the full stop of the sentence, under the end of the rule
         if root is not None and _line_of(under):
             made = _stand_in(rf"\sqrt{{{_line_of(under)}}}", [root, *under], root.x0, x1, _base_of(under), _size_of(under))
-        elif over and under and _is_a_fraction(over, under, x0, x1, y, beside := _size_beside(glyphs, {*over, *under}, x0, x1, y), body) and not any(
+        elif over and under and _is_a_fraction(over, under, x0, x1, y, beside := _size_beside(glyphs, {*over, *under}, x0, x1, y),
+                                                   _size_it_is_raised_at(glyphs, x0, x1, y), body) and not any(
                 _goes_on_past(glyphs, part, x0, x1, [rule for rule in rules if abs(rule[2] - y) < 1]) for part in (over, under)):
             size = beside or max(_size_of(over), _size_of(under))
             made = _stand_in(rf"\frac{{{_line_of(over)}}}{{{_line_of(under)}}}", [*over, *under], x0, x1, y - _AXIS * size, size)
@@ -769,21 +772,24 @@ def _nearest_row(glyphs: list[_Glyph], y: float, over: bool) -> list[_Glyph]:
     if not full:
         return []
     nearest = min(full, key=lambda glyph: (glyph.base - y if over else y - glyph.base - glyph.size))
-    size = max((glyph.size for glyph in full if abs(glyph.base - nearest.base) < _SCRIPT_SHIFT * glyph.size), default=nearest.size)
-    base = next(glyph.base for glyph in full if glyph.size == size and abs(glyph.base - nearest.base) < _SCRIPT_SHIFT * size)
+    # The nearest letter may be an exponent, which stands a little higher under a rule than elsewhere
+    line = [glyph for glyph in full if abs(glyph.base - nearest.base) < (
+        _SCRIPT_SHIFT if nearest.size > _SMALLER * glyph.size else _SHIFT_AT_A_RULE) * glyph.size]
+    size = max((glyph.size for glyph in line), default=nearest.size)
+    base = next((glyph.base for glyph in line if glyph.size == size), nearest.base)
     if (base - y if over else y - base) > 1.6 * size:
         return []
     return [glyph for glyph in glyphs if (0 < glyph.base - base < 2.6 * size if glyph.font == _LARGE else abs(glyph.base - base) < 0.8 * size)]
 
 
 def _is_a_fraction(over: list[_Glyph], under: list[_Glyph], x0: float, x1: float, y: float, beside: float,
-                   body: float) -> bool:
+                   raised_at: float, body: float) -> bool:
     """Whether the rule is as long as the longer of the two and each is in the middle of it, as TeX sets a fraction: a rule of a
     table has cells over and under it that begin where they like."""
     parts = (*over, *under)
     if not any(map(_is_of_formulas, parts)) and not all(glyph.text.isdigit() for glyph in parts):
         return False
-    small = 0 < _size_of(over) <= _SMALLER * beside
+    small = 0 < _size_of(over) <= _SMALLER * (beside or raised_at)
     if any(_has_words(part) or _without_partner(part) for part in (over, under)) or not _stand_close(over, under, y, small):
         return False
     if all(glyph.text.isdigit() for glyph in parts) and not beside and _size_of(over) >= _SMALLER * body:
@@ -810,7 +816,13 @@ def _stand_close(over: list[_Glyph], under: list[_Glyph], y: float, small: bool)
     number is nearer to it. A part that is a fraction itself, or holds a large sign, is as high as it is."""
     high, deep = (any(glyph.font in (_LARGE, _BUILT) for glyph in part) for part in (over, under))
     return ((small or _base_of(over) - y >= _OVER_AN_UNDERLINE * _size_of(over)) and (
-        high or _base_of(over) - y <= _OVER_THE_RULE * _size_of(over)) and (deep or y - _base_of(under) <= _UNDER_THE_RULE * _size_of(under)))
+        high or _base_of(over) - y <= _OVER_THE_RULE * _size_of(over)) and (
+        deep or y - _base_of(under) <= (_UNDER_THE_RULE + _has_an_exponent(under) * _FOR_AN_EXPONENT) * _size_of(under)))
+
+
+def _has_an_exponent(glyphs: list[_Glyph]) -> bool:
+    size, base = _size_of(glyphs), _base_of(glyphs)
+    return any(glyph.size <= _SMALLER * size and glyph.base - base > _SAME_BASE * size for glyph in glyphs)
 
 
 def _goes_on_past(glyphs: list[_Glyph], part: list[_Glyph], x0: float, x1: float, rules: list[tuple[float, float, float]]) -> bool:
@@ -851,6 +863,13 @@ def _size_beside(glyphs: list[_Glyph], parts: set[_Glyph], x0: float, x1: float,
               if glyph not in parts and glyph.font != _LARGE and -1 < max(glyph.x0 - x1, x0 - glyph.x1) < 3 * glyph.size
               and abs(glyph.base + _AXIS * glyph.size - y) < 0.1 * glyph.size]
     return min(beside)[1] if beside else 0.0
+
+
+def _size_it_is_raised_at(glyphs: list[_Glyph], x0: float, x1: float, y: float) -> float:
+    """The size of the letter right before or after a rule that the fraction of it may be an exponent or an index of; 0 when there is none,
+    as at a number underlined in a cell, over the one of the next row."""
+    return max((glyph.size for glyph in glyphs if -0.2 * glyph.size <= max(x0 - glyph.x1, glyph.x0 - x1) < 0.6 * glyph.size and (
+        abs(y - glyph.base) < 3 * glyph.size if glyph.font == _LARGE else -0.5 * glyph.size < y - glyph.base < 1.1 * glyph.size)), default=0.0)
 
 
 def _line_of(glyphs: list[_Glyph]) -> str:

@@ -368,6 +368,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: sums, roots and brackets in papers made by a current TeX stay in their formula (`\sum_{i=1}^N`). A hidden mark of their size made them unknown signs,
   and the formula fell into pieces.
 - PDF: an opening bracket in formulas set with newtx, the fonts of ACM papers, is no longer written as a union sign (`\in \cup 0, 1]`).
+- PDF: fractions that are exponents or limits are read as fractions (`x^{\frac{1}{p}}` came out as `x^p`), as are those with an exponent under their
+  rule, and the lower part of a fraction or a root keeps its indices.
 
 ## [0.4.5] - 2026-12-20
 

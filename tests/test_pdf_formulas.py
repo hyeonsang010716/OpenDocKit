@@ -194,6 +194,37 @@ class TestFractionsAndLargeSigns:
 
         assert page.text() == "text over it is here\nis $\\frac{1}{\\alpha}$ of it"
 
+    def test_a_fraction_that_is_an_exponent(self):
+        """Nothing of its size stands beside it. The exponent was `p`, and the 1 a line of its own."""
+        page = _Sheet().put("x", "italic")
+        left = page.x
+        page.put("1", size=6, up=7.3).put("p", "italic", 6, 0.8, -3).rule(left, page.x, 6).put("=", gap=3).put("y", "italic", gap=2.8)
+
+        assert page.text() == r"$x^{\frac{1}{p}} = y$"
+
+    def test_a_number_underlined_in_a_cell_is_no_fraction_with_the_next_row(self):
+        """The best value but one of a table, in letters smaller than the text: 202 and 195 were written as one fraction."""
+        page = _Sheet().put("The text of the page is larger than its table, and x", "text").lowered("i", "italic").put(" is a name").line(40)
+        page.put("202", size=6, up=1.2).put("195", size=6, up=-5.6, gap=-9).rule(72, 81, 0)
+
+        assert "frac" not in page.text()
+
+    def test_an_exponent_under_the_rule(self):
+        """TeX sets a lower part with an exponent deeper, and the index beside the exponent belongs to it as well."""
+        page = _Sheet().put("a", "italic").put("=", gap=2.8)
+        left = page.x + 4
+        page.put("1", up=6.8, gap=10).put("y", "italic", up=-9, gap=-11).put("n", "italic", 7, -4.2).put("0", size=7, up=-10.6, gap=-3.5).put("z", "italic", up=-9)
+        page.rule(left, page.x, 2.5)
+
+        assert page.text() == r"$a = \frac{1}{y_0^nz}$"
+
+    def test_a_lower_part_as_deep_without_an_exponent_is_none(self):
+        page = _Sheet().put("a", "italic").put("=", gap=2.8)
+        left = page.x + 4
+        page.put("1", up=6.8, gap=8).put("yz", "italic", up=-9, gap=-9).put("n", "italic", 7, -10.5).rule(left, page.x, 2.5)
+
+        assert "frac" not in page.text()
+
     def test_a_root_and_a_line_over_a_letter(self):
         page = _Sheet().put("radical", "signs", up=8.9).put("n", "italic")
         page.rule(page.x - 5, page.x, 9.1).put("lessequal", "signs", gap=2.8).put("z", "italic", gap=2.8).rule(page.x - 5, page.x, 5.8)
