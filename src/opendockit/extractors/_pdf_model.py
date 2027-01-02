@@ -611,6 +611,8 @@ class _Page:
     # The ids of the first lines of titles in `section_heads` that are the whole of a paragraph of several lines
     # (`_pdf_skipped_sections`)
     whole_titles: set[int] = field(default_factory=set)
+    # The names of sections in `section_heads` set smaller than the body, by the same ids (`_pdf_section_names`): not counted in `headings`
+    small_names: set[int] = field(default_factory=set)
     # The letters that number slanted titles anywhere in a document whose sections have Roman numbers ('A.' and 'B.' under
     # 'II. MODEL', the style of the IEEE; `_letters_under_roman_numbers`). Empty in any other document
     section_letters: frozenset[str] = frozenset()

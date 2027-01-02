@@ -58,7 +58,7 @@ class TestAStyleOfTitles:
     def test_its_lines_are_headings(self, font, size, names):
         assert [name for _, name in _heads(_write(_titled(font, size, names)))] == names
 
-    @pytest.mark.parametrize("marks", [("I.", "II.", "III.", "IV.", "V.", "VI."), ("1.", "2.", "3.", "4.", "5.", "6."), ("a)", "b)", "c)", "d)", "e)", "f)")])
+    @pytest.mark.parametrize("marks", [("I.", "II.", "III.", "IV.", "V.", "VI."), ("1.", "2.", "3.", "4.", "5.", "6."), ("a)", "b)", "c)", "a)", "b)", "c)")])
     def test_titles_told_by_their_numbers_alone(self, marks):
         names = [f"{mark} {name}" for mark, name in zip(marks, _NAMES, strict=False)]
 
@@ -97,3 +97,12 @@ class TestNoTitles:
         names = [f"{number}. Keep the boat in the harbour when the wind comes from the north" for number in range(1, 11)]
 
         assert _heads(_write(_titled(_ROMAN, 10, names), above=0.0, under=0.0)) == []
+
+    def test_the_persons_of_a_play(self):
+        assert _heads(_write(_titled(_ROMAN, 10, ["THE KEEPER", "THE SAILOR"] * 6, per_page=3))) == []
+
+    def test_the_examples_of_a_book_on_language(self):
+        assert _heads(_write(_titled(_ROMAN, 10, [f"({number}) {name}" for number, name in enumerate(_NAMES, start=1)]))) == []
+
+    def test_a_line_of_code(self):
+        assert _heads(_write(_titled("Courier", 10, [f"R> plot({name})" for name in _SEA]))) == []

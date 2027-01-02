@@ -7,6 +7,7 @@ from typing import NamedTuple
 
 from opendockit._compat import sum
 from opendockit.extractors._pdf_model import _BOLD_HEADING_MIN_RATIO, _HEADING_MIN_RATIO, _Line, _Page
+from opendockit.extractors._pdf_section_names import _A_NUMBER, _names_a_section
 
 
 class _Style(NamedTuple):
@@ -41,8 +42,14 @@ _TEXT_UNDER = 30           # characters of the line of text under it, at least
 _SMALLEST = 0.7            # size of a title in the size of the text, at least
 _TIMES_AT_AN_EDGE = 3      # times a line stands at the top or the foot of a page and is the running head
 _NAME_UNDER = 4.0          # how far under the title of a chapter its author stands, at most, in the size of the title
+_ENDS_BEFORE = 0.3         # how much shorter a line is than the one under it and ends there, of the width of that
 _PASSES = 3                # looks at the document, each with the styles found before: a title may stand over a title
 
+# A font without a name, and one of a typewriter, whose lines are code
+_NO_NAME = frozenset({"", "unknown"})
+_TYPEWRITER = re.compile(r"mono|courier|typewriter|consol|menlo|cmtt|cmsltt|cmitt|sftt|letter ?gothic", re.IGNORECASE)
+# The kinds of number that begin again under each title over them; those of the examples of a book on language do not
+_BEGIN_AGAIN = {"bracket": re.compile(r"\(1\)"), "letter": re.compile(r"a[.)]"), "letters": re.compile(r"aa[.)]"), "lower": re.compile(r"\(?i[.)]")}
 _LABEL = re.compile(r"\s*(?:fig(?:ure|\.)?|table|source|note|chart|box|plate|map|photo|equation|abbildung|tabelle|tabla|tableau"
                     r"|그림|표|図|表|图)\b", re.IGNORECASE)
 _ENDS = re.compile(r"[.,;:\u3002\u3001\uff0c][)\"'\u201d\u2019\]]*\s*(?:\^?\{?\d+\}?)?\s*$")
@@ -96,7 +103,8 @@ def _mark_titles_by_their_style(pages: list[_Page], body_size: float) -> None:
                 for kind in {style, marked} - {text}:
                     others[kind] += 1
         titles = {style: group for style, group in found.items()
-                  if (style.mark or characters[style] <= most) and _is_of_titles(group, others[style]) and not _names_under_titles(group, body_size)}
+                  if (style.mark or characters[style] <= most) and _is_of_titles(style, group, others[style])
+                  and not _names_under_titles(group, body_size)}
         if known == titles.keys():
             break
         known = frozenset(titles)
@@ -107,8 +115,20 @@ def _mark_titles_by_their_style(pages: list[_Page], body_size: float) -> None:
             line.bold, line.title_run = True, number
 
 
-def _is_of_titles(group: list[_Run], others: int) -> bool:
+def _is_of_titles(style: _Style, group: list[_Run], others: int) -> bool:
+    first = _BEGIN_AGAIN.get(style.mark)
+    if first and sum(first.match(run.lines[0].text) is not None for run in group) < 2:
+        return False
+    # the persons of a play and the two of an interview are named again and again
+    if 2 * len({run.lines[0].text for run in group}) < len(group):
+        return False
     return len(group) >= _TITLES_MIN and len({run.page for run in group}) >= _PAGES_MIN and len(group) >= _ROLE_SHARE * (len(group) + others)
+
+
+def _ends_before_its_text(lines: list[_Line]) -> bool:
+    """Whether a line of a run ends well before the next, which begins right under it: a title, and its text in the same style."""
+    return any(abs(above.x0 - below.x0) < above.size and below.x1 - above.x1 > _ENDS_BEFORE * (below.x1 - below.x0)
+               for above, below in zip(lines, lines[1:], strict=False))
 
 
 def _names_under_titles(group: list[_Run], body_size: float) -> bool:
@@ -126,7 +146,8 @@ def _mark_of(text: str) -> str:
 def _style_of(line: _Line) -> _Style:
     letters = [char for char in line.text if char.isalpha()]
     capitals = len(letters) > 3 and all(not char.islower() for char in letters) and any(char.isupper() for char in letters)
-    return _Style(line.face[0] if line.face else "", line.bold, line.italic, capitals, round(line.size * 2) / 2)
+    font = line.face[0] if line.face and line.face[0] not in _NO_NAME else ""
+    return _Style(font, line.bold, line.italic, capitals, round(line.size * 2) / 2)
 
 
 def _step_of(pages: list[_Page], styles: dict[int, _Style], text: _Style) -> float:
@@ -176,6 +197,7 @@ def _stands_as_a_title(run: _Run, styles: dict[int, _Style], text: _Style, known
     if any(line.among_entries for line in run.lines):
         return None
     if (len(run.lines) > _LINES_MAX or len(said) > _CHARACTERS_MAX or not body_size * _SMALLEST <= first.size < body_size * _HEADING_MIN_RATIO
+            or _TYPEWRITER.search(style.font) or _ends_before_its_text(run.lines)
             or any(line.links or line.footnote or line.outline_level or line.code for line in run.lines)
             or _ENDS.search(said) or _LABEL.match(said) or not any(map(str.isalpha, said))):
         return False
@@ -199,18 +221,34 @@ def _stands_as_a_title(run: _Run, styles: dict[int, _Style], text: _Style, known
     return beneath in known or beneath._replace(mark=mark) in known or under.size >= body_size * _BOLD_HEADING_MIN_RATIO and None
 
 
-def _levels_under_the_others(headings: list[tuple[_Line, int]]) -> dict[int, int]:
-    """The levels of the titles told by their style among the headings of a document, in order, each heading with its level and 0
-    for those titles. A style stands one under the heading or the style it is first met under, and goes back to its place when
-    it is met again; the level most of its titles get is that of all of them."""
-    kinds: list[tuple[_Line, _Style, int]] = []
+class _Heading(NamedTuple):
+    """A heading in the order of the document: its first line, its level, and whether its level is to be told from its style."""
+
+    line: _Line
+    level: int
+    own: bool
+
+
+def _levels_under_the_others(headings: list[_Heading]) -> dict[int, int]:
+    """The levels of the titles told by their style among the headings of a document. A style stands one under the heading
+    or the style it is first met under, and goes back to its place when it is met again; the level most of its titles get is
+    that of all of them. A style whose other titles have a level (by their numbers) has that, and the one of the sections of
+    a paper ('Introduction', 'References') stands right under the title, whatever stands between: its authors, its journal."""
+    styles = {id(heading.line): _style_of(heading.line)._replace(mark=_mark_of(heading.line.text), font="", bold=False) for heading in headings}
+    given: defaultdict[_Style, Counter[int]] = defaultdict(Counter)
+    for heading in headings:
+        if heading.line.title_run and not heading.own:
+            given[styles[id(heading.line)]][heading.level] += 1
+    level_of = {style: _most(levels) for style, levels in given.items()}
+    level_of.update({style: _under_the_title(headings) for style in _of_sections(headings, styles) - level_of.keys()})
     above: list[tuple[_Style | None, int, float]] = []    # the headings a title stands under: style, level and size
     votes: defaultdict[_Style, Counter[int]] = defaultdict(Counter)
-    for line, level in headings:
+    for heading in headings:
+        line, style = heading.line, styles[id(heading.line)]
+        level = level_of.get(style, 0) if heading.own else heading.level
         if level:
-            above = [(None, level, line.size)]
+            above = [*((entry for entry in above if entry[1] < level) if heading.own else ()), (style if heading.own else None, level, line.size)]
             continue
-        style = _style_of(line)._replace(mark=_mark_of(line.text), font="", bold=False)
         place = next((index for index, (other, _, _) in enumerate(above) if other == style), None)
         if place is not None:
             del above[place + 1:]
@@ -218,7 +256,31 @@ def _levels_under_the_others(headings: list[tuple[_Line, int]]) -> dict[int, int
             while above and above[-1][0] is not None and above[-1][2] < style.size - 0.6:
                 above.pop()
             above.append((style, above[-1][1] + 1 if above else 1, style.size))
-        kinds.append((line, style, above[-1][1]))
         votes[style][above[-1][1]] += 1
-    most = {style: min(counts, key=lambda level: (-counts[level], level)) for style, counts in votes.items()}
-    return {id(line): most[style] for line, style, _ in kinds}
+    level_of.update({style: _most(levels) for style, levels in votes.items()})
+    return {id(heading.line): level_of[styles[id(heading.line)]] for heading in headings if heading.own}
+
+
+def _most(levels: Counter[int]) -> int:
+    return min(levels, key=lambda level: (-levels[level], level))
+
+
+def _under_the_title(headings: list[_Heading]) -> int:
+    """The level of the sections: one under the first heading, where no other stands beside it; else that of the first."""
+    others = [heading for heading in headings if not heading.own]
+    if not others:
+        return 1
+    top = min(heading.level for heading in others)
+    return top + 1 if others[0].level == top and sum(heading.level == top for heading in others) == 1 else top
+
+
+def _of_sections(headings: list[_Heading], styles: dict[int, _Style]) -> set[_Style]:
+    """The styles of the sections of a paper: the first of their titles, or two of them, have the names of such sections,
+    met once in the document."""
+    times = Counter(_A_NUMBER.sub("", heading.line.text.strip()).casefold() for heading in headings)
+    titles: defaultdict[_Style, list[bool]] = defaultdict(list)
+    for heading in headings:
+        if heading.own:
+            text = heading.line.text
+            titles[styles[id(heading.line)]].append(_names_a_section(text) and times[_A_NUMBER.sub("", text.strip()).casefold()] == 1)
+    return {style for style, named in titles.items() if named[0] or sum(named) > 1}
