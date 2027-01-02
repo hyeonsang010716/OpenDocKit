@@ -32,7 +32,7 @@ from opendockit.extractors._pdf_model import (
     _Table,
     _visual_rows,
 )
-from opendockit.extractors._pdf_running_heads import _RUN_STEP, _heads_of_chapters, _Row
+from opendockit.extractors._pdf_running_heads import _RUN_PAGES, _RUN_STEP, _heads_of_chapters, _names_the_chapter, _Row
 from opendockit.markdown import solid_length
 
 
@@ -916,29 +916,28 @@ def _take_out_the_heads(pages: list[_Page], per_page: list[dict[str, list[_Line]
     """Take the running heads of chapters from the lines of their pages, but for those that go as repeated lines anyway
     (`removed`).
 
-    Deliberate: the first copy of a head stays, once in the document, where a word of it does not stand on the pages it is
-    first met on or in a title on the two before them. Asked of the whole document, as for a repeated line (`_keep_the_first_copy`), a
-    file of customers with a list of their names on its first page said on no page whose it is (Pinned by:
-    test_pdf_running_heads.py::TestHeadsOfChapters::test_the_first_stays_where_its_chapter_does_not_name_it)."""
+    Deliberate: the first copy of a head stays where its chapter does not name it (`_names_the_chapter`): on the pages the
+    head is on, or in a title on the two before. Asked by single words and of the whole document, as for a repeated line
+    (`_keep_the_first_copy`), a file of customers with a list of their names on its first page said on no page whose it
+    is. A head that is met again more than `_RUN_PAGES` pages later is asked again: other customers stood between (Pinned
+    by: test_pdf_running_heads.py::TestTheFirstCopy)."""
     gone: defaultdict[int, set[int]] = defaultdict(set)
-    first: dict[str, list[_Row]] = {}
+    met: dict[str, int] = {}    # a head → the last page it is on so far
+    first: list[tuple[str, list[_Row]]] = []
     for text, rows in heads:
-        for row in rows:
-            own = {id(line) for line in row.lines}
-            if not own <= _dropped(per_page[row.page], removed[row.page]):
-                gone[row.page] |= own
-                first.setdefault(text, rows)
+        taken = [row for row in rows if not {id(line) for line in row.lines} <= _dropped(per_page[row.page], removed[row.page])]
+        for row in taken:
+            gone[row.page].update(id(line) for line in row.lines)
+        if taken and rows[0].page - met.get(text, -_RUN_PAGES - 1) > _RUN_PAGES:
+            first.append((text, rows))
+        met[text] = rows[-1].page
     for index, drop in gone.items():
         pages[index].lines = [line for line in pages[index].lines if id(line) not in drop]
-    for text, rows in first.items():
-        wanted = _words(text) if _lettered(text) else set()    # 'Page' says nothing
-        for page in pages[max(0, rows[0].page - _RUN_STEP):rows[0].page]:
-            wanted -= {word for line in page.lines if line.size >= title_size for word in _words(line.text)}
-        for page in pages[rows[0].page:rows[-1].page + 1]:
-            for said in _left(page, set()) if wanted else ():
-                wanted -= _words(said)
-        if wanted:
-            (pages[rows[0].page].head_lines if rows[0].upper else pages[rows[0].page].foot_lines).append(text)
+    for text, rows in first:
+        start, end = rows[0].page, rows[-1].page + 1
+        before = ([line for line in page.lines if line.size >= title_size] for page in pages[max(0, start - _RUN_STEP):start])
+        if _lettered(text) and not any(_names_the_chapter(text, lines) for lines in (*before, *(page.lines for page in pages[start:end]))):
+            (pages[start].head_lines if rows[0].upper else pages[start].foot_lines).append(text)
 
 
 def _spare_the_titles(pages: list[_Page], per_page: list[dict[str, list[_Line]]], removed: list[set[str]], title_size: float) -> None:

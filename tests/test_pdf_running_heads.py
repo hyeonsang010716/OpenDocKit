@@ -14,8 +14,9 @@ _PLACES = [first + second for first in ("Ald", "Bram", "Cold", "Dun", "East", "F
 _CHAPTERS = ("Harbours and Their Keepers", "Lighthouses of the North", "Islands without a Name", "Currents and Shoals")
 
 
-def _pdf(pages, lines=12) -> bytes:
-    """Pages of (text, x, top, size) pieces, each over `lines` lines of text that are no line of another page."""
+def _pdf(pages, lines=12, width=200, bare=()) -> bytes:
+    """Pages of (text, x, top, size) pieces, each over `lines` lines of text that are no line of another page, of `width`
+    characters at most. The pages `bare` have two."""
     from reportlab.pdfgen import canvas
 
     buffer = BytesIO()
@@ -25,8 +26,9 @@ def _pdf(pages, lines=12) -> bytes:
             pdf.setFont("Times-Roman", size)
             pdf.drawString(x, 842 - top, text)
         pdf.setFont("Times-Roman", 10)
-        for line in range(lines):
-            pdf.drawString(50, 842 - 150 - 12 * line, _TEXT.format(_PLACES[(number * 12 + line) % len(_PLACES)]) + f" {number * 12 + line}")
+        for line in range(2 if number in bare else lines):
+            said = _TEXT.format(_PLACES[(number * 12 + line) % len(_PLACES)])[:width]
+            pdf.drawString(50, 842 - 150 - 12 * line, said + f" {number * 12 + line}")
         pdf.showPage()
     pdf.save()
     return buffer.getvalue()
@@ -56,7 +58,8 @@ class TestHeadsOfChapters:
     def test_in_pieces_with_the_number_of_the_page(self):
         text = _text(_book(lambda name, number: [(name.split()[0], 50, 40, 10), (name, 200, 40, 10), (str(number + 90), 530, 40, 10)]))
 
-        assert [text.count(name) for name in _CHAPTERS] == [1] * 4
+        # the title, and the head once: it says more than the title
+        assert [text.count(name) for name in _CHAPTERS] == [2] * 4
 
     @pytest.mark.parametrize("form", ["{number}   {name}", "{name} | {number}", "{name}   {roman}"])
     def test_in_one_piece_with_the_number_of_the_page(self, form):
@@ -71,33 +74,6 @@ class TestHeadsOfChapters:
         assert [text.count(name) for name in _CHAPTERS] == [1] * 4
         # once in each chapter, outside the text: its pages do not say her name
         assert [text.count(f"Anna Marsh on {name.split()[0]}") for name in _CHAPTERS] == [1] * 4
-
-    def test_the_first_stays_where_its_chapter_does_not_name_it(self):
-        """A file of customers: the list on its first page does not say whose the pages after it are."""
-        names = ("Anna Marsh", "Ben Cole", "Carla Dent", "David Firth")
-        pages = [[(f"Customer {at}: {name}", 50, 60 + 16 * at, 10) for at, name in enumerate(names)]]
-        text = _text(pages + [[(f"Customer: {name}", 50, 40, 10)] for name in names for _ in range(4)])
-
-        assert [text.count(f"Customer: {name}") for name in names] == [1] * 4
-        assert text.index(f" {5 * 12}") > text.index("Customer: Ben Cole") > text.index(f" {5 * 12 - 1}")
-
-    def test_the_first_is_that_of_the_first_chapter(self):
-        """Written once for each text, where it is first met: at the foot of its page if it stood there."""
-        heads = ("The Trust of Ports", "The Trust of Lights", "The Trust of Ports", "The Trust of Lights")
-        text = _text(_book(lambda name, number: [(heads[number // 5], 200, 815, 9)]))
-
-        assert text.count(heads[0]) == text.count(heads[1]) == 1
-        assert text.index(f" {2 * 12 - 1}\n") < text.index(heads[0]) < text.index("<!-- Page 3 -->")
-
-    def test_one_that_goes_as_a_repeated_line_is_kept_once(self):
-        pages = [[("The Trust of Ports", 200, 40, 9)]] * 12 + [[("The Trust of Lights", 200, 40, 9)]] * 6
-
-        assert _text(pages).count("The Trust of Ports") == 1
-
-    def test_the_word_of_the_number_of_a_page_is_not_kept(self):
-        text = _text(_book(lambda name, number: [(f"{number + 1} | {name if number < 15 else 'Page'}", 200, 40, 9)]))
-
-        assert "Page" not in text.replace("<!-- Page", "")
 
     def test_a_little_higher_on_the_left_pages(self):
         text = _text(_book(lambda name, number: [(name, 200, 40 + 2 * (number % 2), 9)]))
@@ -116,6 +92,68 @@ class TestHeadsOfChapters:
         assert _text(_book(lambda name, page: [(name, 200, 40, 9)]), remove_repeated_page_lines=False).count(_CHAPTERS[1]) == 5
 
 
+class TestTheFirstCopy:
+    def test_the_first_stays_where_its_chapter_does_not_name_it(self):
+        """A file of customers: the list on its first page does not say whose the pages after it are."""
+        names = ("Anna Marsh", "Ben Cole", "Carla Dent", "David Firth")
+        pages = [[(f"Customer {at}: {name}", 50, 60 + 16 * at, 10) for at, name in enumerate(names)]]
+        text = _text(pages + [[(f"Customer: {name}", 50, 40, 10)] for name in names for _ in range(4)])
+
+        assert [text.count(f"Customer: {name}") for name in names] == [1] * 4
+        assert text.index(f" {5 * 12}") > text.index("Customer: Ben Cole") > text.index(f" {5 * 12 - 1}")
+
+    def test_the_first_is_that_of_the_first_chapter(self):
+        """Written once for each text, where it is first met: at the foot of its page if it stood there."""
+        heads = ("The Trust of Ports", "The Trust of Ports", "The Trust of Lights", "The Trust of Lights")
+        text = _text(_book(lambda name, number: [(heads[number // 5], 200, 815, 9)]))
+
+        assert text.count(heads[0]) == text.count(heads[1]) == 1
+        assert text.index(f" {2 * 12 - 1}\n") < text.index(heads[0]) < text.index("<!-- Page 3 -->")
+
+    def test_one_that_goes_as_a_repeated_line_is_kept_once(self):
+        pages = [[("The Trust of Ports", 200, 40, 9)]] * 12 + [[("The Trust of Lights", 200, 40, 9)]] * 6
+
+        assert _text(pages).count("The Trust of Ports") == 1
+
+    def test_the_word_of_the_number_of_a_page_is_not_kept(self):
+        text = _text(_book(lambda name, number: [(f"{number + 1} | {name if number < 15 else 'Page'}", 200, 40, 9)]))
+
+        assert "Page" not in text.replace("<!-- Page", "")
+
+    def test_it_is_written_again_when_others_stood_between(self):
+        names = ("Anna Marsh", "Ben Cole", "Carla Dent", "Anna Marsh", "Dora Finch")
+        text = _text([[(f"Case of {name}", 50, 40, 10)] for name in names for _ in range(5)])
+
+        assert text.count("Case of Anna Marsh") == 2
+        assert text.count("Case of Ben Cole") == 1
+
+    @pytest.mark.parametrize("head", ["Group {}", "Kept by the height {}", "Wrote down the water {}"])
+    def test_words_met_here_and_there_do_not_say_it(self, head):
+        """Each page has the words of the head in its sentences, and not the letter that tells the parts apart."""
+        text = _text([[(head.format(letter), 50, 40, 10), ("Of this group a man kept the height of the water, and wrote it down", 50, 400, 10)]
+                      for letter in "ABCD" for _ in range(5)])
+
+        assert [text.count(head.format(letter)) for letter in "ABCD"] == [1] * 4
+
+    def test_a_sentence_that_holds_it_does_not_say_it(self):
+        pages = [[(head, 50, 40, 10), (f"They hold the book {head.lower()} from the master, and the crew may not read a word of it", 50, 400, 10)]
+                 for head in ("Confidential", "Withdrawn", "Repealed", "Forbidden") for _ in range(5)]
+        text = _text(pages)
+
+        assert [text.count(head) for head in ("Confidential", "Withdrawn", "Repealed", "Forbidden")] == [1] * 4
+
+    def test_a_title_on_a_later_page_of_the_run_says_it(self):
+        pages = [[(name, 200, 40, 9)] + ([(name, 50, 110, 18)] if page == 3 else []) for name in _CHAPTERS for page in range(5)]
+
+        assert [_text(pages).count(name) for name in _CHAPTERS] == [1] * 4
+
+    def test_a_title_in_two_lines_says_it(self):
+        pages = _book(lambda name, number: [(name, 200, 40, 9)])
+        pages[0] = [("Harbours and", 50, 90, 18), ("Their Keepers", 50, 112, 18)]
+
+        assert " ".join(_text(pages).split()).count(_CHAPTERS[0]) == 1
+
+
 class TestWhatStays:
     def test_a_line_on_three_pages_in_a_row(self):
         assert _text(_book(lambda name, page: [(name, 200, 40, 9)], pages=4)).count(_CHAPTERS[1]) == 4
@@ -132,7 +170,7 @@ class TestWhatStays:
         assert _text(pages).count("See the note above") == 6
 
     def test_lines_that_follow_each_other_at_other_heights(self):
-        pages = _book(lambda name, number: [(name, 200, 40 + 12 * (number // 5), 9)])
+        pages = _book(lambda name, number: [(name, 200, 40 + 6 * (number // 5), 9)])
 
         assert [_text(pages).count(name) for name in _CHAPTERS] == [5] * 4
 
@@ -148,6 +186,47 @@ class TestWhatStays:
         text = _text(pages + [[(label, 200, 40, 9)] for label in labels] + [[("Annex 6", 200, 40, 9)]])
 
         assert [text.count(label) for label in labels] == [1] * 5
+
+    def test_a_line_that_moves_down_from_page_to_page(self):
+        pages = _book(lambda name, number: [(name, 200, 34 + 3 * (number % 5), 9)], pages=6)
+
+        assert [_text(pages).count(name) for name in _CHAPTERS] == [6] * 4
+
+    @pytest.mark.parametrize(("lines", "width", "left"), [(7, 200, 5), (8, 200, 1), (12, 24, 5), (12, 60, 1)])
+    def test_what_running_text_is(self, lines, width, left):
+        """Eight lines as wide as those of a column: the rows of a list are shorter."""
+        data = _pdf(_book(lambda name, number: [(name, 200, 40, 9)]), lines=lines, width=width)
+
+        assert [convert(data, "book.pdf").text.count(name) for name in _CHAPTERS] == [left] * 4
+
+    def test_a_page_in_four_may_be_without_running_text(self):
+        pages = _book(lambda name, number: [(name, 200, 40, 9)])
+        few, many = ({at * 5 + page for at in range(4) for page in bare} for bare in ((2,), (2, 4)))
+
+        assert convert(_pdf(pages, bare=few), "book.pdf").text.count(_CHAPTERS[1]) == 1
+        assert convert(_pdf(pages, bare=many), "book.pdf").text.count(_CHAPTERS[1]) == 5
+
+    def test_the_top_row_of_a_table_over_the_text(self):
+        """It changes with the part and stands over running text, and is a row of the table."""
+        pages = [[piece for top, row in ((40, ("Port", name.split()[0], "Depth")), (54, (_PLACES[page], "Marsh", f"{page}.5 m")),
+                                         (68, (_PLACES[page + 9], "Cole", f"{page}.9 m")))
+                  for piece in zip(row, (50, 250, 450), (top,) * 3, (9,) * 3, strict=True)] for name in _CHAPTERS for page in range(5)]
+        text = _text(pages)
+
+        assert [text.count(name.split()[0]) for name in _CHAPTERS] == [5] * 4
+
+    @pytest.mark.parametrize("numbered", [True, False])
+    def test_lessons_that_count_with_the_numbers_of_the_pages(self, numbered):
+        heads = [f"Lesson {number}" for number in range(1, 9)] + ["Answers to the lessons"] * 6 + ["List of the words"] * 6
+        text = _text([[(head, 50, 50, 10)] + ([(str(at), 290, 815, 9)] if numbered else []) for at, head in enumerate(heads, start=1)])
+
+        assert [text.count(head) for head in heads[:8]] == [1] * 8
+
+    def test_lessons_over_exercises_of_the_same_number(self):
+        heads = [(f"Lesson {number}", f"Exercise {number}") for number in range(11, 18)] + [("Answers to the lessons", "")] * 6 + [("List of words", "")] * 6
+        text = _text([[(head, 50, 50, 10), (foot, 50, 815, 9)] for head, foot in heads])
+
+        assert all(text.count(said) == 1 for pair in heads[:7] for said in pair)
 
     def test_the_title_that_slides_share(self):
         pages = [[("Results of the Survey", 50, 50, 20)] if page < 6 else [(f"Slide on {_PLACES[page]}", 50, 50, 20)] for page in range(20)]
@@ -261,6 +340,9 @@ class TestThePageLimit:
             told += runs.told(number, 90, [lines] if lines else [], set(map(id, lines)), True)
 
         assert told == []
+
+    def test_a_numbered_chapter_with_the_number_of_the_page_on_either_side(self):
+        assert self._told([["2 3 Harbours"], ["3 Harbours 3"], ["4 3 Harbours"], ["3 Harbours 5"], [], [], []], limit=90) == [[]] * 7
 
     def test_all_are_told_when_too_few_pages_are_left(self):
         assert self._told([["a"], ["a"], ["a"]]) == [["a"], ["a"], ["a"]]

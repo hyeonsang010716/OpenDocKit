@@ -20,6 +20,7 @@ _TEXT_SHARE = 0.75   # of the pages of a head, those that hold running text at l
 _NUMERAL = r"(?P<number>\d{1,4}|[ivxlc]{1,8})"
 _NUMBER_FIRST = re.compile(rf"[\s|\u00b7\u2013-]*{_NUMERAL}(?:[\s|\u00b7\u2013-]+(?P<rest>.+))?$")
 _NUMBER_LAST = re.compile(rf"(?P<rest>.*?[\s|\u00b7\u2013-]+){_NUMERAL}[\s|\u00b7\u2013-]*$")
+_WORDS = re.compile(r"[^\W_]+")
 _ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100}
 
 
@@ -77,20 +78,23 @@ def _value(numeral: str) -> int:
     return sum(-value if value < max(values[at:]) else value for at, value in enumerate(values))
 
 
-def _page_steps(rows: Sequence[_Row]) -> frozenset[int]:
-    """How far the numbers of the pages are from their places in the file, each met beside two different texts at least."""
-    beside: defaultdict[int, defaultdict[str, int]] = defaultdict(lambda: defaultdict(int))
+def _page_steps(rows: Sequence[_Row]) -> frozenset[tuple[int, bool]]:
+    """How far the numbers of the pages are from their places in the file, and the half of the page they stand on: each is met
+    there beside two different texts, both met again. The number of a page on its own is no text: beside it alone, the
+    numbers of 'Lesson 1' to 'Lesson 8' on eight pages in a row would be those of the pages."""
+    beside: defaultdict[tuple[int, bool], defaultdict[str, int]] = defaultdict(lambda: defaultdict(int))
     for row in rows:
         for value, rest in _numbers_of(row.text):
-            beside[value - row.page][rest] += 1
+            if rest:
+                beside[value - row.page, row.upper][rest] += 1
     return frozenset(step for step, texts in beside.items() if sum(times > 1 for times in texts.values()) > 1)
 
 
-def _without_the_number(row: _Row, steps: frozenset[int]) -> str:
-    return next((rest for value, rest in _numbers_of(row.text) if value - row.page in steps), row.text)
+def _without_the_number(row: _Row, steps: frozenset[tuple[int, bool]]) -> str:
+    return next((rest for value, rest in _numbers_of(row.text) if (value - row.page, row.upper) in steps), row.text)
 
 
-def _runs_of(rows: Sequence[_Row], steps: frozenset[int]) -> list[list[_Row]]:
+def _runs_of(rows: Sequence[_Row], steps: frozenset[tuple[int, bool]]) -> list[list[_Row]]:
     """The rows of one text and one height that follow each other."""
     runs: list[list[_Row]] = []
     last: dict[tuple[str, bool], list[_Row]] = {}    # the head of a page may be its foot too
@@ -114,6 +118,21 @@ def _holds_running_text(lines: Sequence[_Line]) -> bool:
 def _may_hold_running_text(lines: Sequence[_Line]) -> bool:
     """The same of a page as it is read, whose lines may still be in pieces: half of the width those lines have."""
     return 2 * sum((line.x1 - line.x0) / line.size for line in lines if line.size) >= _TEXT_LINES * _TEXT_WIDTH
+
+
+def _names_the_chapter(text: str, lines: Sequence[_Line]) -> bool:
+    """Whether the whole text of a head stands in a line of its own or in two or three under each other, as the title of its
+    chapter does. Words met here and there say nothing: 'Allergic to penicillin' over a page on which someone 'was
+    given penicillin and was not thought allergic to it'."""
+    wanted = _plain(text)
+    said = [_plain(line.text) for line in lines]
+    return any(wanted in (title := "".join(said[at:at + many])) and 2 * len(wanted) >= len(title)
+               for at in range(len(said)) for many in (1, 2, 3))
+
+
+def _plain(text: str) -> str:
+    """The words of a text in small letters, each between two spaces."""
+    return f" {' '.join(re.findall(_WORDS, text.casefold()))} ".replace("  ", " ")
 
 
 class _Runs:
@@ -149,9 +168,9 @@ class _Runs:
 
     @staticmethod
     def _key(text: str) -> str:
-        """The text without the numbers it begins and ends with, whatever they are: rows alike as heads are alike here."""
+        """The text without any number it begins or ends with: rows alike as heads are alike here ('2 3 Harbours' on a left
+        page, '3 Harbours 3' on a right one)."""
         text = " ".join(text.split())
-        for pattern in (_NUMBER_FIRST, _NUMBER_LAST):
-            found = pattern.match(text)
-            text = (found["rest"] or "").strip(" |\u00b7\u2013-") if found else text
+        while found := _NUMBER_FIRST.match(text) or _NUMBER_LAST.match(text):
+            text = (found["rest"] or "").strip(" |\u00b7\u2013-")
         return text
