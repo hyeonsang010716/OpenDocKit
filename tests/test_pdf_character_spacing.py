@@ -586,6 +586,9 @@ class TestAWordSetApart:
     def test_one_word_among_others(self):
         assert self._line(("crowded nuclei ", 0), ("showing", 1.4), (" prominent parts", 0)) == "crowded nuclei showing prominent parts"
 
+    def test_letters_in_the_order_of_their_alphabet_are_items(self):
+        assert self._line(("Choose one of the answers: ", 0), ("ABCDE", 3)) == "Choose one of the answers: A B C D E"
+
     def test_capitals_set_closer(self):
         """The narrowest gap of the line said that it had no spacing."""
         assert self._line(("ANN", 1.4), ("U", 0.7), ("AL REPORT ON PROPERTY", 1.4)) == "ANNUAL REPORT ON PROPERTY"
