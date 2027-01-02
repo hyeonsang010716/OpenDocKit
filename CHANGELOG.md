@@ -380,6 +380,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - PDF: a definition by cases is one formula, `f(x) = \begin{cases} 1 & \text{if } x > 0 \\ 0 & \text{otherwise} \end{cases}`, and a system of equations
   after a brace too. Values and conditions were lines of their own, and nothing said which belong together.
 - PDF: formulas with high brackets, which TeX puts together of pieces, no longer fall apart at them, and the root of a fraction is read as one.
+- PDF: matrices and binomials are formulas, `\begin{pmatrix} a & b \\ c & d \end{pmatrix}` and `\binom{n}{k}`, also with dots for the rows left out. Their rows
+  were loose lines without brackets, and a binomial within a line was written as `(_k^n)`. More fractions in high brackets are read.
 
 ## [0.4.5] - 2026-12-20
 

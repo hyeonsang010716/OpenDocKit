@@ -75,6 +75,9 @@ _OF_TWO = {("-", r"\to"): (r"\longrightarrow", -0.05), ("=", r"\Rightarrow"): (r
            (r"\leftarrow", r"\to"): (r"\longleftrightarrow", -0.05), (r"\Leftarrow", r"\Rightarrow"): (r"\Longleftrightarrow", -0.05),
            (r"\mapsto", r"\to"): (r"\mapsto", 0.05), (r"\not", "="): (r"\ne", 0.05), (r"\not", r"\in"): (r"\notin", 0.05),
            (r"\in", "/"): (r"\notin", -0.05), ("/", r"\in"): (r"\notin", -0.05)}
+_MATRICES = {"(": "pmatrix", "[": "bmatrix"}
+_HALF_HEIGHTS = (0.6, 0.9, 1.16, 1.46)  # of the brackets of one piece, in sizes
+_MOST_IN_A_MATRIX = 2000  # letters
 _OPEN_AT_ONCE = 7  # high brackets one inside the other that are remembered
 _UNKNOWN = "\0"  # stands in a formula for a character nobody can name, and for letters that belong to two lines
 _ONE_ALPHABET = re.compile(r"(\\math[a-z]+)\{([A-Za-z]+)\}(?:\1\{([A-Za-z]+)\})")
@@ -284,6 +287,8 @@ def _reach_of(glyph: _Glyph) -> float:
     """How far from the base of the line a letter raised or lowered at this one stands at most, in sizes."""
     if glyph.font == _LARGE:
         return max(1.7, glyph.tall + 0.6)
+    if glyph.text.startswith(r"\begin{"):
+        return max(1.1, *(part.tall + 0.2 for part in glyph.parts))
     return 0.0 if glyph.text.startswith(r"\frac") else 1.1 if glyph.font == _BUILT else 0.7  # a fraction takes none without brackets
 
 
@@ -786,6 +791,110 @@ def _with_fractions(glyphs: list[_Glyph], rules: list[tuple[float, float, float]
     return glyphs
 
 
+def _with_matrices(glyphs: list[_Glyph], rules: list[tuple[float, float, float]]) -> list[_Glyph]:
+    """The letters with each pair of brackets around lines of cells as one letter, a matrix or `\\binom`, the inner ones first
+    (Pinned by: test_pdf_formulas.py::TestMatrices)."""
+    done: list[_Glyph] = []
+    opened: list[int] = []
+    for glyph in glyphs:
+        done.append(glyph)
+        sign = _sign_of(glyph) if glyph.font == _LARGE else ""
+        if sign in _MATRICES:
+            opened.append(len(done) - 1)
+        elif sign in _CLOSES and _CLOSES[sign] in _MATRICES and opened:
+            place = opened.pop()
+            first, inside = done[place], done[place + 1:-1]
+            if _sign_of(first) == _CLOSES[sign] and abs(first.base - glyph.base) < 0.1 * first.size and len(inside) < _MOST_IN_A_MATRIX and (
+                    made := _matrix_of(first, inside, glyph, rules)):
+                done[place:] = [made]
+    return done
+
+
+def _matrix_of(first: _Glyph, inside: list[_Glyph], last: _Glyph, rules: list[tuple[float, float, float]]) -> _Glyph | None:
+    """What two brackets and the lines between them are as one letter; nothing when the lines are not set about the middle of the brackets
+    as TeX sets rows, or hold a letter nobody can name."""
+    inside = _with_dots_in_one(inside)
+    full = [glyph for glyph in inside if glyph.font != _LARGE]
+    size = max((glyph.size for glyph in full), default=0.0)
+    bases = [glyph.base for glyph in full if glyph.size > _SMALLER * size]
+    if not bases or max(bases) - min(bases) < size or any(not first.x1 - 0.3 * size < glyph.x0 < last.x0 + 0.1 * size for glyph in full):
+        return None
+    kept = [glyph.scripts for glyph in inside]
+    for glyph in inside:
+        glyph.scripts = []
+    lines = _lines_of(inside)
+    small, text = size < _SMALLER * first.size, ""
+    if len(lines) > 1 and _stands_about(first, lines, size):
+        between = [(x0, x1) for x0, x1, y in rules if first.x0 < x0 and x1 < last.x1 and min(bases) < y < max(bases) and not any(
+            glyph.font == _BUILT and glyph.x0 - 1 < x0 and x1 < glyph.x1 + 1 for glyph in inside)]
+        text = _fraction_in(lines, between, _sign_of(first)) if between else _rows_of_cells(lines, size, _sign_of(first), small)
+    for glyph, scripts in zip(inside, kept, strict=True):
+        glyph.scripts = scripts
+    if not text or _UNKNOWN in text:
+        return None
+    size = first.size if small else size
+    middle = first.base - (0.75 if first.tall else _half_height_of(first, lines)) * first.size
+    parts = [full[0], first, *(glyph for glyph in inside if glyph is not full[0]), last]
+    return _stand_in(text, parts, first.x0, last.x1, middle - _AXIS * size, size)
+
+
+def _fraction_in(lines: list[list[_Glyph]], rules: list[tuple[float, float]], sign: str) -> str:
+    """Two lines between brackets as a fraction when one rule is as long as the longer of them; nothing when rules stand there otherwise."""
+    ends = min(line[0].x0 for line in lines), max(glyph.end for line in lines for glyph in line)
+    if len(lines) != 2 or len(rules) != 1 or any(abs(one - other) > 1.5 for one, other in zip(rules[0], ends, strict=True)):
+        return ""
+    return rf"{sign}\frac{{{_text_of(lines[0])}}}{{{_text_of(lines[1])}}}{_OPENS[sign]}"
+
+
+def _half_height_of(bracket: _Glyph, lines: list[list[_Glyph]]) -> float:
+    """Half the height of a bracket of one piece, in sizes, of those there are the one the lines stand about: fonts number them differently."""
+    size = _size_of([glyph for line in lines for glyph in line])
+    found = (bracket.base - (_base_of(lines[0]) + _base_of(lines[-1])) / 2 - _AXIS * size) / bracket.size
+    return min(_HALF_HEIGHTS, key=lambda half: abs(half - found))
+
+
+def _stands_about(bracket: _Glyph, lines: list[list[_Glyph]], size: float) -> bool:
+    """Whether the middle of the lines is the middle of the bracket, and the bracket as high as they are."""
+    upper, lower = _base_of(lines[0]), _base_of(lines[-1])
+    half = 0.75 if bracket.tall else _half_height_of(bracket, lines)
+    high = (bracket.tall or half) * bracket.size > (upper - lower) / 2 + (0.35 if size > _SMALLER * bracket.size else 0.2) * size
+    return high and abs(bracket.base - (upper + lower) / 2 - _AXIS * size - half * bracket.size) < 0.15 * bracket.size
+
+
+def _rows_of_cells(lines: list[list[_Glyph]], size: float, sign: str, small: bool) -> str:
+    """The lines as the rows of a matrix. A column ends where no line has a letter for 0.4 of a size (the gaps in a
+    formula are 0.3 at most, those between columns 0.45 at least); two lines of one column in round
+    brackets, as far apart as TeX sets the parts of a binomial, are one."""
+    spans = sorted((glyph.x0, glyph.end) for line in lines for glyph in line)
+    starts, end = [], -_FAR
+    for x0, x1 in spans:
+        if x0 - end > 0.4 * size:
+            starts.append(x0)
+        end = max(end, x1)
+    columns = list(zip(starts, [*starts[1:], _FAR], strict=True))
+    rows = [[_text_of([glyph for glyph in line if x0 <= glyph.x0 < x1]) for x0, x1 in columns] for line in lines]
+    apart = _base_of(lines[0]) - _base_of(lines[-1])
+    of_two = len(rows) == 2 and len(columns) == 1 and sign == "(" and not any(glyph.font == _BUILT for glyph in lines[1])
+    if of_two and (small or 1.35 * size < apart < 1.42 * size):
+        return rf"\binom{{{rows[0][0]}}}{{{rows[1][0]}}}"
+    written = r" \\ ".join(" & ".join(row) for row in rows)
+    return rf"\begin{{{_MATRICES[sign]}}} {written} \end{{{_MATRICES[sign]}}}"
+
+
+def _with_dots_in_one(glyphs: list[_Glyph]) -> list[_Glyph]:
+    """The letters with three full stops one under the other, or down a slope, as `\\vdots` and `\\ddots`, on the line of the last."""
+    found: list[_Glyph] = []
+    for glyph in glyphs:
+        found.append(glyph)
+        dots = found[-3:]
+        if len(dots) == 3 and all(dot.text == "." and dot.font != _BUILT for dot in dots):
+            steps = [(after.x0 - before.x0, before.base - after.base) for before, after in zip(dots, dots[1:], strict=False)]
+            if all(0.2 * glyph.size < down < 0.6 * glyph.size and -0.05 * glyph.size < right < glyph.size for right, down in steps):
+                text = r"\vdots" if steps[0][0] < 0.1 * glyph.size else r"\ddots"
+                found[-3:] = [_stand_in(text, dots, dots[0].x0, glyph.x1, glyph.base, glyph.size)]
+    return found
+
+
 def _with_cases(glyphs: list[_Glyph]) -> list[_Glyph]:
     """The letters with each high left brace and the lines after it as one letter, `\\begin{cases}`, the lowest brace first
     (Pinned by: test_pdf_formulas.py::TestCases)."""
@@ -1073,8 +1182,9 @@ def _with_its_formulas(page: Page) -> Page:
         return page
     figures, in_figures = _figures_beside_text(page)
     chars = [char for char in _as_drawn(page, page.chars) if char["matrix"] not in in_figures]
-    glyphs = _with_fractions(_glyphs(chars, getattr(getattr(page, "root_page", page).layout, _RISES, {})), _thin_rules_of(page))
-    glyphs = _with_cases(glyphs)
+    rules = _thin_rules_of(page)
+    glyphs = _with_fractions(_glyphs(chars, getattr(getattr(page, "root_page", page).layout, _RISES, {})), rules)
+    glyphs = _with_cases(_with_matrices(glyphs, rules))
     rows = _rows(glyphs)
     formulas = [(row, run) for row in rows for run in _formulas_of(row)]
     signs = _signs_beside_text(rows)
