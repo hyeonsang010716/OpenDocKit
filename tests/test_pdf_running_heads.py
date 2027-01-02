@@ -94,6 +94,11 @@ class TestHeadsOfChapters:
 
         assert _text(pages).count("The Trust of Ports") == 1
 
+    def test_the_word_of_the_number_of_a_page_is_not_kept(self):
+        text = _text(_book(lambda name, number: [(f"{number + 1} | {name if number < 15 else 'Page'}", 200, 40, 9)]))
+
+        assert "Page" not in text.replace("<!-- Page", "")
+
     def test_a_little_higher_on_the_left_pages(self):
         text = _text(_book(lambda name, number: [(name, 200, 40 + 2 * (number % 2), 9)]))
 

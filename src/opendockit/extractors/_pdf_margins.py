@@ -931,7 +931,7 @@ def _take_out_the_heads(pages: list[_Page], per_page: list[dict[str, list[_Line]
     for index, drop in gone.items():
         pages[index].lines = [line for line in pages[index].lines if id(line) not in drop]
     for text, rows in first.items():
-        wanted = _words(text)
+        wanted = _words(text) if _lettered(text) else set()    # 'Page' says nothing
         for page in pages[max(0, rows[0].page - _RUN_STEP):rows[0].page]:
             wanted -= {word for line in page.lines if line.size >= title_size for word in _words(line.text)}
         for page in pages[rows[0].page:rows[-1].page + 1]:
