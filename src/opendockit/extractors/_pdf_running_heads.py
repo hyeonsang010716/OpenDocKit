@@ -1,83 +1,154 @@
-"""Running heads and feet that change with the chapter: a line that stands at one height on a few pages in a row
-(`_heads_of_chapters`). Those on half of all pages are told by `_pdf_margins._remove_repeated_margins` itself."""
+"""Running heads and feet that change with the chapter of a book (`_heads_of_chapters`). Those on half of all pages are told
+by `_pdf_margins._remove_repeated_margins` itself."""
 
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Iterator, Sequence
 import re
+from typing import NamedTuple
 
-from opendockit.extractors._pdf_model import _Line, _Page, _visual_rows
+from opendockit._compat import sum
+from opendockit.extractors._pdf_model import _REPEAT_RATIO, _Line, _Page, _visual_rows
 
 
-# Pages a running line stands on, at least, and how many pages further the next of them may be: a book has one line on
+# Pages a running head stands on, at least, and how many pages further the next of them may be: a book has one head on
 # its left pages and another on its right ones
 _RUN_PAGES, _RUN_STEP = 4, 2
-_RUN_HEIGHT = 4.0    # points between two of them, at most
-_CONTINUED = re.compile(r"(?i)\b(?:continued|cont(?:['\u2019]?d\b|\.)|continuaci[óo]n|continua[çc][ãa]o|continua|suite|fortsetzung)|계속|[续續続]")
+_RUN_HEIGHT = 4.0    # points between two heads of one place, at most
+# A page holds running text where this many of its lines are this wide, in letters of their size
+_TEXT_LINES, _TEXT_WIDTH = 8, 20
+_TEXT_SHARE = 0.75   # of the pages of a head, those that hold running text at least
+_NUMERAL = r"(?P<number>\d{1,4}|[ivxlc]{1,8})"
+_NUMBER_FIRST = re.compile(rf"[\s|\u00b7\u2013-]*{_NUMERAL}(?:[\s|\u00b7\u2013-]+(?P<rest>.+))?$")
+_NUMBER_LAST = re.compile(rf"(?P<rest>.*?[\s|\u00b7\u2013-]+){_NUMERAL}[\s|\u00b7\u2013-]*$")
+_ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100}
 
 
-def _heads_of_chapters(pages: Sequence[_Page], per_page: Sequence[dict[str, list[_Line]]], title_size: float) -> list[set[str]]:
-    """Page → the keys (`_pdf_margins._row_key`) of its running lines. `per_page`: the rows at the edges of each page that
-    may be one, by their keys.
+class _Row(NamedTuple):
+    """A row at the edge of a page, which may be a running head."""
 
-    Deliberate: the title of a page, which slides one after the other share, is set larger (`title_size`) and stays, and so do
-    the title and the names of the columns of a table that goes on over pages (`_belongs_to_a_table`) (Pinned by:
+    page: int
+    top: float
+    upper: bool           # in the upper half of the page
+    text: str
+    lines: list[_Line]
+
+
+def _heads_of_chapters(pages: Sequence[_Page], per_page: Sequence[dict[str, list[_Line]]], title_size: float) -> list[tuple[str, list[_Row]]]:
+    """The running heads, each with its text without the number of the page and the rows it is on, one run after the other.
+    `per_page`: the rows at the edges of each page that may be taken out, by their keys.
+
+    Deliberate: asked of a book, not of a line. A line on a few pages in a row may be the title of a part of a price list, the
+    question of an exam, the name on a label or the unit over a table, and taken out it is lost. What tells a head is its
+    place: at one height of the pages one head follows the other, on half of the pages of the document or more, over running
+    text. Its words are compared as they are; a number at either end is that of the page only where it counts with the
+    pages under two different heads (`_page_steps`): 'Question 1', 'Question 2' count with them too (Pinned by:
     test_pdf_running_heads.py)."""
-    found: list[set[str]] = [set() for _ in per_page]
-    runs: dict[str, list[int]] = {}
-    done: list[tuple[str, list[int]]] = []
-    for at, keys in enumerate(per_page):
-        for key, lines in keys.items():
-            if title_size and max(line.size for line in lines) >= title_size:
-                continue
-            run = runs.get(key)
-            if run and at - run[-1] <= _RUN_STEP and abs(per_page[run[-1]][key][0].top - lines[0].top) <= _RUN_HEIGHT:
-                run.append(at)
-                continue
-            if run:
-                done.append((key, run))
-            runs[key] = [at]
-    for key, run in [*done, *runs.items()]:
-        if len(run) >= _RUN_PAGES and 2 * sum(_belongs_to_a_table(pages[at], per_page[at][key]) for at in run) < len(run):
-            for at in run:
-                found[at].add(key)
+    rows = [row for at, keys in enumerate(per_page) for row in _rows_at_the_edges(at, pages[at], keys, title_size)]
+    steps = _page_steps(rows)
+    heads = [run for run in _runs_of(rows, steps) if len(run) >= _RUN_PAGES]
+    texts = {at: _holds_running_text(pages[at].lines) for at in {row.page for run in heads for row in run}}
+    heads = [run for run in heads if sum(texts[row.page] for row in run) >= _TEXT_SHARE * len(run)]
+    found = []
+    for run in heads:
+        beside = [other for other in heads if other[0].upper == run[0].upper and abs(other[0].top - run[0].top) <= _RUN_HEIGHT]
+        if (len({_without_the_number(other[0], steps) for other in beside}) > 1
+                and len({row.page for other in beside for row in other}) >= _REPEAT_RATIO * len(pages)):
+            found.append((_without_the_number(run[0], steps), run))
     return found
 
 
-def _belongs_to_a_table(page: _Page, lines: list[_Line]) -> bool:
-    """Whether a row at the edge of the page is the title of a table that goes on ('Table 3 (continued)'), stands right
-    under one, or holds the names of its columns: it is set in pieces, and so is the next row of the page."""
-    rows = _visual_rows(page.lines)
-    at = next((at for at, row in enumerate(rows) if any(line is lines[0] for line in row)), None)
-    if at is None:
-        return False
-    if any(_CONTINUED.search(line.text) for row in rows[max(at - 1, 0):at + 1] for line in row):
-        return True
-    inward = at + 1 if 2 * at < len(rows) else at - 1
-    return len(lines) > 1 and not any(line.text.strip(" -|").isdigit() for line in lines) and 0 <= inward < len(rows) and len(rows[inward]) > 1
+def _rows_at_the_edges(at: int, page: _Page, keys: dict[str, list[_Line]], title_size: float) -> Iterator[_Row]:
+    lines = list({id(line): line for group in keys.values() for line in group}.values())
+    _, top, _, bottom = page.text_view or (0.0, 0.0, page.width, page.height)
+    for row in _visual_rows(lines):
+        if not title_size or max(line.size for line in row) < title_size:
+            yield _Row(at, row[0].top, row[0].top < (top + bottom) / 2, " ".join(" ".join(line.text for line in row).split()), row)
+
+
+def _numbers_of(text: str) -> Iterator[tuple[int, str]]:
+    """The numbers a row begins and ends with, each with the text it leaves."""
+    for pattern in (_NUMBER_FIRST, _NUMBER_LAST):
+        found = pattern.match(text)
+        if found:
+            yield _value(found["number"]), (found["rest"] or "").strip(" |\u00b7\u2013-")
+
+
+def _value(numeral: str) -> int:
+    if numeral.isdigit():
+        return int(numeral)
+    values = [_ROMAN[letter] for letter in numeral]
+    return sum(-value if value < max(values[at:]) else value for at, value in enumerate(values))
+
+
+def _page_steps(rows: Sequence[_Row]) -> frozenset[int]:
+    """How far the numbers of the pages are from their places in the file, each met beside two different texts at least."""
+    beside: defaultdict[int, defaultdict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for row in rows:
+        for value, rest in _numbers_of(row.text):
+            beside[value - row.page][rest] += 1
+    return frozenset(step for step, texts in beside.items() if sum(times > 1 for times in texts.values()) > 1)
+
+
+def _without_the_number(row: _Row, steps: frozenset[int]) -> str:
+    return next((rest for value, rest in _numbers_of(row.text) if value - row.page in steps), row.text)
+
+
+def _runs_of(rows: Sequence[_Row], steps: frozenset[int]) -> list[list[_Row]]:
+    """The rows of one text and one height that follow each other."""
+    runs: list[list[_Row]] = []
+    last: dict[str, list[_Row]] = {}
+    for row in rows:
+        text = _without_the_number(row, steps)
+        if not text:
+            continue
+        run = last.get(text)
+        if run and 0 < row.page - run[-1].page <= _RUN_STEP and abs(row.top - run[0].top) <= _RUN_HEIGHT:
+            run.append(row)
+        else:
+            last[text] = [row]
+            runs.append(last[text])
+    return runs
+
+
+def _holds_running_text(lines: Sequence[_Line], least: int = _TEXT_LINES) -> bool:
+    return sum(line.x1 - line.x0 >= _TEXT_WIDTH * line.size for line in lines) >= least
 
 
 class _Runs:
-    """While the pages are read, which lines at their edges can be no running line of a chapter: those whose text stands on
-    fewer than `_RUN_PAGES` pages near each other. That is known `_RUN_STEP` pages later."""
+    """While the pages are read, which lines at their edges can be no running head: those whose text stands on fewer than
+    `_RUN_PAGES` pages near each other, or on pages without running text. That is known `_RUN_STEP` pages later."""
 
     def __init__(self) -> None:
-        self._open: dict[str, tuple[int, int, list[_Line]]] = {}    # text → its last page, its pages in the run, its lines not yet told
+        # text → its last page, its pages in the run, whether one of them holds running text, its lines not yet told
+        self._open: dict[str, tuple[int, int, bool, list[_Line]]] = {}
 
-    def told(self, number: int, left: int, texts: Sequence[str], lines: Sequence[_Line], may_count: Sequence[bool]) -> list[_Line]:
+    def told(self, number: int, left: int, lines: Sequence[_Line], may_count: Sequence[bool], text: bool) -> list[_Line]:
         """The lines up to page `number`, with `left` pages behind it, that are told now. `lines`: those at the edges of the
-        page, `texts`: what each is compared by, `may_count`: whether it stays by every other rule."""
-        told = []
-        for text in dict.fromkeys(texts):
-            page, count, held = self._open.pop(text, (number, 0, []))
+        page, `may_count`: whether each stays by every other rule, `text`: whether the page may hold running text."""
+        told: list[_Line] = []
+        here: defaultdict[str, list[_Line]] = defaultdict(list)
+        for line, counts in zip(lines, may_count, strict=True):
+            here[self._key(line.text)] += [line] if counts else []
+        for key, own in here.items():
+            page, count, over_text, held = self._open.pop(key, (number, 0, False, []))
             if number - page > _RUN_STEP:    # pages between them that were read for their text alone
+                told += held if count < _RUN_PAGES or not over_text else []
+                count, over_text, held = 0, False, []
+            self._open[key] = (number, count + 1, over_text or text, held + own)
+        for key, (page, count, over_text, held) in list(self._open.items()):
+            ended = number + 1 - page > _RUN_STEP
+            if count + left < _RUN_PAGES or (ended or not left) and (count < _RUN_PAGES or not over_text):
                 told += held
-                count, held = 0, []
-            own = [line for line, its, counts in zip(lines, texts, may_count, strict=True) if its == text and counts]
-            self._open[text] = (number, count + 1, [] if count + 1 >= _RUN_PAGES else held + own)
-        for text, (page, count, held) in list(self._open.items()):
-            if number + 1 - page > _RUN_STEP or count + left < _RUN_PAGES:
-                told += held
-                if number + 1 - page > _RUN_STEP:
-                    del self._open[text]
-                else:
-                    self._open[text] = (page, count, [])
+                self._open[key] = (page, count, over_text, [])
+            if ended:
+                del self._open[key]
         return told
+
+    @staticmethod
+    def _key(text: str) -> str:
+        """The text without the numbers it begins and ends with, whatever they are: rows alike as heads are alike here."""
+        text = " ".join(text.split())
+        for pattern in (_NUMBER_FIRST, _NUMBER_LAST):
+            found = pattern.match(text)
+            text = (found["rest"] or "").strip(" |\u00b7\u2013-") if found else text
+        return text

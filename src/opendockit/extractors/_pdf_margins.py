@@ -2,7 +2,7 @@
 pages, and the body font size and line gap of the document.
 """
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from copy import copy
 from dataclasses import dataclass
@@ -32,7 +32,7 @@ from opendockit.extractors._pdf_model import (
     _Table,
     _visual_rows,
 )
-from opendockit.extractors._pdf_running_heads import _heads_of_chapters
+from opendockit.extractors._pdf_running_heads import _RUN_STEP, _heads_of_chapters, _Row
 from opendockit.markdown import solid_length
 
 
@@ -463,8 +463,9 @@ def _remove_repeated_margins(pages: list[_Page]) -> None:
                                   _SIDE_REPEAT_RATIO)
              for side in (0, 1)}
     # and the title of the chapter, which changes with it and reaches neither
-    chapters = _heads_of_chapters(pages, per_page, title_size)
-    removed = [repeated | sides[page.number % 2] | heads for page, heads in zip(pages, chapters, strict=True)]
+    heads = _heads_of_chapters(pages, per_page, title_size)
+    removed = [repeated | sides[page.number % 2] for page in pages]
+    _take_out_the_heads(pages, per_page, removed, heads)
     _spare_the_titles(pages, per_page, removed, title_size)
     _keep_the_first_copy(pages, per_page, removed, numbered)
     for page, keys, gone in zip(pages, per_page, removed, strict=True):
@@ -908,6 +909,37 @@ def _remove_repeated_margin_tables(pages: list[_Page]) -> None:
             held |= new
             _, top, _, bottom = page.text_view or (0.0, 0.0, page.width, page.height)
             (page.head_lines if (table.top + table.bottom) / 2 < (top + bottom) / 2 else page.foot_lines).append(said)
+
+
+def _take_out_the_heads(pages: list[_Page], per_page: list[dict[str, list[_Line]]], removed: list[set[str]],
+                        heads: list[tuple[str, list[_Row]]]) -> None:
+    """Take the running heads of chapters from the lines of their pages and from the rows that are compared, but for those
+    that go as repeated lines anyway (`removed`).
+
+    Deliberate: the first copy of a head stays, once in the document, where a word of it does not stand on the pages it is
+    first met on or the two before them. Asked of the whole document, as for a repeated line (`_keep_the_first_copy`), a
+    file of customers with a list of their names on its first page said on no page whose it is (Pinned by:
+    test_pdf_running_heads.py::TestHeadsOfChapters::test_the_first_stays_where_its_chapter_does_not_name_it)."""
+    gone: defaultdict[int, set[int]] = defaultdict(set)
+    first: dict[str, list[_Row]] = {}
+    for text, rows in heads:
+        for row in rows:
+            own = {id(line) for line in row.lines}
+            if not own <= _dropped(per_page[row.page], removed[row.page]):
+                gone[row.page] |= own
+                first.setdefault(text, rows)
+    for index, drop in gone.items():
+        page, keys = pages[index], per_page[index]
+        page.lines = [line for line in page.lines if id(line) not in drop]
+        left = {key: [line for line in lines if id(line) not in drop] for key, lines in keys.items()}
+        per_page[index] = {key: lines for key, lines in left.items() if lines}
+    for text, rows in first.items():
+        wanted = _words(text)
+        for page in pages[max(0, rows[0].page - _RUN_STEP):rows[-1].page + 1]:
+            for said in _left(page, set()) if wanted else ():
+                wanted -= _words(said)
+        if wanted:
+            (pages[rows[0].page].head_lines if rows[0].upper else pages[rows[0].page].foot_lines).append(text)
 
 
 def _spare_the_titles(pages: list[_Page], per_page: list[dict[str, list[_Line]]], removed: list[set[str]], title_size: float) -> None:

@@ -37,8 +37,13 @@ def _text(pages, **options) -> str:
 
 
 def _book(head, pages=5, chapters=_CHAPTERS):
-    """The pages of each chapter under `head`(chapter, page): the title of the chapter is set large on the first of them."""
-    return [[(name, 50, 110, 18)] if page == 0 else head(name, page) for name in chapters for page in range(pages)]
+    """The pages of each chapter under `head`(chapter, number of the page): the title of the chapter is set large on the first."""
+    return [[(name, 50, 110, 18)] if page == 0 else head(name, at * pages + page) for at, name in enumerate(chapters) for page in range(pages)]
+
+
+def _part(pieces, pages=5, before=2, after=10):
+    """A part of a document of text: `pieces`(page of the part)."""
+    return [[] for _ in range(before)] + [pieces(page) for page in range(pages)] + [[] for _ in range(after)]
 
 
 class TestHeadsOfChapters:
@@ -49,21 +54,32 @@ class TestHeadsOfChapters:
         assert all(f"# {name}" in text for name in _CHAPTERS)
 
     def test_in_pieces_with_the_number_of_the_page(self):
-        text = _text(_book(lambda name, page: [("Chapter", 50, 40, 10), (name, 200, 40, 10), (str(page + 90), 530, 40, 10)]))
+        text = _text(_book(lambda name, number: [(name.split()[0], 50, 40, 10), (name, 200, 40, 10), (str(number + 90), 530, 40, 10)]))
 
         assert [text.count(name) for name in _CHAPTERS] == [1] * 4
 
-    def test_in_pieces_over_a_row_in_pieces(self):
-        """The number of the page tells a running head from the names of the columns under it."""
-        pages = _book(lambda name, page: [(name, 200, 40, 9), (str(page + 90), 530, 40, 9), ("Port", 50, 62, 9), (f"{_PLACES[page]}", 400, 62, 9)])
+    @pytest.mark.parametrize("form", ["{number}   {name}", "{name} | {number}", "{name}   {roman}"])
+    def test_in_one_piece_with_the_number_of_the_page(self, form):
+        roman = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx", "xxi"]
+        text = _text(_book(lambda name, number: [(form.format(name=name, number=number + 31, roman=roman[number]), 200, 40, 9)]))
 
-        assert _text(pages).count(_CHAPTERS[1]) == 1
+        assert [text.count(name) for name in _CHAPTERS] == [1] * 4
 
     def test_one_for_the_left_pages_and_one_for_the_right(self):
         text = _text(_book(lambda name, page: [(name if page % 2 else f"Anna Marsh on {name.split()[0]}", 200, 40, 9)], pages=9))
 
         assert [text.count(name) for name in _CHAPTERS] == [1] * 4
-        assert text.count("Anna Marsh on ") == 1    # written once, outside the text: her name stands nowhere else
+        # once in each chapter, outside the text: its pages do not say her name
+        assert [text.count(f"Anna Marsh on {name.split()[0]}") for name in _CHAPTERS] == [1] * 4
+
+    def test_the_first_stays_where_its_chapter_does_not_name_it(self):
+        """A file of customers: the list on its first page does not say whose the pages after it are."""
+        names = ("Anna Marsh", "Ben Cole", "Carla Dent", "David Firth")
+        pages = [[(name, 50, 60 + 16 * at, 10) for at, name in enumerate(names)]]
+        text = _text(pages + [[(f"Customer: {name}", 50, 40, 10)] for name in names for _ in range(4)])
+
+        assert [text.count(f"Customer: {name}") for name in names] == [1] * 4
+        assert text.index(f" {5 * 12}") > text.index("Customer: Ben Cole") > text.index(f" {5 * 12 - 1}")
 
     def test_at_the_foot(self):
         assert _text(_book(lambda name, page: [(name, 200, 815, 9)])).count(_CHAPTERS[1]) == 1
@@ -107,17 +123,62 @@ class TestWhatStays:
         assert _text(pages).count("Keeper") == 6
 
 
+    @pytest.mark.parametrize("label", ["Question {}", "Invoice No. {}", "Article {}", "Room {}"])
+    def test_labels_that_count_with_the_pages(self, label):
+        """They stand as a number of the page would, and are the titles of what is under them."""
+        text = _text(_part(lambda page: [(label.format(page + 1), 50, 50, 10)]))
+
+        assert [text.count(label.format(number + 1)) for number in range(5)] == [1] * 5
+
+    def test_the_numbers_of_a_form(self):
+        text = _text(_part(lambda page: [("Number of crew", 50, 60, 10), (str(700 + 3 * page), 250, 60, 10)]))
+
+        assert [str(700 + 3 * page) in text for page in range(5)] == [True] * 5
+
+    def test_a_document_of_labels(self):
+        """Four labels, each on four pages in a row, and nothing else: no page holds running text."""
+        pages = [[(f"Jar of {_PLACES[page // 4]} honey", 50, 60, 12)] for page in range(16)]
+
+        assert convert(_pdf(pages, lines=0), "labels.pdf").text.count("honey") == 16
+
+    def test_the_parts_of_a_price_list(self):
+        """Each part under its name, one after the other at one height, over rows that are no running text."""
+        from reportlab.pdfgen import canvas
+
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=(595, 842), invariant=1)
+        for page in range(20):
+            pdf.setFont("Times-Roman", 10)
+            pdf.drawString(50, 790, _CHAPTERS[page // 5])
+            for row in range(20):
+                pdf.drawString(50, 760 - 14 * row, f"{_PLACES[(page * 20 + row) % 42]} rope {page * 20 + row}")
+            pdf.showPage()
+        pdf.save()
+
+        assert [convert(buffer.getvalue(), "prices.pdf").text.count(name) for name in _CHAPTERS] == [5] * 4
+
+    def test_one_text_on_a_few_pages(self):
+        """A head follows another: the instruction over the pages of one part is none."""
+        assert _text(_part(lambda page: [("Tick one box only on this page", 50, 50, 10)])).count("Tick one box only") == 5
+
+    def test_heads_on_less_than_half_of_the_pages(self):
+        pages = _book(lambda name, number: [(name, 200, 40, 9)], chapters=_CHAPTERS[:2])
+
+        assert _text(pages + [[] for _ in range(12)]).count(_CHAPTERS[1]) == 5
+        assert _text(pages + [[] for _ in range(6)]).count(_CHAPTERS[1]) == 1
+
+
 class TestThePageLimit:
     """What may still be taken out does not count against `max_chars`, and what cannot be is counted two pages later."""
 
     @staticmethod
-    def _told(pages, limit=None):
+    def _told(pages, limit=None, over_text=True):
         runs, found = _Runs(), []
         for number, text in enumerate(pages, start=1):
             if text is None:
                 continue
             lines = [_Line(0.0, 10.0, 50.0, 200.0, piece, 10.0) for piece in text]
-            found.append([line.text for line in runs.told(number, (limit or len(pages)) - number, text, lines, [True] * len(lines))])
+            found.append([line.text for line in runs.told(number, (limit or len(pages)) - number, lines, [True] * len(lines), over_text)])
         return found
 
     def test_a_line_is_told_when_its_run_has_ended(self):
@@ -125,6 +186,13 @@ class TestThePageLimit:
 
     def test_a_run_of_four_is_never_told(self):
         assert self._told([["a"], ["a"], ["b"], ["a"], ["a"], [], [], []], limit=90) == [[], [], [], [], ["b"], [], [], []]
+
+    def test_a_run_on_pages_without_running_text_is_told(self):
+        assert self._told([["a"]] * 4 + [[], [], []], limit=90, over_text=False) == [[], [], [], [], [], ["a"] * 4, []]
+
+    def test_a_number_at_either_end_is_none_of_the_text(self):
+        """Any number here: whether it is that of the page is known at the end, and a line that may go is not counted."""
+        assert self._told([["a 1"], ["a ii"], ["3 a"], ["a 9"], [], [], []], limit=90) == [[]] * 7
 
     def test_all_are_told_when_too_few_pages_are_left(self):
         assert self._told([["a"], ["a"], ["a"]]) == [["a"], ["a"], ["a"]]
