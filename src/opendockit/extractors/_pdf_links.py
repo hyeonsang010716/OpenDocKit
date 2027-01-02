@@ -9,6 +9,7 @@ twice to the next took it exponential time (an independent review; the form read
 """
 
 from bisect import bisect_left, bisect_right
+from functools import lru_cache
 import math
 import re
 from urllib.parse import unquote
@@ -165,10 +166,15 @@ _AS_IN_AN_ADDRESS = str.maketrans({"\u223c": "~", "\u02dc": "~", "\u2010": "-", 
 # What an address may be written without ('github.com/a', '10.1000/182'), and the mark of a sentence its link may take along
 _LEFT_OUT = re.compile(r"(?i)https?://(?:(?:dx\.)?doi\.org/|www\.)?")
 _AFTER_AN_ADDRESS = ".,;:)]"
+_ADDRESS_MAX = 2000
 
 
+@lru_cache(maxsize=256)
 def _forms_of(url: str) -> tuple[str, ...]:
-    """The ways a page may write the address `url` out, to be compared with `_as_address`."""
+    """The ways a page may write the address `url` out, to be compared with `_as_address`. An address longer than `_ADDRESS_MAX` is
+    not looked at."""
+    if len(url) > _ADDRESS_MAX:
+        return ()
     whole = [form for address in dict.fromkeys((url, unquote(url))) for form in (
         address, re.sub(r"(?i)^https?://", "", address), _LEFT_OUT.sub("", address, count=1))]
     return tuple(dict.fromkeys(_as_address(form).rstrip("/") for form in whole))
@@ -193,12 +199,20 @@ def addresses_over_lines(lines: list[_Line]) -> tuple[set[int], set[tuple[int, i
     written = url = ""
     for number, line in enumerate(lines):
         piece = _piece_at(line, 0)
-        if written and piece and piece[1] == url and (longer := _goes_on(written, piece[0], url)):
+        longer = text = ""
+        if written and piece and piece[1] == url:
+            # The line may end in one character more, the full stop the address is broken after (`_note_at_the_ends`)
+            text = line.text if len(line.text) == len(piece[0]) + 1 else piece[0]
+            longer = _goes_on(written, text, url)
+            if not longer:
+                text = piece[0]
+                longer = _goes_on(written, text, url)
+        if longer:
             pieces.append((number, 0))
             if longer in _forms_of(url):
                 whole.update(pieces)
                 going_on.update(line for line, _ in pieces[1:])
-            written = written + piece[0] if piece[0] == line.text else ""
+            written = written + text if text == line.text else ""
         else:
             written = ""
         if not written and (last := _piece_at(line, -1)):
@@ -207,13 +221,21 @@ def addresses_over_lines(lines: list[_Line]) -> tuple[set[int], set[tuple[int, i
     return going_on, whole
 
 
-def address_runs_on(previous: _Line, line: _Line) -> bool:
-    """Whether the two lines hold two pieces of one address that follow each other in it: they are of one paragraph."""
-    above, below = _piece_at(previous, -1), _piece_at(line, 0)
-    if not above or not below or above[1] != below[1]:
-        return False
-    both = _as_address(above[0] + below[0]).rstrip(_AFTER_AN_ADDRESS + "/")
-    return any(both in form for form in _forms_of(above[1]))
+def address_runs_on(lines: list[_Line], line: _Line) -> bool:
+    """Whether `line` begins with the next piece of the address the last of `lines`, a paragraph, ends in: it is of the paragraph. The
+    address is read from its beginning: 'Soup' and 'Salad' set apart, both with the address of '/soupsalad', are two headings."""
+    below = _piece_at(line, 0)
+    written = ""
+    for above in reversed(lines) if below else ():
+        piece = _piece_at(above, -1)
+        if not piece or piece[1] != below[1] or len(written) > len(below[1]):
+            return False
+        written = piece[0] + written
+        if _goes_on(written, below[0], below[1]):
+            return True
+        if piece[0] != above.text:
+            return False
+    return False
 
 
 def _goes_on(written: str, piece: str, url: str) -> str:
@@ -238,7 +260,7 @@ def _note_at_the_ends(line: _Line, text: str, url: str, start: int) -> None:
     """Note a link the line begins or ends with (`_Line.end_links`). One character after the link, at the end of the line, is
     taken with it: TeX sets the full stop an address is broken after outside the box of its link."""
     first, last = line.end_links or (None, None)
-    if start == 0:
+    if start == 0 and first is None:  # (of two links over one place the first is written: `_without_overlaps`)
         first = text, url
     if len(line.text) - 1 <= start + len(text):
         last = line.text[start:], url
@@ -271,7 +293,12 @@ def _without_address_pieces(entries: list[tuple[str, str, float, float, float, f
 
 def _within_address(text: str, url: str) -> bool:
     squeezed = re.sub(r"\W+", "", text).lower()
-    return bool(squeezed) and squeezed in re.sub(r"\W+", "", unquote(url)).lower()
+    return bool(squeezed) and squeezed in _letters_of(url)
+
+
+@lru_cache(maxsize=16)
+def _letters_of(url: str) -> str:
+    return re.sub(r"\W+", "", unquote(url)).lower()
 
 
 def _without_overlaps(found: list[tuple[str, str, int]]) -> tuple[tuple[str, str, int], ...]:
@@ -492,6 +519,8 @@ def _shows_its_address(text: str, url: str) -> bool:
     return bool(_ADDRESS_LIKE.fullmatch(text)) and _within_address(text, url)
 
 
+# What stands between two lines of a paragraph, in characters: a line break or two, and a mark
+_BETWEEN_LINES = 8
 # The hyphens a line may end in (`_pdf_paragraphs._HYPHENS`)
 _LINE_HYPHENS = ("-", "\u2010")
 # One line break and the spaces around it: what stands between two lines of one paragraph (a blank line ends one)
@@ -521,20 +550,28 @@ def _mark_links(text: str, lines: list[_Line]) -> str:
 
     The pieces of an address written out over the lines are no links: the address stands there (`addresses_over_lines`)."""
     text = _MARK_CHARACTERS.sub("", text)
+    if not any(line.links for line in lines):
+        return text
     pieces, position = [], 0
+    passed = 0  # where the text of the line before ends
     address = None  # of the link written last
     _, whole = addresses_over_lines(lines)
     for number, line in enumerate(lines):
-        if not line.links:
-            continue
         own = _MARK_CHARACTERS.sub("", line.text)
-        at = text.find(own, position)
+        if not line.links:
+            # Passed over where it stands next: a word of it may be the whole of a later line, whose link it took
+            at = text.find(own, passed, passed + len(own) + _BETWEEN_LINES)
+            if at >= 0 and not re.search(r"\w", text[passed:at]):
+                passed = at + len(own)
+            continue
+        at = text.find(own, passed)
         # The hyphen a line ended in went with the line break when it divided a word (`_pdf_paragraphs._hyphenated_word`)
         divided = at < 0 and own[-1:] in _LINE_HYPHENS
         if divided:
-            at = text.find(own[:-1], position)
+            at = text.find(own[:-1], passed)
         if at < 0:
             continue
+        passed = at + len(own) - divided
         cursor = at
         for linked, url, start in line.links:
             if (number, start) in whole:

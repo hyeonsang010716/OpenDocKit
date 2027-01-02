@@ -728,7 +728,7 @@ def _position_in_column(items: list[tuple[float, str, bool]], spans: list[tuple[
 def _group_paragraphs(lines: list[_Line], line_gap: _LineGap) -> list[_Paragraph]:
     paragraphs: list[_Paragraph] = []
     for index, line in enumerate(lines):
-        if (paragraphs and _continues(paragraphs[-1].lines[-1], line, line_gap)
+        if (paragraphs and (_continues(paragraphs[-1].lines[-1], line, line_gap) or _is_rest_of_an_address(paragraphs[-1].lines, line))
                 and not _opens_the_first_subsection(paragraphs[-1], lines, index)):
             paragraphs[-1].lines.append(line)
         else:
@@ -872,6 +872,12 @@ def _with_raised_heads(paragraphs: list[_Paragraph], marked: frozenset[int], bod
     return kept, marked, raised
 
 
+def _is_rest_of_an_address(lines: list[_Line], line: _Line) -> bool:
+    """Whether the line goes on with an address the paragraph `lines` ends in, set wider than the text or under its first words."""
+    previous = lines[-1]
+    return -previous.height <= line.top - previous.bottom <= 2 * previous.height and address_runs_on(lines, line)
+
+
 def _continues(previous: _Line, line: _Line, line_gap: _LineGap) -> bool:
     """Whether `line` is in the same paragraph as `previous`. `line_gap` is the ratio of the usual line gap to the line height."""
     if line.code or previous.code:
@@ -902,10 +908,7 @@ def _continues(previous: _Line, line: _Line, line_gap: _LineGap) -> bool:
     gap = line.top - previous.bottom
     allowed = line_gap.allowed(previous.size, previous.height)
     horizontally_overlaps = line.x0 < previous.x1 and previous.x0 < line.x1
-    if -previous.height * 0.3 <= gap and (gap <= allowed or line.goes_on) and horizontally_overlaps:
-        return True
-    # the rest of an address, set wider than the text or under the first words of it
-    return -previous.height <= gap <= 2 * previous.height and address_runs_on(previous, line)
+    return -previous.height * 0.3 <= gap and (gap <= allowed or line.goes_on) and horizontally_overlaps
 
 
 def _weight_breaks(previous: _Line, line: _Line) -> bool:

@@ -267,6 +267,78 @@ class TestAddressesOverLines:
         assert not text.replace("[", "").startswith(lines[0] + lines[1])
 
 
+    @pytest.mark.parametrize(("lines", "links", "last"), [
+        (["Web: https://a.example/", "terms", "acme", "Berlin"], [(2, "acme", "https://b.example/acme")], "[acme](https://b.example/acme)\nBerlin"),
+        (["Email or web: https://a.example/", "terms", "Email"], [(2, "Email", "https://b.example/")], "[Email](https://b.example/)"),
+        # a line between them, without a link
+        (["Email or web: https://a.example/", "terms", "Berlin", "Email"], [(3, "Email", "https://b.example/")], "Berlin\n[Email](https://b.example/)"),
+    ])
+    def test_the_next_link_is_on_its_own_line(self, lines, links, last):
+        """A word of the line before, or of the address, is as the whole line of the link: the link was put into the address."""
+        lines = [line.replace("a.example", "acme.example") for line in lines]
+        address = "https://acme.example/terms"
+        before = lines[0].split("https")[0]
+
+        text = self._text(lines, [(0, "https://acme.example/", address), (1, "terms", address), *links])
+
+        assert text == f"{before}{address}\n{last}"
+
+    def test_the_full_stops_outside_the_boxes_of_three_links(self):
+        address = "https://intranet.acme.example/a.html"
+        links = [(0, "https://intranet", address), (1, "acme.example/a", address), (2, "html", address)]
+
+        assert self._text(["See https://intranet.", "acme.example/a.", "html for more."], links) == f"See {address} for more."
+
+    def test_a_letter_after_the_box_of_a_link_is_no_part_of_the_address(self):
+        """It is asked with and without it."""
+        address = "https://acme.example/name"
+
+        assert self._text(["See https://acme.example/", "name\u201d"], [(0, "https://acme.example/", address), (1, "name", address)]) == f"See {address}\u201d"
+
+    def test_two_links_over_the_rest_of_an_address(self):
+        """The first is written, and it leads elsewhere: nothing is joined, and no address is lost."""
+        address, other = "https://acme.example/menu", "https://other.example/x"
+
+        text = self._text(["See https://acme.example/", "menu for more."], [(0, "https://acme.example/", address), (1, "menu for", other), (1, "menu", address)])
+
+        assert text == f"See https://acme.example/\n[menu for]({other}) more."
+
+    @pytest.mark.parametrize("keep_links", [True, False])
+    @pytest.mark.parametrize(("words", "address"), [(("Soup", "Salad"), "https://a.example/soupsalad"), (("1", "2"), "https://a.example/2025/12")])
+    def test_words_of_an_address_set_apart_stay_two_paragraphs(self, words, address, keep_links):
+        """They do not write the address from its beginning."""
+        lines = [(100 + 13 * index, f"Line {index} of the text, which is set close.") for index in range(8)] + [(230, words[0]), (256, words[1])]
+        data = _page(lines, [(8, words[0], address), (9, words[1], address)])
+
+        text = convert(data, "a.pdf", options=ConvertOptions(keep_links=keep_links)).sections[0].text
+
+        assert text.endswith(f"close.\n\n[{words[0]}]({address})\n\n[{words[1]}]({address})" if keep_links else f"close.\n\n{words[0]}\n\n{words[1]}")
+
+    def test_an_address_written_twice_over_lines_set_far_apart(self):
+        """The second begins again under the end of the first."""
+        address = "https://acme.example/name"
+        lines = [(100 + 13 * index, f"Line {index} of the text, which is set close.") for index in range(8)]
+        lines += [(230, "https://acme.example/"), (256, "name"), (282, "https://acme.example/"), (308, "name")]
+
+        text = convert(_page(lines, [(index, lines[index][1], address) for index in range(8, 12)]), "a.pdf").sections[0].text
+
+        assert text.endswith(f"close.\n\n{address}\n\n{address}")
+
+    @pytest.mark.timing
+    @pytest.mark.parametrize("keep_links", [True, False])
+    def test_a_very_long_address_over_many_lines_takes_no_time(self, keep_links):
+        """It was taken apart again for each line."""
+        import time
+
+        address = "https://a.example/" + "%61" * 50_000
+        data = _page([(20 + 3 * index, "aaaa") for index in range(250)], [(index, "aaaa", address) for index in range(250)])
+
+        started = time.perf_counter()
+        convert(data, "a.pdf", options=ConvertOptions(keep_links=keep_links))
+
+        assert time.perf_counter() - started < 5
+
+
 class TestPlaces:
     def test_the_link_is_on_the_word_under_it_not_an_earlier_one(self):
         line = "The report and the report of the board."
