@@ -5,6 +5,7 @@ from collections import Counter
 import re
 from typing import NamedTuple
 
+from opendockit._compat import sum
 from opendockit.extractors._pdf_model import _Line, _Page, _Paragraph
 
 
