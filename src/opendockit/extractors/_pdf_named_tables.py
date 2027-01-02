@@ -1,23 +1,34 @@
-"""Tables the document names: a caption ('Table 3: ...') beside horizontal rules of one width. What stands between those
-rules is one table, whatever the searches for tables made of it; where they found none, a part of it or pieces, it is read
-again as a whole, from where its words stand. Run after every other search for a table without a grid.
+"""Tables between horizontal rules of one width: those the document names (a caption, 'Table 3: ...', beside the rules),
+and those without a name that look like one (names of columns between the first two of three rules or more, rows under
+them). What stands between those rules is one table, whatever the searches for tables made of it; where they found none, a
+part of it or pieces, it is read again as a whole, from where its words stand. Run after every other search for a table
+without a grid.
 """
 
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from math import inf
 import re
 from statistics import median
 
 from opendockit._compat import sum
-from opendockit.extractors._pdf_banded_tables import _REGION_MAX_HEIGHT_RATIO, _RULES_MAX, _rule_groups
-from opendockit.extractors._pdf_drawings import _FIGURE_NAME, _are_labels_of_a_figure
+from opendockit.extractors._pdf_banded_tables import (
+    _EXTENT_TOLERANCE,
+    _PAGE_NUMBER,
+    _REGION_MAX_HEIGHT_RATIO,
+    _RULES_MAX,
+    _SAME_RULE_GAP,
+    _begins_again,
+    _crossed_by_bars,
+    _rule_groups,
+)
+from opendockit.extractors._pdf_drawings import _FIGURE_NAME, _are_labels_of_a_figure, _is_drawing, _row_boxes
 from opendockit.extractors._pdf_group_headers import _put_group_headers_on_top
 from opendockit.extractors._pdf_header_bands import _header_cells, _put_on_top
-from opendockit.extractors._pdf_model import _LONE_BULLET, _Line, _Page, _Table
+from opendockit.extractors._pdf_model import _LONE_BULLET, _Line, _original_lines_of, _Page, _Table
 from opendockit.extractors._pdf_paragraphs import _LEADER_RUN
 from opendockit.extractors._pdf_wrapped_rows import _lines_that_go_on
 from opendockit.markdown import render_table
@@ -82,32 +93,45 @@ _ROWS_FOR_A_LONE_CELL = 3
 _WRAPPED_CELLS, _BETWEEN_TWO_ROWS = 1.6, 1.0
 # This many rows over the first rule inside, each with a first cell, are rows of the table, not the lines of its header
 _HEADER_ROWS_MAX = 3
+# Between the rules of a table no caption names there is no empty stretch higher than this many sizes of the text, and no
+# two rules without text between them, but for a rule under its names drawn twice (no further apart than this, pt)
+_FREE_HEIGHT, _DOUBLE_RULE = 3.0, 6.0
+# A line of this many words or more that fills this share of the width, with gaps between its words that differ by less than
+# this share of the size, is a line of a justified paragraph
+_JUSTIFIED_WORDS, _JUSTIFIED_WIDTH, _EQUAL_GAPS = 5, 0.85, 0.12
+# In a table no caption names this share of the rows begin in the first column and this share is more than half filled; or
+# nearly all are, with values in this share of their cells, and the names in the first column stand for several rows each
+_ROWS_WITH_A_NAME, _FULL_ROWS, _NEARLY_ALL, _CELLS_WITH_VALUES, _ROWS_OF_A_NAME = 0.7, 0.6, 0.9, 0.5, 4
+# A cell goes on over two lines where the upper one has this many words or more in one of the columns
+_WORDS_OF_A_LINE = 4
 # A grid with fewer of its cells filled than this is no table, nor is one where fewer of the rows than `_ROWS_OF_CELLS_MIN`
 # hold two cells: text in a frame
 _FILLED_MIN, _ROWS_OF_CELLS_MIN = 0.4, 0.5
 
 _Region = tuple[float, float, list[float]]  # the left and right end of the rules, and their heights from the top down
+_Side = bool | None  # whether the caption of a region stands under it; None for a region without one
 _Piece = tuple[float, float, str]
 
 
 @dataclass(frozen=True, slots=True)
 class _Named:
-    """What a page holds before the searches for tables take lines out of it: the regions the document names as tables,
-    each with its lines, and the tables with rules."""
-    # the rules, whether the caption is under them, the lines between them, whether rows stand right past them
-    regions: tuple[tuple[_Region, bool, tuple[_Line, ...], bool], ...] = ()
+    """What a page holds before the searches for tables take lines out of it: the regions between rules that are tables
+    (named by the document, or with three rules or more), each with its lines, and the tables with rules."""
+    # the rules, where the caption is, the lines between them, whether rows stand right past them
+    regions: tuple[tuple[_Region, _Side, tuple[_Line, ...], bool], ...] = ()
     ruled: tuple[_Table, ...] = ()
 
 
 def _heights_of_named_tables(rules: list[tuple[float, float, float]], texts: Sequence[str], height: float) -> list[tuple[float, float]]:
-    """From where to where down a page a table that a caption names can stand: between the first and the last rule of a
-    run of rules of one width (`_regions`), on a page with a line that names a table. The lines there are read with the
+    """From where to where down a page a table between rules can stand: between the first and the last rule of a run of
+    rules of one width (`_regions`), of three or more on a page no line of which names a table. The lines there are read with the
     places of their words (`_may_be_of_a_named_table`); those of every line of such a page are several MB in a long
     document."""
-    if not 2 <= len(rules) <= _RULES_MAX or not any(_TABLE_NAME.match(text) for text in texts):
+    if not 2 <= len(rules) <= _RULES_MAX:
         return []
+    named = any(_TABLE_NAME.match(text) for text in texts)
     return [(tops[0], tops[-1]) for left, right, tops in _rule_groups(rules)
-            if right - left >= _WIDTH_MIN and not _are_the_frame_of_the_page(rules, left, tops, height)]
+            if right - left >= _WIDTH_MIN and (named or len(tops) > 2) and not _are_the_frame_of_the_page(rules, left, tops, height)]
 
 
 def _are_the_frame_of_the_page(rules: list[tuple[float, float, float]], left: float, tops: list[float], height: float) -> bool:
@@ -125,8 +149,8 @@ def _may_be_of_a_named_table(heights: list[tuple[float, float]], top: float, bot
 
 
 def _named_regions(page: _Page) -> _Named:
-    """The regions of the page between rules of one width that a caption names as a table (`_regions`)."""
-    if page.simple or not 2 <= len(page.rules) <= _RULES_MAX or not any(_TABLE_NAME.match(line.text) for line in page.lines):
+    """The regions of the page between rules of one width that may be tables (`_regions`)."""
+    if page.simple or not 2 <= len(page.rules) <= _RULES_MAX:
         return _Named()
     regions = []
     for (left, right, tops), below in _regions(page):
@@ -154,15 +178,16 @@ def _has_rows_past_the_rules(lines: list[_Line], inside: tuple[_Line, ...], left
     return False
 
 
-def _regions(page: _Page) -> list[tuple[_Region, bool]]:
-    """Each run of rules a caption names, and whether the caption stands under it."""
+def _regions(page: _Page) -> list[tuple[_Region, _Side]]:
+    """Each run of rules a caption names, and whether the caption stands under it; then the runs without one
+    (`_runs_without_a_caption`)."""
     names = [line for line in page.lines if _TABLE_NAME.match(line.text) or _FIGURE_NAME.match(line.text)]
     if len(names) > _NAMES_MAX:
         return []
     names += [line for line in page.lines if _ALGORITHM_NAME.match(line.text)]
     groups = [group for group in _rule_groups(page.rules) if group[1] - group[0] >= _WIDTH_MIN]
     lines = sorted(page.lines, key=lambda line: line.top + line.bottom)
-    found: dict[tuple[int, int], tuple[_Region, bool]] = {}
+    found: dict[tuple[int, int], tuple[_Region, _Side]] = {}
     for caption in names:
         if not _TABLE_NAME.match(caption.text) or _LEADER_RUN.search(caption.text):  # a line of a list of tables names none here
             continue
@@ -173,7 +198,66 @@ def _regions(page: _Page) -> list[tuple[_Region, bool]]:
             for part in _parts(lines, left, right, tops, others):
                 if len(part) > 1 and not _are_the_frame_of_the_page(page.rules, left, part, page.height):
                     found.setdefault((round(left), round(part[0])), ((left, right, part), tops[0] > tops[-1]))
+    for left, right, tops in groups:
+        for part in _runs_without_a_caption(lines, left, right, tops, names, groups):
+            if not any(min(right, other) > max(left, start) and min(part[-1], own[-1]) > max(part[0], own[0])
+                       for (start, other, own), _ in found.values()):
+                found[round(left), round(part[0])] = ((left, right, part), None)
     return list(found.values())
+
+
+def _runs_without_a_caption(lines: list[_Line], left: float, right: float, tops: list[float], names: list[_Line],
+                            groups: list[_Region]) -> list[list[float]]:
+    """The rules of one width cut wherever what stands between two of them is no part of a table: each run of three rules
+    or more. Nothing says where such a table ends, and the tables and the prose of a column share the ends of their rules."""
+    runs = [[tops[0]]]
+    between: list[list[list[_Line]]] = []
+    middles = [(line.top + line.bottom) / 2 for line in lines]
+    for upper, lower in pairwise(tops):
+        between.append(_rows_of([line for line in lines[bisect_right(middles, upper):bisect_left(middles, lower)]
+                                 if left <= (line.x0 + line.x1) / 2 <= right]))
+    for (upper, lower), rows, after, body in zip(pairwise(tops), between, [*between[1:], []], [*between[2:], [], []], strict=False):
+        if not rows and lower - upper <= _DOUBLE_RULE and len(runs[-1]) < 3:
+            continue  # drawn twice, under the names
+        if (not rows or _has_a_free_stretch(rows, upper, lower) or _is_prose(rows, left, right) or any(line in names for row in rows for line in row)
+                or len(runs[-1]) > 2 and _is_a_title_of_a_table(rows, after, body)
+                # the rules of another table: two or more of one width, narrower than these
+                or any(left <= start and end <= right and sum(upper < top < lower for top in others) > 1 for start, end, others in groups)):
+            runs.append([lower])
+        else:
+            runs[-1].append(lower)
+    return [run for run in runs if len(run) > 2]
+
+
+def _is_a_title_of_a_table(rows: list[list[_Line]], after: list[list[_Line]], body: list[list[_Line]]) -> bool:
+    """Whether one piece of text alone between two rules stands over the names of another table: what follows it under the
+    next rule is one row of cells without a digit, and under those several rows with no rule between them (`body`; a form has
+    one under every row). Under the title of a group of rows its rows follow, with their values."""
+    return (len(body) > 1 and len(rows) == 1 and _is_one_piece(rows[0]) and len(after) == 1 and not _is_one_piece(after[0])
+            and not any(character.isdigit() for line in after[0] for character in line.text))
+
+
+def _has_a_free_stretch(rows: list[list[_Line]], upper: float, lower: float) -> bool:
+    """Whether there is more free space between two rules than a table has."""
+    ends = [upper, *(max(line.bottom for line in row) for row in rows)]
+    starts = [*(min(line.top for line in row) for row in rows), lower]
+    return max(start - end for end, start in zip(ends, starts, strict=True)) > _FREE_HEIGHT * rows[0][0].size
+
+
+def _is_prose(rows: list[list[_Line]], left: float, right: float) -> bool:
+    """Whether the lines between two rules are text and no rows of a table: one piece each, or justified."""
+    return (len(rows) > 1 and all(_is_one_piece(row) for row in rows) or _are_lines_of_a_paragraph(rows, left, right)
+            or any(_is_justified(row, left, right) for row in rows))
+
+
+def _is_justified(row: list[_Line], left: float, right: float) -> bool:
+    """Whether a row is a line of a justified paragraph: its words are as far apart as the cells of a table can be, all of
+    them alike. The space after a mark at the end of a clause may be wider and is not looked at."""
+    words = sorted(word for line in row for word in _words_of(line))
+    if len(words) < _JUSTIFIED_WORDS or words[-1][1] - words[0][0] < _JUSTIFIED_WIDTH * (right - left):
+        return False
+    gaps = [after[0] - before[1] for before, after in pairwise(words) if before[2][-1:] not in ".,:;?!"]
+    return len(gaps) > 2 and max(gaps) - min(gaps) < _EQUAL_GAPS * row[0].size
 
 
 def _rules_beside(caption: _Line, groups: list[_Region]) -> list[_Region]:
@@ -240,8 +324,9 @@ def _parts(lines: list[_Line], left: float, right: float, tops: list[float], oth
 
 
 def _named_tables(page: _Page, named: _Named) -> list[tuple[_Table, tuple[_Line, ...]]]:
-    """Each region the document names as a table that the searches did not find as it is, read again from its lines as
-    they were before the searches: the table, and the lines it is made of.
+    """Each region between rules that the searches did not find as it is, read again from its lines as they were before
+    the searches: the table, and the lines it is made of. One without a caption is read only where it has the looks of a
+    table (`_has_names_and_rows`) and no row stands past its rules.
 
     Pinned by: test_pdf_named_tables.py (docs/decisions/pdf-tables.md).
     """
@@ -250,27 +335,107 @@ def _named_tables(page: _Page, named: _Named) -> list[tuple[_Table, tuple[_Line,
         if (len(inside) < _LINES_MIN or any(line.x0 < left - _PAST_THE_RULES or line.x1 > right + _PAST_THE_RULES for line in inside)
                 or any(line.code is not None for line in inside)):
             continue  # a listing between rules is a listing (`_pdf_code`)
-        tops, rows = _rows_of_the_table(_rows_of(list(inside)), rules, left, right, below)
+        tops, rows = _rows_of_the_table(_rows_of(list(inside)), rules, left, right, bool(below))
         if sum(map(len, rows)) < _LINES_MIN or _are_lines_of_a_paragraph(rows, left, right):
             continue
         # the cells of a table with rules are not among the lines: with one anywhere between its rules, the region is left
         if any(table.cells or any(table is other for other in named.ruled) for table in _tables_between(page, left, right, rules)):
             continue
-        table, rows = _table_of(page, left, right, tops, rows)
+        table, rows, header = _table_of(page, left, right, tops, rows)
         own = tuple(line for row in rows for line in row)
         if table is None or _are_labels_of_a_figure(page.named_figures, own, table.rows):
             continue
-        if goes_on and len(table.rows) <= _ROWS_OF_A_PART:
+        if below is None and (not _has_names_and_rows(table, own, tops, header) or _crossed_by_bars(page, left, right, tops)
+                              or _is_drawing(_row_boxes(table.spans, table.top, table.bottom, len(table.rows)), page.strokes)):
+            continue
+        if goes_on and (below is None or len(table.rows) <= _ROWS_OF_A_PART):
             continue  # the few rows between two rules of a table that has more of them: not the whole of it
         if _goes_on_past_the_rules(page.tables, own, tops):
             continue
         found = _tables_between(page, left, right, tops)
-        if _was_found_whole(found, own) and _was_found_right(found[0], table, left, right):
+        if below is None and _is_left_to_the_searches(page, left, right, tops, found):
+            continue
+        if _was_found_whole(found, own) and _was_found_right(found[0], table, left, right, by_its_name=below is None):
             continue
         if len(found) == 1 and _joins_numbers(table, found[0]):
             continue
         read.append((table, own))
     return read
+
+
+def _is_left_to_the_searches(page: _Page, left: float, right: float, tops: list[float], found: list[_Table]) -> bool:
+    """Whether a region no caption names is more than one table, or less than one: `found` are two tables or more, each
+    with a header of its own (a rule of both stands between them), a vertical line at an end of the rules makes it a box of
+    a form, which is for the search for ruled tables, or a table that was found goes on between rules beside these, drawn
+    at the same heights: the halves of a form, whose rules leave a space between them."""
+    if any(_begins_again(upper.rows, lower.rows) for upper, lower in pairwise(sorted(found, key=lambda table: table.top))):
+        return True
+    if any(min(abs(x - left), abs(x - right)) <= _EXTENT_TOLERANCE and top < tops[-1] - _SAME_RULE_GAP and bottom > tops[0] + _SAME_RULE_GAP
+           for x, top, bottom in page.uprights):
+        return True
+    beside = [(start, end, {height for height in tops if any(abs(height - top) <= _SAME_RULE_GAP for top in others)})
+              for start, end, others in _rule_groups(page.rules) if end <= left or start >= right]
+    return any(len(heights) > 2 and min(table.x1, end) - max(table.x0, start) > 0 for start, end, heights in beside for table in found)
+
+
+def _has_names_and_rows(table: _Table, own: tuple[_Line, ...], tops: list[float], named: bool) -> bool:
+    """Whether a table no caption names has the looks of one: names over its columns between the first two rules, and rows
+    under them that hold cells. The lines of the grid of a chart, a list in a frame and the boxes of a form do not.
+    `named`: the names were read as the header of the table; rows over the first rule that were not are its names where
+    one of them has a cell in every column but the first."""
+    rows = _rows_of(list(own))
+    names = [row for row in rows if _middle_of(row) < tops[1]]
+    header, *body = table.rows
+    if len(tops) < 3 or len(body) < 2 or not any(character.isalpha() for row in names for line in row for character in line.text):
+        return False
+    # names on several lines each are one row of the table; the lines are else rows of their own
+    if len(names) > (2 * _HEADER_ROWS_MAX if len(body) <= len(rows) - len(names) else _HEADER_ROWS_MAX):
+        return False
+    under = [row for row in rows if tops[1] < _middle_of(row) < tops[2]]
+    if header[0] and not all(header) and len(under) == 1 and all(body[0]) and not any(map(str.isdigit, "".join(body[0]))):
+        return False  # the last row of the table above, over the names of this one
+    if not named and not any(all(row[1:]) for row in table.rows[:len(names)]):
+        return False
+    if sum(len(parts := cell.split()) > 1 and all(map(_NUMBER.fullmatch, parts)) for row in table.rows for cell in row) > 1:
+        return False  # several numbers in a cell: the labels of a chart between the lines of its grid
+    last = [row[-1] for row in table.rows]
+    if all(map(_PAGE_NUMBER.match, last)) and all(int(lower) >= int(upper) for upper, lower in pairwise(last)):
+        return False  # a list of contents
+    full = sum(sum(map(bool, row)) > len(row) / 2 for row in body)
+    values = [any(character.isdigit() for character in cell) for row in body for cell in row[1:] if cell]
+    of_values = full >= _NEARLY_ALL * len(body) and sum(values) >= _CELLS_WITH_VALUES * len(values)
+    if sum(map(bool, header)) < 2 and not (of_values and len(header) == 2 and header[1]):
+        return False  # (of two columns the first may go without a name)
+    begun = sum(bool(row[0]) for row in body)
+    if begun >= _ROWS_WITH_A_NAME * len(body):
+        return full >= _FULL_ROWS * len(body)
+    return (of_values and all(header[1:]) and begun * _ROWS_OF_A_NAME >= len(body)
+            and sum(bool(row[1]) for row in body) >= _NEARLY_ALL * len(body))
+
+
+def _found_beside(page: _Page, before: list[_Table], lines: list[_Line],
+                  regions: list[tuple[_Line, ...]]) -> tuple[list[_Table], set[int]]:
+    """The tables without a grid that the searches found clear of some regions, each given by its lines, and the `id` of
+    the lines they are made of. `before` and `lines` are the tables and the lines of the page before the searches; a line
+    that stands among the cells of such a table and is still on the page is none of its own."""
+    boxes = [(min(line.x0 for line in own) - _MIDDLE_PAST_THE_RULES, min(line.top for line in own) - _MIDDLE_PAST_THE_RULES,
+              max(line.x1 for line in own) + _MIDDLE_PAST_THE_RULES, max(line.bottom for line in own) + _MIDDLE_PAST_THE_RULES)
+             for own in regions]
+    found = [table for table in page.tables if not table.cells and not any(table is other for other in before)
+             and not any(min(table.x1, right) > max(table.x0, left) and min(table.bottom, bottom) > max(table.top, top)
+                         for left, top, right, bottom in boxes)]
+    left_over = {id(line) for line in page.lines}
+    # the box of a row with a cell of several lines may be that of its middle line
+    of_cells = {id(original) for table in found for row in table.lines for line in row for original in _original_lines_of(line)}
+    return found, {id(line) for line in lines if id(line) not in left_over and (id(line) in of_cells or any(
+        table.x0 - 1 <= (line.x0 + line.x1) / 2 <= table.x1 + 1 and table.top - 1 <= (line.top + line.bottom) / 2 <= table.bottom + 1
+        for table in found))}
+
+
+def _still_on_the_page(named: _Named, page: _Page) -> _Named:
+    """The regions whose lines are all on the page: those set apart as columns of text are read as such, and not again."""
+    left = {id(line) for line in page.lines}
+    return replace(named, regions=tuple(region for region in named.regions if all(id(line) in left for line in region[2])))
 
 
 def _from_the_left(tables: list[_Table], read: Collection[int]) -> None:
@@ -295,26 +460,37 @@ def _goes_on_past_the_rules(tables: list[_Table], inside: tuple[_Line, ...], top
     return any((table.top < tops[0] - size or table.bottom > tops[-1] + size) and _holds(table, inside) for table in tables)
 
 
-def _was_found_right(found: _Table, read: _Table, left: float, right: float) -> bool:
+def _was_found_right(found: _Table, read: _Table, left: float, right: float, by_its_name: bool = False) -> bool:
     """Whether the one table the searches made of the region is kept, and not the one read from its rules (`read`).
 
     It is, unless it shows what it missed: it reaches past the ends of the rules (it holds what stands beside the table
-    too), the space between the lines tells the rows of the one read (`_Table.rows_by_space`), it has fewer columns for
-    as many rows (it joined columns: '94.63 11.76' in one cell), or it is the table without its header. A column it
-    missed has a name and two values, or values in more than half of the rows under the
-    first: the three counts of a last row, each set under two columns, are none, nor is what stands in brackets after
-    two of the names of the rows."""
+    too), it holds several rows in one (`_is_several_rows`), the space between the lines tells the rows of the one read
+    (`_Table.rows_by_space`), it has fewer columns for as many rows (it joined columns: '94.63 11.76' in one cell), or it
+    is the table without its header. A column it missed has a name and two values, or values in more than half of the
+    rows under the first: the three counts of a last row, each set under two columns, are none, nor is what stands in
+    brackets after two of the names of the rows. Where no caption names the table it has a name (`by_its_name`): two words
+    of a label set far apart to fill its cell are no columns."""
     if found.x0 < left - _PAST_THE_RULES or found.x1 > right + _PAST_THE_RULES:
+        return False
+    if any(map(_is_several_rows, found.rows)) and not any(map(_is_several_rows, read.rows)):
         return False
     columns = len(found.rows[0])
     if read.rows_by_space and len(read.rows[0]) == columns:
         return False
     under = len(read.rows) - 1
     filled = [(bool(name), sum(map(bool, values))) for name, *values in zip(*read.rows, strict=True)]
-    full = sum(count > _FULL_COLUMN * under or (named and count >= _ROWS_OF_A_COLUMN) for named, count in filled)
+    full = sum((count > _FULL_COLUMN * under and (named or not by_its_name)) or (named and count >= _ROWS_OF_A_COLUMN)
+               for named, count in filled)
     if full > columns and len(read.rows) <= len(found.rows) + 1:
         return False
     return not (len(read.rows[0]) == columns and read.rows[1:] == found.rows)
+
+
+def _is_several_rows(row: list[str]) -> bool:
+    """Whether the cells of a row hold the lines of several rows: as many in two cells, in one of them numbers alone."""
+    stacks = [lines for cell in row if len(lines := cell.split("<br>")) > 1]
+    return any(len(lines) == len(others) and all(map(_NUMBER.fullmatch, " ".join(lines).split()))
+               for lines in stacks for others in stacks if others is not lines)
 
 
 def _joins_numbers(read: _Table, found: _Table) -> bool:
@@ -419,7 +595,7 @@ _Row = tuple[list[str], float, float]  # the cells of a row, its top and its bot
 
 
 def _table_of(page: _Page, left: float, right: float, tops: list[float],
-              lines: list[list[_Line]]) -> tuple[_Table | None, list[list[_Line]]]:
+              lines: list[list[_Line]]) -> tuple[_Table | None, list[list[_Line]], bool]:
     """The table the rows between the rules make, and those of the rows that are in it: the rows over its first inner
     rule are its header (`_pdf_header_bands` reads them, as it does for a table found without it), a column ends where
     next to no row has text.
@@ -430,30 +606,31 @@ def _table_of(page: _Page, left: float, right: float, tops: list[float],
     body = [index for index in range(len(lines)) if bands[index] > min(bands)]
     if not body or (len(body) < 2 and len(lines) - len(body) > 2):
         body = list(range(len(lines)))  # a rule over the last row alone sets that row apart, not a header
-    over = lines[:len(lines) - len(body)]
+    over, header = lines[:len(lines) - len(body)], False
     table = _rows_as_a_table(page, left, right, tops, lines[len(over):], bands[len(over):], over)
     if table is not None and _is_a_list(table.rows):
-        return None, lines
+        return None, lines, False
     if table is not None and over:
         band = [line for row in over for line in row]
         rows_of_their_own = len(over) >= _HEADER_ROWS_MAX and all(_pieces_of(row[0])[0][0] < table.spans[0][1] for row in over)
         if not rows_of_their_own and _put_group_headers_on_top(page, table, over):
-            pass  # written with the names of its groups over their columns
-        elif not rows_of_their_own and (header := _header_cells(page, table, band, False)) is not None:
-            _put_on_top(table, header, band, False)
+            header = True  # written with the names of its groups over their columns
+        elif not rows_of_their_own and (names := _header_cells(page, table, band, False)) is not None:
+            _put_on_top(table, names, band, False)
+            header = True
         elif len(over) == 1 and _is_one_piece(over[0]):
             lines = lines[1:]
         else:
             _put_rows_on_top(table, over)
     if table is None or len(table.rows) < 2:
-        return None, lines
+        return None, lines, False
     filled = [sum(map(bool, row)) for row in table.rows]
     if sum(filled) < _FILLED_MIN * len(filled) * len(table.spans) or sum(cells > 1 for cells in filled) < _ROWS_OF_CELLS_MIN * len(filled):
-        return None, lines
+        return None, lines, False
     own = [line for row in lines for line in row]
     table.top, table.bottom = min(line.top for line in own), max(line.bottom for line in own)
     table.x0, table.x1 = min(line.x0 for line in own), max(line.x1 for line in own)
-    return table, lines
+    return table, lines, header
 
 
 def _is_a_list(rows: list[list[str]]) -> bool:
@@ -527,17 +704,19 @@ def _body_of(lines: list[list[_Line]], bands: list[int], columns: list[tuple[flo
              by_column: list[list[str]], goes_on: set[int]) -> list[_Row]:
     """The rows of the body: each word in its column, the title of a group of rows (one piece of text that stands over
     several columns) whole in the first, and a row that goes on with the cells of the row above joined to it: one of
-    `goes_on` (`_lines_that_go_on`) or, in a table whose rows no space tells, one without a first cell and with few others."""
+    `goes_on` (`_lines_that_go_on`) or, in a table whose rows no space tells, one without a first cell and with few others
+    or one whose cells had no room above (`_had_no_room_above`)."""
     grid: list[_Row] = []
     last = None
+    ends = [end for _, end in _extents_of(columns, [_words_of(line) for row in lines for line in row])]
     for index, (row, cells) in enumerate(zip(lines, by_column, strict=True)):
         if _is_one_piece(row) and (sum(map(bool, cells)) > 1 or _stands_over_several(row[0], columns)):
             cells = [_pieces_of(row[0])[0][2]] + [""] * (len(columns) - 1)
         top, bottom = min(line.top for line in row), max(line.bottom for line in row)
         same_band = grid and last is not None and bands[last] == bands[index]
         apart = _middle_of(row) - _middle_of(lines[last]) if last is not None else 0.0
-        if index in goes_on or not goes_on and same_band and not cells[0] and (
-                sum(map(bool, cells)) <= max(1, len(columns) // 2) and apart < _WRAPPED_CELLS * size):
+        if index in goes_on or not goes_on and same_band and apart < _WRAPPED_CELLS * size and (
+                not cells[0] and sum(map(bool, cells)) <= max(1, len(columns) // 2) or _had_no_room_above(lines[last], row, columns, ends, size)):
             joined = [f"{upper}<br>{lower}" if upper and lower else upper or lower for upper, lower in zip(grid[-1][0], cells, strict=True)]
             grid[-1] = (joined, grid[-1][1], bottom)
         elif same_band and cells[0] and not any(cells[1:]) and apart < _BETWEEN_TWO_ROWS * size:
@@ -546,6 +725,25 @@ def _body_of(lines: list[list[_Line]], bands: list[int], columns: list[tuple[flo
             grid.append((cells, top, bottom))
         last = index
     return grid
+
+
+def _had_no_room_above(upper: list[_Line], lower: list[_Line], columns: list[tuple[float, float]], ends: list[float], size: float) -> bool:
+    """Whether the cells of a line go on with those of the line above: each stands under text that its first word would
+    not have fitted behind (`ends`: where the text of each column ends), and they begin with small letters: half of them,
+    or all where one is in the first column, under a name of more than one word. Names and values of one line each fill
+    their columns too, but do not begin so; where they do (the names of variables), each row fills every column, and a line
+    with a first cell that does is a row of its own."""
+    lows = [low for low, _ in columns]
+    above, below = ([[word for line in row for word in _words_of(line) if bisect_right(lows, (word[0] + word[1]) / 2) - 1 == column]
+                     for column in range(len(columns))] for row in (upper, lower))
+    for first, second, end in zip(above, below, ends, strict=True):
+        if second and (not first or max(word[1] for word in first) + _SPACE * size + second[0][1] - second[0][0] <= end):
+            return False
+    small = [cell[0][2][:1].islower() for cell in below if cell]
+    if all(below):
+        return False  # a row of a list of names and what they mean, or a title over all of its columns
+    return ((all(small) and len(above[0]) > 1 if below[0] else sum(small) >= len(small) / 2)
+            and any(second and len(first) >= _WORDS_OF_A_LINE for first, second in zip(above, below, strict=True)))
 
 
 def _stands_over_several(line: _Line, columns: list[tuple[float, float]]) -> bool:
@@ -565,7 +763,7 @@ def _columns_of(page: _Page, left: float, right: float, tops: list[float], rows:
     drawn = ({cut for cut in cuts if any(abs(x - cut) <= size for x in uprights)}
              | {x for x in uprights if all(abs(x - cut) > size for cut in cuts)})
     # no word of the table stands further out than `_PAST_THE_RULES`; a column without text (beside a rule at the side) is none
-    edges = _without_lone_cells([left - _PAST_THE_RULES, *sorted({*cuts, *drawn}), right + _PAST_THE_RULES], drawn, rows, names)
+    edges = _without_lone_cells([left - _PAST_THE_RULES, *sorted({*cuts, *drawn}), right + _PAST_THE_RULES], drawn, rows, names, size)
     filled = {bisect_right(edges, (start + end) / 2) for row in rows for start, end, _ in row}
     return [(low, high) for column, (low, high) in enumerate(pairwise(edges), 1) if column in filled]
 
@@ -576,11 +774,14 @@ def _wide_gaps_of(rows: list[list[_Piece]], size: float) -> list[tuple[float, fl
     return [(start, end) for start, end in _gaps_of(rows, int(_ROWS_CROSSING_MAX * len(rows))) if end - start >= least]
 
 
-def _without_lone_cells(edges: list[float], drawn: set[float], rows: list[list[_Piece]], names: Sequence[_Piece]) -> list[float]:
+def _without_lone_cells(edges: list[float], drawn: set[float], rows: list[list[_Piece]], names: Sequence[_Piece],
+                        size: float) -> list[float]:
     """The edges of the columns without those that set one cell apart from the text beside it: where a single row has text
     in a column, next to other text of that row, and no name stands over it, that text is of the cell beside it (the end
-    of a long cell that reaches further than the others, a word after a wide space) and no column. It goes with the
-    nearer side, unless a rule is drawn between them. A table of two rows shows no column by two cells."""
+    of a long cell that reaches further than the others, a word after a wide space) and no column; nor is the text of a
+    few rows of many, each a space from the text on the same side. It goes with the nearer side, unless a rule is drawn
+    between them. A name that reaches past the column on both sides is that of a group of columns. A
+    table of two rows shows no column by two cells."""
     if len(rows) < _ROWS_FOR_A_LONE_CELL:
         return edges
     edges = list(edges)
@@ -588,27 +789,47 @@ def _without_lone_cells(edges: list[float], drawn: set[float], rows: list[list[_
     for number, row in enumerate(rows):
         for piece in row:
             held[min(max(bisect_right(edges, (piece[0] + piece[1]) / 2), 1), len(held)) - 1].append((number, piece))
-    named = {min(max(bisect_right(edges, (start + end) / 2), 1), len(held)) - 1 for start, end, _ in names}
+    named, grouped = set(), set()
+    for start, end, _ in names:
+        column = min(max(bisect_right(edges, (start + end) / 2), 1), len(held)) - 1
+        if start >= edges[column] or end <= edges[column + 1]:
+            named.add(column)
+        else:
+            grouped.add(column)
+    few = max(1, int(_ROWS_CROSSING_MAX * len(rows)))
     kept = [index not in named for index in range(len(held))]  # whether no name stands over the column
+    far = [index not in grouped for index in range(len(held))]  # whether its text may be further off than a space
     column = 0
     while column < len(held):
         pieces = held[column]
-        if not pieces or not kept[column] or any(number != pieces[0][0] for number, _ in pieces):
+        side = _side_it_is_of(pieces, rows, few, size, far[column]) if pieces and kept[column] else None
+        if side is None or not 0 < column + side < len(edges) - 1 or edges[column + side] in drawn:
             column += 1
             continue
-        start, end = min(piece[0] for _, piece in pieces), max(piece[1] for _, piece in pieces)
-        row = rows[pieces[0][0]]
-        before = min((start - other[1] for other in row if other[1] <= start), default=inf)
-        after = min((other[0] - end for other in row if other[0] >= end), default=inf)
-        side = column if before <= after else column + 1  # the edge between the cell and the nearer text
-        if min(before, after) == inf or not 0 < side < len(edges) - 1 or edges[side] in drawn:
-            column += 1
-            continue
+        side += column  # the edge between the cell and the nearer text
         held[side - 1] += held[side]
         kept[side - 1] = kept[side - 1] and kept[side]
-        del held[side], kept[side], edges[side]
+        far[side - 1] = far[side - 1] and far[side]
+        del held[side], kept[side], far[side], edges[side]
         column = side - 1  # the two as one may be a cell alone again, beside a column without text
     return edges
+
+
+def _side_it_is_of(pieces: list[tuple[int, _Piece]], rows: list[list[_Piece]], few: int, size: float, far: bool) -> int | None:
+    """With which side the text of a column goes that few rows have text in: 0 for the left, 1 for the right, None where
+    it is a column. It stands a space from the text of that side; that of one row alone may stand further off (`far`)."""
+    numbers = {number for number, _ in pieces}
+    if len(numbers) > few:
+        return None
+    sides = set()
+    for number in numbers:
+        start, end = min(piece[0] for of, piece in pieces if of == number), max(piece[1] for of, piece in pieces if of == number)
+        before = min((start - other[1] for other in rows[number] if other[1] <= start), default=inf)
+        after = min((other[0] - end for other in rows[number] if other[0] >= end), default=inf)
+        if min(before, after) == inf or (len(numbers) > 1 or not far) and min(before, after) > _PIECE_GAP * size:
+            return None
+        sides.add(0 if before <= after else 1)
+    return sides.pop() if len(sides) == 1 else None
 
 
 def _gaps_of(rows: list[list[_Piece]], allowed: int) -> list[tuple[float, float]]:
