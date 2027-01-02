@@ -2733,6 +2733,7 @@ PDFPageAggregatorWithMarkedContent.render_image = _render_image_with_its_clip
 
 
 _CLIP_SLACK = 2.0  # points a shape may stand out of its clip or of the page
+_APART = 0.01  # two clips further apart than this have no part in common
 _SEEN_ALPHA = 1 / 255  # the least opacity a page drawn in 256 shades shows anything of
 _TEXT_AREA = 0.6  # of the page, across or upwards: the clip of its text is longer, one of a band or a tile is not
 _THIN = 3.0  # a filled box no wider than this is a line
@@ -2767,8 +2768,8 @@ def _paint_path_inside_its_clip(self: PDFPageAggregatorWithMarkedContent, gstate
         return
     args = (stroke, fill, *args)
     clip = getattr(gstate, _CLIP, None)
-    if clip is not None and max(clip[0] - clip[2], clip[1] - clip[3]) > _CLIP_SLACK:
-        return  # clips that have no part in common: nothing is seen
+    if clip is not None and max(clip[0] - clip[2], clip[1] - clip[3]) > _APART:
+        return  # clips that have no part in common: nothing is seen, and a clip is followed as a box no smaller than itself
     shapes = getattr(self.cur_item, "_objs", None)
     if clip is None or shapes is None or self.__dict__.get(_PAINTING):
         _paint_path(self, gstate, *args)
