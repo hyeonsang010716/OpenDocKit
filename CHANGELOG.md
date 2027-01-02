@@ -97,6 +97,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - PDF: a web address broken over lines is written in one piece where its links say so. `https://github.com/` with `acme/name` on the next line
   named another page; in fifty papers 205 of 936 addresses were cut, and 10 are now.
+- Pictures with Pillow 13.1 (released on 2027-01-02, and what a new install takes): a JPEG over 179 million pixels is read reduced again and not
+  refused as corrupted, and a PNG whose palette has transparent entries keeps them.
 - PDF: signs of papers set with LaTeX that were left out or read as two are read as what they are: `≠` (a sentence said `j = k` for `j ≠ k`), `∉`,
   `≅`, `↦`, `ℏ`, the double brackets, and the sums, products and unions in the lines of papers set in the fonts of ACM.
 - PDF: a formula at the start of a line in the right column no longer hides the gap between the columns, which put paragraphs of

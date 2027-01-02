@@ -3,11 +3,12 @@
 import base64
 from io import BytesIO
 
-from PIL import Image
+from PIL import Image, JpegImagePlugin
 import pytest
 
 from opendockit import ConvertOptions, DocumentFormat, convert
-from opendockit.exceptions import DocumentTooLargeError
+from opendockit.exceptions import CorruptedDocumentError, DocumentTooLargeError
+from opendockit.image import _open_within_pixel_limit, _place_of_the_size
 from tests import builder, needs_openai_extra
 
 
@@ -105,6 +106,50 @@ class TestVeryLargePictures:
 
         assert result.format is DocumentFormat.IMAGE
         assert [(image.width, image.height) for image in result.images] == [(512, 384)]
+
+    def test_the_reduced_picture_is_the_picture(self):
+        """Since Pillow 13.1 the header says another size while it is read: the pixels and the profile are those of the file."""
+        image = Image.new("RGB", (3200, 2400), (200, 30, 30))
+        image.paste((30, 30, 200), (1600, 0, 3200, 2400))
+        buffer = BytesIO()
+        image.save(buffer, format="JPEG", quality=90, icc_profile=b"PROFILE" * 20000, comment=b"a comment")
+
+        opened = _open_within_pixel_limit(buffer.getvalue(), 512)
+        opened.load()
+
+        assert opened.size == (400, 300) or opened.size == (800, 600)
+        left, right = opened.getpixel((20, 100)), opened.getpixel((opened.width - 20, 100))
+        assert left[0] > 180 > 60 > left[2] and right[2] > 180 > 60 > right[0]
+        assert opened.info["icc_profile"] == b"PROFILE" * 20000
+
+    def test_the_limit_of_the_process_is_not_touched(self, monkeypatch):
+        seen = []
+        opening = JpegImagePlugin.JpegImageFile.__init__
+
+        def watched(self, *args, **kwargs):
+            seen.append(Image.MAX_IMAGE_PIXELS)
+            opening(self, *args, **kwargs)
+
+        monkeypatch.setattr(JpegImagePlugin.JpegImageFile, "__init__", watched)
+        convert(_jpeg(3200, 2400), "panorama.jpg")
+
+        assert seen and set(seen) == {500_000}
+
+    def test_a_jpeg_with_two_sizes_is_refused(self):
+        data = _jpeg(3200, 2400)
+        place = _place_of_the_size(data) - 5
+        length = 2 + int.from_bytes(data[place + 2:place + 4], "big")
+
+        with pytest.raises((DocumentTooLargeError, CorruptedDocumentError)):
+            convert(data[:place + length] + data[place:], "panorama.jpg", options=ConvertOptions(image_max_side=512))
+
+    @pytest.mark.parametrize(("data", "place"), [
+        (b"\xff\xd8\xff\xe0\0\4ab\xff\xff\xc0\0\x0b\x08\0\7\0\x09\1\1\x11\0", 14),
+        (b"\xff\xd8\xff\xc4\0\4ab\xff\xda\0\4ab\xff\xc0\0\x0b\x08\0\7\0\x09", None),    # a table is no frame; after the scan
+        (b"\xff\xd8\xff\xe0\xff\xff", None), (b"\xff\xd8\xff", None), (b"\xff\xd8\xff\xe0\0\4abnothing of a marker", None),
+    ])
+    def test_where_a_jpeg_says_its_size(self, data, place):
+        assert _place_of_the_size(data) == place
 
     def test_jpeg_too_large_even_at_one_eighth_is_rejected_as_too_large(self):
         data = _jpeg(9000, 1000)  # at 1/8 it is 1125×125 → 140 thousand pixels, but the limit is lowered so that it is over

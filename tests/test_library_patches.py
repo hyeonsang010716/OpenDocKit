@@ -119,6 +119,7 @@ CHECKED = {
 # method would leave OpenDocKit's assignment doing nothing, silently. Each with the fingerprints of the versions of
 # uv.lock and of the lowest ones pyproject.toml allows (python-docx 1.1.0 lacks the `-> str` of `reltype`).
 RELIED_ON = {
+    "PIL.Image:Image.size": {"497039fa5f5b1826"},  # image.py, the size of a JPEG whose header said another while it was read
     "bs4.builder:TreeBuilder._replace_cdata_list_attribute_values": {"689adc2965877544"},  # _html_base.py, `counted`
     "docx.opc.rel:_Relationship.reltype": {"3993fa4be219cf7d", "7ed02e59f5040eb1"},  # docx.py, a part's missing type
     "openpyxl.worksheet._read_only:ReadOnlyWorksheet._get_row": {"6b7e82853f51a492"},  # spreadsheet.py, `bounded_row`
@@ -144,6 +145,7 @@ _PRIVATE_ASSIGNMENTS = {
     "_parse_string": "pdfminer.pdfinterp:PDFContentParser._parse_string",
     "_reltype": "docx.opc.rel:_Relationship.reltype",
     "_replace_cdata_list_attribute_values": "bs4.builder:TreeBuilder._replace_cdata_list_attribute_values",
+    "_size": "PIL.Image:Image.size",
     "_text": "pdfminer.layout:LTChar.get_text",
     # OpenDocKit's own: a mark on a pdfminer graphic state, a nested table of markdown.py being drawn
     "_opendockit_blended": None,
