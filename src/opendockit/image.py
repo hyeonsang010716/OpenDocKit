@@ -254,6 +254,13 @@ def _at_level(image: Image.Image, level: int) -> Image.Image:
     return ImageChops.darker(low_is, high_is)
 
 
+def _has_a_transparent_palette(image: Image.Image) -> bool:
+    """Whether entries of the palette are transparent. Pillow says it in `info["transparency"]`, and since 13.1, for a PNG with
+    a level for each entry, in the palette alone: a logo came out with the colour of its transparent entries as background
+    (Pinned by: test_image.py::TestTransparencyOfEveryMode::test_levels_of_the_palette_of_a_png)."""
+    return image.mode == "P" and ("transparency" in image.info or (image.palette is not None and image.palette.mode.endswith("A")))
+
+
 def _with_its_key_as_alpha(image: Image.Image) -> Image.Image:
     """An `L`, `1` or `RGB` picture with a transparent grey level or colour (`info["transparency"]`) as `LA` or `RGBA`, with
     exactly the pixels of that colour transparent; any other picture as it is. A key no pixel can have (out of range, or
@@ -288,7 +295,7 @@ def _blendable(image: Image.Image) -> Image.Image:
     The written picture is the same mode as before (`_encoded` converts to RGB or RGBA)."""
     if image.mode == "1":
         return image.convert("L")
-    if image.mode == "PA" or (image.mode == "P" and "transparency" in image.info):
+    if image.mode == "PA" or _has_a_transparent_palette(image):
         return image.convert("RGBA")
     if image.mode == "P":
         return image.convert("RGB")
@@ -516,7 +523,7 @@ def _open_within_pixel_limit(data: bytes, max_side: int) -> Image.Image:
     if not data.startswith(_JPEG_MAGIC):
         raise ImageTooLarge("image too large")
 
-    jpeg = JpegImagePlugin.JpegImageFile(BytesIO(data))
+    jpeg = _open_large_jpeg(data)
     # Deliberate: a progressive JPEG over the limit is not read. Its decoder keeps the coefficients of the whole picture in
     # memory whatever the reduction, so the limit on the reduced size does not bound it: a 20000×20000 one (1.5 MB) took 946 MB
     # where a baseline one took 148 MB
@@ -540,6 +547,50 @@ def _open_within_pixel_limit(data: bytes, max_side: int) -> Image.Image:
         jpeg.close()
         raise ImageTooLarge("image too large")
     return jpeg
+
+
+def _open_large_jpeg(data: bytes) -> JpegImagePlugin.JpegImageFile:
+    """The JPEG decoder over a picture of any size, to be read reduced.
+
+    Since 13.1 Pillow checks its limit inside the decoder too, as the header is read, and no reduction can be asked for before.
+    Deliberate: the header says 1 by 1 while it is read, and is put back before a pixel is decoded. The other way is to lift
+    `MAX_IMAGE_PIXELS`, which holds for the whole process: another thread would open any picture in that moment (Pinned by:
+    test_core_image_and_assembly.py::TestVeryLargePictures)."""
+    file = BytesIO(data)
+    try:
+        return JpegImagePlugin.JpegImageFile(file)
+    except Image.DecompressionBombError:
+        place = _place_of_the_size(data)
+    if place is None:
+        raise ImageTooLarge("image too large")
+    size = data[place:place + 4]
+    file.seek(place)
+    file.write(b"\0\1\0\1")
+    file.seek(0)
+    try:
+        jpeg = JpegImagePlugin.JpegImageFile(file)
+    except Image.DecompressionBombError as error:    # a second header
+        raise ImageTooLarge("image too large") from error
+    file.seek(place)
+    file.write(size)
+    jpeg._size = int.from_bytes(size[2:], "big"), int.from_bytes(size[:2], "big")
+    return jpeg
+
+
+def _place_of_the_size(data: bytes) -> int | None:
+    """Where a JPEG says its height and width, two bytes each: in the first frame header (SOF)."""
+    place = 2
+    while place + 9 <= len(data) and data[place] == 0xFF:
+        marker = data[place + 1]
+        if marker == 0xFF:    # a fill byte
+            place += 1
+        elif 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            return place + 5
+        elif marker == 0xDA:
+            return None
+        else:
+            place += 2 + (0 if 0xD0 <= marker <= 0xD8 or marker == 0x01 else int.from_bytes(data[place + 2:place + 4], "big"))
+    return None
 
 
 def split_tiff_pages(data: bytes, max_bytes: int | None = None) -> TiffPages:

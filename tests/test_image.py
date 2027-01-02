@@ -2681,6 +2681,20 @@ class TestTransparencyOfEveryMode:
     """Only RGBA, LA and P counted as transparent, so a PA picture (palette with alpha, as TIFF stores it) became a JPEG and
     its transparent background black."""
 
+    @pytest.mark.parametrize("levels", [b"\x00\x80", b"\x00\x80\xff"])
+    def test_levels_of_the_palette_of_a_png(self, levels):
+        """A level for each entry, or for the first of them: the rest are opaque. Since 13.1 Pillow has them in the palette alone."""
+        rows = b"".join(b"\0" + bytes(x // 100 for x in range(300)) for _ in range(120))
+        data = (b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", 300, 120, 8, 3, 0, 0, 0))
+                + _png_chunk(b"PLTE", bytes((250, 0, 0, 0, 250, 0, 0, 0, 250))) + _png_chunk(b"tRNS", levels)
+                + _png_chunk(b"IDAT", zlib.compress(rows)) + _png_chunk(b"IEND", b""))
+
+        result = prepare_image(data, min_side=1, max_side=2048)
+
+        decoded = Image.open(BytesIO(result.data)).convert("RGBA")
+        assert result.mime_type == "image/png"
+        assert [decoded.getpixel((x, 60))[3] for x in (50, 150, 250)] == [0, 128, 255]
+
     @pytest.mark.parametrize(("mode", "image_format"), [("PA", "TIFF"), ("LA", "PNG"), ("RGBA", "WEBP")])
     def test_transparent_background_stays_transparent(self, mode, image_format):
         picture = Image.new("RGBA", (300, 120), (0, 0, 0, 0))
@@ -3196,17 +3210,20 @@ class TestPngPassedOnAsItIs:
 
     @pytest.mark.parametrize("profiles", [
         [b"x\0\0" + b"HIDDEN not zlib"],                                      # Pillow reads no profile
-        [b"x\0\0" + zlib.compress(b"HIDDEN first"), b"x\0\0" + zlib.compress(b"second")],  # libpng takes the first
+        [b"x\0\0" + zlib.compress(b"HIDDEN first"), b"x\0\0" + zlib.compress(b"second")],  # Pillow takes one
     ], ids=["not-zlib", "two"])
     def test_colour_profile_pillow_did_not_take_is_not_handed_on(self, profiles):
         picture = _photo()
         before = b"".join(_png_chunk(b"iCCP", body) for body in profiles)
 
-        result = prepare_image(_rgba_png(picture, before=before), min_side=1, max_side=2048)
+        data = _rgba_png(picture, before=before)
+        taken = Image.open(BytesIO(data)).info.get("icc_profile")    # the last of them before Pillow 13.1, the first since
+
+        result = prepare_image(data, min_side=1, max_side=2048)
 
         iccp = [body for kind, body, _ in _chunks(result.data) if kind == b"iCCP"]
         assert len(iccp) <= 1 and b"HIDDEN" not in result.data
-        assert all(zlib.decompress(body.split(b"\0", 1)[1][1:]) == b"second" for body in iccp)
+        assert all(zlib.decompress(body.split(b"\0", 1)[1][1:]) == taken for body in iccp)
         assert Image.open(BytesIO(result.data)).tobytes() == picture.tobytes()
 
     def test_colour_profile_after_the_picture_data_is_written_anew(self):
