@@ -641,6 +641,8 @@ changed, and no dependency of a plain install was added.
 
 - HTML: what a document written as HTML (a contract, a hotel confirmation) holds in an `<aside>` beside its main content is read. It was taken
   for the side menu of a site and removed without a word.
+- HTML: words that only the style of the page sets apart (`display: flex`, `grid`, `block`) are written with a space between them. A name and its
+  value in a row read `Lifetime Nights52`.
 - HTML: 'Skip to content' links and empty bullet items are left out.
 
 ### Fixed
