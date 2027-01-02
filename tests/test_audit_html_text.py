@@ -473,12 +473,13 @@ class TestManyElementsThatLookUpwardsUnderDeepNesting:
     @pytest.mark.parametrize(("html", "expected"), [
         (_DEEP + "<svg><text>ab</text></svg>" * 8000, "ab" * 8000),
         ("<main>" + _DEEP + "<aside>ab</aside>" * 8000, "\n\n".join(["ab"] * 8000)),
-        (_DEEP + "<aside>ab</aside>" * 8000 + "<p>text</p>", "text"),
+        ("<nav>menu</nav>" + _DEEP + "<aside>ab</aside>" * 8000 + "<p>text</p>", "text"),
+        (_DEEP + "<aside><a href='#a'>ab</a></aside>" * 8000 + "<p>text</p>", "text"),
         (_DEEP + "<p style='mso-list:l0 level1 lfo1'>ab</p><b>x</b>" * 8000, "\n\n".join(["- ab\n\nx"] * 8000)),
         (_DEEP + "<button>ab</button>" * 8000 + "<p>text</p>", "text"),
         (_DEEP + "<table><thead><tr><th>h</th><th>i</th></tr></thead>" + "<tr><td>a</td><td>b</td></tr>" * 8000 + "</table>",
          "| h | i |\n| --- | --- |\n" + "\n".join(["| a | b |"] * 8000)),
-    ], ids=["svg", "aside-in-main", "aside", "word-list", "button", "thead"])
+    ], ids=["svg", "aside-in-main", "aside", "aside-of-links", "word-list", "button", "thead"])
     def test_takes_linear_time(self, html, expected):
         seconds, text = _seconds(html.encode(), "a.html")
 
@@ -493,9 +494,9 @@ class TestManyElementsThatLookUpwardsUnderDeepNesting:
         ("<p>a</p><svg><g><text>x <tspan>y</tspan></text></g><foreignObject><p>q</p><foreignObject><p>r</p></foreignObject>"
          "</foreignObject></svg>", "a\n\nx y q r"),
         # aside: removed outside the main content (with an aside inside it), kept inside
-        ("<aside>menu<aside>inner</aside></aside><main><p>a</p><div><aside>note</aside></div></main><div><aside>ad</aside></div>",
+        ("<nav>menu</nav><aside>menu<aside>inner</aside></aside><main><p>a</p><div><aside>note</aside></div></main><div><aside>ad</aside></div>",
          "a\n\nnote"),
-        ("<article><section><aside>note</aside></section></article><aside>menu</aside>", "note"),
+        ("<article><section><aside>note</aside></section></article><nav>menu</nav><aside>menu</aside>", "note"),
         # Word list paragraph: left alone inside a list item
         ("<ul><li><p style='mso-list:l0 level1 lfo1'>in</p></li></ul><p style='mso-list:l0 level1 lfo1'>out</p>", "- in\n\n- out"),
         # button: its text is kept inside a heading only

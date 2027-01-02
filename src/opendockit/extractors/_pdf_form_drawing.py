@@ -24,6 +24,7 @@ from pdfminer.utils import Matrix, apply_matrix_pt, mult_matrix
 from opendockit._compat import sum
 from opendockit.extractors._pdf_forms import _drawn_value, _is_unseen, _name_of
 from opendockit.extractors._pdf_pdfminer import _inflated_size
+from opendockit.extractors._pdf_symbol_fonts import as_drawn
 
 
 # Fields of one page that are drawn, the bytes of their appearances, and the characters of one value: a page of a
@@ -86,6 +87,7 @@ def _draw_fields(interpreter: PDFPageInterpreter, page: object, ctm: Matrix) -> 
                     continue
                 box = _numbers(widget.get("Rect"), 4)
                 characters = _characters(interpreter, appearance, box, ctm)
+                value = as_drawn(value, {str(character.fontname) for character in characters})
                 if (not characters or _solid("".join(c.get_text() for c in characters)) != _solid(value)
                         or not _inside(characters, box, ctm, page) or _set_apart(characters, value)):
                     continue
