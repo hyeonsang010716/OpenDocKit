@@ -46,6 +46,7 @@ from opendockit.extractors._html_dom import (
     _folded_answers,
     _foster_parent_table_content,
     _image_placeholder,
+    _is_page_of_a_site,
     _keep_expander_buttons,
     _keep_preserved_line_breaks,
     _keep_svg_labels,
@@ -530,8 +531,9 @@ def _extract(text: str, encoding: str, options: ConvertOptions,
         _drop_skip_links(soup)
     base = _base_address(soup)
     _open_menus_holding_the_page(soup, whole)
+    of_a_site = _is_page_of_a_site(soup)
     _decompose_all(_unrendered(soup))
-    _drop_sidebars(soup)
+    _drop_sidebars(soup, of_a_site)
     # Not only comments: a DOCTYPE in the middle of the body is a node of its own too, and its name came out as the paragraph
     # `html` (Pinned by: test_audit_html_text.py::TestDoctypeInsideTheBody)
     _decompose_all(soup.find_all(string=lambda node: isinstance(node, PreformattedString)))

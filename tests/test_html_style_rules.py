@@ -433,7 +433,7 @@ class TestElementsInsideOneAnother:
 
     @pytest.mark.parametrize("unwritten", ["<noscript>{}</noscript>", "<div hidden>{}</div>", '<div style="display:none">{}</div>',
                                            "<nav>{}</nav>", "<script>{}</script>", '<div style="display:none"><p class="h">{}</p></div>',
-                                           "<aside>{}</aside>", '<div style="visibility:hidden">{}</div>',
+                                           "<nav>menu</nav><aside>{}</aside>", '<div style="visibility:hidden">{}</div>',
                                            '<div style="content-visibility:hidden">{}</div>', "<dialog>{}</dialog>",
                                            "<div popover>{}</div>"])
     def test_text_that_is_never_written_is_not_text_of_the_page(self, unwritten):

@@ -351,13 +351,33 @@ def _within_page(link: Tag) -> bool:
     return str(link["href"]).lstrip().startswith("#")
 
 
-def _drop_sidebars(soup: BeautifulSoup) -> None:
+# A page with more links than these to other pages is one of a site. Of 403 pages of the web with an `<aside>` outside the main
+# content, none has fewer than 10; of 14 documents written as HTML (contracts, tickets, certificates), none has any.
+_LINKS_OF_A_DOCUMENT = 5
+_STAYS_ON_THE_PAGE = ("#", "mailto:", "tel:", "javascript:")
+
+
+def _is_page_of_a_site(soup: BeautifulSoup) -> bool:
+    """Whether the page has a menu (`<nav>`) or leads to more pages than a document does. Asked while the menus are still in it, and only
+    of a page with an `<aside>`: what else is beside the text is no matter."""
+    if soup.find("aside") is None or soup.find("nav") is not None:
+        return True
+    links = soup.find_all(lambda tag: tag.name == "a" and not str(tag.get("href") or "#").strip().lower().startswith(_STAYS_ON_THE_PAGE),
+                          limit=_LINKS_OF_A_DOCUMENT + 1)
+    return len(links) > _LINKS_OF_A_DOCUMENT
+
+
+def _drop_sidebars(soup: BeautifulSoup, of_a_site: bool) -> None:
     """Removes `<aside>` (side menus, ads, related posts) outside the main content (`_is_main_content`: main, article, or an
     element with the ARIA role main or article). An aside inside the main content is kept.
 
     Removing every aside made the warning/note boxes (`<aside class="warning">`) in the body of technical documents and notices
     vanish without a warning (Pinned by: test_core_html_blocks.py::TestAsideInsideTheMainContent). Deliberate: an aside used as
     a side menu stays when it is inside the main content — removing it loses body text, keeping it only adds a short menu text.
+
+    A page that is no page of a site (`_is_page_of_a_site`) has no ads and no related posts: its asides are columns of the document, the
+    guest's name and address of a hotel confirmation among them, and only one that is links and nothing else (its contents) is removed
+    (Pinned by: test_core_html_blocks.py::TestAsideOfADocument).
     """
     # Decided for all of them in one walk and removed together (`_lying_inside`, `_decompose_all`)
     # (Pinned by: test_audit_html_text.py::TestManyElementsThatLookUpwardsUnderDeepNesting)
@@ -366,7 +386,18 @@ def _drop_sidebars(soup: BeautifulSoup) -> None:
         return
     landmarks = {id(tag) for tag in soup.find_all(_is_main_content)}  # `role="main"` / `role="article"` too
     kept = _lying_inside(asides, _MAIN_CONTENT_TAGS, marked=landmarks)
-    _decompose_all([aside for aside in asides if id(aside) not in kept])
+    beside = [aside for aside in asides if id(aside) not in kept]
+    if not of_a_site:
+        inner = _lying_inside(beside, ["aside"])  # one inside another goes or stays with it, and is not read twice
+        beside = [aside for aside in beside if id(aside) not in inner and _is_only_links(aside)]
+    _decompose_all(beside)
+
+
+def _is_only_links(aside: Tag) -> bool:
+    """Whether every word of the aside is in a link, its title aside."""
+    linked = {id(text) for link in aside.find_all(["a", *_HEADINGS]) for text in link.find_all(string=True)}
+    return aside.find("a") is not None and all(id(text) in linked or isinstance(text, PreformattedString) or not text.strip()
+                                               for text in aside.find_all(string=True))
 
 
 def _keep_svg_labels(soup: BeautifulSoup, cut: frozenset[int] = frozenset()) -> None:
