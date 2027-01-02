@@ -18,6 +18,8 @@ from opendockit.extractors._pdf_formula_fonts import (
     _LARGE,
     _OPERATORS,
     _SIGNS,
+    _WITH_BRACKETS,
+    _WITH_ITS_SIZE,
     _as_meant,
     _formula_font,
     _in_latex,
@@ -159,6 +161,8 @@ def _read_as(text: str, fontname: str) -> tuple[str, str | None, str]:
     if text == "\u00b0":
         return r"^\circ", None, ""  # it is raised as it is
     font = _ITALIC if _is_a_capital_of_tex(text, fontname) else _formula_font(fontname, text)
+    if text == "[" and _WITH_BRACKETS.match(fontname):
+        return text, font, ""
     style = None if font or len(text) != 1 or not text.isalpha() else _TEXT_STYLE.search(fontname.rpartition("+")[2])
     return _in_latex(_as_meant(text, fontname) or "", font) or "", font, str(style.lastgroup) if style else ""
 
@@ -661,6 +665,9 @@ def _figures_beside_text(page: Page) -> tuple[list[LTFigure], set[tuple]]:
 
 def _with_its_sign(char: dict) -> dict:
     sign = _as_meant(char["text"], char["fontname"])
+    sized = _WITH_ITS_SIZE.fullmatch(sign) if sign else None
+    if sized and _formula_font(str(char["fontname"])) == _LARGE:
+        sign = sized[1]
     return char if sign is None or sign == char["text"] or char["text"].startswith("$") else {**char, "text": sign}
 
 

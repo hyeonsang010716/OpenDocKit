@@ -16,7 +16,7 @@ from tests.test_pdf import _raw_pdf
 _FONTS = {"text": b"CMR10", "bold": b"CMBX10", "slanted": b"CMTI10", "italic": b"CMMI10", "signs": b"CMSY10", "large": b"CMEX10", "board": b"MSBM10",
           "abx": b"TeX-matha10", "esint": b"esint10", "times": b"Times-Roman"}
 _NAMES = {"arrowleft": 18, "alpha": 1, "beta": 2, "element": 3, "minus": 4, "lessequal": 5, "infinity": 6, "arrowright": 7, "radical": 8, "acute": 9, "asteriskmath": 11,
-          "tilde": 12, "similar": 14, "Gamma": 15, "periodcentered": 16, "dagger": 17, "degree": 20, "circumflex": 21, "grave": 22}
+          "tilde": 12, "similar": 14, "Gamma": 15, "periodcentered": 16, "dagger": 17, "degree": 20, "circumflex": 21, "grave": 22, "uni2211FE01": 23, "uni221AFE01": 24}
 _WIDTH = 500  # of every character, in thousandths of its size
 
 
@@ -277,6 +277,35 @@ class TestTheIntegralsOfEsint:
 
     def test_an_accent_of_another_font_stays_one(self):
         assert _read_as("\u02c6", "CMR10")[0] != r"\int"
+
+
+class TestLargeSignsWithTheirSize:
+    """TeX of today writes a mark nobody sees after a large sign, for its size: the sign was unknown, and the formula fell apart at it."""
+
+    @pytest.mark.parametrize(("text", "latex"), [
+        ("\u2211\ufe01", r"\sum"), ("\u2211\ufe02", r"\sum"), ("\u221a\ufe04", r"\sqrt"), ("\u02c6\ufe01", r"\widehat"), ("(\ufe03", "("), ("{\ufe01", r"\{"),
+        ("]\ufe01", "]"), ("x\ufe01", None)])
+    def test_the_sign_is_meant_as_itself(self, text, latex):
+        assert _in_latex(text, "large") == latex
+
+    def test_a_sum_with_its_limits(self):
+        page = _Sheet().put("s", "italic").put("=", gap=2.8).put("n", "italic", 7, 12, 6).put("uni2211FE01", "large", 10, 9.6, -6.5)
+        page.put("k", "italic", 7, -8, -5).put("=1", size=7, up=-8).put("x", "italic", gap=3)
+
+        assert page.text() == r"$s = \sum_{k=1}^n x$"
+
+    def test_a_sign_left_alone_is_written_without_the_mark(self):
+        page = _Sheet().put("The sign ").put("uni221AFE01", "large", 10, 9.6).line(40).put("x", "italic").lowered("i").put(" is a name")
+
+        assert "\u221a" in page.text() and "\ufe01" not in page.text()
+
+
+class TestBracketsOfNewtx:
+    def test_a_bracket_the_font_names_is_no_union(self):
+        assert _read_as("[", "ABCDEF+txsys")[0] == _read_as("[", "txbsys")[0] == "[" and _read_as("\u222a", "ABCDEF+txsys")[0] == r"\cup"
+
+    def test_a_font_that_names_nothing_has_a_union_under_that_number(self):
+        assert _read_as("[", "ABCDEF+txsy")[0] == r"\cup"
 
 
 class TestNoWrongFormulas:
